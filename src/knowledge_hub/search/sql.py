@@ -169,7 +169,7 @@ meta AS (
 )
 SELECT p.id, p.owner_key, p.tier, p.stale, p.outdated, p.text, p.score, p.similarity,
        d.superseded_by AS doc_superseded_by, r.replaced_by AS rec_replaced_by,
-       d.repo AS doc_repo, d.path AS doc_path, d.blob_sha AS doc_blob_sha,
+       d.repo AS doc_repo, d.path AS doc_path, d.blob_sha AS doc_blob_sha, d.commit_sha AS doc_commit_sha,
        d.title AS doc_title, d.audience AS doc_audience, d.labels AS doc_labels,
        r.title AS rec_title, r.audience AS rec_audience, r.labels AS rec_labels,
        r.source_url AS rec_source_url, r.occurred_at AS rec_occurred_at,

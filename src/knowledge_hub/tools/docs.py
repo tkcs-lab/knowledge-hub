@@ -18,6 +18,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from knowledge_hub.blobs import BlobNotFound
+from knowledge_hub.config import KhConfig
 from knowledge_hub.datasets import catalog
 from knowledge_hub.datasets.model import DATASET_RE, Dataset, to_json_value
 from knowledge_hub.mcp import errors
@@ -64,12 +65,21 @@ def parse_row_id(value: str) -> tuple[str, uuid.UUID] | None:
     return (dataset, parsed) if str(parsed) == raw else None
 
 
+def tech_source_link(config: KhConfig, repo: str, commit_sha: str, path: str) -> str:
+    """Link into the ORIGINAL repository of a T0a document; empty without an ``origin_url``."""
+    tech = config.tech_repos.get(repo)
+    if tech is None or not tech.origin_url:
+        return ""
+    return f"{tech.origin_url}/blob/{commit_sha}/{path}"
+
+
 def source_link(deps: Deps, repo: str, commit_sha: str, path: str, tier: str = "T0") -> str:
+    if tier == "T0a":
+        return tech_source_link(deps.config, repo, commit_sha, path)
     base = deps.config.forgejo_web_url
     if not base:
         return ""
-    org = deps.config.tech_org if tier == "T0a" and deps.config.tech_org else deps.config.org
-    return f"{base.rstrip('/')}/{org}/{repo}/src/commit/{commit_sha}/{path}"
+    return f"{base.rstrip('/')}/{deps.config.org}/{repo}/src/commit/{commit_sha}/{path}"
 
 
 def _iso(value: Any) -> str:

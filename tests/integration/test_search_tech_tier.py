@@ -12,6 +12,7 @@ from tests.support.bearer import TestBearerResolver
 from tests.support.pg import FRESH_DB
 from tests.support.principals import alice_all
 from tests.support.seed import add_chunked_doc, add_chunked_record
+from tests.support.tech import TECH_CONFIG, TECH_REPO
 
 pytestmark = pytest.mark.integration
 
@@ -100,3 +101,28 @@ async def test_t0a_hit_has_tier_repo_and_path(mcp_client, db):
     (hit,) = await hits(mcp_client, query="kookaburra laugh")
     assert hit["id"] == f"doc:{doc}"
     assert (hit["tier"], hit["repo"], hit["path"]) == ("T0a", "kb-all", "docs/k.md")
+
+
+def _tech_config(origin_url):
+    tech = {TECH_REPO: TECH_CONFIG.tech_repos[TECH_REPO].model_copy(update={"origin_url": origin_url})}
+    return TECH_CONFIG.model_copy(update={"tech_repos": tech})
+
+
+async def test_t0a_hit_source_url_is_the_original_repo_link(mcp_client, deps, db):
+    deps.config = _tech_config("https://github.com/acme/ember-core")
+    add_chunked_doc(db, "quokka smile", tier="T0a", repo=TECH_REPO, path="docs/a.md")
+    t0 = add_chunked_doc(db, "quokka smile")
+    rec = add_chunked_record(db, "quokka smile", source_url="https://example.test/rec")
+    db.commit()
+    out = {h["tier"]: h for h in await hits(mcp_client, query="quokka smile")}
+    assert out["T0a"]["source_url"] == "https://github.com/acme/ember-core/blob/c1/docs/a.md"
+    assert out["T0"]["id"] == f"doc:{t0}" and out["T0"]["source_url"] == ""
+    assert out["T3"]["id"] == f"rec:{rec}" and out["T3"]["source_url"] == "https://example.test/rec"
+
+
+async def test_t0a_hit_source_url_is_empty_without_origin_url(mcp_client, deps, db):
+    deps.config = _tech_config(None)
+    add_chunked_doc(db, "numbat stripes", tier="T0a", repo=TECH_REPO, path="docs/a.md")
+    db.commit()
+    (hit,) = await hits(mcp_client, query="numbat stripes")
+    assert hit["source_url"] == ""

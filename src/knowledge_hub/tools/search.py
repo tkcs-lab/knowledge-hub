@@ -14,6 +14,7 @@ from knowledge_hub.mcp.errors import ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.search.cursor import decode_cursor, encode_cursor
 from knowledge_hub.search.sql import SearchFilters, build_search_query, parse_tier_weights
+from knowledge_hub.tools.docs import tech_source_link
 from knowledge_hub.usage import UsageEvent
 
 MAX_LIMIT = 50
@@ -38,6 +39,14 @@ def _cursor_scope(query: str, min_tier: str, labels: list[str], audience: str, i
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
 
+def _source_url(row: dict[str, Any], config: KhConfig) -> str:
+    if row["tier"] == "T0a":
+        return tech_source_link(config, row["doc_repo"], row["doc_commit_sha"], row["doc_path"])
+    if row["tier"] == "T0":
+        return ""
+    return row["rec_source_url"] or ""
+
+
 def _hit(row: dict[str, Any], config: KhConfig) -> dict[str, Any]:
     is_doc = row["tier"] in ("T0", "T0a")
     pre = "doc_" if is_doc else "rec_"
@@ -50,7 +59,7 @@ def _hit(row: dict[str, Any], config: KhConfig) -> dict[str, Any]:
         "labels": config.visible_labels(row[pre + "labels"] or []),
         "repo": row["doc_repo"] if is_doc else "",
         "path": row["doc_path"] if is_doc else "",
-        "source_url": "" if is_doc else (row["rec_source_url"] or ""),
+        "source_url": _source_url(row, config),
         "row": "" if is_doc else (row["rec_dataset_row"] or ""),
         "occurred_at": when.isoformat() if when is not None else "",
         "blob_sha": row["doc_blob_sha"] if is_doc else "",

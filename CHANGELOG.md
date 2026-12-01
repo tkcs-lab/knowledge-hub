@@ -4,6 +4,14 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- `tech_repos.<repo>.origin_url`: the https URL of the original repository of a tech repo; `kh repo add|set --origin-url` sets it (`--origin-url ""` clears it) and `kh repo list` shows it.
+
+### Changed
+
+- The `source_link` of a T0a document no longer points to Forgejo: it is a link into the original repository from `origin_url` (empty until `origin_url` is set), and `search` returns it as `source_url` for T0a hits. T0 and T3 are unchanged.
+
 ## [0.10.0] - 2026-11-27
 
 ### Added

@@ -84,14 +84,20 @@ def test_list_text_and_json(tmp_path, monkeypatch, capsys):
     cfg = write(tmp_path, monkeypatch, TECH)
     assert main("repo", "list", "--config", str(cfg)) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "NAME  AUDIENCE  DIRS  LABELS",
-        "core  all  docs  -",
-        "ember-core  all  docs,adr  product:ember",
+        "NAME  AUDIENCE  DIRS  LABELS  ORIGIN_URL",
+        "core  all  docs  -  -",
+        "ember-core  all  docs,adr  product:ember  -",
     ]
     assert main("repo", "list", "--json", "--config", str(cfg)) == 0
     assert json.loads(capsys.readouterr().out) == [
-        {"name": "core", "audience": "all", "dirs": ["docs"], "labels": []},
-        {"name": "ember-core", "audience": "all", "dirs": ["docs", "adr"], "labels": ["product:ember"]},
+        {"name": "core", "audience": "all", "dirs": ["docs"], "labels": [], "origin_url": None},
+        {
+            "name": "ember-core",
+            "audience": "all",
+            "dirs": ["docs", "adr"],
+            "labels": ["product:ember"],
+            "origin_url": None,
+        },
     ]
 
 
@@ -103,6 +109,39 @@ def test_add_edits_and_syncs_that_repo(tmp_path, monkeypatch, capsys):
     assert "  new:\n    labels: [product:ember]\n    dirs: [docs, adr]\n" in cfg.read_text()
     assert steps.calls == [("sync_tech_repo", "new", True)]
     assert "kh.yaml updated" in capsys.readouterr().out
+
+
+def test_add_with_origin_url_writes_it(tmp_path, monkeypatch):
+    cfg = write(tmp_path, monkeypatch, TECH)
+    use(monkeypatch)
+    url = "https://github.com/acme/new"
+    assert main("repo", "add", "new", "--origin-url", url, "--config", str(cfg)) == 0
+    assert f"  new:\n    origin_url: {url}\n" in cfg.read_text()
+
+
+def test_add_with_an_http_origin_url_fails_the_config_check(tmp_path, monkeypatch, capsys):
+    cfg = write(tmp_path, monkeypatch, TECH)
+    use(monkeypatch)
+    assert main("repo", "add", "new", "--origin-url", "http://x", "--config", str(cfg)) == 2
+    assert "origin_url must be null or an https URL without query or fragment" in capsys.readouterr().out
+    assert cfg.read_text() == TECH
+
+
+def test_set_origin_url_sets_lists_and_clears(tmp_path, monkeypatch, capsys):
+    cfg = write(tmp_path, monkeypatch, TECH)
+    use(monkeypatch)
+    url = "https://github.com/acme/ember-core/"
+    assert main("repo", "set", "ember-core", "--origin-url", url, "--config", str(cfg)) == 0
+    assert "origin_url: https://github.com/acme/ember-core/\n" in cfg.read_text()
+    capsys.readouterr()
+    assert main("repo", "list", "--json", "--config", str(cfg)) == 0
+    rows = {r["name"]: r for r in json.loads(capsys.readouterr().out)}
+    assert rows["ember-core"]["origin_url"] == "https://github.com/acme/ember-core"
+    assert main("repo", "list", "--config", str(cfg)) == 0
+    listed = capsys.readouterr().out
+    assert "ember-core  all  docs,adr  product:ember  https://github.com/acme/ember-core" in listed
+    assert main("repo", "set", "ember-core", "--origin-url", "", "--config", str(cfg)) == 0
+    assert "origin_url" not in cfg.read_text()
 
 
 def test_add_without_flags_writes_an_empty_entry(tmp_path, monkeypatch):
@@ -168,7 +207,8 @@ def test_set_on_a_flow_entry(tmp_path, monkeypatch):
 def test_set_without_flags_is_refused(tmp_path, monkeypatch, capsys):
     cfg = write(tmp_path, monkeypatch, TECH)
     assert main("repo", "set", "core", "--config", str(cfg)) == 2
-    assert "admin: nothing to set: pass --dirs, --labels or --audience" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "admin: nothing to set: pass --dirs, --labels, --audience or --origin-url" in out
 
 
 def test_remove_with_documents_needs_yes(tmp_path, monkeypatch, capsys):

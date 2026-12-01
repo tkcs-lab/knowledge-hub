@@ -423,6 +423,26 @@ def test_repo_add_with_audience_writes_the_key(tmp_path):
     assert "  aud:\n    dirs: [docs]\n    audience: all\n" in check(doc)
 
 
+def test_repo_add_with_origin_url_writes_the_key(tmp_path):
+    doc = load(tmp_path, NO_TECH)
+    assert ops.repo_add(doc, "o", ["docs"], None, None, "https://github.com/acme/o")
+    assert ops.repo_add(doc, "p", None, None)
+    text = check(doc)
+    assert "  o:\n    dirs: [docs]\n    origin_url: https://github.com/acme/o\n" in text
+    assert text.count("origin_url") == 1
+
+
+def test_repo_set_origin_url_sets_noops_and_clears(tmp_path):
+    doc = load(tmp_path, TECH)
+    assert not ops.repo_set(doc, "core", None, None, None, None)
+    assert ops.repo_set(doc, "core", None, None, None, "https://github.com/acme/core")
+    assert "origin_url: https://github.com/acme/core" in check(doc)
+    assert not ops.repo_set(doc, "core", None, None, None, "https://github.com/acme/core")
+    assert ops.repo_set(doc, "core", None, None, None, "")
+    assert "origin_url" not in check(doc)
+    assert not ops.repo_set(doc, "core", None, None, None, "")
+
+
 def test_repo_add_with_unknown_audience_raises(tmp_path):
     doc = load(tmp_path, NO_TECH)
     refuses(ops.repo_add, doc, "x", None, None, "nope", text="unknown group nope")

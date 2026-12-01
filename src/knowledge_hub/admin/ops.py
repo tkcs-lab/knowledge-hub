@@ -277,7 +277,12 @@ def _tech_repos(doc: Doc) -> Any:
 
 
 def repo_add(
-    doc: Doc, name: str, dirs: list[str] | None, labels: list[str] | None, audience: str | None = None
+    doc: Doc,
+    name: str,
+    dirs: list[str] | None,
+    labels: list[str] | None,
+    audience: str | None = None,
+    origin_url: str | None = None,
 ) -> bool:
     if not doc.data.get("tech_org"):
         raise OpError("tech_org is not set; add it to kh.yaml first")
@@ -294,12 +299,19 @@ def repo_add(
         entry["dirs"] = _flow(dirs)
     if audience is not None:
         entry["audience"] = audience
+    if origin_url:
+        entry["origin_url"] = origin_url
     _map(doc, "tech_repos")[name] = entry
     return True
 
 
 def repo_set(
-    doc: Doc, name: str, dirs: list[str] | None, labels: list[str] | None, audience: str | None = None
+    doc: Doc,
+    name: str,
+    dirs: list[str] | None,
+    labels: list[str] | None,
+    audience: str | None = None,
+    origin_url: str | None = None,
 ) -> bool:
     repos = _tech_repos(doc)
     if name not in repos:
@@ -324,6 +336,18 @@ def repo_set(
             entry.fa.set_block_style()
         entry[key] = value if key == "audience" else _flow(value)
         changed = True
+    if origin_url is not None:
+        if origin_url == "":
+            if "origin_url" in entry:
+                if entry.fa.flow_style():
+                    entry.fa.set_block_style()
+                del entry["origin_url"]
+                changed = True
+        elif entry.get("origin_url") != origin_url:
+            if entry.fa.flow_style():
+                entry.fa.set_block_style()
+            entry["origin_url"] = origin_url
+            changed = True
     return changed
 
 
