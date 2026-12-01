@@ -4,6 +4,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-01
+
 ### Added
 
 - `tech_repos.<repo>.origin_url`: the https URL of the original repository of a tech repo; `kh repo add|set --origin-url` sets it (`--origin-url ""` clears it) and `kh repo list` shows it.
