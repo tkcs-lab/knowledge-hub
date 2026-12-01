@@ -31,7 +31,7 @@ def _add(args: argparse.Namespace) -> int:
 
     return run(
         args,
-        lambda d: ops.repo_add(d, name, dirs, labels, audience),
+        lambda d: ops.repo_add(d, name, dirs, labels, audience, args.origin_url),
         after=after,
         target=f"tech repo {name}",
     )
@@ -39,14 +39,14 @@ def _add(args: argparse.Namespace) -> int:
 
 def _set(args: argparse.Namespace) -> int:
     name = args.name
-    if args.dirs is None and args.labels is None and args.audience is None:
-        print("admin: nothing to set: pass --dirs, --labels or --audience")
+    if args.dirs is None and args.labels is None and args.audience is None and args.origin_url is None:
+        print("admin: nothing to set: pass --dirs, --labels, --audience or --origin-url")
         return 2
     dirs, labels = _given(args.dirs), _given(args.labels)
     audience = args.audience
     return run(
         args,
-        lambda d: ops.repo_set(d, name, dirs, labels, audience),
+        lambda d: ops.repo_set(d, name, dirs, labels, audience, args.origin_url),
         notes=[
             "restart kh serve first (its worker keeps the old config and would undo the change); "
             f"then its first poll applies it, or run kh rebuild --repo {name} after the restart"
@@ -94,16 +94,17 @@ def _list(args: argparse.Namespace) -> int:
             "audience": config.tech_audience(name),
             "dirs": config.tech_dirs(name),
             "labels": config.tech_labels(name),
+            "origin_url": config.tech_repos[name].origin_url,
         }
         for name in config.tech_repo_names
     ]
     if args.json:
         print(json.dumps(rows))
     else:
-        print("NAME  AUDIENCE  DIRS  LABELS")
+        print("NAME  AUDIENCE  DIRS  LABELS  ORIGIN_URL")
         for r in rows:
             dirs, labels = ",".join(r["dirs"]) or "-", ",".join(r["labels"]) or "-"
-            print(f"{r['name']}  {r['audience']}  {dirs}  {labels}")
+            print(f"{r['name']}  {r['audience']}  {dirs}  {labels}  {r['origin_url'] or '-'}")
     return 0
 
 
@@ -120,6 +121,10 @@ def register(sub: Any) -> None:
     p.add_argument("--dirs", help="comma separated directories to index (default docs)")
     p.add_argument("--labels", help="comma separated labels")
     p.add_argument("--audience", help="group whose members read its documents (default all)")
+    p.add_argument(
+        "--origin-url",
+        help="https URL of the original repository, used for source links of its documents",
+    )
     add_common(p, mutating=True)
     p.set_defaults(func=_add)
 
@@ -130,6 +135,11 @@ def register(sub: Any) -> None:
     p.add_argument(
         "--audience",
         help="group whose members read its documents; moves the indexed documents on the next sync",
+    )
+    p.add_argument(
+        "--origin-url",
+        help="https URL of the original repository, used for source links of its documents; "
+        "an empty value clears it",
     )
     add_common(p, mutating=True)
     p.set_defaults(func=_set)

@@ -144,6 +144,26 @@ class TechRepoConfig(BaseModel):
     labels: list[str] = []
     dirs: list[str] = Field(default_factory=lambda: ["docs"])
     audience: str = TECH_AUDIENCE
+    origin_url: str | None = None
+
+    @field_validator("origin_url")
+    @classmethod
+    def _origin_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parts = urlsplit(value)
+        if (
+            parts.scheme != "https"
+            or not parts.hostname
+            or parts.query
+            or parts.fragment
+            or "?" in value
+            or "#" in value
+            or parts.username is not None
+            or parts.password is not None
+        ):
+            raise ValueError("origin_url must be null or an https URL without query or fragment")
+        return value.rstrip("/")
 
 
 class KhConfig(BaseModel):

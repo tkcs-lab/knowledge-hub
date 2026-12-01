@@ -159,10 +159,26 @@ async def test_get_doc_of_a_t0a_document_has_tier_t0a(mcp_client, t0a_doc):
     assert res.data["tier"] == "T0a"
 
 
-async def test_t0a_source_link_uses_the_tech_org(mcp_client, deps, t0a_doc):
-    deps.config = TECH_CONFIG
+T0A_LINK = "https://github.com/acme/ember-core/blob/c1/docs/a.md"
+
+
+def _with_origin(origin_url):
+    tech = {"ember-core": TECH_CONFIG.tech_repos["ember-core"].model_copy(update={"origin_url": origin_url})}
+    return TECH_CONFIG.model_copy(update={"tech_repos": tech})
+
+
+async def test_t0a_source_link_points_to_the_original_repo(mcp_client, deps, t0a_doc):
+    deps.config = _with_origin("https://github.com/acme/ember-core")
+    assert deps.config.forgejo_web_url
     res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{t0a_doc}"})
-    assert res.data["source_link"] == "https://forgejo.test.example/kh-tech/ember-core/src/commit/c1/docs/a.md"
+    assert res.data["source_link"] == T0A_LINK
+
+
+async def test_t0a_source_link_is_empty_without_origin_url(mcp_client, deps, t0a_doc):
+    deps.config = _with_origin(None)
+    assert deps.config.forgejo_web_url
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{t0a_doc}"})
+    assert res.data["source_link"] == ""
 
 
 async def test_t0_source_link_still_uses_the_org(mcp_client, deps, seeded_db):

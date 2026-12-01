@@ -235,6 +235,26 @@ def tech_cfg(**over):
     return cfg(**data)
 
 
+def test_tech_repo_origin_url_defaults_to_none():
+    assert tech_cfg().tech_repos["ember-core"].origin_url is None
+
+
+def test_tech_repo_origin_url_is_stored_without_a_trailing_slash():
+    c = tech_cfg(tech_repos={"r": {"origin_url": "https://github.com/acme/ember-core/"}})
+    assert c.tech_repos["r"].origin_url == "https://github.com/acme/ember-core"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["http://x", "https://x/?a=b", "https://x/a#frag", "https://u:p@x/a", "https://", "ftp://x/a", "x/y", ""],
+)
+def test_tech_repo_origin_url_is_refused(value):
+    refused(
+        {"people": PEOPLE, "groups": GROUPS, "tech_org": "t", "tech_repos": {"r": {"origin_url": value}}},
+        "origin_url must be null or an https URL without query or fragment",
+    )
+
+
 def test_tech_repos_need_tech_org():
     refused(
         {"people": PEOPLE, "groups": GROUPS, "tech_repos": {"ember-core": {}}},
