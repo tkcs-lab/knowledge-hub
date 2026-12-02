@@ -11,7 +11,12 @@ SKIP_DIRS = {".git", ".venv", "node_modules", ".pytest_cache", ".ruff_cache"}
 
 
 def _doc_files() -> list[Path]:
-    return [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
+    docs = [
+        p
+        for p in sorted((ROOT / "docs").rglob("*.md"))
+        if p.relative_to(ROOT / "docs").parts[0] != "plans"
+    ]
+    return [ROOT / "README.md", *docs]
 
 
 def _links(text: str) -> list[str]:

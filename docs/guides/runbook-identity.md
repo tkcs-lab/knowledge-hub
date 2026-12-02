@@ -1,6 +1,6 @@
 # Identity runbook
 
-For the operator. Sign-in, the directory and hub keys. Variable and `kh.yaml` key names are in [configuration](configuration.md); the reasons are in [design](design.md), "Sign-in, OAuth and keys" and "Directory". The rest of the operation is in the [runbook](runbook.md). Nothing here is a real secret or host: secrets are files, never typed into chat, a ticket or a variable.
+For the operator. Sign-in, the directory and hub keys. Variable and `kh.yaml` key names are in [configuration](../reference/configuration.md); the reasons are in [design](../architecture/design.md), "Sign-in, OAuth and keys" and "Directory". The rest of the operation is in the [runbook](runbook.md). Nothing here is a real secret or host: secrets are files, never typed into chat, a ticket or a variable.
 
 ## Sign-in and OAuth
 

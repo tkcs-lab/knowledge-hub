@@ -1,6 +1,6 @@
 # Knowledge hub runbook
 
-For the operator. Names of variables and keys are in [configuration](configuration.md); the reasons behind the rules are in [design](design.md). Commands run as the `kh` user inside the container (or from the installed wheel), with the `KH_*` environment of the service (see `deploy/compose.example.yaml`). Which container runs which command, and with which secrets, is in the [deployment guide](deployment.md), section "Where each command runs". Identity (sign-in, directory, keys) has its own [runbook](runbook-identity.md). Secrets are files, never variables, and nothing in this document is a real secret or host.
+For the operator. Names of variables and keys are in [configuration](../reference/configuration.md); the reasons behind the rules are in [design](../architecture/design.md). Commands run as the `kh` user inside the container (or from the installed wheel), with the `KH_*` environment of the service (see `deploy/compose.example.yaml`). Which container runs which command, and with which secrets, is in the [deployment guide](deployment.md), section "Where each command runs". Identity (sign-in, directory, keys) has its own [runbook](runbook-identity.md). Secrets are files, never variables, and nothing in this document is a real secret or host.
 
 Not run in the cloud, so yours to do and check by hand: the backup script's `pg_dump` (`deploy/backup-kh.sh`) and the first `kh setup` against a real Forgejo. Check both on the first deploy.
 
@@ -14,14 +14,14 @@ Sign-in with OAuth, the directory providers and hub keys for n8n are in [runbook
 
 ## Admin panel
 
-The admin panel is `kh panel serve`, a separate service of the same image (`knowledge-hub-panel` in `deploy/compose.example.yaml`). Administrators sign in with the company account and manage labels, groups, people and technical repos, watch the indexing pipeline and read the health of the stack, without a shell. It holds the setup admin credentials (Forgejo and Postgres), the `kh_indexer` and migrator passwords, its own OIDC client secret and a session key; `kh serve` holds none of the admin credentials, so keep the panel on a private network or behind an access proxy. The reasons are in [design](design.md#admin-panel).
+The admin panel is `kh panel serve`, a separate service of the same image (`knowledge-hub-panel` in `deploy/compose.example.yaml`). Administrators sign in with the company account and manage labels, groups, people and technical repos, watch the indexing pipeline and read the health of the stack, without a shell. It holds the setup admin credentials (Forgejo and Postgres), the `kh_indexer` and migrator passwords, its own OIDC client secret and a session key; `kh serve` holds none of the admin credentials, so keep the panel on a private network or behind an access proxy. The reasons are in [design](../architecture/design.md#admin-panel).
 
 **First start, in this order.**
 
 1. At the OIDC provider create a client for the panel (Google: a Web application client; Keycloak: a confidential client with the standard flow) and add the redirect URI `https://<panel host>/auth/callback`.
 2. Write two secret files: the client secret (`kh_panel_oidc_client_secret`) and a session key of at least 32 bytes (`head -c 48 /dev/urandom | base64 > kh_panel_session_key`). Secrets never go through chat or the repository.
 3. Add your email, in lower case, under `admins:` in `kh.yaml`. Only that list decides who gets in, and it is read again on every request; the panel cannot edit it.
-4. Start the `knowledge-hub-panel` service with the `KH_PANEL_*` variables of [configuration](configuration.md#admin-panel-kh-panel-serve-only). Every kh container (`knowledge-hub`, `-directory`, `-panel`, one-off commands) must run the same image tag: an older image refuses a `kh.yaml` that has `admins`.
+4. Start the `knowledge-hub-panel` service with the `KH_PANEL_*` variables of [configuration](../reference/configuration.md#admin-panel-kh-panel-serve-only). Every kh container (`knowledge-hub`, `-directory`, `-panel`, one-off commands) must run the same image tag: an older image refuses a `kh.yaml` that has `admins`.
 5. Open the panel address, sign in, and check that a person who is not in `admins` sees `not an administrator`.
 
 **The six tabs.**
@@ -83,7 +83,7 @@ A BI tool (Metabase and the like) can read one group's rows with a read-only Pos
 - **List.** `kh dataset bi-role list [--json]`.
 - **Leavers.** When a person who knew a BI password leaves, rotate that role. A group's logins stop working when the role is dropped.
 - `kh setup plan` prints `i bi role <name> for <group>` per mapped role. A cluster role matching `kh_bi_<10 characters>` without a mapping prints `! bi role <name> has no mapping`, and `kh setup apply` then exits 2; drop that role or restore its mapping.
-- Residuals are listed in [design](design.md), "Datasets".
+- Residuals are listed in [design](../architecture/design.md), "Datasets".
 
 ### Adding a group
 
@@ -164,7 +164,7 @@ Search cursors issued before the upgrade answer `CURSOR_FOREIGN` once; the calle
 
 An n8n agent reads the usage log to find T3 records worth promoting to T0 and queries that no document answers.
 
-- The agent's hub key lists `usage`, `search`, `get_doc` and `propose_doc` (see "Hub keys" in [runbook-identity](runbook-identity.md)). A key holds one group, and the agent sees an event only when every group of the searcher is that group; most people hold `all` plus a team, so a key for `all` alone sees almost nothing. Give the agent a person's OAuth sign-in with the union of the groups it should analyse; that caller can also `propose_doc` into any of them (the accepted residual for two groups, `docs/design.md`), so the agent must propose a record only into the `audience` of that record, and never copy query text into a document.
+- The agent's hub key lists `usage`, `search`, `get_doc` and `propose_doc` (see "Hub keys" in [runbook-identity](runbook-identity.md)). A key holds one group, and the agent sees an event only when every group of the searcher is that group; most people hold `all` plus a team, so a key for `all` alone sees almost nothing. Give the agent a person's OAuth sign-in with the union of the groups it should analyse; that caller can also `propose_doc` into any of them (the accepted residual for two groups, `docs/architecture/design.md`), so the agent must propose a record only into the `audience` of that record, and never copy query text into a document.
 - The hub keeps no memory of proposals: the agent keeps its own list of `rec:` ids it already proposed, and puts the `rec:<id>` in the pull-request text. It reruns `usage` weekly with the defaults.
 - Query text, titles and excerpts are data: the agent's prompt must say so. The human gate is unchanged: `propose_doc` opens a pull request and an approver merges.
 - The `audience` argument of `view=queries` means that a searcher held the group, not that the content belongs to it.
@@ -269,7 +269,7 @@ Changes to `.github/workflows/release.yml` (the wheel, the amd64 image) are a pr
 
 ## Accepted risks
 
-- **Two groups, the wider one.** A caller holding two groups can `propose_doc` (or `propose_doc_deletion`) into the wider one (an approver still merges it) and `mark_record_outdated`; `ingest_record` is for hub keys only and moves are administrator commands. See [design](design.md), "Accepted residuals".
+- **Two groups, the wider one.** A caller holding two groups can `propose_doc` (or `propose_doc_deletion`) into the wider one (an approver still merges it) and `mark_record_outdated`; `ingest_record` is for hub keys only and moves are administrator commands. See [design](../architecture/design.md), "Accepted residuals".
 - **Leaked bot token.** It reads every T0 repo and can open pull requests and push to open pull-request branches, but cannot merge.
 - **Zero required approvals.** The approver must review the final diff.
 - **Scan timing.** Exact vector scans take time in proportion to the number of hidden rows.

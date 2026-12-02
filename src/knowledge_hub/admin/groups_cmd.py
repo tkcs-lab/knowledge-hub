@@ -16,7 +16,7 @@ from knowledge_hub.setup.steps import Change
 
 NO_RENAME = "A group cannot be renamed: its name is the audience of every document and record."
 TOKEN_NOTE = (
-    "a token creator must be a member of the group in kh.yaml (docs/runbook.md, Audiences from the hub)"
+    "a token creator must be a member of the group in kh.yaml (docs/guides/runbook.md, Audiences from the hub)"
 )
 
 

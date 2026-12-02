@@ -27,7 +27,7 @@ The repository has no CI on pull requests or on `main`. Lint and tests run only 
 - `tests/conftest.py:12-19` marks `tests/integration/**` `integration` and `tests/unit/**` `unit`. Integration fixtures (`tests/support/fixtures_db.py`) start one cluster per session with `tests/support/pg.py`: binaries from `/usr/lib/postgresql/16/bin`, data in `/var/tmp/kh-pg-<pid>`, unix socket only (`listen_addresses=` empty), trust auth, `su postgres` only when running as root. When `initdb` is missing it runs `scripts/ensure_test_pg.sh`, which `apt-get install`s `postgresql-16 postgresql-16-pgvector` and needs root.
 - Measured in this session: `ruff check .` passes; `pytest -q` gives 1118 passed, 1 skipped in 80 s; `pytest -q -m unit` 416 passed in 1.6 s.
 - `.github/workflows/**` is a protected path of the toolkit (default `hooks.protect_paths`; the profile has no `hooks` key). A worker never writes it; it reaches `main` as a one-file pull request opened after the owner's `apply` (playbooks/policies/protected-changes.md).
-- `docs/runbook.md:141-155` (Releasing) step 2 says a dry run checks "that every other check on the commit is green".
+- `docs/guides/runbook.md:141-155` (Releasing) step 2 says a dry run checks "that every other check on the commit is green".
 
 ## 3. Design
 
@@ -203,8 +203,8 @@ A new step directly after "Require green checks on this commit" (`release.yml:47
   The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`: `lint` (ruff), `test (3.12)` and `test (3.13)` (the whole pytest suite against a throwaway PostgreSQL 16 with pgvector) and `image` (builds the Dockerfile on arm64 and runs `kh --help` in it). The commands are the ones in Quick start. A release dry run requires these four checks green on its commit by name (`.github/workflows/release.yml`), so a job renamed in `ci.yml` must be renamed there and in the `main` ruleset too.
   ```
 
-- `docs/runbook.md`, line 5: replace "Not run in the cloud, so yours to do and check by hand: the Dockerfile build, and the backup script's `pg_dump` against the protected tables (`deploy/backup-kh.sh`). Check both on the first deploy." with "Not run in the cloud, so yours to do and check by hand: the backup script's `pg_dump` against the protected tables (`deploy/backup-kh.sh`). Check it on the first deploy. The Dockerfile build runs in the `ci` workflow on every pull request."
-- `docs/runbook.md`, Releasing step 2: replace the sentence "A dry run checks the changelog heading, that every other check on the commit is green, builds the arm64 image and runs `docker run --rm <image> --help`." with "The skill dispatches only once the `ci` workflow has finished on the merge commit; a dry run started earlier fails at **Require the ci checks on this commit**. A dry run checks the changelog heading, that every other check on the commit is green, that `lint`, `test (3.12)`, `test (3.13)` and `image` are among them, builds the arm64 image and runs `docker run --rm <image> --help`."
+- `docs/guides/runbook.md`, line 5: replace "Not run in the cloud, so yours to do and check by hand: the Dockerfile build, and the backup script's `pg_dump` against the protected tables (`deploy/backup-kh.sh`). Check both on the first deploy." with "Not run in the cloud, so yours to do and check by hand: the backup script's `pg_dump` against the protected tables (`deploy/backup-kh.sh`). Check it on the first deploy. The Dockerfile build runs in the `ci` workflow on every pull request."
+- `docs/guides/runbook.md`, Releasing step 2: replace the sentence "A dry run checks the changelog heading, that every other check on the commit is green, builds the arm64 image and runs `docker run --rm <image> --help`." with "The skill dispatches only once the `ci` workflow has finished on the merge commit; a dry run started earlier fails at **Require the ci checks on this commit**. A dry run checks the changelog heading, that every other check on the commit is green, that `lint`, `test (3.12)`, `test (3.13)` and `image` are among them, builds the arm64 image and runs `docker run --rm <image> --help`."
 - `CHANGELOG.md`, under `## [Unreleased]` → `### Added`, last bullet: "- CI: the `ci` workflow lints, runs the whole test suite on Python 3.12 and 3.13 against PostgreSQL 16 with pgvector, and builds the image on every pull request and every push to `main`."
 
 ### 3.6 Delivery and order
@@ -279,27 +279,27 @@ phases:
     touches:
       - pyproject.toml
       - README.md
-      - docs/runbook.md
+      - docs/guides/runbook.md
       - CHANGELOG.md
     brief: |
-      Read first: docs/plans/18/plan.md sections 3.2, 3.3, 3.5, 3.6; README.md; docs/runbook.md; .github/workflows/release.yml.
+      Read first: docs/plans/18/plan.md sections 3.2, 3.3, 3.5, 3.6; README.md; docs/guides/runbook.md; .github/workflows/release.yml.
       Do not edit anything under .github/ (protected). Build both diffs in a scratch directory outside the repository.
       1. ci.yml: copy the YAML block of plan 3.2 byte for byte into <scratch>/ci.yml. Check it with `.venv/bin/python -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); assert set(d["jobs"]) == {"lint", "test", "image"}' <scratch>/ci.yml`. Make the diff with `git diff --no-index /dev/null <scratch>/ci.yml` and rewrite its header so the diff starts with exactly the two lines `--- /dev/null` and `+++ b/.github/workflows/ci.yml`: drop the `diff --git`, `new file mode` and `index` lines (the protected-changes policy rejects extended headers).
       2. release.yml: copy .github/workflows/release.yml to <scratch>/release.yml. Insert the YAML block of plan 3.3 (its lines as shown, which carry the 6-space step indent) followed by one blank line, directly before the line `      - uses: docker/setup-buildx-action@v3`, i.e. after the step "Require green checks on this commit" and its blank line. Check it with `.venv/bin/python -c 'import sys, yaml; s = [x.get("name") for x in yaml.safe_load(open(sys.argv[1]))["jobs"]["build"]["steps"]]; i = s.index("Require green checks on this commit"); assert s[i + 1] == "Require the ci checks on this commit"' <scratch>/release.yml`. Make the diff with `git diff --no-index .github/workflows/release.yml <scratch>/release.yml` and rewrite its header so the diff starts with exactly `--- a/.github/workflows/release.yml` and `+++ b/.github/workflows/release.yml`: drop the `diff --git` and `index` lines.
       3. In your report put, for each file, one line `protected-change: .github/workflows/ci.yml - add the ci workflow (plan 18, 3.2)` and `protected-change: .github/workflows/release.yml - require the ci checks by name (plan 18, 3.3)`, each followed by its diff in a fenced block whose fence is longer than any backtick run in it. Verify each with `patch --dry-run -p1` on a scratch copy before reporting.
       4. pyproject.toml: change `"ruff"` in the `dev` extra to `"ruff==0.17.5"`, nothing else. Reinstall with `.venv/bin/python -m pip install -e ".[dev]"`; if pip cannot install ruff 0.17.5, stop with status=blocked.
       5. README.md: insert the "## CI" section of plan 3.5 verbatim between the "## Quick start" section and "## The `kh` commands", one blank line before and after.
-      6. docs/runbook.md: make the two replacements of plan 3.5 (line 5, and Releasing step 2), verbatim. If an old sentence is not found verbatim, stop with status=blocked.
+      6. docs/guides/runbook.md: make the two replacements of plan 3.5 (line 5, and Releasing step 2), verbatim. If an old sentence is not found verbatim, stop with status=blocked.
       7. CHANGELOG.md: add the bullet of plan 3.5 as the last bullet of "### Added" under "## [Unreleased]". Open no version heading.
       8. Open one follow-up issue in tkcs-lab/knowledge-hub with the GitHub issue tool: title `Unit test for ci.yml and the release named-check gate`, body `Add tests/unit/test_ci_files.py like tests/unit/test_release_files.py, pinning the invariants of docs/plans/18/plan.md sections 3.2 and 3.3 (job and check names, permissions, strict run steps, no path filters, the four names in release.yml). Do it after both protected-change pull requests of #18 are merged.` Put its URL in your report as `follow-up: <url>`. If issue creation is refused, put `follow-up: not created` and go on.
       9. `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit` pass (tests/unit/test_docs_links.py checks README links). Also check the patched copy against the release test's rules: `.venv/bin/python -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); assert all(s["run"].lstrip().startswith("set -euo pipefail") for j in d["jobs"].values() for s in j["steps"] if "run" in s)' <scratch>/release.yml`. Do not edit tests/unit/test_release_files.py.
     acceptance:
       - grep -n '"ruff==0.17.5"' pyproject.toml matches
       - grep -n "^## CI$" README.md matches once
-      - grep -c "are among them" docs/runbook.md prints 1
-      - grep -c "The Dockerfile build runs in the \`ci\` workflow" docs/runbook.md prints 1
+      - grep -c "are among them" docs/guides/runbook.md prints 1
+      - grep -c "The Dockerfile build runs in the \`ci\` workflow" docs/guides/runbook.md prints 1
       - grep -n "CI: the \`ci\` workflow lints" CHANGELOG.md matches a line above the first "## [0." heading
-      - git diff --name-only origin/main...HEAD lists only pyproject.toml, README.md, docs/runbook.md, CHANGELOG.md and files under docs/plans/18/
+      - git diff --name-only origin/main...HEAD lists only pyproject.toml, README.md, docs/guides/runbook.md, CHANGELOG.md and files under docs/plans/18/
       - the report has the two protected-change lines of step 3, each followed by a diff that `patch --dry-run -p1` applies cleanly to the file at origin/main (or to /dev/null for ci.yml)
       - .venv/bin/python -m ruff check . and .venv/bin/python -m pytest -q -m unit pass
       - the report has a line that starts with the word follow-up and a colon

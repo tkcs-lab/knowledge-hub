@@ -6,7 +6,7 @@
 
 **Use it:** Nothing changes in how you release: run `/tld:release` as before. The next release publishes `ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z` as one image index for both `linux/arm64` and `linux/amd64`, so `docker pull` on an x86-64 host gets the amd64 image under the same tag. The release dry run builds and smoke-tests both images, and the real run fails before the publish approval if the pushed index is missing one.
 
-**Scope:** One protected change to `.github/workflows/release.yml` (QEMU on the existing arm64 runner, a second build and smoke test for amd64, a two-platform push, a platform check after the push), delivered as its own protected-change pull request. The feature pull request changes only comments and docs (`Dockerfile` line 1, `deploy/compose.example.yaml`, `docs/deployment.md`, `docs/runbook.md`) and the changelog. The wheel is already architecture-neutral and does not change. `ci.yml`, the release check gate, the publish job and `tests/unit/test_release_files.py` do not change.
+**Scope:** One protected change to `.github/workflows/release.yml` (QEMU on the existing arm64 runner, a second build and smoke test for amd64, a two-platform push, a platform check after the push), delivered as its own protected-change pull request. The feature pull request changes only comments and docs (`Dockerfile` line 1, `deploy/compose.example.yaml`, `docs/guides/deployment.md`, `docs/guides/runbook.md`) and the changelog. The wheel is already architecture-neutral and does not change. `ci.yml`, the release check gate, the publish job and `tests/unit/test_release_files.py` do not change.
 
 **Security:** The release workflow gains one third-party action, `docker/setup-qemu-action@v3`, referenced by major tag like the other Docker actions in the file. It runs in the `build` job, which holds `packages: write`, and by default pulls the unpinned image `tonistiigi/binfmt` and runs it privileged to register the emulator. Pinning that image is left to the owner (as for the actions themselves, which use major tags).
 
@@ -22,7 +22,7 @@ Today every release image is `linux/arm64` only. Anyone running the hub on an x8
 - The wheel is `py3-none-any`, so it already runs on any architecture.
 - `tests/unit/test_release_files.py` (unit, run by `ci` on every pull request) pins the shape of `release.yml`: the only input is `dry_run`, top-level `permissions` is `contents: read`, jobs are exactly `build` and `publish`, `build` runs on `ubuntu-24.04-arm`, `publish` uses environment `release`, there is no `:latest` and no `skip_checks`, every `run:` starts with `set -euo pipefail`, and `TLD_RELEASE_TOKEN` appears only in `publish`.
 - The `ci` workflow's `image` job builds on `ubuntu-24.04-arm` only. Its check name `image` is required by name in `release.yml` ("Require the ci checks on this commit") and in the `main` ruleset.
-- Text that says arm64 only: `Dockerfile:1`, `deploy/compose.example.yaml:6`, `docs/deployment.md:35`, `docs/runbook.md:249` (Releasing step 2) and step 3.
+- Text that says arm64 only: `Dockerfile:1`, `deploy/compose.example.yaml:6`, `docs/guides/deployment.md:35`, `docs/guides/runbook.md:249` (Releasing step 2) and step 3.
 - `.github/workflows/**` is a protected path: no worker edits it. Precedent for delivering a workflow change: [docs/plans/18/plan.md](../18/plan.md) section 3.6.
 
 ## 3. Design
@@ -129,8 +129,8 @@ Literal edits. Each old text occurs exactly once today.
 
 1. `Dockerfile` line 1: replace `# Multi-stage, architecture-neutral image (built natively on arm64 in the release workflow).` with `# Multi-stage, architecture-neutral image (the release workflow builds linux/arm64 natively and linux/amd64 under QEMU).`
 2. `deploy/compose.example.yaml` line 6: replace `    # The release image (linux/arm64). Pin the digest in the stack:` with `    # The release image (one tag for linux/arm64 and linux/amd64). Pin the digest in the stack:`
-3. `docs/deployment.md` (Dependencies table, Python row): replace ``the release image is `linux/arm64` only`` with ``the release image is `linux/arm64` and `linux/amd64` under one tag``.
-4. `docs/runbook.md`, section Releasing:
+3. `docs/guides/deployment.md` (Dependencies table, Python row): replace ``the release image is `linux/arm64` only`` with ``the release image is `linux/arm64` and `linux/amd64` under one tag``.
+4. `docs/guides/runbook.md`, section Releasing:
    - step 2: replace `builds the arm64 image and the wheel and runs a smoke test.` with `builds the arm64 image, the amd64 image (under QEMU) and the wheel and smoke-tests each.`
    - step 3: replace ``The `build` job pushes the image to GHCR by digest only.`` with ``The `build` job pushes one image index for linux/arm64 and linux/amd64 to GHCR by digest only, and fails unless the index holds both platforms.``
    - step 5: at the end of the line that contains ``Check the digest with `docker buildx imagetools inspect ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z`.``, append on the same line ` The tag is one index for both platforms; Docker pulls the one that matches the host.` (with the leading space).
@@ -196,8 +196,8 @@ phases:
     touches:
       - Dockerfile
       - deploy/compose.example.yaml
-      - docs/deployment.md
-      - docs/runbook.md
+      - docs/guides/deployment.md
+      - docs/guides/runbook.md
       - CHANGELOG.md
     brief: |
       Read first: docs/plans/77/plan.md sections 3.2, 3.3, 3.4; README.md; .github/workflows/release.yml; tests/unit/test_release_files.py.
@@ -207,25 +207,25 @@ phases:
       3. Check the patched copy against the release test: `sed "s#^WORKFLOW = .*#WORKFLOW = Path('<scratch>/release.yml')#" tests/unit/test_release_files.py > <scratch>/test_release_copy.py`, then `.venv/bin/python -m pytest -q -p no:cacheprovider <scratch>/test_release_copy.py` must report 6 passed. Then check the step order: `.venv/bin/python -c 'import sys, yaml; s = [x.get("name") or x.get("uses") for x in yaml.safe_load(open(sys.argv[1]))["jobs"]["build"]["steps"]]; i = s.index("docker/setup-qemu-action@v3"); assert s[i:i + 4] == ["docker/setup-qemu-action@v3", "docker/setup-buildx-action@v3", "Build image (arm64)", "Build image (amd64)"], s; assert s[-1] == "Verify image platforms", s' <scratch>/release.yml`. If a check fails, stop with status=blocked.
       4. Check the platform check offline. Extract the step's script without its docker line: `.venv/bin/python -c 'import sys, yaml; r = [x for x in yaml.safe_load(open(sys.argv[1]))["jobs"]["build"]["steps"] if x.get("name") == "Verify image platforms"][0]["run"]; open(sys.argv[2], "w").write("\n".join(":" if l.startswith("docker buildx imagetools inspect") else l for l in r.splitlines()) + "\n")' <scratch>/release.yml <scratch>/verify.sh`. Write <scratch>/index.json as `{"manifests": [{"platform": {"os": "linux", "architecture": "arm64"}}, {"platform": {"os": "linux", "architecture": "amd64"}}, {"platform": {"os": "unknown", "architecture": "unknown"}}]}` and run `RUNNER_TEMP=<scratch> bash <scratch>/verify.sh`: it exits 0 and prints `platforms: linux/amd64 linux/arm64 unknown/unknown`. Remove the amd64 entry from index.json and run it again: it exits 1 and prints `image index lacks linux/amd64`. Otherwise stop with status=blocked.
       5. In your report put the line `protected-change: .github/workflows/release.yml - build and push linux/amd64 next to linux/arm64 (plan 77, 3.2)` followed by <scratch>/release.diff in a fenced block of five backticks.
-      6. Make the literal edits of plan 3.3 items 1 to 5 in Dockerfile, deploy/compose.example.yaml, docs/deployment.md, docs/runbook.md and CHANGELOG.md. If an old text is not found exactly once, stop with status=blocked. Open no version heading in CHANGELOG.md.
+      6. Make the literal edits of plan 3.3 items 1 to 5 in Dockerfile, deploy/compose.example.yaml, docs/guides/deployment.md, docs/guides/runbook.md and CHANGELOG.md. If an old text is not found exactly once, stop with status=blocked. Open no version heading in CHANGELOG.md.
       7. Open the follow-up issue of plan 3.3 item 6 in tkcs-lab/knowledge-hub with the GitHub issue tool, title and body verbatim. Put its URL in your report as `follow-up: <url>`. If issue creation is refused, put `follow-up: not created` and go on.
       8. `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit` pass (tests/unit/test_deploy_files.py checks the Dockerfile and the compose file; tests/unit/test_docs_links.py checks doc links and length). Do not edit any test file.
     acceptance:
       - grep -c "linux/amd64 under QEMU" Dockerfile prints 1
       - grep -c "one tag for linux/arm64 and linux/amd64" deploy/compose.example.yaml prints 1
-      - grep -c "under one tag" docs/deployment.md prints 1
-      - grep -c "the amd64 image (under QEMU)" docs/runbook.md prints 1
-      - grep -c "fails unless the index holds both platforms" docs/runbook.md prints 1
-      - grep -c "Docker pulls the one that matches the host" docs/runbook.md prints 1
-      - grep -c 'imagetools inspect ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z`. The tag is one index' docs/runbook.md prints 1
-      - grep -c '`linux/arm64` only' docs/deployment.md prints 0
+      - grep -c "under one tag" docs/guides/deployment.md prints 1
+      - grep -c "the amd64 image (under QEMU)" docs/guides/runbook.md prints 1
+      - grep -c "fails unless the index holds both platforms" docs/guides/runbook.md prints 1
+      - grep -c "Docker pulls the one that matches the host" docs/guides/runbook.md prints 1
+      - grep -c 'imagetools inspect ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z`. The tag is one index' docs/guides/runbook.md prints 1
+      - grep -c '`linux/arm64` only' docs/guides/deployment.md prints 0
       - grep -c 'built natively on arm64 in the release workflow' Dockerfile prints 0
       - grep -c '(linux/arm64). Pin the digest' deploy/compose.example.yaml prints 0
-      - grep -c 'builds the arm64 image and the wheel' docs/runbook.md prints 0
-      - grep -c 'pushes the image to GHCR by digest only' docs/runbook.md prints 0
-      - grep -c 'that builds and attaches the wheel is a protected path' docs/runbook.md prints 0
+      - grep -c 'builds the arm64 image and the wheel' docs/guides/runbook.md prints 0
+      - grep -c 'pushes the image to GHCR by digest only' docs/guides/runbook.md prints 0
+      - grep -c 'that builds and attaches the wheel is a protected path' docs/guides/runbook.md prints 0
       - awk '/^## \[Unreleased\]/{f=1;next} /^## \[0\./{f=0} f' CHANGELOG.md | grep -c "the GHCR image is also built for linux/amd64" prints 1
-      - git diff --name-only origin/main...HEAD lists only Dockerfile, deploy/compose.example.yaml, docs/deployment.md, docs/runbook.md, CHANGELOG.md and files under docs/plans/77/
+      - git diff --name-only origin/main...HEAD lists only Dockerfile, deploy/compose.example.yaml, docs/guides/deployment.md, docs/guides/runbook.md, CHANGELOG.md and files under docs/plans/77/
       - the report has the protected-change line of step 5, followed by a diff that applies cleanly with `patch --dry-run <copy of origin/main's release.yml> < <the diff>`
       - .venv/bin/python -m ruff check . and .venv/bin/python -m pytest -q -m unit pass
       - the report has a line that starts with the word follow-up and a colon

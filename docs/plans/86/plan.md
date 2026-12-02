@@ -163,16 +163,16 @@ The indexer, `kh lint`, `move.py` and `tech_docs.py` are not changed.
 
 ### 3.4 Docs (phase p4)
 
-- `docs/design.md`, Search paragraph: replace "weighted by tier and by the stale flag" with "weighted by tier and by how long a T0 document is past its `review_by` (or by the stale flag while `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` is 0)", and add after the `include_outdated` sentence: "With `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` above 0 a T0 hit that is not hidden is weighted `floor + (1 - floor) * 0.5^(days overdue / half-life)`, days overdue being the days from `review_by` to the search's reference date (UTC, fixed on the first page and carried in the cursor), capped at 64 half-lives; the weight reads `review_by` directly, so it does not wait for `kh daily`, while the hit's `stale` field stays the stored flag. Superseded documents and outdated records keep the flat `KH_STALE_WEIGHT`; T0a (its `review_by` is a century ahead) and T3 (record recency is a separate change) are not weighted by age. At 0 (the default) a stale or hidden hit is weighted by `KH_STALE_WEIGHT` exactly as before. Like the similarity floor, the two settings are server configuration and outside the cursor scope; the reference date is in the cursor, so every page of one search uses one date." Change "Cursors are HMAC-bound to the caller, the query and the filters, with a bounded offset." to "... with a bounded offset and the reference date."
-- `docs/design.md`, Indexer frontmatter line: after "`stale` is `review_by < today`, recomputed by `kh daily`." add "`propose_doc` fills an omitted `review_by` (see Tools); a hand-written file without it is still rejected."
-- `docs/design.md`, Tools, the `propose_doc` bullet: add "`review_by` is optional: empty means the proposal date (UTC) plus `KH_DEFAULT_REVIEW_DAYS`, written into the file, also for an edit; an explicit date, in the past or far ahead, is kept."
-- `docs/design.md`, Rejected alternatives, two rows: "A stored `overdue_days` column on documents and chunks | Needs a migration, two trigger changes and a daily rewrite of every overdue document's chunks, and ranking would depend on when `kh daily` ran; the search computes the age from `review_by`." and "Keeping the stored `review_by` when an edit omits it | An edit is a review; the approver sees the new date in the diff, and the caller can pass the old date from `get_doc`."
-- `docs/configuration.md`, "Search, limits and tools" table, after `KH_STALE_WEIGHT` (whose text becomes "Multiplier for a stale hit (while `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` is 0) or an included outdated or superseded hit."):
+- `docs/architecture/design.md`, Search paragraph: replace "weighted by tier and by the stale flag" with "weighted by tier and by how long a T0 document is past its `review_by` (or by the stale flag while `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` is 0)", and add after the `include_outdated` sentence: "With `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` above 0 a T0 hit that is not hidden is weighted `floor + (1 - floor) * 0.5^(days overdue / half-life)`, days overdue being the days from `review_by` to the search's reference date (UTC, fixed on the first page and carried in the cursor), capped at 64 half-lives; the weight reads `review_by` directly, so it does not wait for `kh daily`, while the hit's `stale` field stays the stored flag. Superseded documents and outdated records keep the flat `KH_STALE_WEIGHT`; T0a (its `review_by` is a century ahead) and T3 (record recency is a separate change) are not weighted by age. At 0 (the default) a stale or hidden hit is weighted by `KH_STALE_WEIGHT` exactly as before. Like the similarity floor, the two settings are server configuration and outside the cursor scope; the reference date is in the cursor, so every page of one search uses one date." Change "Cursors are HMAC-bound to the caller, the query and the filters, with a bounded offset." to "... with a bounded offset and the reference date."
+- `docs/architecture/design.md`, Indexer frontmatter line: after "`stale` is `review_by < today`, recomputed by `kh daily`." add "`propose_doc` fills an omitted `review_by` (see Tools); a hand-written file without it is still rejected."
+- `docs/architecture/design.md`, Tools, the `propose_doc` bullet: add "`review_by` is optional: empty means the proposal date (UTC) plus `KH_DEFAULT_REVIEW_DAYS`, written into the file, also for an edit; an explicit date, in the past or far ahead, is kept."
+- `docs/architecture/design.md`, Rejected alternatives, two rows: "A stored `overdue_days` column on documents and chunks | Needs a migration, two trigger changes and a daily rewrite of every overdue document's chunks, and ranking would depend on when `kh daily` ran; the search computes the age from `review_by`." and "Keeping the stored `review_by` when an edit omits it | An edit is a review; the approver sees the new date in the diff, and the caller can pass the old date from `get_doc`."
+- `docs/reference/configuration.md`, "Search, limits and tools" table, after `KH_STALE_WEIGHT` (whose text becomes "Multiplier for a stale hit (while `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` is 0) or an included outdated or superseded hit."):
   - `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` | `0` | 0 to 36500. Above 0, a T0 search hit past its `review_by` is weighted `floor + (1 - floor) * 0.5^(days overdue / half-life)` instead of `KH_STALE_WEIGHT`; 0 switches this off. T0a and T3 are not weighted by age; superseded and outdated hits keep `KH_STALE_WEIGHT`. Start with `180`.
   - `KH_REVIEW_OVERDUE_FLOOR` | `0.5` | 0 to 1: the weight a T0 hit approaches as it gets further overdue. `0.5` keeps every overdue document at or above today's stale weight and above an equal T3 match.
   - after `KH_PROPOSE_MAX_OPEN`: `KH_DEFAULT_REVIEW_DAYS` | `365` | 1 to 3650: days after the proposal date that `propose_doc` writes as `review_by` when the caller leaves it empty.
-- `docs/runbook.md`, "Changing T0": add "`propose_doc` writes `review_by` one year (`KH_DEFAULT_REVIEW_DAYS`) after the proposal date when the caller leaves it empty, also for an edit; check the date in the diff before merging. A file written by hand still needs `review_by`." Add a subsection "### Enabling the graduated overdue weight" with: ship with `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS=0`; per environment set it to `180` (and `KH_REVIEW_OVERDUE_FLOOR`, default `0.5`), restart `kh serve`; compare a few known queries before and after with `search`; set it back to `0` to undo. Say that search cursors issued before the upgrade answer `CURSOR_FOREIGN` once and the caller repeats the search.
-- `deploy/compose.example.yaml`, next to `KH_SEARCH_MIN_SIMILARITY` (pattern commit `9dec0ff` also added its line there): add `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS: "0"   # off; see docs/runbook.md "Enabling the graduated overdue weight"`, `KH_REVIEW_OVERDUE_FLOOR: "0.5"` and, after `KH_PROPOSE_MAX_OPEN`, `KH_DEFAULT_REVIEW_DAYS: "365"`.
+- `docs/guides/runbook.md`, "Changing T0": add "`propose_doc` writes `review_by` one year (`KH_DEFAULT_REVIEW_DAYS`) after the proposal date when the caller leaves it empty, also for an edit; check the date in the diff before merging. A file written by hand still needs `review_by`." Add a subsection "### Enabling the graduated overdue weight" with: ship with `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS=0`; per environment set it to `180` (and `KH_REVIEW_OVERDUE_FLOOR`, default `0.5`), restart `kh serve`; compare a few known queries before and after with `search`; set it back to `0` to undo. Say that search cursors issued before the upgrade answer `CURSOR_FOREIGN` once and the caller repeats the search.
+- `deploy/compose.example.yaml`, next to `KH_SEARCH_MIN_SIMILARITY` (pattern commit `9dec0ff` also added its line there): add `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS: "0"   # off; see docs/guides/runbook.md "Enabling the graduated overdue weight"`, `KH_REVIEW_OVERDUE_FLOOR: "0.5"` and, after `KH_PROPOSE_MAX_OPEN`, `KH_DEFAULT_REVIEW_DAYS: "365"`.
 - `README.md`: the tools table does not change (its `propose_doc` and `search` rows do not mention `review_by` or weights).
 - `CHANGELOG.md` under `## [Unreleased]`: `### Added`: "The settings `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` (default 0, off) and `KH_REVIEW_OVERDUE_FLOOR` (default 0.5): `search` can weight a T0 document by how long it is past its `review_by`, decaying toward the floor, instead of the flat `KH_STALE_WEIGHT`; T0a, T3, superseded and outdated hits are unchanged. Once enabled, a document a few days overdue ranks almost as if it were current, where today it is halved at once." and "The setting `KH_DEFAULT_REVIEW_DAYS` (default 365)." `### Changed`: "`propose_doc`'s `review_by` is optional: left empty, the file gets the proposal date plus `KH_DEFAULT_REVIEW_DAYS`, also when it edits an existing document." and "Search cursors carry the search's reference date; cursors issued before the upgrade answer `CURSOR_FOREIGN` once."
 
@@ -242,7 +242,7 @@ phases:
       - tests/integration/test_search_ranking.py
       - tests/integration/test_search_overdue.py
     brief: |
-      Read first: docs/plans/86/plan.md sections 2, 3.1 and 5; README.md; docs/design.md section Search.
+      Read first: docs/plans/86/plan.md sections 2, 3.1 and 5; README.md; docs/architecture/design.md section Search.
       Pattern commit: 9dec0ff (a search setting with SQL, settings and tests). Set up with
       `bash scripts/ensure_test_pg.sh` and `python3 -m venv .venv && .venv/bin/python -m pip install -e ".[dev]"`.
       1. src/knowledge_hub/settings.py: add `review_overdue_half_life_days` and `review_overdue_floor` exactly as
@@ -314,7 +314,7 @@ phases:
       - tests/unit/test_cursor.py
       - tests/integration/test_search_overdue.py
     brief: |
-      Read first: docs/plans/86/plan.md sections 3.1 and 3.2; docs/design.md section Search.
+      Read first: docs/plans/86/plan.md sections 3.1 and 3.2; docs/architecture/design.md section Search.
       Set up with `bash scripts/ensure_test_pg.sh` and the venv as in README.md Quick start.
       1. src/knowledge_hub/search/cursor.py: change `_mac`, `encode_cursor` and `decode_cursor` exactly as plan 3.2
          (add `import datetime as dt` and `_DATE_LEN = 4`; `decode_cursor` returns `tuple[int, dt.date]`).
@@ -350,7 +350,7 @@ phases:
       - tests/unit/test_tool_schemas.py
       - tests/unit/test_settings.py
     brief: |
-      Read first: docs/plans/86/plan.md sections 2 and 3.3; docs/design.md section Tools (the propose_doc bullet).
+      Read first: docs/plans/86/plan.md sections 2 and 3.3; docs/architecture/design.md section Tools (the propose_doc bullet).
       Set up with `bash scripts/ensure_test_pg.sh` and the venv as in README.md Quick start.
       1. src/knowledge_hub/settings.py: add `default_review_days: int = Field(365, ge=1, le=3650)` directly after
          `propose_max_open`.
@@ -390,17 +390,17 @@ phases:
     depends_on: [p2-cursor-reference-date, p3-propose-review-default]
     complexity: S
     touches:
-      - docs/design.md
-      - docs/configuration.md
-      - docs/runbook.md
+      - docs/architecture/design.md
+      - docs/reference/configuration.md
+      - docs/guides/runbook.md
       - CHANGELOG.md
       - deploy/compose.example.yaml
     brief: |
       Read first: docs/plans/86/plan.md section 3.4 and docs/plans/86/deviations.md (if it exists).
-      1. Apply every docs/design.md change of plan 3.4 (Search paragraph, Indexer frontmatter line, Tools propose_doc
+      1. Apply every docs/architecture/design.md change of plan 3.4 (Search paragraph, Indexer frontmatter line, Tools propose_doc
          bullet, two Rejected alternatives rows), adjusting only where deviations.md records a different build.
-      2. Apply the docs/configuration.md changes of plan 3.4 (the KH_STALE_WEIGHT text and three new rows).
-      3. Apply the docs/runbook.md changes of plan 3.4 ("Changing T0" sentence and the new subsection
+      2. Apply the docs/reference/configuration.md changes of plan 3.4 (the KH_STALE_WEIGHT text and three new rows).
+      3. Apply the docs/guides/runbook.md changes of plan 3.4 ("Changing T0" sentence and the new subsection
          "### Enabling the graduated overdue weight" right after "Changing T0").
       4. CHANGELOG.md: add the entries of plan 3.4 under `## [Unreleased]`, merging into the existing `### Added` and
          `### Changed` lists; open no version heading.
@@ -408,10 +408,10 @@ phases:
       6. README.md is not changed (plan 3.4 says why); do not edit it.
       7. Run `.venv/bin/python -m pytest -q tests/unit/test_docs_links.py tests/unit/test_deploy_files.py` and `.venv/bin/python -m ruff check .`.
     acceptance:
-      - grep -n "KH_REVIEW_OVERDUE_HALF_LIFE_DAYS" docs/configuration.md docs/design.md docs/runbook.md CHANGELOG.md matches in each file
-      - grep -n "KH_DEFAULT_REVIEW_DAYS" docs/configuration.md docs/design.md CHANGELOG.md matches in each file
-      - grep -n "Enabling the graduated overdue weight" docs/runbook.md matches
-      - grep -n "overdue_days" docs/design.md matches (the rejected alternative row)
+      - grep -n "KH_REVIEW_OVERDUE_HALF_LIFE_DAYS" docs/reference/configuration.md docs/architecture/design.md docs/guides/runbook.md CHANGELOG.md matches in each file
+      - grep -n "KH_DEFAULT_REVIEW_DAYS" docs/reference/configuration.md docs/architecture/design.md CHANGELOG.md matches in each file
+      - grep -n "Enabling the graduated overdue weight" docs/guides/runbook.md matches
+      - grep -n "overdue_days" docs/architecture/design.md matches (the rejected alternative row)
       - grep -n "KH_REVIEW_OVERDUE_HALF_LIFE_DAYS" deploy/compose.example.yaml matches
       - .venv/bin/python -m pytest tests/unit/test_docs_links.py tests/unit/test_deploy_files.py -q passes
 ```
