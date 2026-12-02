@@ -49,11 +49,6 @@ release:
   reviewer_login: andras-tkcs      # approves every release run
   environment: release
 
-secrets:
-  required: ["TLD_RELEASE_TOKEN"]  # the release workflow tags with it; reported where it is missing
-  keep: ["TLD_RELEASE_TOKEN"]
-  delete_unused: false
-
 workflow_lint:
   pin_actions: third_party
   require_permissions: true
