@@ -1,16 +1,18 @@
 tld:
-  version: ">=1.0,<2"
+  version: ">=2.0,<3"
+  extends: tkcs-lab/.github/tld/profile-base.yaml@173560eb6197da65f362f78504178425b7a771d3  # v1
 project:
   name: knowledge-hub
 docs:
   must_read:
     - README.md
+  plan_dir: docs/plans/
   changelog:
     file: CHANGELOG.md
     section: "## [Unreleased]"
 git:
   main_branch: main
-  branch_pattern: "<type>/<kebab-case>"
+  branch_types: [feature, fix, chore, claude, docs, feat]   # the types the existing plan manifests use
 verify:
   fast:
     - .venv/bin/python -m ruff check .
