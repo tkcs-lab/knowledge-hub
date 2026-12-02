@@ -1,20 +1,24 @@
-# repo-admin policy of the knowledge-hub repository (playbook: repo-admin).
-# Only the sections below are managed; every other section of the starter is left out on purpose.
-# Audit with an owner token (run where one exists, never in chat):
+# repo-admin policy of tkcs-lab/knowledge-hub (playbook: repo-admin; reference: docs/guides/admin.md in tkcs-lab/tkcs-lab-devflow).
+# Run it where an organisation owner's token exists, never in a session:
 #   tld ops repo-admin audit --policy .tld/admin-policy.yaml
+#   tld ops repo-admin apply --policy .tld/admin-policy.yaml            # dry run: read the calls
+#   tld ops repo-admin apply --policy .tld/admin-policy.yaml --yes
+# Everything irreversible is off; deletes would need --allow-delete.
 
 org: tkcs-lab
+
 repos:
   include: ["knowledge-hub"]
   skip_archived: true
   skip_forks: true
 
 repo_settings:
+  allow_merge_commit: true         # pull requests merge with a merge commit (the tld default, git.merge_style)
+  allow_squash_merge: false
+  allow_rebase_merge: false
+  allow_auto_merge: true
   delete_branch_on_merge: true
   allow_update_branch: true
-  allow_auto_merge: true
-  has_wiki: false
-  has_projects: false
 
 security:
   vulnerability_alerts: true
@@ -28,28 +32,36 @@ actions:
   can_approve_pull_request_reviews: false
 
 rulesets:
-  default_branch:
-    required_status_checks: []     # fill in the CI job names once the repository has a CI workflow
-    admin_bypass: true             # the owner (admin role) may merge through a pull request; the agent (write) cannot
-  tags: true                       # only the admin role creates or moves tags; the release workflow uses TLD_RELEASE_TOKEN
+  default_branch:                  # ruleset tld-main
+    required_status_checks:
+      - "lint"
+      - "test (3.12)"
+      - "test (3.13)"
+      - "image"
+    admin_bypass: true             # the one human owner merges their own pull request; the agent (write) cannot
+  tags: true                       # ruleset tld-tags: only the admin role creates or moves tags
 
 agent:
   agent_login: andras-tkcs-agent
   branch_policy: default_branch
 
 release:
-  reviewer_login: andras-tkcs      # the owner who approves each release run
-  environment: release             # the environment name release.yml already uses (`environment: release`)
+  reviewer_login: andras-tkcs      # approves every release run
+  environment: release
 
 secrets:
-  required: ["TLD_RELEASE_TOKEN"]  # release.yml creates the tag and release with it; reported where missing
+  required: ["TLD_RELEASE_TOKEN"]  # the release workflow tags with it; reported where it is missing
   keep: ["TLD_RELEASE_TOKEN"]
   delete_unused: false
-
-config_dirs:
-  require: [LICENSE, SECURITY.md, .github/CODEOWNERS]
 
 workflow_lint:
   pin_actions: third_party
   require_permissions: true
   forbid_pull_request_target: true
+
+workflows:
+  - template: land
+
+profile:                           # the audit checks that tld.extends names this base
+  base: tkcs-lab/.github/tld/profile-base.yaml
+  pin: 173560eb6197da65f362f78504178425b7a771d3
