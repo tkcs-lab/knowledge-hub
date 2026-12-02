@@ -43,7 +43,7 @@ The system SHALL issue a signed session cookie that is HttpOnly, SameSite strict
 - **THEN** the response is 204 and the session cookie is cleared
 
 ### Requirement: Access gate and headers
-The system SHALL answer 401 with error "unauthorized" for /api/ requests without a valid session, answer 403 with error "forbidden" to a signed-in person who is not an administrator for every /api/ path other than /api/me, /api/logout and /api/user/, redirect GET / to /auth/login when not signed in, leave /healthz, /auth/login, /auth/callback and /static/ public, and add security headers to every response and Cache-Control no-store to /api/ responses.
+The system SHALL answer 401 with error "unauthorized" for /api/ requests without a valid session, answer 403 with error "forbidden" to a signed-in person who is not an administrator for every /api/ path other than /api/me, /api/logout and /api/user/, serve the dashboard page at / even when not signed in, leave /healthz, /auth/login, /auth/callback and /static/ public, and add security headers to every response and Cache-Control no-store to /api/ responses.
 
 #### Scenario: API without session
 - **WHEN** GET /api/me is requested without a session
@@ -55,7 +55,7 @@ The system SHALL answer 401 with error "unauthorized" for /api/ requests without
 
 #### Scenario: Root without session
 - **WHEN** GET / is requested without a session
-- **THEN** the response is a 302 to /auth/login
+- **THEN** the dashboard page is served and its first call to /api/me answers 401
 
 #### Scenario: Panel health
 - **WHEN** GET /healthz is requested
@@ -63,7 +63,7 @@ The system SHALL answer 401 with error "unauthorized" for /api/ requests without
 
 #### Scenario: Headers
 - **WHEN** any response is returned
-- **THEN** it carries a Content-Security-Policy that allows only same-origin scripts and styles, X-Content-Type-Options nosniff, Referrer-Policy no-referrer and X-Frame-Options DENY
+- **THEN** it carries a Content-Security-Policy that allows only same-origin scripts and styles and requires trusted types for scripts, X-Content-Type-Options nosniff, Referrer-Policy no-referrer and X-Frame-Options DENY
 
 #### Scenario: Unhandled error
 - **WHEN** a request raises an unexpected error

@@ -5,7 +5,7 @@ The system SHALL accept an optional KH_DASHBOARD_URL for the hub, which must be 
 
 #### Scenario: Valid address
 - **WHEN** KH_DASHBOARD_URL is https://kh.example.test
-- **THEN** the hub starts and uses it for proposal links
+- **THEN** the hub starts and uses it for the review links of proposals
 
 #### Scenario: Address with a path
 - **WHEN** KH_DASHBOARD_URL is https://kh.example.test/app
