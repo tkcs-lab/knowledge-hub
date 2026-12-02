@@ -28,3 +28,7 @@ release:
   version_files:
     - path: src/knowledge_hub/__init__.py
       pattern: '^__version__ = "(\d+\.\d+\.\d+)"$'
+spec:
+  version: "2.1.0"      # exact OpenSpec release the spec commands run
+sysml:
+  subset: 1             # the tld SysML subset of the architecture model
