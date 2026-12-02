@@ -14,7 +14,7 @@ kh dataset add-column sf_opportunities stage --type choice --choices Open,Won,Lo
 kh dataset set sf_opportunities --title-column name --by admin@example.com
 ```
 
-Types are `text`, `number`, `date`, `bool`, `choice` and `ref` (`--ref <dataset>` names the target; a ref resolves only inside the row's own group). `--embed` puts a column in the search text, `--filterable` lets `query` filter and group by it, `--sensitive` keeps it out of search and the embedder (it still reaches `get_doc`, `query` and BI logins), and `--indexed` adds a database index. See [configuration](configuration.md), "Commands", and the runbook section [Datasets](runbook.md#datasets).
+Types are `text`, `number`, `date`, `bool`, `choice` and `ref` (`--ref <dataset>` names the target; a ref resolves only inside the row's own group). `--embed` puts a column in the search text, `--filterable` lets `query` filter and group by it, `--sensitive` keeps it out of search and the embedder (it still reaches `get_doc`, `query` and BI logins), and `--indexed` adds a database index. See [configuration](../reference/configuration.md), "Commands", and the runbook section [Datasets](runbook.md#datasets).
 
 Create a hub key for the workflow. It holds one group and only the tools the feed needs:
 

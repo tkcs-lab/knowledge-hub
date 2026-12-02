@@ -4,6 +4,7 @@ tld:
 project:
   name: knowledge-hub
 docs:
+  index: docs/README.md
   must_read:
     - README.md
   plan_dir: docs/plans/

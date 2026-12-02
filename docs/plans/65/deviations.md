@@ -23,9 +23,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- final: The command table of docs/deployment.md grouped kh group, person and repo with kh migrate (migrator only); they build the setup forgejo step and need the setup Forgejo admin token, so they belong with kh setup. Fixed by fix-1.
-- scope: docs/runbook.md: fix-1 also edited the runbook restore steps (wording and --config) for non-blocking review findings 4 and 5; accepted.
+- final: The command table of docs/guides/deployment.md grouped kh group, person and repo with kh migrate (migrator only); they build the setup forgejo step and need the setup Forgejo admin token, so they belong with kh setup. Fixed by fix-1.
+- scope: docs/guides/runbook.md: fix-1 also edited the runbook restore steps (wording and --config) for non-blocking review findings 4 and 5; accepted.
 
 ## Finishing
 
-- review: Scope disposition: the only drift is docs/runbook.md in fix-1 (a runbook restore-step fix the first final review asked for), accepted as merged. The full pytest run fails here (15 failed, 699 errors) because the container's Postgres lacks the pgvector extension; the diff changes no code, test or workflow, so the result equals main's.
+- review: Scope disposition: the only drift is docs/guides/runbook.md in fix-1 (a runbook restore-step fix the first final review asked for), accepted as merged. The full pytest run fails here (15 failed, 699 errors) because the container's Postgres lacks the pgvector extension; the diff changes no code, test or workflow, so the result equals main's.

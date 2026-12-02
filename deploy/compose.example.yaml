@@ -15,7 +15,7 @@ services:
     environment:
       KH_ENV: prod
       KH_ALLOWED_HOSTS: "knowledge-hub:8080"   # add the public host when KH_PUBLIC_URL is set
-      # Sign-in and OAuth: all four or none (docs/runbook-identity.md).
+      # Sign-in and OAuth: all four or none (docs/guides/runbook-identity.md).
       # KH_PUBLIC_URL: "https://kh.example.com"
       # KH_OIDC_ISSUER: "https://accounts.google.com"
       # KH_OIDC_CLIENT_ID: "example-client-id.apps.example.com"
@@ -43,8 +43,8 @@ services:
       KH_PROPOSE_MAX_BYTES: "131072"
       KH_PROPOSE_MAX_OPEN: "20"
       KH_DEFAULT_REVIEW_DAYS: "365"
-      KH_SEARCH_MIN_SIMILARITY: "0"   # off; calibrate per docs/runbook.md "Calibrating the search similarity floor"
-      KH_REVIEW_OVERDUE_HALF_LIFE_DAYS: "0"   # off; see docs/runbook.md "Enabling the graduated overdue weight"
+      KH_SEARCH_MIN_SIMILARITY: "0"   # off; calibrate per docs/guides/runbook.md "Calibrating the search similarity floor"
+      KH_REVIEW_OVERDUE_HALF_LIFE_DAYS: "0"   # off; see docs/guides/runbook.md "Enabling the graduated overdue weight"
       KH_REVIEW_OVERDUE_FLOOR: "0.5"
     secrets:
       - pg_kh_migrator
@@ -68,7 +68,7 @@ services:
       start_period: 20s
 
   # The directory sync: the only container that holds a directory credential and the only one that
-  # reaches the provider (docs/runbook-identity.md). Start it only when `directory.provider` is set.
+  # reaches the provider (docs/guides/runbook-identity.md). Start it only when `directory.provider` is set.
   # With directory.provider: none the command exits 0 and restart: unless-stopped restarts it in a loop, so start it only when a provider is set.
   knowledge-hub-directory:
     image: ghcr.io/tkcs-lab/knowledge-hub:0.6.0   # the same image and tag as knowledge-hub
@@ -168,7 +168,7 @@ services:
       start_period: 20s
 
   # Embeddings for bge-m3 on CPU. The `kh` network has no internet access, so `ollama pull` cannot run
-  # here: pull the model once with a short-lived container (docs/deployment.md, section "First deploy").
+  # here: pull the model once with a short-lived container (docs/guides/deployment.md, section "First deploy").
   ollama:
     image: ollama/ollama:0.40.16   # multi-arch, includes linux/arm64
     restart: unless-stopped

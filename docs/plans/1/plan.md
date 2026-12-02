@@ -173,7 +173,7 @@ Report back: `kh migrate` runs against the `kh` database without error (pass/fai
 
 **ma4-privacyfence-upstream (about 20 minutes).** Declare the hub as upstream id `kh` in PrivacyFence's operator file ([upstream-mcp.md](https://github.com/privacyfence/privacyfence/blob/main/docs/upstream-mcp.md)) with `audience` equal to `KH_PF_AUDIENCE`, `url` `http://knowledge-hub:8080/mcp`, read tools `auto` and write tools `popup`; map groups to audiences (for example `everyone@<domain>` to `all`, `mgmt@<domain>` to `mgmt`); set `KH_PF_ISSUER`, `KH_PF_AUDIENCE`, `KH_PF_JWKS_URL` and `KH_ALLOWED_HOSTS=knowledge-hub:8080`. Set `restricted_audiences_imply_all: true` in `kh.yaml` only if every group that maps to a restricted audience is also a member of the group mapped to `all`; otherwise leave it `false`. Report back: `kh_search` returns hits for a person and nothing for a person outside the audience (pass/fail).
 
-**ma5-deploy-image (about 30 minutes).** On the CAX31 build the image (`docker build -t knowledge-hub .`, the sandbox has no Docker daemon, so this is the first real build), add the service and an Ollama service to the compose stack from `deploy/compose.example.yaml`, then run `kh migrate`, `kh rebuild`, `kh daily`. Also run `deploy/backup-kh.sh` once and confirm it prints `backup ok` (the pg_dump behaviour for a FORCE-RLS owner with a permissive policy is unverified). Report back: `/healthz` answers `ok`, `kh check` exits 0 and the backup ran (pass/fail). The runbook is [docs/runbook.md](https://github.com/tkcs-lab/knowledge-hub/blob/feature/knowledge-hub-service/docs/runbook.md).
+**ma5-deploy-image (about 30 minutes).** On the CAX31 build the image (`docker build -t knowledge-hub .`, the sandbox has no Docker daemon, so this is the first real build), add the service and an Ollama service to the compose stack from `deploy/compose.example.yaml`, then run `kh migrate`, `kh rebuild`, `kh daily`. Also run `deploy/backup-kh.sh` once and confirm it prints `backup ok` (the pg_dump behaviour for a FORCE-RLS owner with a permissive policy is unverified). Report back: `/healthz` answers `ok`, `kh check` exits 0 and the backup ran (pass/fail). The runbook is [docs/guides/runbook.md](https://github.com/tkcs-lab/knowledge-hub/blob/feature/knowledge-hub-service/docs/runbook.md).
 
 **ma7-release-setup (about 20 minutes).** Needed once before the first `/tld:release`.
 1. In the GitHub repository open **Settings → Environments → New environment**, name it `release`, tick **Required reviewers** and add yourself ([GitHub docs on environments](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment), not verified from the planning environment).
@@ -923,16 +923,16 @@ phases:
     depends_on: [p24-deploy-backup, p17-recompute-requeue, p21-pr-outcomes]
     complexity: M
     touches:
-      - docs/design.md
-      - docs/configuration.md
+      - docs/architecture/design.md
+      - docs/reference/configuration.md
     brief: |
       Context: the whole plan; this phase only writes documentation, from sections 3.1 to 3.12 and the code as built (read the code and update any name that changed during implementation).
-      1. `docs/design.md` (at most 250 lines): the decisions of section 3 as built, with the rejected alternatives of 3.11 and the reasons (roles and RLS matrix, claim middleware and call binding, trust walk and anchor rules, provenance exception, promotion routing and path validation, exact vector scans, S3 from day one, indexed `get_doc`), and a section "Deviation from the PrivacyFence contract" explaining that the hub uses the claim's `email` for visibility although `docs/identity-claim.md` calls it audit-only, and what the owner should ask PrivacyFence to bless.
-      2. `docs/configuration.md` (at most 200 lines): a table of every `KH_*` setting with default and meaning (read `settings.py`), and the `kh.yaml` keys with an example (read `config.py` and `deploy/kh.example.yaml`).
+      1. `docs/architecture/design.md` (at most 250 lines): the decisions of section 3 as built, with the rejected alternatives of 3.11 and the reasons (roles and RLS matrix, claim middleware and call binding, trust walk and anchor rules, provenance exception, promotion routing and path validation, exact vector scans, S3 from day one, indexed `get_doc`), and a section "Deviation from the PrivacyFence contract" explaining that the hub uses the claim's `email` for visibility although `docs/identity-claim.md` calls it audit-only, and what the owner should ask PrivacyFence to bless.
+      2. `docs/reference/configuration.md` (at most 200 lines): a table of every `KH_*` setting with default and meaning (read `settings.py`), and the `kh.yaml` keys with an example (read `config.py` and `deploy/kh.example.yaml`).
       3. Each document starts with `# Title` and a summary of at most three lines.
     acceptance:
-      - "grep -n 'Deviation from the PrivacyFence contract' docs/design.md matches"
-      - "grep -n 'restricted_audiences_imply_all' docs/configuration.md matches"
+      - "grep -n 'Deviation from the PrivacyFence contract' docs/architecture/design.md matches"
+      - "grep -n 'restricted_audiences_imply_all' docs/reference/configuration.md matches"
       - ".venv/bin/python -m pytest -q passes"
   - id: p25b-docs-ops
     title: "Retirement part 2: README, runbook and the docs link test"
@@ -940,16 +940,16 @@ phases:
     complexity: M
     touches:
       - README.md
-      - docs/runbook.md
+      - docs/guides/runbook.md
       - tests/unit/test_docs_links.py
     brief: |
       Context: the whole plan; documentation only plus one test.
-      1. `README.md` (at most 80 lines): what the service is, the four tiers, the audience model in five sentences, quick start (`bash scripts/ensure_test_pg.sh`, create the venv as the Python stack guide says, run the tests), the `kh` commands (`serve`, `migrate`, `rebuild`, `check`, `daily`, `recompute-visibility`, `requeue-embeddings`), and relative links to `docs/design.md`, `docs/configuration.md` and `docs/runbook.md`.
-      2. `docs/runbook.md` (at most 250 lines): install order (roles and database, secrets, `kh migrate`, `kh serve`, Ollama), routine tasks (`kh rebuild`, `kh check`, `kh daily`, `kh recompute-visibility` after editing the audience map or repo audiences), what to do for each alert text in `index_alerts` (disputed file, untrusted repo, rejected frontmatter, rewritten main, anchor not on main), restoring T2/T3 from `deploy/backup-kh.sh` output as the Postgres superuser with `pg_restore --data-only --disable-triggers`, then `kh recompute-visibility` and `kh requeue-embeddings`, rotating a webhook secret and a Forgejo token, the PrivacyFence follow-ups (scoped tokens calling gated tools; blessing email matching), and the accepted risk that an n8n token chooses participants of unmapped records.
+      1. `README.md` (at most 80 lines): what the service is, the four tiers, the audience model in five sentences, quick start (`bash scripts/ensure_test_pg.sh`, create the venv as the Python stack guide says, run the tests), the `kh` commands (`serve`, `migrate`, `rebuild`, `check`, `daily`, `recompute-visibility`, `requeue-embeddings`), and relative links to `docs/architecture/design.md`, `docs/reference/configuration.md` and `docs/guides/runbook.md`.
+      2. `docs/guides/runbook.md` (at most 250 lines): install order (roles and database, secrets, `kh migrate`, `kh serve`, Ollama), routine tasks (`kh rebuild`, `kh check`, `kh daily`, `kh recompute-visibility` after editing the audience map or repo audiences), what to do for each alert text in `index_alerts` (disputed file, untrusted repo, rejected frontmatter, rewritten main, anchor not on main), restoring T2/T3 from `deploy/backup-kh.sh` output as the Postgres superuser with `pg_restore --data-only --disable-triggers`, then `kh recompute-visibility` and `kh requeue-embeddings`, rotating a webhook secret and a Forgejo token, the PrivacyFence follow-ups (scoped tokens calling gated tools; blessing email matching), and the accepted risk that an n8n token chooses participants of unmapped records.
       3. `tests/unit/test_docs_links.py` (unit): every relative markdown link in `README.md` and `docs/*.md` resolves to an existing file, and no markdown file in the repository outside `docs/plans/` has more than 400 lines.
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_docs_links.py -q passes"
-      - "grep -c 'kh rebuild' docs/runbook.md prints a number of at least 1"
+      - "grep -c 'kh rebuild' docs/guides/runbook.md prints a number of at least 1"
       - ".venv/bin/python -m pytest -q passes"
   - id: p26-release-workflow
     title: "Release workflow, changelog, version file and release profile keys"
@@ -960,7 +960,7 @@ phases:
       - CHANGELOG.md
       - pyproject.toml
       - .tld/toolkit.yaml
-      - docs/runbook.md
+      - docs/guides/runbook.md
       - tests/unit/test_release_files.py
     brief: |
       Context: section 3.13. Run `tld guard allow-profile` before editing `.tld/toolkit.yaml`.
@@ -968,7 +968,7 @@ phases:
       2. `CHANGELOG.md`: a title, a one-line description and one section `## [Unreleased]` listing the user-visible capabilities of the service under `### Added` (one line each: MCP tools, indexer and `kh` commands, RLS audience enforcement, image); no version heading (the release skill writes it).
       3. `.github/workflows/release.yml` exactly as section 3.13 describes: `name: release`, `workflow_dispatch` with the boolean input `dry_run` (default `true`) and no other input, top-level `permissions: contents: read`, `concurrency: group: release, cancel-in-progress: false`; job `build` (`runs-on: ubuntu-24.04-arm`, `if: github.ref == 'refs/heads/main'`, job-level `permissions: contents: read, packages: write, checks: read, statuses: read`) with steps checkout, read the version with `python3 -c` from `src/knowledge_hub/__init__.py` (`__version__ = "x.y.z"`), changelog heading check (`grep -q "^## \[$VERSION\] - " CHANGELOG.md`), the green-checks gate copied in intent from the `tld-release.yml` template (all check runs other than this workflow's own completed with `success`, `skipped` or `neutral`), `docker/setup-buildx-action@v3`, a build with `docker/build-push-action@v6` (`platforms: linux/arm64`, `load: true`, `push: false`), the smoke test `docker run --rm <image> --help`, then, only when `inputs.dry_run == false`, `docker/login-action@v3` to `ghcr.io` with `github.actor` and `secrets.GITHUB_TOKEN` and a push by digest (`outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true`), writing the digest to the job output `digest`; job `publish` (`needs: build`, `if: inputs.dry_run == false`, `runs-on: ubuntu-24.04-arm`, `environment: release`, `permissions: contents: read, packages: write`) that logs in, runs `docker buildx imagetools create -t ghcr.io/${{ github.repository }}:$VERSION ghcr.io/${{ github.repository }}@$DIGEST`, then creates the annotated tag `v$VERSION` and the GitHub release (notes = the changelog section for `$VERSION`, extracted with `awk`) through the Git data API with `secrets.TLD_RELEASE_TOKEN` (as the `tld-release.yml` template does: `gh api -X POST repos/$REPO/git/tags`, `.../git/refs`, then `gh release create --verify-tag --notes-file`). No input named `skip_checks`, no `latest` tag, every `run:` step starts with `set -euo pipefail`, and secrets only appear in `env:` blocks of the step that needs them.
       4. `.tld/toolkit.yaml`: add `docs.changelog: {file: CHANGELOG.md, section: "## [Unreleased]"}` and `release: {workflow: release.yml, version_files: [{path: src/knowledge_hub/__init__.py, pattern: '^__version__ = "(\d+\.\d+\.\d+)"$'}]}`.
-      5. `docs/runbook.md`: add a section `## Releasing` (at most 25 lines): run `/tld:release`, the dry run first, what the publish approval is, where the image lands, and how to bump the compose repo (`images_track` entry and `scripts/pin-images.sh`).
+      5. `docs/guides/runbook.md`: add a section `## Releasing` (at most 25 lines): run `/tld:release`, the dry run first, what the publish approval is, where the image lands, and how to bump the compose repo (`images_track` entry and `scripts/pin-images.sh`).
       6. `tests/unit/test_release_files.py` (unit): `release.yml` parses with `yaml.safe_load`; its `on` has `workflow_dispatch` with exactly the input `dry_run`; top-level `permissions` is `contents: read`; jobs are exactly `build` and `publish`; `build` runs on `ubuntu-24.04-arm`; `publish` has `environment: release` and `needs: build`; the file contains no `skip_checks` and no `:latest`; every `run:` step begins with `set -euo pipefail`; `TLD_RELEASE_TOKEN` appears only in `publish`.
       Stop: if `tld profile validate` rejects the release keys, stop with status=blocked and show its message; do not edit the profile schema.
     acceptance:

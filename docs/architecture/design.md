@@ -190,7 +190,7 @@ Eighteen tools, all with flat arguments: `search`, `get_doc`, `list_stale`, `lis
 
 ## Datasets
 
-A dataset is a typed table that the hub owns, defined by an administrator (`kh dataset`, or the panel's Datasets tab) and filled by an n8n workflow (see [feeds](feeds.md)). Migration `0007_datasets.sql` creates it; later changes append to it while it is unreleased.
+A dataset is a typed table that the hub owns, defined by an administrator (`kh dataset`, or the panel's Datasets tab) and filled by an n8n workflow (see [feeds](../guides/feeds.md)). Migration `0007_datasets.sql` creates it; later changes append to it while it is unreleased.
 
 - **Catalog.** `kh.datasets` and `kh.columns` live in Postgres and change in the transaction of the DDL, which runs as `kh_migrator`, the owner of schema `kh_data`. Each dataset is a table `kh_data.<name>` with a typed column per field plus `_id`, `_key`, `_audience`, `_source_updated_at`, `_seen_at`, `_sync_id` and the outdated fields. A dataset is never renamed or dropped; its columns can be renamed and dropped.
 - **Policies.** Every data table has forced row-level security. `kh_app` reads and writes only rows whose `_audience` it holds and the dataset lists: `_audience = ANY ((SELECT audiences FROM kh.datasets WHERE name = '<n>')::text[])` is an uncorrelated subquery that Postgres evaluates once per statement, not per row. There is no DELETE and no DDL. A trigger freezes row identity, so a key or group cannot be changed by an update.

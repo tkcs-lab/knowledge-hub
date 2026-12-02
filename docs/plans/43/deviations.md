@@ -48,7 +48,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - final: blocking: list_stale query selected an unused tier column (p3-get-doc-usage), against plan 3.9; fix worker fix-1 reverts it
 - final: round 2: approve; the round 1 non-blocking findings were also fixed (fix-1)
-- scope: fix-1 changed docs/runbook.md outside its touches, at the owner's request (non-blocking review findings)
+- scope: fix-1 changed docs/guides/runbook.md outside its touches, at the owner's request (non-blocking review findings)
 - scope: fix-1 changed src/knowledge_hub/config.py outside its touches, at the owner's request (non-blocking review findings)
 - scope: fix-1 changed src/knowledge_hub/setup/forgejo.py outside its touches, at the owner's request (non-blocking review findings)
 - scope: fix-1 changed tests/unit/test_config.py outside its touches, at the owner's request (non-blocking review findings)
@@ -57,4 +57,4 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - scope: scope drift: fix-1 edits to files of p1, p7 and p8 were accepted (they stay in the final diff); no other phase left its touches
 - review: dod on the feature branch: ruff clean, full pytest 1029 passed on local Postgres 16; no role was required
-- conflict: origin/main moved (Slack repo hooks, PR 48) and conflicted in CHANGELOG, docs/configuration.md, setup/cli.py, setup/forgejo.py and three unit test files; resolved by keeping both sides, no behaviour of either removed; full suite 1047 passed
+- conflict: origin/main moved (Slack repo hooks, PR 48) and conflicted in CHANGELOG, docs/reference/configuration.md, setup/cli.py, setup/forgejo.py and three unit test files; resolved by keeping both sides, no behaviour of either removed; full suite 1047 passed

@@ -28,7 +28,7 @@ The owner answered four design questions on the status board (ask `a-1a5b29f3651
 
 ## 2. Current state
 
-- Frontmatter: required `id`, `title`, `review_by`, optional `labels`; every other key is ignored (`src/knowledge_hub/indexer/frontmatter.py:62-98`). The `supersedes`/`superseded_by` keys and `KH_SUPERSEDED_WEIGHT` of the old design were removed in 0.3.0 (`docs/configuration.md:99`).
+- Frontmatter: required `id`, `title`, `review_by`, optional `labels`; every other key is ignored (`src/knowledge_hub/indexer/frontmatter.py:62-98`). The `supersedes`/`superseded_by` keys and `KH_SUPERSEDED_WEIGHT` of the old design were removed in 0.3.0 (`docs/reference/configuration.md:99`).
 - Sync diffs `main` against `kh.documents` by `(path, blob_sha)`; a file with an unchanged blob is never parsed again (`src/knowledge_hub/indexer/sync_plan.py:55-58`, `:82-89`), and `kh rebuild` only deletes `repo_state` (`src/knowledge_hub/indexer/rebuild.py:28`), so it re-reads nothing by itself. The write runs in one transaction under `pg_advisory_xact_lock` (`src/knowledge_hub/indexer/sync.py:37-79`).
 - Search is one statement over `kh.chunks`; the filter `_FILTER` is applied before the pool `LIMIT` (`src/knowledge_hub/search/sql.py:50-81`); a hit is weighted by tier and by `chunks.stale` (`:84-92`). `stale` is copied onto chunks by triggers (`0001_baseline.sql:312-345`).
 - `kh_app` can SELECT and INSERT `kh.records` but never UPDATE (`0001_baseline.sql:229-235`; asserted by `tests/integration/test_rls_policies.py:218-223`). The only definer functions are `claim_seen`, `records_enqueue_embed` and `labels_in_use_guard` (`tests/integration/test_rls_policies.py:31`).
@@ -189,7 +189,7 @@ Declaration in `deploy/privacyfence-upstream.example.yaml`: `mark_record_outdate
 
 ### 3.8 Documentation
 
-README tools table (seven tools), `docs/design.md` (migration statement at the Roles section, RLS matrix row for `records`, Indexer frontmatter and resolution, Search, Tools), `docs/configuration.md` (`KH_SIMILAR_LIMIT`, `KH_SIMILAR_MIN_SCORE`, `KH_STALE_WEIGHT` also weights included outdated hits), `docs/runbook.md` (the three new alerts, the rollout above), `CHANGELOG.md` under `## [Unreleased]`. All of it is written by the last phase.
+README tools table (seven tools), `docs/architecture/design.md` (migration statement at the Roles section, RLS matrix row for `records`, Indexer frontmatter and resolution, Search, Tools), `docs/reference/configuration.md` (`KH_SIMILAR_LIMIT`, `KH_SIMILAR_MIN_SCORE`, `KH_STALE_WEIGHT` also weights included outdated hits), `docs/guides/runbook.md` (the three new alerts, the rollout above), `CHANGELOG.md` under `## [Unreleased]`. All of it is written by the last phase.
 
 ## 4. Manual steps
 
@@ -424,24 +424,24 @@ phases:
     complexity: M
     touches:
       - README.md
-      - docs/design.md
-      - docs/configuration.md
-      - docs/runbook.md
+      - docs/architecture/design.md
+      - docs/reference/configuration.md
+      - docs/guides/runbook.md
       - CHANGELOG.md
     brief: |
-      Read first: plan sections 3.1 to 3.8, README.md, docs/design.md, docs/configuration.md, docs/runbook.md, CHANGELOG.md.
+      Read first: plan sections 3.1 to 3.8, README.md, docs/architecture/design.md, docs/reference/configuration.md, docs/guides/runbook.md, CHANGELOG.md.
       1. README.md tools table: add the row ``| `mark_record_outdated` | Mark a raw record outdated (hidden from search) or current again. |``; change the `search` row to mention `include_outdated`; the `ingest_record` and `propose_doc` rows mention `similar`; `propose_doc` mentions `supersedes`.
-      2. docs/design.md: Tools section: `Six tools` becomes `Seven tools` and `mark_record_outdated` joins the writes (`popup`); Indexer frontmatter bullet: add `supersedes` (optional list of ids, at most 20, same repo, rejected as `invalid supersedes`) and one bullet for the resolver (the five rules of plan 3.2 and the three alert texts); Search section: the `hidden` filter, `include_outdated`, the `KH_STALE_WEIGHT` weighting of included items, the `only T3 records match` behaviour; RLS matrix: the `records` row for `kh_app` reads `SELECT where can_read(audience); INSERT with check ...; UPDATE only through kh.mark_record_outdated (definer); no DELETE`; replace the sentence that says the one migration only grants (Roles and RLS matrix section) by one that names 0001 and 0002 and says 0002 also adds the definer function; add a Similar items bullet (group-local, savepoint, 5 second limit, `similarity`).
-      3. docs/configuration.md: add rows for `KH_SIMILAR_LIMIT` (`3`, 0 to 10, 0 switches the lookup off) and `KH_SIMILAR_MIN_SCORE` (`0.5`, 0 to 1), and change the `KH_STALE_WEIGHT` row to `Multiplier for a stale hit or an included outdated hit.`
-      4. docs/runbook.md: add the three alert texts (`supersedes unknown id <key>`, `superseded by <n> documents; using <doc_key>`, `supersedes cycle: <keys>`) with their cause and fix to the alert table; add a short rollout section with the order of plan section 3.7 (kh migrate, kh rebuild, kh check, restart PrivacyFence, create n8n tokens again for the new tool); add one sentence that a hidden document is still readable with get_doc or search include_outdated=true.
+      2. docs/architecture/design.md: Tools section: `Six tools` becomes `Seven tools` and `mark_record_outdated` joins the writes (`popup`); Indexer frontmatter bullet: add `supersedes` (optional list of ids, at most 20, same repo, rejected as `invalid supersedes`) and one bullet for the resolver (the five rules of plan 3.2 and the three alert texts); Search section: the `hidden` filter, `include_outdated`, the `KH_STALE_WEIGHT` weighting of included items, the `only T3 records match` behaviour; RLS matrix: the `records` row for `kh_app` reads `SELECT where can_read(audience); INSERT with check ...; UPDATE only through kh.mark_record_outdated (definer); no DELETE`; replace the sentence that says the one migration only grants (Roles and RLS matrix section) by one that names 0001 and 0002 and says 0002 also adds the definer function; add a Similar items bullet (group-local, savepoint, 5 second limit, `similarity`).
+      3. docs/reference/configuration.md: add rows for `KH_SIMILAR_LIMIT` (`3`, 0 to 10, 0 switches the lookup off) and `KH_SIMILAR_MIN_SCORE` (`0.5`, 0 to 1), and change the `KH_STALE_WEIGHT` row to `Multiplier for a stale hit or an included outdated hit.`
+      4. docs/guides/runbook.md: add the three alert texts (`supersedes unknown id <key>`, `superseded by <n> documents; using <doc_key>`, `supersedes cycle: <keys>`) with their cause and fix to the alert table; add a short rollout section with the order of plan section 3.7 (kh migrate, kh rebuild, kh check, restart PrivacyFence, create n8n tokens again for the new tool); add one sentence that a hidden document is still readable with get_doc or search include_outdated=true.
       5. CHANGELOG.md under `## [Unreleased]` (no version heading): `### Added` with one bullet each for `supersedes`, `mark_record_outdated`, `include_outdated` and the `outdated`/`replaced_by` fields, `similar` and the two settings, and migration `0002_supersede.sql` (run `kh migrate`, then `kh rebuild`; restart PrivacyFence; create n8n tokens again for the new tool; every document is re-read once, so `commit_sha`, `indexed_at` and `source_link` change once); `### Changed` with `list_stale` no longer lists superseded documents and cursors issued before this release answer `cursor does not belong to this query` once.
       6. Run the whole suite.
       Stop with status=blocked if tests/unit/test_docs_links.py fails for a link you did not add.
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_docs_links.py -q passes"
       - ".venv/bin/python -m pytest -q passes"
-      - "grep -n \"Seven tools\" docs/design.md matches"
-      - "grep -n \"mark_record_outdated\" README.md docs/design.md CHANGELOG.md matches in all three files"
-      - "grep -n \"KH_SIMILAR_MIN_SCORE\" docs/configuration.md matches"
+      - "grep -n \"Seven tools\" docs/architecture/design.md matches"
+      - "grep -n \"mark_record_outdated\" README.md docs/architecture/design.md CHANGELOG.md matches in all three files"
+      - "grep -n \"KH_SIMILAR_MIN_SCORE\" docs/reference/configuration.md matches"
       - ".venv/bin/python -m ruff check . passes"
 ```

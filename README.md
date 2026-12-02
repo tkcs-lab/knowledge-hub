@@ -1,8 +1,8 @@
 # knowledge-hub
 
-The trusted core of the company knowledge layer: one MCP interface over three tiers of knowledge. Every result carries its tier and is filtered by the caller's groups inside Postgres (row-level security), not in Python. Agents reach it with OAuth (Claude connectors) or a hub key (n8n), and its tools are `search`, `get_doc`, `ingest_record` and so on. It also owns structured datasets: typed tables that a workflow keeps in step with a source system (see the [feed guide](docs/feeds.md)), that people find through `search` and that dashboards read with `query`.
+The trusted core of the company knowledge layer: one MCP interface over three tiers of knowledge. Every result carries its tier and is filtered by the caller's groups inside Postgres (row-level security), not in Python. Agents reach it with OAuth (Claude connectors) or a hub key (n8n), and its tools are `search`, `get_doc`, `ingest_record` and so on. It also owns structured datasets: typed tables that a workflow keeps in step with a source system (see the [feed guide](docs/guides/feeds.md)), that people find through `search` and that dashboards read with `query`.
 
-It needs PostgreSQL 16 with pgvector, Forgejo, an S3-compatible store, Ollama and an OIDC provider; see the [deployment guide](docs/deployment.md).
+It needs PostgreSQL 16 with pgvector, Forgejo, an S3-compatible store, Ollama and an OIDC provider; see the [deployment guide](docs/guides/deployment.md).
 
 ## The three tiers
 
@@ -35,7 +35,7 @@ A group is a name such as `all` or `mgmt`. Each group has one T0 repo, a list of
 | `list_datasets` | The datasets you may see with their columns, the watermark and the last syncs. |
 | `query` | Read a dataset for a table or chart: select, filter, group, metrics, time bucket, `as_of` for history, or a saved query. |
 | `save_query` | Save a query under a name for one group you hold. |
-| `upsert_rows` | Insert or update up to 500 dataset rows (hub keys only); see the [feed guide](docs/feeds.md). |
+| `upsert_rows` | Insert or update up to 500 dataset rows (hub keys only); see the [feed guide](docs/guides/feeds.md). |
 | `delete_rows` | Mark dataset rows outdated by key (hub keys only). |
 | `finish_sync` | End a full sync: rows not sent since it started are marked outdated (hub keys only). |
 
@@ -74,10 +74,10 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 
 ## Documentation
 
-- [Deployment guide](docs/deployment.md): components and dependencies, secrets, where each command runs, scheduled jobs, first deploy, verify and upgrade.
-- [Feed guide](docs/feeds.md): keep a dataset in step with a source system from n8n, with the Salesforce reference recipe.
-- [Design](docs/design.md): tiers, trust, the access model, schema, search and rejected alternatives.
-- [Configuration](docs/configuration.md): every `KH_*` variable, every `kh.yaml` key, `kh setup`.
-- [Runbook](docs/runbook.md): routine tasks, alerts, moves, restore, rotation and releasing.
-- [Admin panel](docs/runbook.md#admin-panel): first start, the six tabs, how a change reaches the hub and what to do when something fails.
-- [Identity runbook](docs/runbook-identity.md): sign-in, the directory, hub keys and the move to them.
+- [Deployment guide](docs/guides/deployment.md): components and dependencies, secrets, where each command runs, scheduled jobs, first deploy, verify and upgrade.
+- [Feed guide](docs/guides/feeds.md): keep a dataset in step with a source system from n8n, with the Salesforce reference recipe.
+- [Design](docs/architecture/design.md): tiers, trust, the access model, schema, search and rejected alternatives.
+- [Configuration](docs/reference/configuration.md): every `KH_*` variable, every `kh.yaml` key, `kh setup`.
+- [Runbook](docs/guides/runbook.md): routine tasks, alerts, moves, restore, rotation and releasing.
+- [Admin panel](docs/guides/runbook.md#admin-panel): first start, the six tabs, how a change reaches the hub and what to do when something fails.
+- [Identity runbook](docs/guides/runbook-identity.md): sign-in, the directory, hub keys and the move to them.

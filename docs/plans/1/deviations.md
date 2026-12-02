@@ -254,7 +254,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - final: fix-1 merged: promotion now needs KH_FORGEJO_BOT_TOKEN_FILE and uses its own forgejo_bot client built by make_forgejo_bot (None unless both KH_FORGEJO_URL and the bot token file are set; build_deps and close_deps open and close it); Deps.forgejo is the read-only indexer client; promote.py takes head_sha, path_exists and all writes from deps.forgejo_bot and refuses with the existing no-Forgejo-connection text when it is None; the test fake gained a read-only mode that records refused writes. Orch
 - final: Continued (fix-2): sync twice and rebuild twice with +01:00 and fractional-second timestamps leave rows unchanged. Orchestrator ran ruff and the full suite (769 passed, 1 skipped).
 - final: Continued (fix-1): the test fake gained a read-only mode that records refused writes. Orchestrator ran ruff and the full suite (772 passed, 1 skipped).
-- final: Final review 2: approve. Two non-blocking findings remain: docs/configuration.md line 38 and the runbook do not say that promotion needs KH_FORGEJO_BOT_TOKEN_FILE and is refused without it (follow-up); the deviations entries cut off at about 510 characters by the logging tool were completed with Continued entries.
+- final: Final review 2: approve. Two non-blocking findings remain: docs/reference/configuration.md line 38 and the runbook do not say that promotion needs KH_FORGEJO_BOT_TOKEN_FILE and is refused without it (follow-up); the deviations entries cut off at about 510 characters by the logging tool were completed with Continued entries.
 
 ## Finishing
 

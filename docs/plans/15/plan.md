@@ -245,7 +245,7 @@ None.
 
 **ma1. Check the production `kh.yaml` for lists that now widen** (about 10 minutes)
 
-1. Open the `kh.yaml` the hub's compose project mounts (the path in `KH_CONFIG_FILE`, see [docs/configuration.md](https://github.com/tkcs-lab/knowledge-hub/blob/feat/any-of-audiences/docs/configuration.md)).
+1. Open the `kh.yaml` the hub's compose project mounts (the path in `KH_CONFIG_FILE`, see [docs/reference/configuration.md](https://github.com/tkcs-lab/knowledge-hub/blob/feat/any-of-audiences/docs/configuration.md)).
 2. List every `entities.<kind>.audiences` and every `raw_audience_map` value with two or more audiences.
 3. For each, confirm that every listed audience may read those rows on its own. Where a list meant "only people in all of these", shorten it to the narrowest audience before deploying.
 4. Report in the pull request: `ma1: pass (<n> multi-audience lists, all intended)` or `ma1: fail (<list>)`.
@@ -295,7 +295,7 @@ phases:
       - tests/integration/test_migrate_runner.py
       - tests/integration/test_any_of_migration.py
     brief: |
-      Read first: docs/plans/15/plan.md sections 3.2, 3.3, 3.4, 3.7, 3.8; docs/design.md "Roles and RLS matrix"; src/knowledge_hub/migrations/0002-0006.
+      Read first: docs/plans/15/plan.md sections 3.2, 3.3, 3.4, 3.7, 3.8; docs/architecture/design.md "Roles and RLS matrix"; src/knowledge_hub/migrations/0002-0006.
       1. Run `bash scripts/ensure_test_pg.sh`; if Postgres 16 with pgvector cannot start, stop with status=blocked.
       2. Do not edit 0001-0006 (checksummed). Create src/knowledge_hub/migrations/0007_any_of_audiences.sql with steps 1-8 of plan 3.8, using the SQL of 3.2, 3.3, 3.4 verbatim. Step 5 is the `_recompute_raw` statement of 3.8. Step 6 is a DO block with the loop and the error text of 3.8; copy the aggregate of src/knowledge_hub/jobs/recompute.py:98-125 with `{pcol}`=derived_id, `{kcol}`=source_kind, `{icol}`=source_id, `{table}`=derived_sources, `{parent}`=derived_records and no id filter. Step 7 does the same for candidate_sources/candidates (source_kind, source_id) and conflict_items/conflicts (item_kind, item_id).
       3. src/knowledge_hub/db/migrate.py: add keyword-only `stop_after: str | None = None` to `migrate`; skip files whose name is greater than it. `migrate_main` unchanged.
@@ -378,21 +378,21 @@ phases:
     depends_on: [p2-python-rules]
     complexity: S
     touches:
-      - docs/design.md
-      - docs/configuration.md
+      - docs/architecture/design.md
+      - docs/reference/configuration.md
       - README.md
       - CHANGELOG.md
       - deploy/kh.example.yaml
     brief: |
-      Read first: docs/plans/15/plan.md section 3; docs/design.md; docs/configuration.md.
-      1. docs/design.md "Roles and RLS matrix": replace the kh.visible bullet with the clause rule of plan 3.3 (every clause must share an audience with the caller; plain names are one-member clauses); add a bullet for the `kh_audience_clauses` check. "Provenance exception": "union of audiences" becomes "union of the sources' clauses, so the caller must satisfy every source". Raw bullet: one clause per matching map entry; the token must hold every mapped audience. "Promotion routing": replace the routing bullet with the rules of plan 3.5, including `ambiguous`. Add a row to "Rejected alternatives": "Two visibility columns (any and all) | Lossy for derived rows; a set of OR-clauses in the existing column is exact".
-      2. docs/configuration.md: the `audiences` row (line 125) adds "Names are 1-63 characters of lowercase letters, digits, `_` or `-`, starting with a letter or digit; a name containing anything else is refused."; the `KH_EMBED_HTTP_ALLOWED_AUDIENCES` row (line 60) says "embeds only chunks whose every audience, including each member of a multi-audience list, is in it, and that have no `allowed_emails`"; the `raw_audience_map` and `entities` rows say "a list means ANY of these audiences may read the rows (a wider audience, not a narrower one)"; the restricted_audiences_imply_all section describes rule 3 of plan 3.5; add the upgrade note: "From 0007, multi-audience lists mean ANY-of; check them before upgrading."
+      Read first: docs/plans/15/plan.md section 3; docs/architecture/design.md; docs/reference/configuration.md.
+      1. docs/architecture/design.md "Roles and RLS matrix": replace the kh.visible bullet with the clause rule of plan 3.3 (every clause must share an audience with the caller; plain names are one-member clauses); add a bullet for the `kh_audience_clauses` check. "Provenance exception": "union of audiences" becomes "union of the sources' clauses, so the caller must satisfy every source". Raw bullet: one clause per matching map entry; the token must hold every mapped audience. "Promotion routing": replace the routing bullet with the rules of plan 3.5, including `ambiguous`. Add a row to "Rejected alternatives": "Two visibility columns (any and all) | Lossy for derived rows; a set of OR-clauses in the existing column is exact".
+      2. docs/reference/configuration.md: the `audiences` row (line 125) adds "Names are 1-63 characters of lowercase letters, digits, `_` or `-`, starting with a letter or digit; a name containing anything else is refused."; the `KH_EMBED_HTTP_ALLOWED_AUDIENCES` row (line 60) says "embeds only chunks whose every audience, including each member of a multi-audience list, is in it, and that have no `allowed_emails`"; the `raw_audience_map` and `entities` rows say "a list means ANY of these audiences may read the rows (a wider audience, not a narrower one)"; the restricted_audiences_imply_all section describes rule 3 of plan 3.5; add the upgrade note: "From 0007, multi-audience lists mean ANY-of; check them before upgrading."
       3. README.md "Audience model": "A row is visible when its required_audiences are all held" becomes the clause rule, and the derived sentence says a derived record needs every source.
       4. deploy/kh.example.yaml: the raw_audience_map comment shows `"series:weekly-sync": [mgmt, finance]   # mgmt or finance may read`.
       5. CHANGELOG.md under "## [Unreleased]": "Changed: an audience list in `entities.<kind>.audiences` or `raw_audience_map` now means any one of the audiences may read the rows; derived records, candidates and conflicts still need every source. Check multi-audience lists before upgrading (migration 0007)."
       6. `.venv/bin/python -m pytest -q -m unit` passes (tests/unit/test_docs_links.py).
     acceptance:
-      - grep -n "ANY-of" docs/configuration.md matches
-      - grep -n "ambiguous" docs/design.md matches
+      - grep -n "ANY-of" docs/reference/configuration.md matches
+      - grep -n "ambiguous" docs/architecture/design.md matches
       - .venv/bin/python -m pytest tests/unit/test_docs_links.py -q passes
 ```

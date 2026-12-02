@@ -24,7 +24,7 @@ Let an agent write T1 notes and T0 documents for a person through knowledge-hub 
 - `src/knowledge_hub/approvals.py:11-33`: `current_approvals` is the one definition of a counted approval (not the PR author, not `kh-hub-bot`, official, not dismissed, on the head). `governance/ci.py:232-279` (`kh domain-owners`) and `indexer/trust.py:90-121` (`_merge_verdict`) both call it. The PR author is the bot for every bot PR, so nothing excludes the person who asked for the change.
 - `governance/rules.py:36-60,117-170`: `kh validate` accepts only `<domain>/<product>/[<component>/]<requirements|specs|guides|adr>/<id>.md`; `type` must equal `expected_type(layout)`, `owner` must equal `owners.domains[domain]`, `product` and `component` must exist in Grist. A flat `<domain>/<id>.md` fails with "path does not match the repository layout".
 - `indexer/frontmatter.py:11-22,76-165`: the parser forbids ten keys, requires `id`, `title`, `domain`, `review_by`, ignores unknown keys. `sync_plan.py:204-300` indexes every `.md` outside dot-prefixed paths; two files with one `id` in a repo reject both unless exactly one was last changed by an approved merge, so a T1 id clash removes both notes from the index.
-- T1 repos have no CI and no approval (`docs/design.md`); the compose repo leaves `notes-*` unprotected (`desired.yml:77`) and says `kh-hub-bot` must not write them.
+- T1 repos have no CI and no approval (`docs/architecture/design.md`); the compose repo leaves `notes-*` unprotected (`desired.yml:77`) and says `kh-hub-bot` must not write them.
 - `search/sql.py:85-130`, `tools/search.py:105-107`: score is `rrf × tier weight × flags`; `normative_hits` counts T0 and T1 hits that are not disputed; the `NORMATIVE` error fires when there are none but lower tiers match and `min_tier` is T0 or T1.
 - `jobs/recompute.py:158` rewrites candidate and conflict visibility from config; `indexer/rebuild.py:19-35` holds the chunk drift query; `deploy/backup-kh.sh:47` and `tests/unit/test_deploy_files.py:23` list the backed-up tables.
 - `tests/unit/test_privacyfence_declaration.py` pins the declared tools to the registered ones and to `READ_TOOLS`/`WRITE_TOOLS`; `tests/support/tool_cases.py` feeds the leak matrix. Tools are registered only in `register_tools`, and `mcp_client` builds the app from it, so tool tests before registration call the guarded function directly with the pattern of `tests/integration/test_tool_get_doc.py:115-131`.
@@ -936,24 +936,24 @@ phases:
     depends_on: [p12-register-tools]
     complexity: M
     touches:
-      - docs/design.md
-      - docs/configuration.md
-      - docs/runbook.md
+      - docs/architecture/design.md
+      - docs/reference/configuration.md
+      - docs/guides/runbook.md
       - docs/governance.md
       - README.md
       - CHANGELOG.md
     brief: |
-      Read first: docs/plans/16/plan.md sections 3.1 to 3.12, 5 and 6; docs/design.md; docs/runbook.md;
-      docs/configuration.md; docs/governance.md.
-      1. docs/design.md: in the Tiers table the T1 row "Written by" becomes "any merge; agents through
+      Read first: docs/plans/16/plan.md sections 3.1 to 3.12, 5 and 6; docs/architecture/design.md; docs/guides/runbook.md;
+      docs/reference/configuration.md; docs/governance.md.
+      1. docs/architecture/design.md: in the Tiers table the T1 row "Written by" becomes "any merge; agents through
          `write_note`"; new section "Agent writes" with the trust boundary (T1 writable by agents, marking,
          search rule, limits, what Forgejo still allows the notes bot), the three client roles, the requester
          record, its binding and the approval exclusion with the authority statement of plan 3.7; new rows in
          "Rejected alternatives" (flat path, trailer-only requester, record on any commit, similarity guard,
          reusing candidates).
-      2. docs/configuration.md: the eight new variables of plan 3.8 in a table "Agent writes" with defaults,
+      2. docs/reference/configuration.md: the eight new variables of plan 3.8 in a table "Agent writes" with defaults,
          the `agent_written` search note and the metric `kh_agent_write_failures_total`.
-      3. docs/runbook.md: install step for the notes token file and `KH_AGENT_EMAIL_DOMAINS`; "Rotating
+      3. docs/guides/runbook.md: install step for the notes token file and `KH_AGENT_EMAIL_DOMAINS`; "Rotating
          secrets" entry for `kh_notes_bot_token` (3.12); alert rows `pull request <repo>#<n> does not match
          proposal <id>` and the metric (any `refused` is a bug or an attack; `forgejo_error` after a rotation
          means the token lost its team); the PrivacyFence follow-up (tick the three write tools); a section
@@ -970,8 +970,8 @@ phases:
          limit, the declaration example).
       Report a doc that grows past 400 lines. Do not edit any file outside `touches`.
     acceptance:
-      - grep -n "kh_agent_write_failures_total" docs/runbook.md docs/configuration.md matches
-      - grep -n "Agent writes" docs/design.md docs/configuration.md matches
+      - grep -n "kh_agent_write_failures_total" docs/guides/runbook.md docs/reference/configuration.md matches
+      - grep -n "Agent writes" docs/architecture/design.md docs/reference/configuration.md matches
       - grep -n "agent proposal has no valid requester record" docs/governance.md matches
       - .venv/bin/python -m pytest -q passes
       - .venv/bin/python -m ruff check . passes

@@ -138,7 +138,7 @@ The commands post the two contexts themselves, so the workflow's own derived con
 
 ### 3.12 PrivacyFence declaration and docs
 
-Add `email_for_visibility: true` to the `kh` upstream in `deploy/privacyfence-upstream.example.yaml`; in `docs/design.md` mark the email deviation resolved and cite PrivacyFence ADR 0310 (opt-in key shipped in 8.0.0a3); remove the "Blessing email matching" item from the runbook's PrivacyFence follow-ups. The key's exact placement in PrivacyFence's loader is not verified here (see Risks).
+Add `email_for_visibility: true` to the `kh` upstream in `deploy/privacyfence-upstream.example.yaml`; in `docs/architecture/design.md` mark the email deviation resolved and cite PrivacyFence ADR 0310 (opt-in key shipped in 8.0.0a3); remove the "Blessing email matching" item from the runbook's PrivacyFence follow-ups. The key's exact placement in PrivacyFence's loader is not verified here (see Risks).
 
 ## 4. ADRs
 
@@ -266,20 +266,20 @@ phases:
     complexity: S
     touches:
       - deploy/privacyfence-upstream.example.yaml
-      - docs/design.md
-      - docs/runbook.md
+      - docs/architecture/design.md
+      - docs/guides/runbook.md
       - tests/unit/test_privacyfence_declaration.py
     brief: |
       Implement design 3.12.
       1. In `deploy/privacyfence-upstream.example.yaml` add the line `    email_for_visibility: true` directly under `identity_claim: required` (same indentation as that key) and add one sentence to the header comment: `email_for_visibility lets PrivacyFence put the verified email in the claim for this upstream (PrivacyFence 8.0.0a3, ADR 0310); without it, meetings that are not mapped to an audience are visible to nobody.`
       2. In `tests/unit/test_privacyfence_declaration.py` add `"email_for_visibility"` to the `allowed` set in `test_upstream_fields` (`:63-66`) and add a test that `UPSTREAM["email_for_visibility"] is True`.
-      3. In `docs/design.md` rewrite the section "Deviation from the PrivacyFence contract" (`docs/design.md:91-99`): keep the first paragraph's facts, change the heading to "Deviation from the PrivacyFence contract (resolved)", replace the "Risks ... Ask PrivacyFence to:" list by two sentences saying that PrivacyFence 8.0.0a3 ships the opt-in key `email_for_visibility` (PrivacyFence ADR 0310) and that the declaration sets it, and keep one sentence that a change of how PrivacyFence fills `email` changes who sees attendee-only rows.
-      4. In `docs/runbook.md` delete the bullet "Blessing email matching." from "PrivacyFence follow-ups" (`:128`) and append the sentence `The example declaration already sets \`email_for_visibility: true\`.` to step 8 of the install order (`:23`).
+      3. In `docs/architecture/design.md` rewrite the section "Deviation from the PrivacyFence contract" (`docs/architecture/design.md:91-99`): keep the first paragraph's facts, change the heading to "Deviation from the PrivacyFence contract (resolved)", replace the "Risks ... Ask PrivacyFence to:" list by two sentences saying that PrivacyFence 8.0.0a3 ships the opt-in key `email_for_visibility` (PrivacyFence ADR 0310) and that the declaration sets it, and keep one sentence that a change of how PrivacyFence fills `email` changes who sees attendee-only rows.
+      4. In `docs/guides/runbook.md` delete the bullet "Blessing email matching." from "PrivacyFence follow-ups" (`:128`) and append the sentence `The example declaration already sets \`email_for_visibility: true\`.` to step 8 of the install order (`:23`).
       Stop with `status=blocked` if any other assertion of `tests/unit/test_privacyfence_declaration.py` fails after the edit.
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_privacyfence_declaration.py tests/unit/test_deploy_files.py tests/unit/test_docs_links.py -q passes"
       - "grep -n \"email_for_visibility: true\" deploy/privacyfence-upstream.example.yaml matches"
-      - "grep -n \"Blessing email matching\" docs/runbook.md returns nothing"
+      - "grep -n \"Blessing email matching\" docs/guides/runbook.md returns nothing"
   - id: p3-schema-render
     title: Frontmatter schema, templates and kh governance render
     depends_on: [p1-shared-core, p2-config-owners]
@@ -380,16 +380,16 @@ phases:
     complexity: M
     touches:
       - docs/governance.md
-      - docs/configuration.md
-      - docs/design.md
-      - docs/runbook.md
+      - docs/reference/configuration.md
+      - docs/architecture/design.md
+      - docs/guides/runbook.md
       - README.md
       - CHANGELOG.md
     brief: |
       This is the retirement phase; it only writes documentation.
       1. Create `docs/governance.md` (under 250 lines): what `kh validate`, `kh domain-owners` and `kh governance render` do with their flags and exit codes; the layout and type table of plan 3.3; the table of differences D1-D16 with decisions copied from `docs/plans/10/plan.md` section 3.2; how the statuses get the exact context names (Forgejo derives `<workflow> / <job> (<event>)`, so the commands post their own; token scopes `read:repository` plus `read:organization` unrestricted for the read token and `write:repository` for the status token); the supported triggers per the research findings (`pull_request_target` and `workflow_dispatch` documented, `pull_request_review` not documented, off by default, `--review-trigger`), the fallback (an n8n workflow on the Forgejo review webhook calling the workflow dispatch API with `ref: main` and `inputs.pr`, with the exact request shape) and the live probe; the notes for the compose repo (labels `widen-audience/<audience>`, whitelist the destination owner teams, no seeded `README.md`, runner image built `FROM` the hub image, secrets and variables of the workflow); how to regenerate the golden files (`KH_UPDATE_GOLDEN=1`).
-      2. `docs/configuration.md`: add rows for `entities.<kind>.reference_audiences` and `governance.owner_teams` (the setting `KH_FORGEJO_ORG` already has a row at `:45`; change its text to say the new commands use it too); add the three commands to the commands table (`:104` area); add a sentence that the runner needs `KH_CONFIG_FILE` in its environment when `kh.yaml` is not the default config.
-      3. `docs/design.md`: add one bullet to the frontmatter rules (`:55` area) that `generated_by` and `derived_from` are also forbidden and that paths with a dot-prefixed segment are not indexed; link `governance.md`. `docs/runbook.md`: add a "Governance checks" paragraph with the three alert texts of the validator and where to look (link to `governance.md`), and add `generated_by` and `derived_from` to the forbidden key list in the alert table row at `:84`.
+      2. `docs/reference/configuration.md`: add rows for `entities.<kind>.reference_audiences` and `governance.owner_teams` (the setting `KH_FORGEJO_ORG` already has a row at `:45`; change its text to say the new commands use it too); add the three commands to the commands table (`:104` area); add a sentence that the runner needs `KH_CONFIG_FILE` in its environment when `kh.yaml` is not the default config.
+      3. `docs/architecture/design.md`: add one bullet to the frontmatter rules (`:55` area) that `generated_by` and `derived_from` are also forbidden and that paths with a dot-prefixed segment are not indexed; link `governance.md`. `docs/guides/runbook.md`: add a "Governance checks" paragraph with the three alert texts of the validator and where to look (link to `governance.md`), and add `generated_by` and `derived_from` to the forbidden key list in the alert table row at `:84`.
       4. `README.md`: add three rows to the table "The `kh` commands" (`:27`) for `kh validate`, `kh domain-owners` and `kh governance render`, each linking `docs/governance.md`.
       5. `CHANGELOG.md`: under `## [Unreleased]` add `### Added` bullets for the three commands and the governance templates and `### Changed` bullets for the two newly forbidden frontmatter keys, the dot-path skip and `email_for_visibility` in the PrivacyFence declaration example. No version heading.
       Do not edit `docs/plans/**`. Stop with `status=blocked` if a statement in `docs/governance.md` contradicts the code of a merged phase, and name the file.

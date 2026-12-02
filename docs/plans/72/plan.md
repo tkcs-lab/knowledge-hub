@@ -497,26 +497,26 @@ The rest of p9:
 
 ### 3.12 Docs, backup and the reference feed (p13)
 
-- `docs/feeds.md` (new, under 400 lines), `# Feeding a dataset from n8n`, covers:
+- `docs/guides/feeds.md` (new, under 400 lines), `# Feeding a dataset from n8n`, covers:
   - the dataset commands and the hub key (`kh key create --group <g> --tools list_datasets,upsert_rows,finish_sync,delete_rows --name <feed>`);
   - incremental runs: read `watermark` from `list_datasets(dataset)`, filter the source with `>=` the watermark, sort ascending, and send batches of at most 500 rows and under `KH_MAX_BODY_BYTES` without `sync_id`;
   - full runs: `sync_id = full-<yyyymmdd>`, then `finish_sync`; on `SYNC_SHRINK`, check the export before using `force=true`;
   - mapping by `source_name`;
   - the reference Salesforce recipe: a schedule trigger, hourly incremental and weekly full; an MCP Client node with the PrivacyFence scoped token that allows only the read-only `salesforce_export_report`, filtered by `LAST_UPDATE >= watermark`; a Code node mapping each record to `{key: <Id>, source_updated_at: <LAST_UPDATE>, fields: {...}}` in chunks of 500; an MCP Client node with the hub key calling `upsert_rows`.
   It says the recipe is the only Salesforce-specific part.
-- `README.md`: the tools table gains the six tools and the commands table gains `kh dataset`. The intro mentions datasets, and the Documentation list links `docs/feeds.md`.
-- `docs/design.md`:
+- `README.md`: the tools table gains the six tools and the commands table gains `kh dataset`. The intro mentions datasets, and the Documentation list links `docs/guides/feeds.md`.
+- `docs/architecture/design.md`:
   - a new `## Datasets` section (catalog, `kh_data`, policies, guard, mirror, sync rule, query, history, BI);
   - the 3.0 rejections in the table;
   - "Roles and RLS matrix" rows for `datasets`/`columns`, `saved_queries`, `dataset_syncs`, `bi_roles`, `kh_data.*` and `*__h`, plus the `kh_bi` role;
   - "Tools" says fourteen tools;
   - "Accepted residuals": the BI items of 3.9, the `save_query` overwrite, and that row records count as T3 search hits but not in `usage`.
-- `docs/configuration.md`: the four settings under "Search, limits and tools"; `kh dataset` under "Commands"; the `kh daily` line.
-- `docs/runbook.md`: `### Datasets` (create, add a column, flags, refresh, import, and that `kh setup apply --prune` cannot remove a group that still has dataset rows); `### BI access` (create, rotate, drop, leavers); and "Backup and restore" names the new tables and says a restore brings back row records with their rows.
-- `docs/deployment.md` "Upgrade": a step before `kh migrate`: run `kh setup apply --only postgres` with `KH_SETUP_PG_ADMIN_DSN_FILE` (it creates `kh_bi`), or create `CREATE ROLE kh_bi NOLOGIN` as an administrator. There is no rollback script for 0007 (fresh deploy). BI logins reach Postgres only from the BI network (`pg_hba`).
+- `docs/reference/configuration.md`: the four settings under "Search, limits and tools"; `kh dataset` under "Commands"; the `kh daily` line.
+- `docs/guides/runbook.md`: `### Datasets` (create, add a column, flags, refresh, import, and that `kh setup apply --prune` cannot remove a group that still has dataset rows); `### BI access` (create, rotate, drop, leavers); and "Backup and restore" names the new tables and says a restore brings back row records with their rows.
+- `docs/guides/deployment.md` "Upgrade": a step before `kh migrate`: run `kh setup apply --only postgres` with `KH_SETUP_PG_ADMIN_DSN_FILE` (it creates `kh_bi`), or create `CREATE ROLE kh_bi NOLOGIN` as an administrator. There is no rollback script for 0007 (fresh deploy). BI logins reach Postgres only from the BI network (`pg_hba`).
 - `deploy/backup-kh.sh`: also dump `-t kh.datasets -t kh.columns -t kh.saved_queries -t kh.dataset_syncs -t kh.bi_roles -n kh_data`; `tests/unit/test_deploy_files.py:42-60` checks the new arguments.
 - `CHANGELOG.md` under `## [Unreleased]`:
-  - `### Added`: migration 0007, `kh dataset`, the six tools, row hits and `get_doc row:`, history, BI roles, the panel tab, `docs/feeds.md`, the wider backup;
+  - `### Added`: migration 0007, `kh dataset`, the six tools, row hits and `get_doc row:`, history, BI roles, the panel tab, `docs/guides/feeds.md`, the wider backup;
   - `### Changed`: the `kh_bi` upgrade step, `ingest_record` refusing `dataset:`, `mark_record_outdated` and `kh move` refusing row records, the `kh daily` line.
 
 ### 3.13 Facts a worker needs
@@ -896,25 +896,25 @@ phases:
     complexity: M
     touches:
       - README.md
-      - docs/design.md
-      - docs/configuration.md
-      - docs/runbook.md
-      - docs/deployment.md
-      - docs/feeds.md
+      - docs/architecture/design.md
+      - docs/reference/configuration.md
+      - docs/guides/runbook.md
+      - docs/guides/deployment.md
+      - docs/guides/feeds.md
       - CHANGELOG.md
       - deploy/backup-kh.sh
       - tests/unit/test_deploy_files.py
     brief: |
-      Design: section 3.12 (and 3.0 for the rejected alternatives, 3.9 for the BI residuals). Read first: README.md, docs/design.md, docs/configuration.md, docs/runbook.md, docs/deployment.md, CHANGELOG.md.
-      1. Write `docs/feeds.md` as 3.12, with the exact tool names and arguments of 3.3 and 3.6; it says the recipe is the only Salesforce-specific part.
-      2. Update `README.md`, `docs/design.md`, `docs/configuration.md`, `docs/runbook.md` (including "Backup and restore") and `docs/deployment.md` ("Upgrade") exactly as 3.12 lists.
+      Design: section 3.12 (and 3.0 for the rejected alternatives, 3.9 for the BI residuals). Read first: README.md, docs/architecture/design.md, docs/reference/configuration.md, docs/guides/runbook.md, docs/guides/deployment.md, CHANGELOG.md.
+      1. Write `docs/guides/feeds.md` as 3.12, with the exact tool names and arguments of 3.3 and 3.6; it says the recipe is the only Salesforce-specific part.
+      2. Update `README.md`, `docs/architecture/design.md`, `docs/reference/configuration.md`, `docs/guides/runbook.md` (including "Backup and restore") and `docs/guides/deployment.md` ("Upgrade") exactly as 3.12 lists.
       3. `deploy/backup-kh.sh`: add the dump arguments of 3.12; `tests/unit/test_deploy_files.py` `test_backup_script_content`: assert each new `-t` and `-n kh_data`.
       4. `CHANGELOG.md`: the 3.12 entries under `## [Unreleased]`; no version heading.
       5. Check every statement against the code on the branch (tool names, texts, settings, defaults); fix the doc where it differs, and report a code bug found this way under deviations instead of fixing it here.
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_docs_links.py tests/unit/test_deploy_files.py -q passes"
-      - "grep -n 'KH_QUERY_TIMEOUT_MS' docs/configuration.md matches"
-      - "grep -n 'kh_bi' docs/deployment.md matches"
-      - "grep -n 'upsert_rows' README.md docs/feeds.md matches"
+      - "grep -n 'KH_QUERY_TIMEOUT_MS' docs/reference/configuration.md matches"
+      - "grep -n 'kh_bi' docs/guides/deployment.md matches"
+      - "grep -n 'upsert_rows' README.md docs/guides/feeds.md matches"
       - ".venv/bin/python -m ruff check . passes"
 ```

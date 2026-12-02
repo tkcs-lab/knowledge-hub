@@ -1,7 +1,7 @@
 # Deployment guide
 
 What the hub needs, which secret goes into which container, where each `kh` command runs, which jobs you schedule, and the order of the first deploy, the checks and the upgrade.
-Day-two work is in the [runbook](runbook.md); sign-in, directory and hub keys are in the [identity runbook](runbook-identity.md); every variable is in [configuration](configuration.md).
+Day-two work is in the [runbook](runbook.md); sign-in, directory and hub keys are in the [identity runbook](runbook-identity.md); every variable is in [configuration](../reference/configuration.md).
 
 ## What you deploy and what you bring
 
@@ -70,7 +70,7 @@ The paths that may be reachable from the internet are listed in the [identity ru
 
 ## Secrets
 
-Every secret is a file; the compose example mounts it at `/run/secrets/<name>` and names it in a `*_FILE` variable. What each variable means is in [configuration](configuration.md).
+Every secret is a file; the compose example mounts it at `/run/secrets/<name>` and names it in a `*_FILE` variable. What each variable means is in [configuration](../reference/configuration.md).
 
 | Secret file | Variable | Mounted by | Needed for |
 |---|---|---|---|

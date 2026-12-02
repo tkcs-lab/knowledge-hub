@@ -27,7 +27,7 @@ Owner decisions (issue #45): edit `kh.yaml` then apply at once; keep YAML commen
 - `src/knowledge_hub/setup/forgejo.py:123-168`: `_sync` checks accounts once (`_accounts`, `:195`), walks every group (teams, repo, team repos, collaborators, protection, the group's Slack hook `_slack` with `prune`), then the tech repos (`_tech`), the org webhooks, unmanaged teams and repos. An archived group only has its repo archived (`_archive`, `:296`); its teams are not touched. `--prune` deletes every unmanaged team and an unmanaged Slack hook. The constructor takes `tech_admin` and `slack_urls`.
 - `src/knowledge_hub/config.py:62-328`: `GroupConfig` (now with `slack_channel`), `KhConfig` (now with `tech_org` and `tech_repos`) and `parse_config` validate the file; every error text starts with `config:`. Validation ties the pieces together: a tech repo's labels must be keys of `labels`, `tech_repos` needs the active group `all`, and the PrivacyFence audience table has size limits. `load_config` uses PyYAML, which drops comments on a rewrite.
 - `deploy/compose.example.yaml:61` mounts the single file `./kh.yaml:/etc/kh/kh.yaml:ro`. A single-file bind mount does not follow a file that is replaced by a rename.
-- `docs/runbook.md` ("Audiences from the hub") says PrivacyFence reads the audiences from the hub's `list_audiences`, so a PrivacyFence group map is no longer edited after a group change; it follows within its refresh interval once `kh serve` restarts.
+- `docs/guides/runbook.md` ("Audiences from the hub") says PrivacyFence reads the audiences from the hub's `list_audiences`, so a PrivacyFence group map is no longer edited after a group change; it follows within its refresh interval once `kh serve` restarts.
 - `tests/unit/test_import_boundary.py` forbids `knowledge_hub.forgejo.admin` and `knowledge_hub.setup` in the serving app.
 - Tests to extend: `tests/unit/test_setup_cli.py`, `tests/unit/test_setup_forgejo.py` (fixtures `fake`, `admin`, `applied`; the helper function `archived_config`), `tests/integration/test_setup_postgres.py` (fixtures `empty`, `settings`, helpers `cfg`, `step`, `lines`).
 
@@ -141,7 +141,7 @@ All functions take the `Doc`, return `bool` (changed) and raise `OpError`; every
 
 ### 3.8 Output notes
 
-Every command that calls `sync_group` writes the group's Slack hook again, so for a group with `slack_channel` and no URL in `KH_SETUP_SLACK_WEBHOOKS_FILE` it prints `! slack hook <repo>: no URL for group <g> in KH_SETUP_SLACK_WEBHOOKS_FILE`; the file is still committed and the exit code is 2. `group add` ends with `a token creator must be a member of the group in kh.yaml (docs/runbook.md, Audiences from the hub)`; if `--slack-channel` is given and the URL for the group is missing from `KH_SETUP_SLACK_WEBHOOKS_FILE`, the step's own `! slack hook <repo>: no URL for group <g> in KH_SETUP_SLACK_WEBHOOKS_FILE` line is printed and the file is still committed. `group unarchive` ends with `run kh rebuild --repo <repo>` (pushes while archived were ignored). `group remove` ends with `the Forgejo repo <repo> is kept; delete it in Forgejo if you want it gone`.
+Every command that calls `sync_group` writes the group's Slack hook again, so for a group with `slack_channel` and no URL in `KH_SETUP_SLACK_WEBHOOKS_FILE` it prints `! slack hook <repo>: no URL for group <g> in KH_SETUP_SLACK_WEBHOOKS_FILE`; the file is still committed and the exit code is 2. `group add` ends with `a token creator must be a member of the group in kh.yaml (docs/guides/runbook.md, Audiences from the hub)`; if `--slack-channel` is given and the URL for the group is missing from `KH_SETUP_SLACK_WEBHOOKS_FILE`, the step's own `! slack hook <repo>: no URL for group <g> in KH_SETUP_SLACK_WEBHOOKS_FILE` line is printed and the file is still committed. `group unarchive` ends with `run kh rebuild --repo <repo>` (pushes while archived were ignored). `group remove` ends with `the Forgejo repo <repo> is kept; delete it in Forgejo if you want it gone`.
 
 ### 3.9 Deploy
 
@@ -359,16 +359,16 @@ phases:
     depends_on: [p6-cli-groups]
     complexity: S
     touches:
-      - docs/configuration.md
-      - docs/runbook.md
+      - docs/reference/configuration.md
+      - docs/guides/runbook.md
       - README.md
       - CHANGELOG.md
       - deploy/compose.example.yaml
       - deploy/kh.example.yaml
     brief: |
-      Read first: docs/plans/45/plan.md (sections 3.1, 3.6, 3.8, 3.9), docs/configuration.md (Commands, kh setup), docs/runbook.md (Adding a group, Archiving and unarchiving, Joiners and leavers), tests/unit/test_deploy_files.py, tests/unit/test_docs_links.py.
-      1. `docs/configuration.md`: add the rows for `kh label ...`, `kh group ...`, `kh person ...` to the Commands table; add a section `## kh admin commands` after `kh setup` with the table of plan 3.1 (without the Effect column wording that names step methods: say `runs the labels step`, `runs the postgres and forgejo steps for that group`), the common flags, the exit codes, the stage, apply, commit rule in three sentences, and the sentence that `kh.yaml` must sit in a writable directory for the admin commands; append to the item `forgejo` of the Steps list: `An archived group keeps its teams; members the config no longer lists are removed from them, none are added.` In the Lines table change the `-` row to `remove (with --prune, or by kh label remove and kh group remove)`.
-      2. `docs/runbook.md`: in `Adding a group`, `Archiving and unarchiving` and `Joiners and leavers` (not the tech repo or Slack sections) add the command form first (`kh group add ...`, `kh group archive ...`, `kh group member remove ...`, `kh person remove --from-groups`) and keep the file-edit form as the second way; change the sentence that says setup leaves archived teams as they are; in the first-deploy list (item 3, `Write kh.yaml`) say to place `kh.yaml` in `./config/`.
+      Read first: docs/plans/45/plan.md (sections 3.1, 3.6, 3.8, 3.9), docs/reference/configuration.md (Commands, kh setup), docs/guides/runbook.md (Adding a group, Archiving and unarchiving, Joiners and leavers), tests/unit/test_deploy_files.py, tests/unit/test_docs_links.py.
+      1. `docs/reference/configuration.md`: add the rows for `kh label ...`, `kh group ...`, `kh person ...` to the Commands table; add a section `## kh admin commands` after `kh setup` with the table of plan 3.1 (without the Effect column wording that names step methods: say `runs the labels step`, `runs the postgres and forgejo steps for that group`), the common flags, the exit codes, the stage, apply, commit rule in three sentences, and the sentence that `kh.yaml` must sit in a writable directory for the admin commands; append to the item `forgejo` of the Steps list: `An archived group keeps its teams; members the config no longer lists are removed from them, none are added.` In the Lines table change the `-` row to `remove (with --prune, or by kh label remove and kh group remove)`.
+      2. `docs/guides/runbook.md`: in `Adding a group`, `Archiving and unarchiving` and `Joiners and leavers` (not the tech repo or Slack sections) add the command form first (`kh group add ...`, `kh group archive ...`, `kh group member remove ...`, `kh person remove --from-groups`) and keep the file-edit form as the second way; change the sentence that says setup leaves archived teams as they are; in the first-deploy list (item 3, `Write kh.yaml`) say to place `kh.yaml` in `./config/`.
       3. `README.md`: add one row to the commands table: `kh label`, `kh group`, `kh person`: manage `kh.yaml` and apply the change.
       4. `CHANGELOG.md` under `## [Unreleased]`: append to the existing `### Added` the commands (one bullet per family) and to the existing `### Changed` the compose mount change (`./config:/etc/kh:ro`; move `kh.yaml` into `./config/` and recreate the stack) and the archived-team trim.
       5. `deploy/compose.example.yaml`: line 61 becomes `- ./config:/etc/kh:ro`; `deploy/kh.example.yaml`: first comment line says `mounted from a directory at the path in KH_CONFIG_FILE`.
@@ -377,6 +377,6 @@ phases:
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_deploy_files.py tests/unit/test_docs_links.py -q passes"
       - "grep -n 'config:/etc/kh' deploy/compose.example.yaml matches"
-      - "grep -n 'kh admin commands' docs/configuration.md matches"
+      - "grep -n 'kh admin commands' docs/reference/configuration.md matches"
       - "grep -c 'kh label' CHANGELOG.md reports at least 1"
 ```

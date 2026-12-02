@@ -23,7 +23,7 @@ A person who belongs to two groups can move one record or document from one to t
 - Chunks carry their own copy of `audience` (`0001_baseline.sql:77-95`), set by the trigger `chunks_inherit_owner` on insert; search filters on the chunk row alone. `kh_app` has no UPDATE on chunks. The worker's `_embed_record` reads the record's audience, embeds, then deletes and inserts chunks in one transaction (`src/knowledge_hub/indexer/worker.py:61-98`).
 - A record insert queues an `embed_record` job through `kh.records_enqueue_embed` (`0001_baseline.sql:351-362`).
 - Documents come only from `main` of a group's Forgejo repo. `propose_doc` (`src/knowledge_hub/tools/propose.py:30-140`) is the only write path: bot branch `bot/propose/<uuid>`, one file, one pull request, an open-pull cap per repo. `ForgejoBot` (`src/knowledge_hub/forgejo/bot.py:23-100`) has `blob_sha`, `create_branch`, `put_file`, `open_pull`, `list_open_pulls` and no delete. The fake Forgejo answers 405 to DELETE (`tests/support/forgejo_fake.py:234`).
-- A supersede link stays inside one repo (`docs/design.md`, Indexer). Fixed error texts live in `src/knowledge_hub/mcp/errors.py:32-48`; tools are registered in `src/knowledge_hub/mcp/server.py:32-41`; the PrivacyFence declaration is `deploy/privacyfence-upstream.example.yaml`, checked by `tests/unit/test_privacyfence_declaration.py`.
+- A supersede link stays inside one repo (`docs/architecture/design.md`, Indexer). Fixed error texts live in `src/knowledge_hub/mcp/errors.py:32-48`; tools are registered in `src/knowledge_hub/mcp/server.py:32-41`; the PrivacyFence declaration is `deploy/privacyfence-upstream.example.yaml`, checked by `tests/unit/test_privacyfence_declaration.py`.
 
 ## 3. Design
 
@@ -174,7 +174,7 @@ The grants of `mark_record_outdated` from 0003 stay (`CREATE OR REPLACE` keeps t
 
 ### 3.3 The worker lock
 
-`_embed_record` (`indexer/worker.py`) keeps reading the audience first. At the start of its write transaction it runs `SELECT pg_advisory_xact_lock(hashtext(%s))` with `rec:<id>`, then re-reads `audience`. When the record is gone it returns; when the audience differs from the one used for `may_embed` it raises `RuntimeError("record audience changed; the job is retried")` so the job retries with its normal backoff. The move queues its own `embed_record` job, which then embeds under the target group's policy. Effect on embeddings: a move into a group that may embed sends the body to the embedder for the first time; a move into a group that may not embed drops the vectors, so the record is found by full-text search only. Both are written into `docs/design.md`.
+`_embed_record` (`indexer/worker.py`) keeps reading the audience first. At the start of its write transaction it runs `SELECT pg_advisory_xact_lock(hashtext(%s))` with `rec:<id>`, then re-reads `audience`. When the record is gone it returns; when the audience differs from the one used for `may_embed` it raises `RuntimeError("record audience changed; the job is retried")` so the job retries with its normal backoff. The move queues its own `embed_record` job, which then embeds under the target group's policy. Effect on embeddings: a move into a group that may embed sends the body to the embedder for the first time; a move into a group that may not embed drops the vectors, so the record is found by full-text search only. Both are written into `docs/architecture/design.md`.
 
 ### 3.4 The tombstone
 
@@ -290,7 +290,7 @@ phases:
       - tests/integration/test_ingest_record.py
       - tests/unit/test_privacyfence_declaration.py
     brief: |
-      Read first: docs/design.md (Access model, Roles and RLS matrix, Tools), src/knowledge_hub/tools/outdated.py, src/knowledge_hub/tools/records.py, src/knowledge_hub/indexer/worker.py (lines 55-100), src/knowledge_hub/migrations/0003_supersede.sql, tests/integration/test_migration_0002.py, tests/integration/test_mark_record_outdated.py, tests/support/principals.py, tests/support/seed.py.
+      Read first: docs/architecture/design.md (Access model, Roles and RLS matrix, Tools), src/knowledge_hub/tools/outdated.py, src/knowledge_hub/tools/records.py, src/knowledge_hub/indexer/worker.py (lines 55-100), src/knowledge_hub/migrations/0003_supersede.sql, tests/integration/test_migration_0002.py, tests/integration/test_mark_record_outdated.py, tests/support/principals.py, tests/support/seed.py.
       Run `bash scripts/ensure_test_pg.sh` and set up `.venv` as README.md Quick start says before any integration test.
       1. Create `src/knowledge_hub/migrations/0005_move_record.sql` with exactly the SQL of plan section 3.2 (copy it; change nothing).
       2. `mcp/errors.py`: add the seven constants of the table in plan 3.1 with those exact texts, and change the module docstring so it no longer says later phases never add to the texts (say that each tool adds the texts it needs).
@@ -323,7 +323,7 @@ phases:
       - tests/integration/test_move_item_doc.py
       - tests/integration/test_move_item_record.py
     brief: |
-      Read first: docs/design.md (Indexer, Tools: propose_doc), src/knowledge_hub/tools/propose.py, src/knowledge_hub/forgejo/bot.py, src/knowledge_hub/propose_render.py, tests/support/forgejo_fake.py, tests/integration/test_propose_doc.py (lines 1-60), tests/unit/test_forgejo_bot.py.
+      Read first: docs/architecture/design.md (Indexer, Tools: propose_doc), src/knowledge_hub/tools/propose.py, src/knowledge_hub/forgejo/bot.py, src/knowledge_hub/propose_render.py, tests/support/forgejo_fake.py, tests/integration/test_propose_doc.py (lines 1-60), tests/unit/test_forgejo_bot.py.
       Run `bash scripts/ensure_test_pg.sh` first.
       1. `forgejo/bot.py`: add `ForgejoBot.delete_file(repo, branch, path, message, sha)` exactly as plan 3.6 describes (after `put_file`; uses `self._json("DELETE", ..., body={"branch": branch, "message": message, "sha": sha}, ok=(200,))`).
       2. `tests/support/forgejo_fake.py` `_contents`: handle `DELETE`: the branch must exist (404), the path must exist (404), `body["sha"]` must equal the blob sha of the file (409), then `self.commit(repo.name, {path: None}, branch=branch)` and answer 200 with `{"content": None, "commit": {"sha": sha, "parents": [...]}}` in the shape of the POST/PUT answer. The 405 for other methods stays.
@@ -342,23 +342,23 @@ phases:
     depends_on: [p2-move-document]
     complexity: S
     touches:
-      - docs/design.md
-      - docs/runbook.md
+      - docs/architecture/design.md
+      - docs/guides/runbook.md
       - README.md
       - CHANGELOG.md
     brief: |
-      Read first: docs/design.md (Access model, Roles and RLS matrix, Tools), docs/runbook.md (lines 60-130), README.md, CHANGELOG.md (Unreleased and 0.4.0), plan sections 3.1 to 3.7 of docs/plans/47/plan.md.
-      1. `docs/design.md`, Tools: change `Eight tools` to `Nine tools`, add `move_item` to the writes list and add a bullet for it with the facts of plan 3.1, 3.2, 3.5 and 3.6 in the style of the `mark_record_outdated` bullet (arguments, who may call, what moves, the refusals, the two pull requests and their order, `dropped_supersedes` and `revived`).
-      2. `docs/design.md`, Roles and RLS matrix: the `records` row gains "UPDATE only through the definer functions `kh.mark_record_outdated` and `kh.move_record`"; add a row for `record_moves` (no grant for `kh_app` or `kh_indexer`; `kh.record_moved` answers only for a group the caller holds); in the paragraph on `usage_events` replace "Records cannot be updated or deleted, and `kh setup apply --prune` refuses to remove a group that still has records, so this holds over time." with: "A key whose record or document left the reader's groups is dropped by the row-level join in `usage`, and a moved record keeps its id, so no reader learns of an item they cannot read."
-      3. `docs/design.md`: add the section "Moving an item" (the tombstone and `ingest_record` refusing a moved-out `source_ref`, the worker lock and the re-embed policy of plan 3.3 including the two effects, "a move is not a purge") and add to Accepted residuals: "A move is not a purge: the old repo's history, past usage queries and backups keep the old copy. The two pull requests of a document move are not ordered; merge the add first.". Leave the Trust section unchanged. Put "Moving an item" after the Tools section and before "Deviation from the PrivacyFence contract", and say that a moved document gets a new `doc:` id while a record keeps its `rec:` id.
-      4. `docs/runbook.md`: a section "Moving an item between groups" (how to call `kh_move_item`; the popup shows both groups; for a document merge the add pull request as an approver of the target group, then the removal as an approver of the source group; a retry returns the open pull requests; refusals and what to do: moved-out `source_ref`, linked item, text the tool cannot move), and in the n8n token section one sentence that `kh_move_item` is for Claude clients only and workflows are refused. A rollout paragraph: `kh migrate`, restart `kh serve` and PrivacyFence, allow the new tool; recreate the n8n tokens only if PrivacyFence asks for it.
+      Read first: docs/architecture/design.md (Access model, Roles and RLS matrix, Tools), docs/guides/runbook.md (lines 60-130), README.md, CHANGELOG.md (Unreleased and 0.4.0), plan sections 3.1 to 3.7 of docs/plans/47/plan.md.
+      1. `docs/architecture/design.md`, Tools: change `Eight tools` to `Nine tools`, add `move_item` to the writes list and add a bullet for it with the facts of plan 3.1, 3.2, 3.5 and 3.6 in the style of the `mark_record_outdated` bullet (arguments, who may call, what moves, the refusals, the two pull requests and their order, `dropped_supersedes` and `revived`).
+      2. `docs/architecture/design.md`, Roles and RLS matrix: the `records` row gains "UPDATE only through the definer functions `kh.mark_record_outdated` and `kh.move_record`"; add a row for `record_moves` (no grant for `kh_app` or `kh_indexer`; `kh.record_moved` answers only for a group the caller holds); in the paragraph on `usage_events` replace "Records cannot be updated or deleted, and `kh setup apply --prune` refuses to remove a group that still has records, so this holds over time." with: "A key whose record or document left the reader's groups is dropped by the row-level join in `usage`, and a moved record keeps its id, so no reader learns of an item they cannot read."
+      3. `docs/architecture/design.md`: add the section "Moving an item" (the tombstone and `ingest_record` refusing a moved-out `source_ref`, the worker lock and the re-embed policy of plan 3.3 including the two effects, "a move is not a purge") and add to Accepted residuals: "A move is not a purge: the old repo's history, past usage queries and backups keep the old copy. The two pull requests of a document move are not ordered; merge the add first.". Leave the Trust section unchanged. Put "Moving an item" after the Tools section and before "Deviation from the PrivacyFence contract", and say that a moved document gets a new `doc:` id while a record keeps its `rec:` id.
+      4. `docs/guides/runbook.md`: a section "Moving an item between groups" (how to call `kh_move_item`; the popup shows both groups; for a document merge the add pull request as an approver of the target group, then the removal as an approver of the source group; a retry returns the open pull requests; refusals and what to do: moved-out `source_ref`, linked item, text the tool cannot move), and in the n8n token section one sentence that `kh_move_item` is for Claude clients only and workflows are refused. A rollout paragraph: `kh migrate`, restart `kh serve` and PrivacyFence, allow the new tool; recreate the n8n tokens only if PrivacyFence asks for it.
       5. `README.md`: add the `move_item` row to the Tools table: `| \`move_item\` | Move a record at once, or a document with two pull requests, from one group you hold to another. |`.
       6. `CHANGELOG.md` under `## [Unreleased]`, a `### Added` list: the tool `move_item` (`kh_move_item`, gate `popup`, Claude clients only); migration `0005_move_record.sql` (run `kh migrate`; restart PrivacyFence and allow the tool); `ForgejoBot.delete_file`; `ingest_record` refuses a `source_ref` that was moved out of the group (`a record with this source and source_ref was moved out of this audience`). A `### Changed` list: the embed worker re-checks a record's group under a lock; `mark_record_outdated` takes row locks. No version heading.
       7. Run `.venv/bin/python -m pytest tests/unit/test_docs_links.py -q` and fix any link it reports.
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_docs_links.py -q passes"
-      - "grep -n 'Nine tools' docs/design.md matches"
-      - "grep -n 'move_item' README.md CHANGELOG.md docs/runbook.md matches in all three files"
+      - "grep -n 'Nine tools' docs/architecture/design.md matches"
+      - "grep -n 'move_item' README.md CHANGELOG.md docs/guides/runbook.md matches in all three files"
       - "grep -n '^## \\[' CHANGELOG.md shows no heading above `## [Unreleased]`"
       - ".venv/bin/python -m ruff check . passes"
 ```

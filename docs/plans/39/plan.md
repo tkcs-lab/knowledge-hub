@@ -25,7 +25,7 @@ Issue [#39](https://github.com/tkcs-lab/knowledge-hub/issues/39): groups and lab
 - `src/knowledge_hub/setup/labels.py:64-71`: after a new label, a `git_push` job is queued for every group's repo.
 - `src/knowledge_hub/setup/forgejo.py:117-150`: every configured group gets teams, repo, collaborators and protection; `REPO_SETTINGS` (`:18-23`).
 - Row-level security: `kh.can_read(audience)` compares a row's audience with the caller's audiences (`0001_baseline.sql`); a group nobody holds is unreadable.
-- The hub reads `kh.yaml` once at `kh serve` start (`docs/design.md`, "Resolution").
+- The hub reads `kh.yaml` once at `kh serve` start (`docs/architecture/design.md`, "Resolution").
 
 ## 3. Design
 
@@ -232,22 +232,22 @@ phases:
     depends_on: [p2-tools, p3-indexer, p4-setup]
     complexity: S
     touches:
-      - docs/configuration.md
-      - docs/design.md
-      - docs/runbook.md
+      - docs/reference/configuration.md
+      - docs/architecture/design.md
+      - docs/guides/runbook.md
       - deploy/kh.example.yaml
       - CHANGELOG.md
     brief: |
-      Read first: docs/configuration.md (lines 115-160), docs/design.md (lines 1-60 and 85-110), docs/runbook.md (lines 88-110), deploy/kh.example.yaml, CHANGELOG.md (top 12 lines).
+      Read first: docs/reference/configuration.md (lines 115-160), docs/architecture/design.md (lines 1-60 and 85-110), docs/guides/runbook.md (lines 88-110), deploy/kh.example.yaml, CHANGELOG.md (top 12 lines).
       Bring the docs in line with plan section 3.
-      1. `docs/configuration.md`: in the `kh.yaml` key table add a row `groups.<g>.archived` (default `false`; an archived group is held by nobody, its documents and records are hidden, writes are refused, nothing is indexed; nothing is deleted) and a row `archived_labels` (default `[]`; label names, each a key of `labels`; hidden from `list_labels`, from result labels and from search filters; writes using them fail with `unknown label`). Add the two error texts from plan 3.2. State that the hub reads both when `kh serve` starts.
-      2. `docs/design.md`: in "Tiers and groups" add one bullet each for an archived group and an archived label, as in plan 3.3 and 3.4, naming that the database is unchanged and the state lives in `kh.yaml`; the label bullet uses the literal key `archived_labels`. In "Resolution" change "the claim's `audiences` that are configured groups" to "... that are configured, non-archived groups", and in the list of what `kh setup plan` verifies per group add that an archived group is checked only for its Forgejo repo being archived.
-      3. `docs/runbook.md`: add a section `### Archiving and unarchiving` after "Adding a group": set the flag or add the label to `archived_labels`, run `kh setup plan` then `kh setup apply`, restart `kh serve`; for a group `kh setup` also marks the Forgejo repo archived and leaves teams and members; to unarchive remove the flag, run `kh setup apply`, restart `kh serve` and run `kh rebuild --repo <repo>` once; `--prune` never deletes an archived group or label; to delete for good remove it from `kh.yaml` and use `--prune` as before.
+      1. `docs/reference/configuration.md`: in the `kh.yaml` key table add a row `groups.<g>.archived` (default `false`; an archived group is held by nobody, its documents and records are hidden, writes are refused, nothing is indexed; nothing is deleted) and a row `archived_labels` (default `[]`; label names, each a key of `labels`; hidden from `list_labels`, from result labels and from search filters; writes using them fail with `unknown label`). Add the two error texts from plan 3.2. State that the hub reads both when `kh serve` starts.
+      2. `docs/architecture/design.md`: in "Tiers and groups" add one bullet each for an archived group and an archived label, as in plan 3.3 and 3.4, naming that the database is unchanged and the state lives in `kh.yaml`; the label bullet uses the literal key `archived_labels`. In "Resolution" change "the claim's `audiences` that are configured groups" to "... that are configured, non-archived groups", and in the list of what `kh setup plan` verifies per group add that an archived group is checked only for its Forgejo repo being archived.
+      3. `docs/guides/runbook.md`: add a section `### Archiving and unarchiving` after "Adding a group": set the flag or add the label to `archived_labels`, run `kh setup plan` then `kh setup apply`, restart `kh serve`; for a group `kh setup` also marks the Forgejo repo archived and leaves teams and members; to unarchive remove the flag, run `kh setup apply`, restart `kh serve` and run `kh rebuild --repo <repo>` once; `--prune` never deletes an archived group or label; to delete for good remove it from `kh.yaml` and use `--prune` as before.
       4. `deploy/kh.example.yaml`: add commented lines only (`#     archived: true` under the `mgmt` group and `# archived_labels: [topic:onboarding]` at the end), because `tests/unit/test_deploy_files.py::test_example_config_loads` asserts the loaded groups and labels.
       5. `CHANGELOG.md`: under `## [Unreleased]` add `### Added` with one bullet: `` `archived: true` on a group and `archived_labels` in `kh.yaml` hide a group or label as if removed, without deleting any data; `kh setup` archives the group's Forgejo repo. Unarchiving needs a `kh serve` restart and `kh rebuild --repo <repo>`. ``
       Do not edit any file under `src` or `tests`.
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_deploy_files.py tests/unit/test_docs_links.py -q passes"
-      - "grep -n 'archived_labels' docs/configuration.md docs/design.md docs/runbook.md CHANGELOG.md matches in all four files"
+      - "grep -n 'archived_labels' docs/reference/configuration.md docs/architecture/design.md docs/guides/runbook.md CHANGELOG.md matches in all four files"
       - "grep -c '^## \\[' CHANGELOG.md prints 6, as before the phase (no new version heading)"
 ```
