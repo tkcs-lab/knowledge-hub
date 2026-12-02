@@ -1,0 +1,39 @@
+// Serving runtime of the knowledge hub (derived from the code under src/knowledge_hub).
+package HubRuntime {
+    doc /* The process that answers callers: the web app, the MCP tools, authentication and the dataset service. */
+
+    part def AppWiring {
+        doc /* Builds the web application and its lifespan, wires pools and clients into one dependency object, and hosts the command line entry point. */
+    }
+    part def McpTools {
+        doc /* The MCP server and its guarded tool implementations: search, documents, records, datasets and usage reporting. */
+    }
+    part def AuthOAuth {
+        doc /* Verifies caller credentials and runs the built-in OAuth authorization server, including rate limits and the upstream login flow. */
+    }
+    part def Datasets {
+        doc /* Tabular datasets: table definitions, row upserts, queries, saved queries and read-only database roles for reporting. */
+    }
+
+    dependency from AppWiring to McpTools;
+    dependency from AppWiring to AuthOAuth;
+    dependency from AppWiring to Ingestion::Indexer;
+    dependency from AppWiring to Ingestion::DirectorySync;
+    dependency from AppWiring to Adapters::Persistence;
+    dependency from AppWiring to Adapters::ForgejoClient;
+    dependency from AppWiring to Adapters::EmbedBlobs;
+    dependency from AppWiring to Adapters::Observability;
+    dependency from McpTools to Datasets;
+    dependency from McpTools to AuthOAuth;
+    dependency from McpTools to Ingestion::Indexer;
+    dependency from McpTools to Ingestion::DirectorySync;
+    dependency from McpTools to Adapters::Persistence;
+    dependency from McpTools to Adapters::ForgejoClient;
+    dependency from McpTools to Adapters::EmbedBlobs;
+    dependency from McpTools to Adapters::Observability;
+    dependency from AuthOAuth to Ingestion::DirectorySync;
+    dependency from AuthOAuth to Adapters::Observability;
+    dependency from Datasets to McpTools;
+    dependency from Datasets to AuthOAuth;
+    dependency from Datasets to Adapters::Persistence;
+}
