@@ -6,16 +6,21 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- The Knowledge hub dashboard, served by `kh panel serve`. Everyone who signs in sees `Requests`, `Documents` and `Overview`; administrators also get an `Administration` group with the six existing tabs. Links use `#/requests`, `#/documents`, `#/overview` and `#/admin/<tab>`; a signed-out visit keeps its link through sign-in.
+- Requests: two lists (the change requests a person made or may approve), the diff and the new text without any git host data, and Accept, Decline and Withdraw with a confirm step. They act as the person on the git host after a recent sign-in and print one audit line per attempt. `GET /api/user/requests` and `/api/user/requests/{repo}/{number}` list and show them; `POST /api/user/requests/{repo}/{number}/merge` (Accept) and `.../close` (Decline, Withdraw) act.
+- Documents: a browser with filters (label, tier, group, title), 50 rows per page and a viewer that shows the text as inert Markdown, with the source link for technical documents and an unreviewed flag. `GET /api/user/documents` and `/api/user/documents/{id}` serve it, filtered by the groups you hold.
+- Overview: your groups, labels with document counts, approvers, a service status without detail text, and where each group's data comes from (document repositories, records by workflow key, datasets with their last sync). `GET /api/user/overview` and `GET /api/user/sources` serve it, filtered by the groups you hold.
+- `kh key create --workflow-url URL`: an https link to the workflow that uses a hub key; `kh key list` shows it as the last column (and `--json` as `workflow_url`). Migration 0009 adds the column and `kh.source_summary()`; run `kh migrate`.
+- `KH_DASHBOARD_URL`: the https address of the hub's dashboard. When set, `pr_url` of `propose_doc` and `propose_doc_deletion` and the links of `kh move` are the address of the request in the dashboard instead of the git host's address.
+- `KH_PANEL_DEV_USER` signs in a dev or test person without sign-in settings.
 - Docs: new dashboard guide (`docs/guides/dashboard.md`); the design, runbook, deployment and identity guides describe the dashboard for all staff, merging from it, `KH_DASHBOARD_URL`, the Forgejo account requirement and `kh key create --workflow-url`.
-- Panel: every route states an audience (public, user or admin) and the gate denies by default. Anyone the identity provider lets in now gets a session; only administrators reach the administration routes. `/api/me` answers `{email, is_admin}` (plus `config_sha256` for administrators). Writes under `/api/user/` are capped at 16 KiB and 10 per minute per person. `KH_PANEL_DEV_USER` signs in a dev or test person without sign-in settings. The page's content security policy adds Trusted Types.
-- Panel: `GET /api/user/requests` and `/api/user/requests/{repo}/{number}` list and show the change requests a person made or may approve, with the diff and the new text, without any git host data. `kh panel serve` reads them with the indexer token.
-- Panel: `POST /api/user/requests/{repo}/{number}/merge` (Accept) and `.../close` (Decline, Withdraw) act as the person on the git host, after a recent sign-in, and print one audit line per attempt. `kh panel serve` uses the site-admin token file (`KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE`) for this.
-- Panel: the Documents page (filters, 50 rows per page, a viewer that shows the text as inert Markdown) and the Requests page (two lists, the diff, the new text, Accept, Decline and Withdraw with a confirm step).
-- `KH_DASHBOARD_URL`: the https address of the hub's dashboard. When set, `propose_doc`, `propose_doc_deletion` and `kh move` return the address of the request in the dashboard instead of the git host's address.
-- `kh key create --workflow-url URL`: an https link to the workflow that uses a hub key; `kh key list` shows it as the last column (and `--json` as `workflow_url`). Migration 0009 adds the column and `kh.source_summary()`.
-- Panel: `GET /api/user/overview` (your groups, labels with document counts, approvers, a service status without detail text) and `GET /api/user/sources` (per group: the document repositories, the records by workflow key and the datasets with their last sync), both filtered by the groups you hold.
-- Panel: the page is now the Knowledge hub dashboard. Everyone sees `Requests`, `Documents` and `Overview` (groups, labels, service status and where each group's data comes from); administrators also get an `Administration` group with the six existing tabs. Links use `#/requests`, `#/documents`, `#/overview` and `#/admin/<tab>`; a signed-out visit keeps its link through sign-in.
-- Panel: `GET /api/user/documents` (current documents you may read, filtered by label, tier, group and title, with paging) and `GET /api/user/documents/{id}` (one document with its Markdown body returned as text, its source link for technical documents and an unreviewed flag).
+
+### Changed
+
+- The panel signs in every verified email the identity provider lets in; only `admins` in `kh.yaml` reach the administration routes. Every route states an audience (public, user or admin) and the gate denies by default. `/api/me` answers `{email, is_admin}` (plus `config_sha256` for administrators). Writes under `/api/user/` are capped at 16 KiB and 10 per minute per person.
+- The root page is served without a session, so a signed-out visit can load the page and sign in.
+- The page's content security policy requires Trusted Types.
+- Operators: the panel now needs `KH_FORGEJO_INDEXER_TOKEN_FILE` (reads requests) and the site-admin token file `KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE` (Accept, Decline and Withdraw), and every kh container must run the same image tag.
 
 ## [0.10.1] - 2026-12-01
 

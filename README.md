@@ -30,7 +30,7 @@ A group is a name such as `all` or `mgmt`. Each group has one T0 repo, a list of
 | `ingest_record` | Store a raw record (T3) readable by one group; hub keys only. The answer lists up to three `similar` items of that group. |
 | `mark_record_outdated` | Mark a raw record outdated (hidden from search) or current again. |
 | `delete_records` | Hide the records of a source that the source no longer has, by source_ref or prefix (hub keys only); they are deleted after KH_RECORD_PURGE_DAYS. |
-| `propose_doc` | Open a pull request that proposes a document change in a group's repo, optionally with `supersedes`; the answer lists `similar` items. |
+| `propose_doc` | Open a pull request that proposes a document change in a group's repo, optionally with `supersedes`; the answer lists `similar` items. `pr_url` is the dashboard address when `KH_DASHBOARD_URL` is set. |
 | `propose_doc_deletion` | Open a pull request that deletes a T0 document; the answer lists documents that become current again. |
 | `list_datasets` | The datasets you may see with their columns, the watermark and the last syncs. |
 | `query` | Read a dataset for a table or chart: select, filter, group, metrics, time bucket, `as_of` for history, or a saved query. |
@@ -57,11 +57,11 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 | Command | Use |
 |---|---|
 | `kh serve` | Run the HTTP app (`/mcp`, the OAuth paths, `/webhooks/forgejo`, `/healthz` and `/metrics` when `KH_METRICS_TOKEN_FILE` is set) and the job worker. |
-| `kh panel serve` | Run the admin panel (sign-in with `admins` in `kh.yaml`; labels, groups, repos, pipeline and health). |
+| `kh panel serve` | Run the dashboard for every signed-in person (Requests, Documents, Overview) and the administration tabs for `admins` in `kh.yaml` (labels, groups, repos, pipeline and health). |
 | `kh migrate` | Apply the pending SQL migrations as `kh_migrator`. |
 | `kh setup plan` / `kh setup apply` | Check or build the environment from `kh.yaml`: Postgres roles and tables, labels, Forgejo teams, repos, branch protection and webhook, the Ollama model, S3. |
 | `kh label`, `kh group`, `kh person`, `kh repo` | Manage `kh.yaml` and apply the change. |
-| `kh key` | Create, list and revoke hub keys for workflows (`create`, `list`, `revoke`). |
+| `kh key` | Create, list and revoke hub keys for workflows (`create`, `list`, `revoke`); `create --workflow-url` records the workflow that uses a key. |
 | `kh directory` | Sync the directory snapshot and inspect it (`sync`, `plan`, `people`, `show`). |
 | `kh dataset` | Define datasets and columns, import a CSV file, and manage read-only BI logins (`create`, `add-column`, `set`, `import`, `bi-role`, `list`, `show` and more); administrators only. |
 | `kh move` | Move a record or document between groups; administrators only (--by must be in admins in kh.yaml). |
@@ -79,5 +79,6 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 - [Design](docs/architecture/design.md): tiers, trust, the access model, schema, search and rejected alternatives.
 - [Configuration](docs/reference/configuration.md): every `KH_*` variable, every `kh.yaml` key, `kh setup`.
 - [Runbook](docs/guides/runbook.md): routine tasks, alerts, moves, restore, rotation and releasing.
-- [Admin panel](docs/guides/runbook.md#admin-panel): first start, the six tabs, how a change reaches the hub and what to do when something fails.
+- [Dashboard guide](docs/guides/dashboard.md): what a signed-in person sees and does on Requests, Documents and Overview.
+- [Dashboard and admin panel](docs/guides/runbook.md#dashboard-and-admin-panel): first start, the six tabs, how a change reaches the hub and what to do when something fails.
 - [Identity runbook](docs/guides/runbook-identity.md): sign-in, the directory, hub keys and the move to them.
