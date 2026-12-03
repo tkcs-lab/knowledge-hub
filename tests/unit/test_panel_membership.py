@@ -111,3 +111,25 @@ async def test_failed_refresh_keeps_previous(monkeypatch):
     second = await pm.view(c)  # does not raise
     assert second == first
     assert len(calls) == 2
+
+
+async def test_removed_approver_stays_until_the_view_refreshes(monkeypatch):
+    """The accepted delay: a person removed from the directory is an approver until the next refresh."""
+    zed = DirectoryUser("zed@x.org", True, True, "zed")
+    snapshots = {
+        "now": store.fetched_to_snapshot("keycloak", {"g": GroupFetch(members=(zed,), approvers=(zed,))}),
+    }
+
+    async def load(conn):
+        return snapshots["now"], datetime.now(UTC)
+
+    monkeypatch.setattr(store, "load_snapshot", load)
+    clock = [datetime.now(UTC).timestamp()]
+    c = cfg(provider="keycloak")
+    pm = PanelMembership(Pool(), settings(30), now=lambda: clock[0])
+    assert approver_groups(await pm.view(c), c, "zed@x.org") == {"g"}
+    snapshots["now"] = store.fetched_to_snapshot("keycloak", {"g": GroupFetch(members=(), approvers=())})
+    clock[0] += 10
+    assert approver_groups(await pm.view(c), c, "zed@x.org") == {"g"}  # still inside the interval
+    clock[0] += 30
+    assert approver_groups(await pm.view(c), c, "zed@x.org") == frozenset()
