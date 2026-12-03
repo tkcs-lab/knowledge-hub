@@ -15,7 +15,7 @@ services:
     environment:
       KH_ENV: prod
       KH_ALLOWED_HOSTS: "knowledge-hub:8080"   # add the public host when KH_PUBLIC_URL is set
-      KH_DASHBOARD_URL: "https://kh.example.com"   # the dashboard address; used for pr_url in propose answers and kh move
+      KH_DASHBOARD_URL: "https://kh-dashboard.example.com"   # the dashboard address; used for pr_url in propose answers and kh move
       # Sign-in and OAuth: all four or none (docs/guides/runbook-identity.md).
       # KH_PUBLIC_URL: "https://kh.example.com"
       # KH_OIDC_ISSUER: "https://accounts.google.com"
@@ -137,7 +137,7 @@ services:
       KH_SETUP_PG_ADMIN_DSN_FILE: /run/secrets/kh_setup_pg_admin_dsn
       KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE: /run/secrets/kh_setup_forgejo_admin_token
       # The panel's own sign-in (not KH_PUBLIC_URL or KH_OIDC_*, which belong to the hub).
-      KH_PANEL_PUBLIC_URL: "https://kh.example.com"
+      KH_PANEL_PUBLIC_URL: "https://kh-dashboard.example.com"
       KH_PANEL_OIDC_ISSUER: "https://accounts.google.com"
       KH_PANEL_OIDC_CLIENT_ID: "example-panel-client-id.apps.example.com"
       KH_PANEL_OIDC_CLIENT_SECRET_FILE: /run/secrets/kh_panel_oidc_client_secret
