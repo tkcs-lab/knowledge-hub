@@ -89,6 +89,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## Final review
 
 - final: Review 1 (verdict changes, 1 blocking): the merge and close routes printed one audit line per request, so a posted comment had no line of its own (prs_write.py, p10); fixed in fix-1. Non-blocking findings of the review and of the security-reviewer go to the fix round of Finishing.
+- final: Review 2 approved the fix; its one non-blocking finding (a test for the refused path of the comment) joins the fix round.
 
 ## Finishing
 
