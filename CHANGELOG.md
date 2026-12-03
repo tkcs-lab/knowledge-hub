@@ -10,6 +10,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 - `KH_DASHBOARD_URL`: the https address of the hub's dashboard. When set, `propose_doc`, `propose_doc_deletion` and `kh move` return the address of the request in the dashboard instead of the git host's address.
 - `kh key create --workflow-url URL`: an https link to the workflow that uses a hub key; `kh key list` shows it as the last column (and `--json` as `workflow_url`). Migration 0009 adds the column and `kh.source_summary()`.
 - Panel: `GET /api/user/overview` (your groups, labels with document counts, approvers, a service status without detail text) and `GET /api/user/sources` (per group: the document repositories, the records by workflow key and the datasets with their last sync), both filtered by the groups you hold.
+- Panel: `GET /api/user/documents` (current documents you may read, filtered by label, tier, group and title, with paging) and `GET /api/user/documents/{id}` (one document with its Markdown body returned as text, its source link for technical documents and an unreviewed flag).
 
 ## [0.10.1] - 2026-12-01
 
