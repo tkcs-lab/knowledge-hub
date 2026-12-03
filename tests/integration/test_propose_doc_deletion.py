@@ -221,3 +221,23 @@ async def test_forgejo_failure(mcp_client, db, forgejo):
     forgejo.fail_next("pulls", 500)
     res = await call(mcp_client, {"id": f"doc:{doc}"})
     assert res.is_error and res.text.endswith(errors.PROPOSE_FAILED)
+
+
+async def test_pr_url_is_dashboard_link_when_set(mcp_client, db, forgejo, deps):
+    deps.settings = deps.settings.model_copy(update={"dashboard_url": "https://kh.example.test"})
+    doc, _ = make_doc(db, forgejo)
+    forgejo.repos["kb-all"].pulls.extend(
+        {"number": n, "state": "open", "head": {"ref": f"other/{n}"}, "user": {"login": "someone"}}
+        for n in range(1, 7)
+    )
+    res = await call(mcp_client, {"id": f"doc:{doc}"})
+    assert not res.is_error, res.text
+    assert res.data["pr_number"] == 7
+    assert res.data["pr_url"] == "https://kh.example.test/#/request/kb-all/7"
+    assert "forgejo.test" not in res.text
+
+
+async def test_pr_url_is_host_address_when_not_set(mcp_client, db, forgejo):
+    doc, _ = make_doc(db, forgejo)
+    res = await call(mcp_client, {"id": f"doc:{doc}"})
+    assert res.data["pr_url"].startswith("https://forgejo.test/") and res.data["pr_url"].endswith("/pulls/1")

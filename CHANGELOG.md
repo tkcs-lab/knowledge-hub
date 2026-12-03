@@ -4,6 +4,10 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- `KH_DASHBOARD_URL`: the https address of the hub's dashboard. When set, `propose_doc`, `propose_doc_deletion` and `kh move` return the address of the request in the dashboard instead of the git host's address.
+
 ## [0.10.1] - 2026-12-01
 
 ### Added

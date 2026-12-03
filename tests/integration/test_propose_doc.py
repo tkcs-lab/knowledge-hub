@@ -325,3 +325,21 @@ async def test_supersedes_defaults_leave_existing_behaviour(mcp_client, seeded_d
     assert not res.is_error, res.text
     assert "supersedes" not in forgejo.files("kb-all", res.data["branch"])["guides/new.md"]
     assert "Supersedes" not in forgejo.repos["kb-all"].pulls[0]["body"]
+
+
+async def test_pr_url_is_dashboard_link_when_set(mcp_client, seeded_db, forgejo, deps):
+    deps.settings = deps.settings.model_copy(update={"dashboard_url": "https://kh.example.test"})
+    forgejo.repos["kb-all"].pulls.extend(
+        {"number": n, "state": "open", "head": {"ref": f"other/{n}"}, "user": {"login": "someone"}}
+        for n in range(1, 7)
+    )
+    res = await call(mcp_client)
+    assert not res.is_error, res.text
+    assert res.data["pr_number"] == 7
+    assert res.data["pr_url"] == "https://kh.example.test/#/request/kb-all/7"
+    assert "forgejo.test" not in res.text
+
+
+async def test_pr_url_is_host_address_when_not_set(mcp_client, seeded_db, forgejo):
+    res = await call(mcp_client)
+    assert res.data["pr_url"] == "https://forgejo.test/kh/kb-all/pulls/1"

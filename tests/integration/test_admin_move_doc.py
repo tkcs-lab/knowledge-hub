@@ -359,3 +359,26 @@ async def test_add_merged_with_failing_removal_logs_nothing(db, forgejo, deps, m
 
 async def test_unknown_document_is_not_found(deps, db, forgejo):
     assert await refused(deps, "doc:00000000-0000-4000-8000-000000000000") == errors.NOT_FOUND
+
+
+async def test_move_prints_dashboard_links_when_set(deps, db, forgejo):
+    deps.settings = deps.settings.model_copy(update={"dashboard_url": "https://kh.example.test"})
+    doc, _ = make_doc(db, forgejo)
+    res = await move(deps, f"doc:{doc}")
+    assert res["add_pr_url"] == "https://kh.example.test/#/request/kb-mgmt/1"
+    assert res["remove_pr_url"] == "https://kh.example.test/#/request/kb-all/1"
+    (rem,) = pulls(forgejo, "kb-all")
+    assert rem["body"].startswith(
+        "Accept only after request 1 in kb-mgmt is accepted; "
+        "until then the document is missing from both groups' index."
+    )
+    assert "forgejo.test" not in rem["body"]
+
+
+async def test_move_unchanged_when_not_set(deps, db, forgejo):
+    doc, _ = make_doc(db, forgejo)
+    res = await move(deps, f"doc:{doc}")
+    assert res["add_pr_url"] == "https://forgejo.test/kh/kb-mgmt/pulls/1"
+    assert res["remove_pr_url"] == "https://forgejo.test/kh/kb-all/pulls/1"
+    (rem,) = pulls(forgejo, "kb-all")
+    assert rem["body"].startswith(f"Merge only after {res['add_pr_url']} is merged")
