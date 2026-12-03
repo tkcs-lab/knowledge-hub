@@ -110,7 +110,7 @@ def test_root_serves_index_with_session(client, tmp_path):
     _signed_in(client, tmp_path)
     r = client.get("/")
     assert r.status_code == 200
-    assert "<title>kh admin</title>" in r.text
+    assert "<title>Knowledge hub</title>" in r.text
     assert client.get("/api/whoami").json() == {"email": "admin@example.test"}
 
 
