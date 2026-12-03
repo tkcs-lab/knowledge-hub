@@ -18,7 +18,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-hub-review-url
 
-- pending
+- review: The worker could not run tld steps or the Postgres integration tests (no pgvector there). The orchestrator ran the roles check (none required), the scope check, the fast checks and the propose, deletion, move and tool-schema tests after the merge: all pass.
 
 ## p5-membership-context
 
