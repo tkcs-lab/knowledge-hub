@@ -160,6 +160,13 @@ def test_panel_service_is_wired(tmp_path, monkeypatch):
     assert settings.read_session_key() == b"x" * 40
 
 
+def test_dashboard_url_matches_panel_public_url():
+    data = _compose()["services"]
+    dashboard = data["knowledge-hub"]["environment"]["KH_DASHBOARD_URL"]
+    assert dashboard == data["knowledge-hub-panel"]["environment"]["KH_PANEL_PUBLIC_URL"]
+    assert re.fullmatch(r"https://[^/]+", dashboard)
+
+
 def test_example_config_has_admins():
     cfg = load_config(ROOT / "deploy" / "kh.example.yaml")
     assert isinstance(cfg.admins, list) and cfg.admins

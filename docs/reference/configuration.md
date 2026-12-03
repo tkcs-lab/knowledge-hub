@@ -72,6 +72,7 @@ Read by `kh serve` (the view) and by `kh directory` and `kh setup`. The sync is 
 | `KH_FORGEJO_BOT_TOKEN_FILE` | none | Token of the `bot_login` account, used only to open `propose_doc` pull requests. |
 | `KH_FORGEJO_INDEXER_TOKEN_FILE` | none | Read-only token of the `indexer_login` account. Required when `KH_FORGEJO_URL` is set. |
 | `KH_TECH_POLL_MINUTES` | `60` | Minutes between polls that queue a `git_push` job for every repo in `tech_repos`, 0 to 10080; 0 switches the poll off. Needs `KH_FORGEJO_URL`. |
+| `KH_DASHBOARD_URL` | none | Optional hub setting: `https://host` with no path, the address of the dashboard. When set, `pr_url` of `propose_doc` and `propose_doc_deletion` and the links of `kh move` are dashboard addresses instead of git host addresses. |
 | `KH_WEBHOOK_HMAC_FILE` | none | Secret for `X-Forgejo-Signature`. A missing or empty secret makes `/webhooks/forgejo` answer 401. `kh setup` also writes it into the org webhook. |
 
 ### Setup credentials (`kh setup` only)
@@ -100,7 +101,10 @@ The `kh serve` service never mounts these files. The hub never holds admin crede
 | `KH_PANEL_SESSION_KEY_FILE` | none | File with the key that signs the sign-in and session cookies; at least 32 bytes after stripping. Required. Not the OIDC client secret. |
 | `KH_PANEL_SESSION_HOURS` | `8` | 1 to 24: lifetime of the session cookie. |
 | `KH_PANEL_HUB_URL` | `http://knowledge-hub:8080` | Where the Health tab calls `/healthz` of the hub. |
+| `KH_PANEL_DEV_USER` | none | An email that is always signed in as an ordinary person (not an administrator), with no sign-in; the other `KH_PANEL_*` sign-in variables become optional. Only with `KH_ENV` `dev` or `test`. |
 | `KH_PANEL_DEV_ADMIN` | none | An email that is always the administrator, with no sign-in; the other `KH_PANEL_*` sign-in variables become optional. Only with `KH_ENV` `dev` or `test` (`KH_PANEL_DEV_ADMIN is only allowed when KH_ENV is dev or test`). |
+
+The panel signs in any verified email the identity provider lets in; `admins` in `kh.yaml` only decides who also gets the administration tabs.
 
 The subprocesses of the panel get every `KH_*` variable except `KH_PANEL_*`, so the panel container also carries the credentials `kh check` and `kh setup plan` need; `deploy/compose.example.yaml` lists them.
 
@@ -172,15 +176,15 @@ Removed settings: `KH_FORGEJO_ORG` (now `org:` in `kh.yaml`), `KH_MAX_RAW_BYTES`
 | Command | Use |
 |---|---|
 | `kh serve [--port 8080]` | Run the HTTP app and the job worker. Exits with code 75 after finishing running requests and jobs (up to 60 s) when `kh.yaml` changes validly and `KH_CONFIG_WATCH_SECONDS` is above 0; the restart policy of the container starts it again. `/healthz` answers `ok` with the header `X-KH-Config-Digest`. |
-| `kh panel serve [--port 8081]` | Run the admin panel: sign-in, the six tabs and the write path through the admin commands. One process; see "Admin panel" in the runbook. Exit 2 on a settings error. |
+| `kh panel serve [--port 8081]` | Run the dashboard for every signed-in person and the administration tabs for `admins`: sign-in, the six tabs and the write path through the admin commands. One process; see "Admin panel" in the runbook. Exit 2 on a settings error. |
 | `kh migrate` | Apply the pending migrations as `kh_migrator`. Refuses a database that predates the baseline. |
 | `kh setup plan\|apply --config kh.yaml` | Check or build the environment; see below. |
 | `kh label add\|rename\|archive\|unarchive\|remove\|list` | Edit the labels of `kh.yaml` and apply the change; see `kh admin commands`. |
 | `kh group add\|remove\|archive\|unarchive\|member\|approver\|list` | Edit the groups of `kh.yaml` and apply the change. |
 | `kh repo list\|add\|set\|remove` | Edit `tech_repos` of `kh.yaml` (the technical repos, T0a) and apply the change; see `kh admin commands`. |
 | `kh person add\|remove\|list` | Edit `people` (and with `--from-groups` the group lists) and apply the change. |
-| `kh key create --group G [--tools t1,t2] --name N [--expires-days D] [--out FILE]` | Create a hub key (`khk_<id>.<secret>`) for one active group. Default tools `search,ingest_record`; `ingest_record` is for hub keys only (a Claude connector cannot call it); `--tools move_item` gives `key: unknown tool move_item`, because moves are `kh move`. The key is shown once (or written to FILE, mode 0600). With `--out FILE` the file holds the line `key: khk_<id>.<secret>`; the bearer value is the part after `key: `. Errors, exit 1: `key: group <G> is not an active group`, `key: unknown tool <t>`, `key: tool <t> cannot be given to a key`, `key: name <N> is not valid`. |
-| `kh key list [--json]` | Tab-separated `id name group tools expires last_used status` (`active`, `expired` or `revoked`); never a secret. |
+| `kh key create --group G [--tools t1,t2] --name N [--expires-days D] [--workflow-url URL] [--out FILE]` | Create a hub key (`khk_<id>.<secret>`) for one active group. Default tools `search,ingest_record`; `ingest_record` is for hub keys only (a Claude connector cannot call it); `--tools move_item` gives `key: unknown tool move_item`, because moves are `kh move`. `--workflow-url` is an https link to the workflow that uses the key. The key is shown once (or written to FILE, mode 0600). With `--out FILE` the file holds the line `key: khk_<id>.<secret>`; the bearer value is the part after `key: `. Errors, exit 1: `key: group <G> is not an active group`, `key: unknown tool <t>`, `key: tool <t> cannot be given to a key`, `key: name <N> is not valid`. |
+| `kh key list [--json]` | Tab-separated `id name group tools expires last_used status workflow_url` (`active`, `expired` or `revoked`; `--json` gives `workflow_url` as a field); never a secret. |
 | `kh key revoke ID` | Revoke a key; `key: <id> not found` exits 1. |
 | `kh directory sync [--once \| --every N] [--accept-change]` | Fetch the groups of the provider and store the snapshot. Exit 0, 1 (`directory: <provider>: <reason>`) or 3 (refused change: rerun with `--accept-change`). `--every` loops and logs errors; the previous snapshot stays; it also reads `kh.yaml` after each sleep and exits with code 75 on a valid change (see `KH_CONFIG_WATCH_SECONDS`). Run it as a separate service with its own secret files. |
 | `kh directory plan` | Print group, person and skip counts and one `skip <group> <role> <who>: <reason>` line per skip; exit 1 when the snapshot is missing or stale. |
