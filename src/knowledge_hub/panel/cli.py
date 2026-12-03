@@ -11,10 +11,11 @@ import uvicorn
 from pydantic import ValidationError
 
 from knowledge_hub.config import load_config
-from knowledge_hub.db.pool import make_indexer_pool
+from knowledge_hub.db.pool import make_app_pool, make_indexer_pool
 from knowledge_hub.oauth.upstream import UpstreamClient, UpstreamConfig
 from knowledge_hub.panel.app import build_panel_app
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.membership import PanelMembership
 from knowledge_hub.panel.session import Signer
 from knowledge_hub.panel.settings import PanelSettings
 from knowledge_hub.settings import load_settings
@@ -54,8 +55,10 @@ async def _serve(port: int) -> int:
             client,
         )
     pool = make_indexer_pool(hub_settings)
+    app_pool = make_app_pool(hub_settings)
     try:
         await pool.open()
+        await app_pool.open()
         ctx = PanelContext(
             settings=panel_settings,
             signer=signer,
@@ -63,6 +66,8 @@ async def _serve(port: int) -> int:
             load_config=lambda: load_config(config_file),
             pool=pool,
             hub_settings=hub_settings,
+            app_pool=app_pool,
+            membership=PanelMembership(app_pool, hub_settings),
         )
         app = build_panel_app(ctx)
         server = uvicorn.Server(
@@ -72,6 +77,7 @@ async def _serve(port: int) -> int:
         return 0
     finally:
         await pool.close()
+        await app_pool.close()
         if client is not None:
             await client.aclose()
 
