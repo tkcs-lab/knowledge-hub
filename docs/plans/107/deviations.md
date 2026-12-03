@@ -54,7 +54,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p11-ui-shell-overview
 
-- pending
+- worker: Admin tab scripts are still imported for everyone; the Administration nav and the admin sections appear only when /api/me says is_admin. Not loading them would need dynamic imports, which conflicts with test_datasets_tab_is_registered. The admin routes answer 403 for a non-admin (p6), so the effect is a script download, not access.
+- scope: tests/unit/test_panel_app.py is outside the touches list: one assertion changed from the old title `kh admin` to `Knowledge hub`; accepted.
+- review: The worker reported status=blocked only because tld steps did not run; the orchestrator ran the roles check (none required), the scope check and the checks. The worker did not re-run the full suite after its last fix; the full suite runs at the dod.
 
 ## p12-ui-documents-requests
 
