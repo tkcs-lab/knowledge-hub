@@ -5,7 +5,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-migration-keys
 
-- pending
+- retry: The first run stopped because tests/integration/test_schema_tables.py lists the api_keys columns; the orchestrator sent the worker back to add the workflow_url column to that test.
+- worker: The worker also renamed test_eight_migrations_are_shipped to test_nine_migrations_are_shipped.
+- conflict: CHANGELOG.md conflicted with the p4 entry; both entries kept.
+- review: The worker could not run tld steps; the orchestrator ran the roles check (none required), the scope check and the checks. The migration SQL equals plan section 3.6 character for character.
 
 ## p2-catalog-view
 
