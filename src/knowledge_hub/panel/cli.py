@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from knowledge_hub.config import load_config
 from knowledge_hub.db.pool import make_app_pool, make_indexer_pool
 from knowledge_hub.forgejo.reader import ForgejoReader
+from knowledge_hub.forgejo.sudo import ForgejoSudo
 from knowledge_hub.oauth.upstream import UpstreamClient, UpstreamConfig
 from knowledge_hub.panel.app import build_panel_app
 from knowledge_hub.panel.context import PanelContext
@@ -71,6 +72,26 @@ async def _serve(port: int) -> int:
                 readers[config.org] = ForgejoReader(forgejo_url, indexer_token, config.org)
             return readers[config.org]
 
+    sudos: dict[str, ForgejoSudo] = {}
+    make_sudo = None
+    admin_token_file = hub_settings.setup_forgejo_admin_token_file
+    if forgejo_url and admin_token_file:
+        try:
+            admin_token = admin_token_file.read_text().strip()
+        except OSError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
+        def make_sudo(config):  # type: ignore[no-redef]
+            if config.org not in sudos:
+                sudos[config.org] = ForgejoSudo(
+                    forgejo_url,
+                    admin_token,
+                    config.org,
+                    frozenset({config.bot_login, config.indexer_login}),
+                )
+            return sudos[config.org]
+
     pool = make_indexer_pool(hub_settings)
     app_pool = make_app_pool(hub_settings)
     try:
@@ -86,6 +107,7 @@ async def _serve(port: int) -> int:
             app_pool=app_pool,
             membership=PanelMembership(app_pool, hub_settings),
             make_reader=make_reader,
+            make_sudo=make_sudo,
         )
         app = build_panel_app(ctx)
         server = uvicorn.Server(
@@ -96,6 +118,8 @@ async def _serve(port: int) -> int:
     finally:
         for reader in readers.values():
             await reader.aclose()
+        for sudo in sudos.values():
+            await sudo.aclose()
         await pool.close()
         await app_pool.close()
         if client is not None:
