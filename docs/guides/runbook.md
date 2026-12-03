@@ -12,19 +12,36 @@ The install is in the [deployment guide](deployment.md), section "First deploy";
 
 Sign-in with OAuth, the directory providers and hub keys for n8n are in [runbook-identity](runbook-identity.md).
 
-## Admin panel
+## Dashboard and admin panel
 
-The admin panel is `kh panel serve`, a separate service of the same image (`knowledge-hub-panel` in `deploy/compose.example.yaml`). Administrators sign in with the company account and manage labels, groups, people and technical repos, watch the indexing pipeline and read the health of the stack, without a shell. It holds the setup admin credentials (Forgejo and Postgres), the `kh_indexer` and migrator passwords, its own OIDC client secret and a session key; `kh serve` holds none of the admin credentials, so keep the panel on a private network or behind an access proxy. The reasons are in [design](../architecture/design.md#admin-panel).
+The dashboard is `kh panel serve`, a separate service of the same image (`knowledge-hub-panel` in `deploy/compose.example.yaml`, called kh-admin in some deployments). Every person with a group signs in with the company account and sees Requests, Documents and Overview (what they see is in the [dashboard guide](dashboard.md)). Administrators, the people in `admins`, also get the admin tabs: they manage labels, groups, people and technical repos, watch the indexing pipeline and read the health of the stack, without a shell. It holds the setup admin credentials (Forgejo and Postgres), the `kh_indexer` and migrator passwords, its own OIDC client secret and a session key; `kh serve` holds none of the admin credentials, so keep the panel on a private network or behind an access proxy. The reasons are in [design](../architecture/design.md#dashboard-and-admin-panel).
 
 **First start, in this order.**
 
 1. At the OIDC provider create a client for the panel (Google: a Web application client; Keycloak: a confidential client with the standard flow) and add the redirect URI `https://<panel host>/auth/callback`.
 2. Write two secret files: the client secret (`kh_panel_oidc_client_secret`) and a session key of at least 32 bytes (`head -c 48 /dev/urandom | base64 > kh_panel_session_key`). Secrets never go through chat or the repository.
-3. Add your email, in lower case, under `admins:` in `kh.yaml`. Only that list decides who gets in, and it is read again on every request; the panel cannot edit it.
+3. Add the email of each administrator, in lower case, under `admins:` in `kh.yaml`. Only that list decides who gets the admin tabs, and it is read again on every request; the panel cannot edit it. Every other person with a group in `people` or the directory signs in as an ordinary person.
 4. Start the `knowledge-hub-panel` service with the `KH_PANEL_*` variables of [configuration](../reference/configuration.md#admin-panel-kh-panel-serve-only). Every kh container (`knowledge-hub`, `-directory`, `-panel`, one-off commands) must run the same image tag: an older image refuses a `kh.yaml` that has `admins`.
-5. Open the panel address, sign in, and check that a person who is not in `admins` sees `not an administrator`.
+5. Open the panel address and sign in. An administrator sees the group `Administration`; a person who is not in `admins` sees only Requests, Documents and Overview, and `/api/groups` answers `forbidden` for them. A person in no group sees `You hold no group yet. Ask an administrator to add you.`
 
-**The six tabs.**
+**For Accept and Decline.** Set `KH_DASHBOARD_URL` (`https://<panel host>`, no path) on the `knowledge-hub` service and restart it: the proposal tools and `kh move` then hand out dashboard links instead of git host links, and the panel and the hub run the same image tag. The panel itself needs the indexer token (reads) and the setup Forgejo admin token (merge as the person, with `Sudo`). Every approver needs a Forgejo account: its login equal to the `login` in `people`, the same email, and one login per email (two logins with one email are refused); `kh setup` never creates it. Without it the person gets `no_account` (see the next section).
+
+### Merging from the dashboard
+
+An approver opens a request, reads the diff and presses Accept; the panel merges as them through the git host. The screen shows these fixed texts (the API codes are in brackets):
+
+| Text | Code | What the operator does |
+|---|---|---|
+| `You have no account in the document store for your login. Ask an administrator.` | `no_account` | No account: create the Forgejo account with the person's `people` login and email (`kh setup plan` lists the missing ones). Two logins with the same email answer `You may not do this.`: remove one. |
+| `The document store refused this. The request may conflict with a newer change, or your approver rights may not be applied yet. Try again in a few minutes.` | `refused` | Refused: check that the person is in the group's approve team (`kh setup apply --only forgejo` applies it, directory changes take up to about 21 minutes) and that the pull request has no conflict. |
+| `The request changed or now conflicts with a newer change. Reload and review it again.` | `changed` | Changed: nothing to fix; the person reloads and reviews the new head. A repeated `changed` means a conflict: the requester asks again. |
+| `This request changes more than one Markdown document or is too large to review here. Ask an administrator.` | `not_reviewable` | Merge it in Forgejo, as before. |
+| `The document store did not answer. Try again.` | `unavailable` | Check that Forgejo is up and the site-admin token file is valid. |
+| `You may not do this.` | `forbidden` | The person is not an approver of the group. |
+
+One JSON line per attempt (`email`, `login`, `session_iat`, `repo`, `number`, `head_sha`, `action`, `outcome`) goes to the panel's standard output. A write needs a sign-in younger than 60 minutes; the page signs the person in again by itself. When the panel has no site-admin token it answers `not_configured` and Accept is off.
+
+### Administration tabs
 
 | Tab | What it does |
 |---|---|
@@ -37,13 +54,13 @@ The admin panel is `kh panel serve`, a separate service of the same image (`know
 
 **How a change reaches the hub.** Every change has Preview (a dry run that shows the diff of `kh.yaml` and writes nothing) and Apply, which stays disabled until a Preview of the same values succeeded. The panel runs the same `kh label|group|person|repo` commands as the command line, one at a time. After a successful Apply the file has changed; within `KH_CONFIG_WATCH_SECONDS` plus the debounce (about 20 seconds with the default 10) `kh serve` finishes its running jobs and exits with code 75, the container restarts it, and the Health `hub` check turns ok again. While it shows `the hub runs an older kh.yaml than the one on disk` the restart is still pending. A change made only to `admins`, to comments or to formatting restarts nothing. The directory sync service restarts itself the same way, but later: it polls the file once per sync interval and waits two polls, so one to two intervals (5 to 10 minutes at `--every 300`) after a valid change. The panel container does not mount `KH_SETUP_SLACK_WEBHOOKS_FILE` in the example: a change on a group that has `slack_channel` then ends with `! slack hook <repo>: no URL for group <g> in KH_SETUP_SLACK_WEBHOOKS_FILE` and exit 2 until you mount the file. The host directory of `./config` must be writable by the container user, because the panel writes a lock file and a temporary file next to `kh.yaml`.
 
-**When `kh.yaml` is invalid.** The panel fails closed: nobody counts as an administrator while the file is invalid, so requests answer 401 and the sign-in ends with 403 `panel unavailable: kh.yaml is invalid`. `kh serve` keeps serving the config it loaded and does not restart. Fix the file by hand, or with `kh label|group|person|repo` on the command line, then sign in again. Do not hand-edit `kh.yaml` while an operation runs: the command checks the file again before it writes and refuses with `admin: kh.yaml changed while the command ran; run it again` (the panel shows the text; run the operation again). Another change that runs at the same moment gives `Another change is running; try again in a minute`.
+**When `kh.yaml` is invalid.** The panel fails closed: nobody counts as a signed-in person while the file is invalid, so requests answer 401 and the sign-in ends with 403 `panel unavailable: kh.yaml is invalid`. `kh serve` keeps serving the config it loaded and does not restart. Fix the file by hand, or with `kh label|group|person|repo` on the command line, then sign in again. Do not hand-edit `kh.yaml` while an operation runs: the command checks the file again before it writes and refuses with `admin: kh.yaml changed while the command ran; run it again` (the panel shows the text; run the operation again). Another change that runs at the same moment gives `Another change is running; try again in a minute`.
 
 **A failed job.** The worker retries a failed job five times. A job that failed all five times is dead and shows in the Pipeline tab with its last error; fix the cause (Forgejo, Ollama, the database), then press Retry. Retry puts the job back with a fresh attempt count and keeps its last error. A job left in `running` for over an hour (the hub stopped mid-job) is put back with Reclaim; a job that waited long in the queue and is really still running can then run twice, which costs only repeated work.
 
 **Rebuild is asynchronous.** The panel never runs `kh rebuild` itself (it needs the embedding model and cannot finish in the timeout on a CPU). Rebuild deletes the indexed head of the repo and queues one sync job; the hub's worker runs it. The Pipeline tab shows the queue and the new head when it is done. From a shell the same is `kh rebuild --repo R --queue`. If the `hub` check warns that the hub runs an older `kh.yaml`, the worker may still use the old repo list: wait for the restart first.
 
-**Accepted risks.** A signed session cookie lives up to `KH_PANEL_SESSION_HOURS` (8 hours by default): removing an email from `admins` takes effect on the next request, but a stolen cookie is not revoked earlier for a person who stays in `admins`. Do not run the panel next to a tool that renders `kh.yaml` from its own registry (the compose repo's kh tab): it would drop `admins` and overwrite `tech_repos`.
+**Accepted risks.** A signed session cookie lives up to `KH_PANEL_SESSION_HOURS` (8 hours by default): removing an email from `admins` takes effect on the next request, but a stolen cookie is not revoked earlier for a person who stays in `admins`. For an ordinary person the same cookie carries approver power, which is why writes need a sign-in younger than 60 minutes. Do not run the panel next to a tool that renders `kh.yaml` from its own registry (the compose repo's kh tab): it would drop `admins` and overwrite `tech_repos`.
 
 ## Routine tasks
 
