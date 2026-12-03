@@ -286,3 +286,11 @@ def test_failed_comment_is_audited_and_request_stays_open(env, capsys, monkeypat
         ("comment", "unavailable"),
         ("close", "unavailable"),
     ]
+
+
+def test_non_ascii_digit_number_is_audited_not_a_500(env, capsys):
+    e = env()
+    r = e.post("/api/user/requests/kb-all/²/merge")
+    assert r.status_code in (400, 404)
+    (line,) = audit_lines(capsys)
+    assert line["number"] == "²" and line["action"] == "merge"

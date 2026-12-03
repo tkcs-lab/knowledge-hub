@@ -204,7 +204,7 @@ def _write_route(ctx: PanelContext, action: str):  # type: ignore[no-untyped-def
             "login": "",
             "session_iat": person.iat,
             "repo": request.path_params["repo"],
-            "number": int(raw_number) if raw_number.isdigit() else raw_number,
+            "number": int(raw_number) if raw_number.isascii() and raw_number.isdigit() else raw_number,
             "head_sha": "",
             "action": action,
             "outcome": "",
