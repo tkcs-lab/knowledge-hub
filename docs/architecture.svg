@@ -66,6 +66,8 @@
 <polygon points="646,284 638,292 635,283" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
 <line x1="177" y1="444" x2="399" y2="284" stroke="#1f2328" stroke-width="1" stroke-dasharray="6 4"/>
 <polygon points="399,284 394,294 388,286" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
+<line x1="162" y1="564" x2="414" y2="88" stroke="#1f2328" stroke-width="1" stroke-dasharray="6 4"/>
+<polygon points="414,88 414,99 405,94" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
 <line x1="152" y1="564" x2="152" y2="88" stroke="#1f2328" stroke-width="1" stroke-dasharray="6 4"/>
 <polygon points="152,88 157,98 147,98" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
 <line x1="183" y1="564" x2="665" y2="284" stroke="#1f2328" stroke-width="1" stroke-dasharray="6 4"/>
