@@ -19,7 +19,7 @@ def _files():
 
 def test_static_files_present_and_readable():
     names = {f.name for f in _files()}
-    assert {"index.html", "panel.css", "app.js"} <= names
+    assert {"index.html", "panel.css", "app.js", "dash.js"} <= names
     for f in _files():
         assert f.read_bytes()
 
@@ -195,3 +195,21 @@ def test_datasets_tab_is_registered():
 
 def test_pipeline_has_the_move_form():
     assert "item.move" in _text("pipeline.js")
+
+
+def test_index_has_user_and_admin_navs():
+    text = _text("index.html")
+    user = ("requests", "documents", "overview")
+    admin = ("groups", "labels", "repos", "datasets", "pipeline", "health")
+    for tab in user + admin:
+        assert f'data-tab="{tab}"' in text
+    assert 'aria-label="Administration"' in text
+    assert re.search(r'<nav[^>]*aria-label="Administration"[^>]*\shidden', text)
+    assert text.index("/static/dash.js") < text.index("/static/app.js")
+
+
+def test_app_js_stores_hash_for_signin():
+    text = _text("app.js")
+    assert "kh_hash" in text and "/auth/login" in text
+    assert "reauth" in text
+    assert "/api/me" in text

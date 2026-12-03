@@ -73,3 +73,17 @@ td.status.ok { color: var(--ok); }
 td.status.warn { color: var(--warn); }
 td.status.fail { color: var(--fail); }
 td.status.na { color: var(--muted); }
+nav[hidden] { display: none; }
+.nav-group { flex-wrap: wrap; }
+.nav-admin { border-top: 1px dashed var(--line); }
+.nav-title { color: var(--muted); font-weight: 600; margin-right: 0.25rem; }
+.badges { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.5rem 0; padding: 0; list-style: none; }
+.badge { display: inline-flex; gap: 0.35rem; align-items: baseline; border: 1px solid currentColor; border-radius: 999px; padding: 0.1rem 0.7rem; font-weight: 600; }
+.badge.ok { color: var(--ok); }
+.badge.warn { color: var(--warn); }
+.badge.fail { color: var(--fail); }
+.badge.na { color: var(--muted); }
+.source-block { margin: 0.5rem 0 1rem; }
+.diff-add { color: var(--ok); }
+.diff-del { color: var(--fail); }
+.diff-hunk { color: var(--accent); }
