@@ -66,7 +66,7 @@ The compose example has three networks: `db` and `kh` are internal (no internet)
 - Directory sync with Google: `oauth2.googleapis.com` and `admin.googleapis.com`. With Keycloak: only the internal admin URL.
 - The panel needs egress to the issuer of its own sign-in (`KH_PANEL_OIDC_ISSUER`).
 
-The paths that may be reachable from the internet are listed in the [identity runbook](runbook-identity.md), "Public paths". Do not copy that list into a proxy rule set from here. The panel is used by all staff but never published on the internet: put it on a private network or behind an access proxy that lets staff through; `KH_DASHBOARD_URL` is the address people get in proposal links.
+The paths that may be reachable from the internet are listed in the [identity runbook](runbook-identity.md), "Public paths". Do not copy that list into a proxy rule set from here. The panel is used by all staff but never published on the internet: put it on a private network or behind an access proxy that lets staff through; `KH_DASHBOARD_URL` is the address people get in proposal links. The dashboard must not share an origin with the hub: give it its own host (`https://kh-dashboard.example.com` in the example, for both `KH_DASHBOARD_URL` and `KH_PANEL_PUBLIC_URL`), because the panel process holds the site-admin token and the session cookie.
 
 ## Secrets
 

@@ -27,6 +27,10 @@ class ForgejoHttpError(ForgejoError):
         self.status = status
 
 
+class ForgejoTooLarge(ForgejoError):
+    """A response was longer than the caller's byte limit."""
+
+
 class ForgejoRefused(ForgejoError):
     """A write was refused locally by the guard before anything was sent."""
 
@@ -82,6 +86,25 @@ class _Http:
         if resp.status_code not in ok:
             raise ForgejoHttpError(f"{method} {path} failed: HTTP {resp.status_code}", resp.status_code)
         return resp
+
+    async def _get_capped(
+        self, path: str, *, params: dict[str, Any] | None = None, max_bytes: int | None
+    ) -> tuple[bytes, bool]:
+        """GET ``path`` and read at most ``max_bytes + 1`` bytes; the flag is True when it was cut."""
+        buf = bytearray()
+        try:
+            async with self._http.stream("GET", path, params=params) as resp:
+                if resp.status_code != 200:
+                    raise ForgejoHttpError(f"GET {path} failed: HTTP {resp.status_code}", resp.status_code)
+                async for chunk in resp.aiter_bytes():
+                    buf.extend(chunk)
+                    if max_bytes is not None and len(buf) > max_bytes:
+                        break
+        except httpx.HTTPError as exc:
+            raise ForgejoError(f"GET {path} failed: {type(exc).__name__}") from None
+        if max_bytes is None:
+            return bytes(buf), False
+        return bytes(buf[:max_bytes]), len(buf) > max_bytes
 
     async def _json(
         self,
@@ -146,13 +169,15 @@ class ForgejoReader(_Http):
                 break
         return entries
 
-    async def get_raw(self, repo: str, path: str, sha: str) -> str:
-        resp = await self._request(
-            "GET", f"{self._repo(repo)}/raw/{quote(path, safe='/')}", params={"ref": sha}
+    async def get_raw(self, repo: str, path: str, sha: str, max_bytes: int | None = None) -> str:
+        raw, cut = await self._get_capped(
+            f"{self._repo(repo)}/raw/{quote(path, safe='/')}", params={"ref": sha},
+            max_bytes=max_bytes,
         )
-        assert resp is not None
+        if cut:
+            raise ForgejoTooLarge(f"GET raw {path} failed: too large")
         try:
-            return resp.content.decode("utf-8")
+            return raw.decode("utf-8")
         except UnicodeDecodeError:
             raise ForgejoError(f"GET raw {path} failed: not UTF-8") from None
 
@@ -218,11 +243,10 @@ class ForgejoReader(_Http):
         return files, more
 
     async def pull_diff(self, repo: str, number: int, max_bytes: int = 204800) -> tuple[str, bool]:
-        resp = await self._request("GET", f"{self._repo(repo)}/pulls/{int(number)}.diff")
-        assert resp is not None
-        raw = resp.content
-        cut = len(raw) > max_bytes
-        return raw[:max_bytes].decode("utf-8", errors="replace"), cut
+        raw, cut = await self._get_capped(
+            f"{self._repo(repo)}/pulls/{int(number)}.diff", max_bytes=max_bytes
+        )
+        return raw.decode("utf-8", errors="replace"), cut
 
 
 def pull_summary(raw: dict[str, Any]) -> dict[str, Any]:

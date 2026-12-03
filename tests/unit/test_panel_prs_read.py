@@ -84,7 +84,7 @@ class Env:
 
 @pytest.fixture(autouse=True)
 def _raw(monkeypatch):
-    async def raw(self, repo, path, sha):  # the pulls fake has no raw endpoint
+    async def raw(self, repo, path, sha, max_bytes=None):  # the pulls fake has no raw endpoint
         return "text"
 
     monkeypatch.setattr(ForgejoReader, "get_raw", raw)
@@ -183,7 +183,7 @@ def _detail(e, number=1, **pull):
 def test_detail_shows_diff_and_new_text(env, monkeypatch):
     e = env(ANN)
 
-    async def raw(self, repo, path, sha):
+    async def raw(self, repo, path, sha, max_bytes=None):
         assert (repo, path, sha) == ("kb-all", "a.md", f"{1:040x}")
         return "# new"
 

@@ -143,3 +143,21 @@ async def test_close_http_error_carries_status(fake, sudo):
     with pytest.raises(ForgejoHttpError) as e:
         await sudo.close("kb-all", 99, "anna")
     assert e.value.status == 404
+
+
+async def test_no_cookie_is_kept_between_calls():
+    import httpx
+
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("cookie"))
+        return httpx.Response(200, json={"login": "x"}, headers={"Set-Cookie": "sess=abc; Path=/"})
+
+    s = ForgejoSudo("https://forgejo.test", "tok", "kh", frozenset(), transport=httpx.MockTransport(handler))
+    try:
+        await s._json("GET", "/user", headers={"Sudo": "anna"})
+        await s._json("GET", "/user", headers={"Sudo": "bob"})
+    finally:
+        await s.aclose()
+    assert seen == [None, None]

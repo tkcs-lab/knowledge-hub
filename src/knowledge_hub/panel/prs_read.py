@@ -7,7 +7,7 @@ from typing import Any
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from knowledge_hub.forgejo.reader import ForgejoError, ForgejoHttpError, pull_summary
+from knowledge_hub.forgejo.reader import ForgejoError, ForgejoHttpError, ForgejoTooLarge, pull_summary
 from knowledge_hub.panel.context import PanelContext
 from knowledge_hub.panel.gate import AudienceRoute
 from knowledge_hub.panel.membership import logins_of
@@ -204,7 +204,9 @@ async def _detail(ctx: PanelContext, view: PersonView, repo: str, number: int) -
         only = files[0] if len(files) == 1 and not files_cut else None
         if only is not None and only["path"].endswith(".md") and only["status"] != "removed":
             try:
-                text = await reader.get_raw(repo, only["path"], pull["head_sha"])
+                text = await reader.get_raw(repo, only["path"], pull["head_sha"], MAX_DIFF_BYTES)
+            except ForgejoTooLarge:
+                pass
             except ForgejoHttpError as exc:
                 if exc.status != 404:
                     raise

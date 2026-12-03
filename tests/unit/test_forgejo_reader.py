@@ -192,3 +192,29 @@ async def test_pull_diff_cut_and_decode(pfake, preader):
     pfake.add_pull("kb-all", 8, diff=b"ok\xff")
     text, cut = await preader.pull_diff("kb-all", 8)
     assert text == "ok�" and cut is False
+
+
+async def test_pull_diff_and_raw_stop_reading_after_the_limit():
+    import httpx
+
+    sent = {"chunks": 0}
+
+    async def body():
+        for _ in range(1000):
+            sent["chunks"] += 1
+            yield b"x" * 100
+
+    def handler(request):
+        return httpx.Response(200, content=body())
+
+    r = ForgejoReader("https://forgejo.test", "t", "kh", transport=httpx.MockTransport(handler))
+    try:
+        text, cut = await r.pull_diff("kb-all", 1, max_bytes=250)
+        assert cut is True and len(text) == 250
+        assert sent["chunks"] < 10
+        from knowledge_hub.forgejo.reader import ForgejoTooLarge
+
+        with pytest.raises(ForgejoTooLarge):
+            await r.get_raw("kb-all", "a.md", "abc", max_bytes=250)
+    finally:
+        await r.aclose()

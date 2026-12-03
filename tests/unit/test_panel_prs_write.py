@@ -286,3 +286,29 @@ def test_failed_comment_is_audited_and_request_stays_open(env, capsys, monkeypat
         ("comment", "unavailable"),
         ("close", "unavailable"),
     ]
+
+
+def test_non_ascii_digit_number_is_audited_not_a_500(env, capsys):
+    e = env()
+    r = e.post("/api/user/requests/kb-all/²/merge")
+    assert r.status_code in (400, 404)
+    (line,) = audit_lines(capsys)
+    assert line["number"] == "²" and line["action"] == "merge"
+
+
+def test_refused_comment_is_audited_as_forbidden_and_close_is_forbidden(env, capsys, monkeypatch):
+    from knowledge_hub.forgejo.sudo import SudoRefused
+
+    async def refuse(self, *args, **kwargs):
+        raise SudoRefused("forbidden")
+
+    monkeypatch.setattr(ForgejoSudo, "comment", refuse)
+    e = env(BOB)
+    r = e.post(CLOSE, {"comment": "bye"})
+    assert r.status_code == 403
+    assert e.fake.pull("kb-all", 1)["state"] == "open"
+    lines = audit_lines(capsys)
+    assert [(x["action"], x["outcome"]) for x in lines] == [
+        ("comment", "forbidden"),
+        ("close", "forbidden"),
+    ]
