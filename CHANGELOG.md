@@ -4,6 +4,10 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- `kh key create --workflow-url URL`: an https link to the workflow that uses a hub key; `kh key list` shows it as the last column (and `--json` as `workflow_url`). Migration 0009 adds the column and `kh.source_summary()`.
+
 ## [0.10.1] - 2026-12-01
 
 ### Added
