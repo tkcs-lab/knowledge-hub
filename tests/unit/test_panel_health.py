@@ -247,3 +247,25 @@ def test_route(env, monkeypatch):
         body = client.get("/api/health").json()
     assert body["checks"] == [{"id": "config", "status": "ok", "detail": ""}]
     datetime.fromisoformat(body["generated_at"])
+
+
+async def test_user_checks_are_the_five_ids_without_detail(env):
+    async with env.http(_ok_hub) as http:
+        got = await health.run_user_checks(env.ctx, http=http)
+    assert health.USER_CHECKS == ("database", "hub", "indexed", "embeddings", "directory")
+    assert got == [
+        {"id": "database", "status": "ok"},
+        {"id": "hub", "status": "ok"},
+        {"id": "indexed", "status": "ok"},
+        {"id": "embeddings", "status": "ok"},
+        {"id": "directory", "status": "n/a"},
+    ]
+
+
+async def test_run_checks_output_is_unchanged(env):
+    got = await _run(env)
+    assert list(got) == [
+        "config", "database", "migrations", "hub", "queue", "alerts", "indexed", "embeddings", "directory",
+    ]
+    assert got["hub"] == {"id": "hub", "status": "ok", "detail": ""}
+    assert got["directory"] == {"id": "directory", "status": "n/a", "detail": "no directory provider"}

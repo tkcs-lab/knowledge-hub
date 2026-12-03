@@ -100,6 +100,32 @@ def test_dev_admin(env):
     assert PanelSettings().dev_admin == "me@x.io"
 
 
+def test_dev_user(env):
+    apply, _ = env
+    apply(KH_PANEL_DEV_USER="Me@X.io")
+    only = "KH_PANEL_DEV_USER is only allowed when KH_ENV is dev or test"
+    with pytest.raises(ValidationError, match=only):
+        PanelSettings()
+    apply(KH_ENV="dev", KH_PANEL_DEV_USER="Me@X.io", KH_PANEL_DEV_ADMIN="a@x.io")
+    both = "KH_PANEL_DEV_USER and KH_PANEL_DEV_ADMIN are mutually exclusive"
+    with pytest.raises(ValidationError, match=both):
+        PanelSettings()
+    apply(
+        KH_ENV="dev",
+        KH_PANEL_DEV_USER="Me@X.io",
+        KH_PANEL_DEV_ADMIN=None,
+        KH_PANEL_PUBLIC_URL=None,
+        KH_PANEL_OIDC_ISSUER=None,
+        KH_PANEL_OIDC_CLIENT_ID=None,
+        KH_PANEL_OIDC_CLIENT_SECRET_FILE=None,
+        KH_PANEL_OIDC_ALLOWED_DOMAINS=None,
+        KH_PANEL_SESSION_KEY_FILE=None,
+    )
+    assert PanelSettings().dev_user == "me@x.io"
+    apply(KH_ENV="prod", KH_PANEL_DEV_USER=None)
+    assert PanelSettings().dev_user is None
+
+
 def test_short_session_key(env):
     _, tmp = env
     (tmp / "key").write_bytes(b"k" * 31 + b"\n")

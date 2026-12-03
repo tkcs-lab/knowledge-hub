@@ -41,9 +41,10 @@ def admin(fresh_db):
         yield conn
 
 
-async def _create(fresh_db, group="all", tools=("search",), name="n"):
+async def _create(fresh_db, group="all", tools=("search",), name="n", workflow_url=""):
     async with await psycopg.AsyncConnection.connect(fresh_db.dsn("kh_migrator", FRESH_DB)) as conn:
-        key = await create_key(conn, group=group, tools=list(tools), name=name, created_by="test")
+        key = await create_key(conn, group=group, tools=list(tools), name=name, created_by="test",
+                               workflow_url=workflow_url)
         await conn.commit()
     return key
 
@@ -186,13 +187,13 @@ def test_list_header_and_status(cli, admin):
     assert cli("revoke", ids[1])[1].strip() == f"revoked {ids[1]}"
     code, out = cli("list")
     lines = out.splitlines()
-    assert lines[0] == "id\tname\tgroup\ttools\texpires\tlast_used\tstatus"
+    assert lines[0] == "id\tname\tgroup\ttools\texpires\tlast_used\tstatus\tworkflow_url"
     by_id = {line.split("\t")[0]: line.split("\t") for line in lines[1:]}
-    assert by_id[ids[0]][-1] == "expired"
-    assert by_id[ids[1]][-1] == "revoked"
+    assert by_id[ids[0]][-2] == "expired"
+    assert by_id[ids[1]][-2] == "revoked"
     rows = json.loads(cli("list", "--json")[1])
     assert {r["id"] for r in rows} == set(ids)
-    assert set(rows[0]) == {"id", "name", "group", "tools", "expires", "last_used", "status"}
+    assert set(rows[0]) == {"id", "name", "group", "tools", "expires", "last_used", "status", "workflow_url"}
 
 
 def test_revoke_unknown_exits_1(cli):
@@ -203,3 +204,24 @@ def test_revoke_unknown_exits_1(cli):
 
 def test_key_tools_are_creatable(cli):
     assert cli("create", "--group", "all", "--tools", ",".join(KEY_TOOLS), "--name", "all")[0] == 0
+
+
+async def test_workflow_url_reads_back(fresh_db, admin):
+    key = await _create(fresh_db, workflow_url="https://n8n.example.test/workflow/1")
+    row = admin.execute("SELECT workflow_url FROM kh.api_keys WHERE id = %s", (_id(key),)).fetchone()
+    assert row == ("https://n8n.example.test/workflow/1",)
+    other = await _create(fresh_db, name="m")
+    row = admin.execute("SELECT workflow_url FROM kh.api_keys WHERE id = %s", (_id(other),)).fetchone()
+    assert row == ("",)
+
+
+@pytest.mark.parametrize("url", ["http://x", "https://x/a b", "https://u@x/w", "https://x/" + "a" * 291])
+async def test_workflow_url_check_refuses(fresh_db, url):
+    with pytest.raises(psycopg.errors.CheckViolation):
+        await _create(fresh_db, workflow_url=url)
+
+
+def test_cli_workflow_url_listed(cli):
+    assert cli("create", "--group", "all", "--name", "n", "--workflow-url", "https://x.test/w")[0] == 0
+    assert cli("list")[1].splitlines()[1].endswith("\thttps://x.test/w")
+    assert json.loads(cli("list", "--json")[1])[0]["workflow_url"] == "https://x.test/w"

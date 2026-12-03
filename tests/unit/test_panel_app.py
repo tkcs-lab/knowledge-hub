@@ -43,12 +43,19 @@ def _builder(ctx: PanelContext) -> list[Route]:
     ]
 
 
-def _ctx(tmp_path: Path, dev_admin: str | None = None, public: str | None = PUBLIC) -> PanelContext:
+def _ctx(
+    tmp_path: Path,
+    dev_admin: str | None = None,
+    public: str | None = PUBLIC,
+    dev_user: str | None = None,
+) -> PanelContext:
     cfg = tmp_path / "kh.yaml"
     cfg.write_text("")
     kw: dict = {"env": "dev", "config_file": cfg, "public_url": public}
     if dev_admin:
         kw["dev_admin"] = dev_admin
+    elif dev_user:
+        kw["dev_user"] = dev_user
     else:
         kw.update(
             oidc_issuer="https://idp.example.test",
@@ -93,17 +100,17 @@ def test_api_requires_session(client):
     assert r.headers["cache-control"] == "no-store"
 
 
-def test_root_redirects_to_login(client):
+def test_root_without_session_serves_page(client):
     r = client.get("/")
-    assert r.status_code == 302
-    assert r.headers["location"] == "/auth/login"
+    assert r.status_code == 200
+    assert "<html" in r.text
 
 
 def test_root_serves_index_with_session(client, tmp_path):
     _signed_in(client, tmp_path)
     r = client.get("/")
     assert r.status_code == 200
-    assert "<title>kh admin</title>" in r.text
+    assert "<title>Knowledge hub</title>" in r.text
     assert client.get("/api/whoami").json() == {"email": "admin@example.test"}
 
 
@@ -124,6 +131,21 @@ def test_csrf_rules(client, tmp_path):
         r = client.post("/api/post", headers=headers, content=b"{}")
         assert r.status_code == 403, headers
         assert r.json()["error"] == "csrf"
+
+
+def test_headers_include_trusted_types(client):
+    csp = client.get("/healthz").headers["content-security-policy"]
+    assert csp.endswith("require-trusted-types-for 'script'; trusted-types 'none'")
+    assert csp.startswith("default-src 'none'; script-src 'self'")
+
+
+def test_dev_user_is_ordinary(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_mod, "ROUTE_BUILDERS", (*app_mod.ROUTE_BUILDERS, _builder))
+    ctx = _ctx(tmp_path, dev_user="User@Example.test", public=None)
+    client = TestClient(build_panel_app(ctx), follow_redirects=False)
+    assert client.get("/api/me").json() == {"email": "user@example.test", "is_admin": False}
+    assert client.get("/api/whoami").status_code == 403
+    assert client.get("/").status_code == 200
 
 
 def test_security_headers(client):

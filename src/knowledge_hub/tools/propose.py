@@ -139,7 +139,12 @@ async def propose_doc(
         similar = await similar_items(
             call, f"{title}\n\n{body[:2000]}", group, exclude_repo=repo, exclude_key=id
         )
-        return {"pr_url": pull["html_url"], "pr_number": pull["number"], "branch": branch, "similar": similar}
+        pr_url = (
+            f"{deps.settings.dashboard_url}/#/request/{repo}/{pull['number']}"
+            if deps.settings.dashboard_url
+            else pull["html_url"]
+        )
+        return {"pr_url": pr_url, "pr_number": pull["number"], "branch": branch, "similar": similar}
     except (ForgejoError, KeyError, TypeError) as exc:
         log.warning("propose_doc failed: %s", exc)
         raise kh_error("propose_failed", errors.PROPOSE_FAILED) from None
@@ -155,6 +160,7 @@ def register(server: MCPServer, deps: Deps) -> None:
             "left empty it is set to the proposal date plus the server's review period (365 days by "
             "default), also when you change an existing document; to keep a document's date pass the "
             "review_by that get_doc returned. To change an existing document keep its supersedes list: "
-            "pass the supersedes that get_doc returned."
+            "pass the supersedes that get_doc returned. "
+            "When the hub has a dashboard address, pr_url is the address of the request in the dashboard."
         ),
     )(tool_guard("propose_doc", deps)(propose_doc))

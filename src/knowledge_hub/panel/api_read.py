@@ -14,6 +14,7 @@ from starlette.routing import Route
 from knowledge_hub.config import ConfigError, KhConfig
 from knowledge_hub.panel import stats
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.gate import AudienceRoute
 
 
 def _config_sha256(ctx: PanelContext) -> str | None:
@@ -50,9 +51,11 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
         return endpoint
 
     async def me(request: Request) -> Response:
-        return JSONResponse(
-            {"email": getattr(request.state, "email", None), "config_sha256": _config_sha256(ctx)}
-        )
+        person = request.state.person
+        body: dict[str, Any] = {"email": person.email, "is_admin": person.is_admin}
+        if person.is_admin:
+            body["config_sha256"] = _config_sha256(ctx)
+        return JSONResponse(body)
 
     async def labels(request: Request, config: KhConfig) -> dict[str, Any]:
         usage = await stats.label_usage(ctx.pool)
@@ -128,7 +131,7 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
         return JSONResponse(await stats.pipeline(ctx.pool))
 
     return [
-        Route("/api/me", me, methods=["GET"]),
+        AudienceRoute("/api/me", me, audience="user", methods=["GET"]),
         Route("/api/labels", with_config(labels), methods=["GET"]),
         Route("/api/groups", with_config(groups), methods=["GET"]),
         Route("/api/repos", with_config(repos), methods=["GET"]),

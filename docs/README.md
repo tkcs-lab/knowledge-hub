@@ -9,9 +9,10 @@ One row per doc. Open the rows that match your task, nothing else. Plans under `
 
 ## Guides
 
+- [Dashboard guide](guides/dashboard.md) - what a signed-in person sees and does on Requests, Documents and Overview; read when you explain or support the dashboard.
 - [Deployment guide](guides/deployment.md) - components, secrets, where each command runs, scheduled jobs, first deploy, checks and upgrade; read when you deploy or change the deploy files.
 - [Feeding a dataset from n8n](guides/feeds.md) - how a workflow keeps a dataset in step with a source system, with the Salesforce recipe; read when you build or change a feed.
-- [Knowledge hub runbook](guides/runbook.md) - routine tasks, alerts, moves, restore, rotation, releasing and the admin panel; read when you operate the hub.
+- [Knowledge hub runbook](guides/runbook.md) - routine tasks, alerts, moves, restore, rotation, releasing and the dashboard and admin panel; read when you operate the hub.
 - [Identity runbook](guides/runbook-identity.md) - sign-in, the directory, hub keys and the move to them; read when you work on sign-in or keys.
 
 ## Reference

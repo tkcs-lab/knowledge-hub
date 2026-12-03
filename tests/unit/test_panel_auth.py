@@ -12,8 +12,9 @@ from starlette.testclient import TestClient
 
 from knowledge_hub.config import ConfigError, KhConfig
 from knowledge_hub.oauth.upstream import UpstreamError, VerifiedIdentity
-from knowledge_hub.panel.auth import build_auth_routes, current_admin
+from knowledge_hub.panel.auth import build_auth_routes
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.gate import current_person
 from knowledge_hub.panel.session import Signer
 from knowledge_hub.panel.settings import PanelSettings
 
@@ -146,12 +147,15 @@ def test_admin_gets_session_cookie_and_page(env: Env) -> None:
     assert len(env.upstream.nonces) == 1
 
 
-def test_non_admin_is_403(env: Env) -> None:
+def test_not_an_administrator_gets_a_session(env: Env) -> None:
     env.upstream.email = "user@example.test"
     env.start()
     r = env.callback()
-    assert r.status_code == 403 and r.text == "not an administrator"
-    assert env.client.cookies.get("__Host-kh_panel") is None
+    assert r.status_code == 200
+    assert env.client.cookies.get("__Host-kh_panel") is not None
+    person = current_person(env.request(), env.ctx)
+    assert person is not None
+    assert (person.email, person.is_admin, person.iat) == ("user@example.test", False, 1000)
 
 
 def test_email_case_is_folded(env: Env) -> None:
@@ -185,28 +189,32 @@ def test_idp_error_and_missing_code_are_refused(env: Env) -> None:
     assert r.status_code == 403 and r.text == "sign-in refused"
 
 
-def test_current_admin_tracks_config_per_request(env: Env) -> None:
+def test_administrator_removed_becomes_ordinary(env: Env) -> None:
     env.start()
     env.callback()
-    assert current_admin(env.request(), env.ctx) == "admin@example.test"
+    person = current_person(env.request(), env.ctx)
+    assert person is not None and person.is_admin
     env.admins = []
-    assert current_admin(env.request(), env.ctx) is None
+    person = current_person(env.request(), env.ctx)
+    assert person is not None and not person.is_admin
     env.admins = ["admin@example.test"]
     env.broken = True
-    assert current_admin(env.request(), env.ctx) is None
+    assert current_person(env.request(), env.ctx) is None
     env.broken = False
-    assert current_admin(env.request(), env.ctx) == "admin@example.test"
+    person = current_person(env.request(), env.ctx)
+    assert person is not None and person.is_admin
     env.clock += 8 * 3600 + 1
-    assert current_admin(env.request(), env.ctx) is None
+    assert current_person(env.request(), env.ctx) is None
 
 
-def test_current_admin_without_cookie_is_none(env: Env) -> None:
-    assert current_admin(env.request(), env.ctx) is None
+def test_person_without_cookie_is_none(env: Env) -> None:
+    assert current_person(env.request(), env.ctx) is None
 
 
 def test_dev_admin(tmp_path: Path) -> None:
     e = Env(tmp_path, public=None, dev_admin="Dev@Example.test")
-    assert current_admin(e.request(), e.ctx) == "dev@example.test"
+    person = current_person(e.request(), e.ctx)
+    assert person is not None and person.email == "dev@example.test" and person.is_admin
 
 
 def test_logout_clears_cookie(env: Env) -> None:

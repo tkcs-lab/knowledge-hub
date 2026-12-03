@@ -84,6 +84,7 @@ class Settings(BaseSettings):
     bi_enabled: bool = False
 
     public_url: str | None = None
+    dashboard_url: str | None = None
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
     oidc_client_secret_file: Path | None = None
@@ -141,6 +142,8 @@ class Settings(BaseSettings):
             raise ValueError("KH_OIDC_* and KH_PUBLIC_URL must be set together")
         if self.public_url:
             self._check_public_url(self.public_url)
+        if self.dashboard_url is not None:
+            check_public_url(self.dashboard_url, self.env, "KH_DASHBOARD_URL")
         if self.oauth_enabled:
             if not self.allowed_domains_tuple:
                 raise ValueError("KH_OIDC_ALLOWED_DOMAINS is required when OAuth is on")

@@ -3,17 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>kh admin</title>
+<title>Knowledge hub</title>
 <link rel="stylesheet" href="/static/panel.css">
 </head>
 <body>
 <header>
-  <h1>kh admin</h1>
+  <h1>Knowledge hub</h1>
   <span class="spacer"></span>
   <span id="me" aria-live="polite"></span>
   <button type="button" id="signout">Sign out</button>
 </header>
-<nav aria-label="Sections">
+<nav aria-label="Sections" class="nav-group">
+  <button type="button" data-tab="requests">Requests</button>
+  <button type="button" data-tab="documents">Documents</button>
+  <button type="button" data-tab="overview">Overview</button>
+</nav>
+<nav aria-label="Administration" class="nav-group nav-admin" id="admin-nav" hidden>
+  <span class="nav-title">Administration</span>
   <button type="button" data-tab="groups">Groups</button>
   <button type="button" data-tab="labels">Labels</button>
   <button type="button" data-tab="repos">Repos</button>
@@ -30,6 +36,10 @@
 <script type="module" src="/static/datasets.js"></script>
 <script type="module" src="/static/pipeline.js"></script>
 <script type="module" src="/static/health.js"></script>
+<script type="module" src="/static/dash.js"></script>
+<script type="module" src="/static/md.js"></script>
+<script type="module" src="/static/docs.js"></script>
+<script type="module" src="/static/prs.js"></script>
 <script type="module" src="/static/app.js"></script>
 </body>
 </html>

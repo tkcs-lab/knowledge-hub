@@ -19,7 +19,7 @@ def _files():
 
 def test_static_files_present_and_readable():
     names = {f.name for f in _files()}
-    assert {"index.html", "panel.css", "app.js"} <= names
+    assert {"index.html", "panel.css", "app.js", "dash.js", "md.js", "docs.js", "prs.js"} <= names
     for f in _files():
         assert f.read_bytes()
 
@@ -195,3 +195,39 @@ def test_datasets_tab_is_registered():
 
 def test_pipeline_has_the_move_form():
     assert "item.move" in _text("pipeline.js")
+
+
+def test_index_has_user_and_admin_navs():
+    text = _text("index.html")
+    user = ("requests", "documents", "overview")
+    admin = ("groups", "labels", "repos", "datasets", "pipeline", "health")
+    for tab in user + admin:
+        assert f'data-tab="{tab}"' in text
+    assert 'aria-label="Administration"' in text
+    assert re.search(r'<nav[^>]*aria-label="Administration"[^>]*\shidden', text)
+    assert text.index("/static/dash.js") < text.index("/static/app.js")
+
+
+def test_app_js_stores_hash_for_signin():
+    text = _text("app.js")
+    assert "kh_hash" in text and "/auth/login" in text
+    assert "reauth" in text
+    assert "/api/me" in text
+
+
+@pytest.mark.parametrize("script", ["docs.js", "prs.js"])
+def test_only_https_anchor_hrefs(script):
+    text = _text(script)
+    uses = [m.start() for m in re.finditer(r"\bhref\b", text)]
+    for at in uses:
+        guard = text.rfind('startsWith("https://")', 0, at)
+        assert guard != -1, f"{script}: href set without a startsWith check"
+        assert text.count("href", guard, at) == 0, f"{script}: another href between the check and this one"
+    assert "javascript:" not in text
+
+
+def test_user_pages_are_loaded_before_app_js():
+    text = _text("index.html")
+    for name in ("md.js", "docs.js", "prs.js"):
+        assert text.index(f"/static/{name}") < text.index("/static/app.js")
+    assert "Not available yet." not in _text("app.js")

@@ -10,7 +10,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from knowledge_hub.auth.claims import Call, Caller
-from knowledge_hub.auth.keys import KEY_RE, KEY_TOOLS, new_key, parse_key
+from knowledge_hub.auth.keys import KEY_RE, KEY_TOOLS, WORKFLOW_URL_RE, new_key, parse_key
 from knowledge_hub.config import KhConfig
 from knowledge_hub.mcp import errors
 from knowledge_hub.mcp.errors import TOOL_NOT_ALLOWED, ToolCall, tool_guard
@@ -114,3 +114,75 @@ async def test_tool_guard_allows_inside_allowlist_and_none(no_db, tools):
     ctx = _ctx(_caller(tools), Call("search", {"query": "x"}))
     assert await fn(ctx, query="x") == "done"
     assert ran == ["x"]
+
+
+@pytest.fixture
+def key_cli(monkeypatch, capsys):
+    from knowledge_hub.auth import keys_cli
+    from knowledge_hub.config import GroupConfig
+
+    group = GroupConfig(members=["a"], approvers=["a"])
+    cfg = KhConfig(people={"a": "a@example.test"}, groups={"all": group})
+    monkeypatch.setattr(keys_cli, "load_settings", lambda: Settings(env="test"))
+    monkeypatch.setattr(keys_cli, "load_config", lambda _path: cfg)
+
+    def boom(*a, **k):
+        raise AssertionError("connected")
+
+    monkeypatch.setattr(keys_cli.psycopg.AsyncConnection, "connect", boom)
+
+    def run(*argv):
+        code = keys_cli.main(list(argv))
+        return code, capsys.readouterr().out
+
+    return keys_cli, run
+
+
+@pytest.mark.parametrize("url", ["https://n8n.example.test", "https://n8n.example.test/workflow/12?x=1#a"])
+def test_link_stored_and_listed(url):
+    assert WORKFLOW_URL_RE.fullmatch(url)
+
+
+def test_link_listed_in_header_and_json(monkeypatch, capsys):
+    from knowledge_hub.auth import keys_cli
+
+    assert keys_cli.HEADER.split("\t")[-1] == "workflow_url"
+
+    class Conn:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def execute(self, sql, *a):
+            assert "workflow_url" in sql
+
+            class Cur:
+                async def fetchall(self):
+                    return [("abc", "n", "all", ["search"], None, None, "active", "https://x.test/w")]
+
+            return Cur()
+
+    async def connect(*a, **k):
+        return Conn()
+
+    monkeypatch.setattr(keys_cli.psycopg.AsyncConnection, "connect", connect)
+    monkeypatch.setattr(keys_cli, "load_settings", lambda: Settings(env="test"))
+    monkeypatch.setattr(keys_cli, "load_config", lambda _p: KhConfig())
+    assert keys_cli.main(["list", "--json"]) == 0
+    assert '"workflow_url": "https://x.test/w"' in capsys.readouterr().out
+    assert keys_cli.main(["list"]) == 0
+    assert capsys.readouterr().out.splitlines()[1].endswith("\tactive\thttps://x.test/w")
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://x.test/w", "https://x.test/a b", "https://x.test/w ", "https://u@x.test/w",
+     "https://x.test/" + "a" * 286, "ftp://x.test"],
+)
+def test_bad_link(key_cli, url):
+    _, run = key_cli
+    code, out = run("create", "--group", "all", "--name", "n", "--workflow-url", url)
+    assert code == 1
+    assert out.strip() == "key: workflow-url is not valid"
