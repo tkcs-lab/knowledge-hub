@@ -50,7 +50,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p9-requests-read
 
-- pending
+- review: The worker could not run tld steps; the orchestrator ran the roles check (none required), the scope check and the checks, and compared the requester parser, the visibility rule and the detail order with plan section 3.4: they match.
 
 ## p10-requests-write
 
