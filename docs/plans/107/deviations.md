@@ -26,7 +26,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-membership-context
 
-- pending
+- review: The worker could not run tld steps; the orchestrator ran the roles check (none required), the scope check and the checks, and compared the membership view with plan section 3.2: it matches. The worker ran the full suite on Postgres: green.
 
 ## p6-gate-roles
 
