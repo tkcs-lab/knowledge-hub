@@ -198,7 +198,7 @@ def test_withdraw_by_requester_with_comment(env, capsys):
     assert e.fake.pull("kb-all", 1)["state"] == "closed"
     assert e.fake.comments == [("kb-all", 1, "changed my mind\nsorry\n\nvia kh dashboard")]
     assert e.fake.merged_by("kb-all", 1) is None
-    assert audit_lines(capsys)[0]["action"] == "close"
+    assert audit_lines(capsys)[-1]["action"] == "close"
 
 
 def test_close_by_non_requester_non_approver_403(env):
@@ -251,3 +251,38 @@ def test_audit_line_for_refusal(env, capsys):
     (line,) = audit_lines(capsys)
     assert line["login"] == "" and line["outcome"] == "forbidden" and line["action"] == "merge"
     assert line["email"] == BOB and line["head_sha"] == SHA and line["number"] == 1
+
+
+def test_close_with_comment_prints_comment_and_close_lines(env, capsys):
+    e = env(BOB)
+    assert e.post(CLOSE, {"comment": "bye"}).status_code == 200
+    lines = audit_lines(capsys)
+    assert [(x["action"], x["outcome"], x["login"]) for x in lines] == [
+        ("comment", "commented", "bob"),
+        ("close", "closed", "bob"),
+    ]
+
+
+def test_close_without_comment_prints_one_line(env, capsys):
+    e = env(BOB)
+    assert e.post(CLOSE, {}).status_code == 200
+    (line,) = audit_lines(capsys)
+    assert (line["action"], line["outcome"]) == ("close", "closed")
+
+
+def test_failed_comment_is_audited_and_request_stays_open(env, capsys, monkeypatch):
+    from knowledge_hub.forgejo.reader import ForgejoError
+
+    async def boom(self, *args, **kwargs):
+        raise ForgejoError("down")
+
+    monkeypatch.setattr(ForgejoSudo, "comment", boom)
+    e = env(BOB)
+    r = e.post(CLOSE, {"comment": "bye"})
+    assert r.status_code == 502
+    assert e.fake.pull("kb-all", 1)["state"] == "open"
+    lines = audit_lines(capsys)
+    assert [(x["action"], x["outcome"]) for x in lines] == [
+        ("comment", "unavailable"),
+        ("close", "unavailable"),
+    ]

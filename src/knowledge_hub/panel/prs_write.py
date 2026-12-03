@@ -89,6 +89,28 @@ def _close_args(data: dict[str, Any]) -> str:
     return text
 
 
+async def _audited_comment(
+    sudo: Any, audit: dict[str, Any], repo: str, number: int, text: str, login: str
+) -> None:
+    """Posts the close comment and prints its own audit line before the close call."""
+    line = {**audit, "action": "comment"}
+    try:
+        await sudo.comment(repo, number, text, login)
+    except ForgejoError:
+        line["outcome"] = "unavailable"
+        raise
+    except SudoRefused:
+        line["outcome"] = "forbidden"
+        raise
+    except BaseException:
+        line["outcome"] = "error"
+        raise
+    else:
+        line["outcome"] = "commented"
+    finally:
+        print(json.dumps(line), flush=True)
+
+
 async def _attempt(
     ctx: PanelContext, view: PersonView, request: Request, action: str, audit: dict[str, Any]
 ) -> Response:
@@ -159,7 +181,7 @@ async def _attempt(
                 raise _fail(409, "refused", REFUSED)
             raise _fail(502, "unavailable", UNAVAILABLE)
         if text:
-            await sudo.comment(repo, number, text, login)
+            await _audited_comment(sudo, audit, repo, number, text, login)
         await sudo.close(repo, number, login)
     except ForgejoError:
         raise _fail(502, "unavailable", UNAVAILABLE) from None
