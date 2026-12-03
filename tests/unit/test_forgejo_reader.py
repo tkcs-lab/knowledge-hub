@@ -114,3 +114,81 @@ async def test_default_branch_missing_raises(fake, reader):
     fake.repos["kb-all"].default_branch = ""
     with pytest.raises(ForgejoError, match="no default_branch"):
         await reader.default_branch("kb-all")
+
+
+# -- pull requests -------------------------------------------------------------------------------
+
+from knowledge_hub.forgejo.reader import ForgejoHttpError, pull_summary  # noqa: E402
+from tests.support.forgejo_pulls_fake import FakeForgejoPulls  # noqa: E402
+
+
+@pytest.fixture
+def pfake():
+    f = FakeForgejoPulls(org="kh")
+    return f
+
+
+@pytest.fixture
+async def preader(pfake):
+    r = ForgejoReader("https://forgejo.test", "tok", "kh", transport=pfake.transport)
+    yield r
+    await r.aclose()
+
+
+async def test_http_error_carries_status(preader):
+    with pytest.raises(ForgejoHttpError, match="HTTP 404") as e:
+        await preader.get_pull("kb-all", 1)
+    assert e.value.status == 404
+    assert isinstance(e.value, ForgejoError)
+
+
+async def test_open_pulls_pages_and_truncation(pfake, preader):
+    for n in range(1, 61):
+        pfake.add_pull("kb-all", n)
+    pfake.add_pull("kb-all", 99, state="closed")
+    pulls, truncated = await preader.open_pulls("kb-all")
+    assert len(pulls) == 60 and truncated is False
+    for n in range(61, 111):
+        pfake.add_pull("kb-all", n)
+    pulls, truncated = await preader.open_pulls("kb-all")
+    assert len(pulls) == 100 and truncated is True
+
+
+async def test_open_pulls_full_page_without_header_is_truncated(pfake, preader):
+    pfake.has_more_header = False
+    for n in range(1, 101):
+        pfake.add_pull("kb-all", n)
+    pulls, truncated = await preader.open_pulls("kb-all")
+    assert len(pulls) == 100 and truncated is True
+
+
+async def test_get_pull_and_summary(pfake, preader):
+    pfake.add_pull("kb-all", 3, title="T", body=None, author="kh-bot", head_sha="c" * 40)
+    summary = pull_summary(await preader.get_pull("kb-all", 3))
+    assert summary == {
+        "number": 3, "title": "T", "body": "", "author": "kh-bot", "head_ref": "bot/x",
+        "head_sha": "c" * 40, "base_ref": "main", "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-02T00:00:00Z", "state": "open",
+    }
+    with pytest.raises(ForgejoError):
+        pull_summary({"number": 1})
+
+
+async def test_pull_files_reduced_and_truncated(pfake, preader):
+    pfake.add_pull("kb-all", 4, files=[{"path": f"d{i}.md", "status": "added"} for i in range(151)])
+    files, truncated = await preader.pull_files("kb-all", 4)
+    assert len(files) == 150 and truncated is True
+    assert files[0] == {"path": "d0.md", "status": "added"}
+    pfake.add_pull("kb-all", 5, files=[{"path": "a.md", "status": "changed"}])
+    assert await preader.pull_files("kb-all", 5) == ([{"path": "a.md", "status": "changed"}], False)
+
+
+async def test_pull_diff_cut_and_decode(pfake, preader):
+    pfake.add_pull("kb-all", 6, diff="héllo\n" * 10)
+    text, cut = await preader.pull_diff("kb-all", 6)
+    assert text == "héllo\n" * 10 and cut is False
+    text, cut = await preader.pull_diff("kb-all", 6, max_bytes=2)
+    assert cut is True and text == "h�"
+    pfake.add_pull("kb-all", 8, diff=b"ok\xff")
+    text, cut = await preader.pull_diff("kb-all", 8)
+    assert text == "ok�" and cut is False

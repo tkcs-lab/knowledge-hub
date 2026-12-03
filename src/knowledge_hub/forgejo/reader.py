@@ -19,6 +19,14 @@ class ForgejoError(Exception):
     """A Forgejo call failed. The message never contains the token."""
 
 
+class ForgejoHttpError(ForgejoError):
+    """A call answered with a status that was not accepted; ``status`` is that HTTP status."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
 class ForgejoRefused(ForgejoError):
     """A write was refused locally by the guard before anything was sent."""
 
@@ -60,16 +68,19 @@ class _Http:
         body: dict[str, Any] | None = None,
         ok: tuple[int, ...] = (200,),
         missing: bool = False,
+        headers: dict[str, str] | None = None,
     ) -> httpx.Response | None:
         """Send one request; ``missing`` turns HTTP 404 into ``None``."""
         try:
-            resp = await self._http.request(method, path, params=params, json=body)
+            resp = await self._http.request(
+                method, path, params=params, json=body, headers=headers
+            )
         except httpx.HTTPError as exc:
             raise ForgejoError(f"{method} {path} failed: {type(exc).__name__}") from None
         if missing and resp.status_code == 404:
             return None
         if resp.status_code not in ok:
-            raise ForgejoError(f"{method} {path} failed: HTTP {resp.status_code}")
+            raise ForgejoHttpError(f"{method} {path} failed: HTTP {resp.status_code}", resp.status_code)
         return resp
 
     async def _json(
@@ -81,8 +92,11 @@ class _Http:
         body: dict[str, Any] | None = None,
         ok: tuple[int, ...] = (200,),
         missing: bool = False,
+        headers: dict[str, str] | None = None,
     ) -> Any:
-        resp = await self._request(method, path, params=params, body=body, ok=ok, missing=missing)
+        resp = await self._request(
+            method, path, params=params, body=body, ok=ok, missing=missing, headers=headers
+        )
         if resp is None:
             return None
         try:
@@ -161,3 +175,70 @@ class ForgejoReader(_Http):
                 return False
             total = len(commits)
         return total == 0
+
+    async def _pulls_pages(
+        self, path: str, params: dict[str, Any], max_pages: int
+    ) -> tuple[list[Any], bool]:
+        items: list[Any] = []
+        more = False
+        for page in range(1, max_pages + 1):
+            resp = await self._request("GET", path, params={**params, "limit": PAGE, "page": page})
+            assert resp is not None
+            try:
+                batch = resp.json()
+            except ValueError:
+                raise ForgejoError(f"GET {path} failed: invalid JSON") from None
+            if not isinstance(batch, list):
+                raise ForgejoError(f"GET {path} failed: not a list")
+            items.extend(batch)
+            flag = resp.headers.get("X-HasMore")
+            more = flag.lower() == "true" if flag is not None else len(batch) >= PAGE
+            if not more:
+                break
+        return items, more
+
+    async def open_pulls(self, repo: str) -> tuple[list[dict[str, Any]], bool]:
+        """Open pull requests, at most 2 pages of 50; the flag is True when more exist."""
+        return await self._pulls_pages(f"{self._repo(repo)}/pulls", {"state": "open"}, 2)
+
+    async def get_pull(self, repo: str, number: int) -> dict[str, Any]:
+        data = await self._json("GET", f"{self._repo(repo)}/pulls/{int(number)}")
+        if not isinstance(data, dict):
+            raise ForgejoError("pull response is not an object")
+        return data
+
+    async def pull_files(self, repo: str, number: int) -> tuple[list[dict[str, Any]], bool]:
+        raw, more = await self._pulls_pages(f"{self._repo(repo)}/pulls/{int(number)}/files", {}, 3)
+        files = []
+        for f in raw:
+            try:
+                files.append({"path": f["filename"], "status": f["status"]})
+            except (KeyError, TypeError):
+                raise ForgejoError("pull files response has an item without filename or status") from None
+        return files, more
+
+    async def pull_diff(self, repo: str, number: int, max_bytes: int = 204800) -> tuple[str, bool]:
+        resp = await self._request("GET", f"{self._repo(repo)}/pulls/{int(number)}.diff")
+        assert resp is not None
+        raw = resp.content
+        cut = len(raw) > max_bytes
+        return raw[:max_bytes].decode("utf-8", errors="replace"), cut
+
+
+def pull_summary(raw: dict[str, Any]) -> dict[str, Any]:
+    """Reduce a pull request response to the fields the dashboard uses."""
+    try:
+        return {
+            "number": raw["number"],
+            "title": raw["title"],
+            "body": raw.get("body") or "",
+            "author": raw["user"]["login"],
+            "head_ref": raw["head"]["ref"],
+            "head_sha": raw["head"]["sha"],
+            "base_ref": raw["base"]["ref"],
+            "created_at": raw["created_at"],
+            "updated_at": raw["updated_at"],
+            "state": raw["state"],
+        }
+    except (KeyError, TypeError, AttributeError):
+        raise ForgejoError("pull request response misses a field") from None
