@@ -79,7 +79,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p14-retire
 
 - worker: The worker did steps 1 to 5 (README, configuration reference, changelog, deploy example, docs index) because worker containers have no tld toolkit.
-- review: The orchestrator did step 6 (spec and architecture archive) on the feature branch: the specs on main had not changed since the branch point, the openspec change and the sysml change needed no edits for the deviations (the administration tabs are not shown to ordinary people, as built), `spec archive`, `spec validate` (13 passed), `sysml archive`, `sysml check` and `sysml render --check` all passed.
+- scope: The scope tool skipped the p14 check (my archive commit already carried the phase trailer); the changed files of the worker branch were read against the touches list by hand: all inside.
+- review: The orchestrator did step 6 (spec and architecture archive) on the feature branch: the specs on main had not changed since the branch point, the openspec change and the sysml change needed no edits for the deviations (the administration tabs are not shown to ordinary people, as built), `spec archive`, `spec validate` (13 passed), `sysml archive`, `sysml check` and `sysml render --check` all passed. After the merge the docs-index check exits 0.
 
 ## Final review
 
