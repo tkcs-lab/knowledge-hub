@@ -325,3 +325,35 @@ def test_public_url_http_still_refused(monkeypatch):
     monkeypatch.setenv("KH_OIDC_CLIENT_SECRET_FILE", "/s")
     with pytest.raises(ValidationError, match="KH_PUBLIC_URL must be an https URL without a path"):
         load_settings()
+
+
+def test_dashboard_url_valid(monkeypatch):
+    assert Settings().dashboard_url is None
+    monkeypatch.setenv("KH_DASHBOARD_URL", "https://kh.example.test")
+    assert Settings().dashboard_url == "https://kh.example.test"
+
+
+@pytest.mark.parametrize("url", ["https://kh.example.test/x", "https://kh.example.test/"])
+def test_dashboard_url_with_path_refused(monkeypatch, url):
+    monkeypatch.setenv("KH_DASHBOARD_URL", url)
+    with pytest.raises(ValidationError, match="KH_DASHBOARD_URL must be an https URL without a path"):
+        Settings()
+
+
+@pytest.mark.parametrize(
+    ("url", "env", "ok"),
+    [
+        ("http://localhost:8080", "dev", True),
+        ("http://127.0.0.1:8080", "test", True),
+        ("http://localhost:8080", "prod", False),
+        ("http://kh.example.test", "dev", False),
+    ],
+)
+def test_dashboard_url_http_only_in_dev_loopback(monkeypatch, url, env, ok):
+    monkeypatch.setenv("KH_ENV", env)
+    monkeypatch.setenv("KH_DASHBOARD_URL", url)
+    if ok:
+        assert Settings().dashboard_url == url
+    else:
+        with pytest.raises(ValidationError, match="KH_DASHBOARD_URL must be an https URL without a path"):
+            Settings()

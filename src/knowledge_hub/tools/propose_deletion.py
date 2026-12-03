@@ -80,7 +80,12 @@ async def propose_doc_deletion(
         if revived:
             body += "\n\nRevives: " + ", ".join(f"`{r}`" for r in revived)
         pull = await bot.open_pull(repo, branch, "main", f"Delete: {title}"[:TITLE_MAX], body)
-        return {"pr_url": pull["html_url"], "pr_number": pull["number"], "branch": branch, "revived": revived}
+        pr_url = (
+            f"{deps.settings.dashboard_url}/#/request/{repo}/{pull['number']}"
+            if deps.settings.dashboard_url
+            else pull["html_url"]
+        )
+        return {"pr_url": pr_url, "pr_number": pull["number"], "branch": branch, "revived": revived}
     except (ForgejoError, KeyError, TypeError) as exc:
         log.warning("propose_doc_deletion failed: %s", exc)
         raise kh_error("propose_failed", errors.PROPOSE_FAILED) from None
@@ -92,6 +97,8 @@ def register(server: MCPServer, deps: Deps) -> None:
         description=(
             "Propose deleting a T0 document of a group you hold, as a pull request that its approvers "
             "review. Pass the document id (doc:<uuid>) from search or get_doc. The answer lists revived: "
-            "documents that become current again when it is merged. Nothing changes until an approver merges."
+            "documents that become current again when it is merged. Nothing changes until an approver "
+            "merges. "
+            "When the hub has a dashboard address, pr_url is the address of the request in the dashboard."
         ),
     )(tool_guard("propose_doc_deletion", deps)(propose_doc_deletion))

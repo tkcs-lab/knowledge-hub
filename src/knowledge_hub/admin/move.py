@@ -3,7 +3,7 @@
 import hashlib
 import logging
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psycopg
 
@@ -13,6 +13,9 @@ from knowledge_hub.mcp import errors
 from knowledge_hub.mcp.errors import ToolCall, kh_error
 from knowledge_hub.propose_render import check_text, render_file, validate_path
 from knowledge_hub.tools.docs import parse_id
+
+if TYPE_CHECKING:
+    from knowledge_hub.mcp.server import Deps
 
 log = logging.getLogger("knowledge_hub.tools")
 
@@ -155,10 +158,10 @@ async def _move_document(call: ToolCall, key: str, from_group: str, to_group: st
         add_merged = False
         logged = False
         if add_open is not None:
-            result["add_pr_url"], result["add_pr_number"] = add_open["html_url"], add_open["number"]
+            result["add_pr_url"], result["add_pr_number"] = _link(deps, to_repo, add_open), add_open["number"]
             if remove_open is not None:
                 result["remove_pr_url"], result["remove_pr_number"] = (
-                    remove_open["html_url"],
+                    _link(deps, from_repo, remove_open),
                     remove_open["number"],
                 )
                 return result
@@ -192,19 +195,25 @@ async def _move_document(call: ToolCall, key: str, from_group: str, to_group: st
                 f"Move in: {title}"[:TITLE_MAX],
                 f"Moved from group `{from_group}`.\n\n{trailer}",
             )
-            result["add_pr_url"], result["add_pr_number"] = pull["html_url"], pull["number"]
+            result["add_pr_url"], result["add_pr_number"] = _link(deps, to_repo, pull), pull["number"]
             _log(caller.sub, doc_id, from_group, to_group)
             logged = True
     except (ForgejoError, KeyError, TypeError) as exc:
         log.warning("move_item failed: %s", exc)
         raise kh_error("propose_failed", errors.PROPOSE_FAILED) from None
 
-    lead = (
-        "The add pull request is already merged."
-        if add_merged
-        else f"Merge only after {result['add_pr_url']} is merged; until then the document is missing "
-        "from both groups' index."
-    )
+    if add_merged:
+        lead = "The add pull request is already merged."
+    elif deps.settings.dashboard_url:
+        lead = (
+            f"Accept only after request {result['add_pr_number']} in {to_repo} is accepted; "
+            "until then the document is missing from both groups' index."
+        )
+    else:
+        lead = (
+            f"Merge only after {result['add_pr_url']} is merged; until then the document is missing "
+            "from both groups' index."
+        )
     try:
         branch = f"bot/move/{uuid.uuid4()}"
         await bot.create_branch(from_repo, branch, await bot.head_sha(from_repo, "main"))
@@ -214,13 +223,20 @@ async def _move_document(call: ToolCall, key: str, from_group: str, to_group: st
         pull = await bot.open_pull(
             from_repo, branch, "main", f"Move out: {title}"[:TITLE_MAX], f"{lead}\n\n{trailer}"
         )
-        result["remove_pr_url"], result["remove_pr_number"] = pull["html_url"], pull["number"]
+        result["remove_pr_url"], result["remove_pr_number"] = _link(deps, from_repo, pull), pull["number"]
         if not logged:
             _log(caller.sub, doc_id, from_group, to_group)
     except (ForgejoError, KeyError, TypeError) as exc:
         log.warning("move_item removal failed: %s", exc)
         result["note"] = errors.MOVE_PARTIAL
     return result
+
+
+def _link(deps: "Deps", repo: str, pull: dict[str, Any]) -> str:
+    """The dashboard address of a request when the hub has one (plan 3.8), else the host's."""
+    if deps.settings.dashboard_url:
+        return f"{deps.settings.dashboard_url}/#/request/{repo}/{pull['number']}"
+    return pull["html_url"]
 
 
 def _log(sub: str, item: str, from_group: str, to_group: str) -> None:
