@@ -128,3 +128,25 @@ def test_non_json_body_is_400(env, monkeypatch):
     with _client(env, monkeypatch) as client:
         r = client.post("/api/ops", headers=HEADERS, content=b"{not json")
     assert r.status_code == 400
+
+
+def test_non_admin_gets_403_on_ops(env, monkeypatch, tmp_path):
+    ctx, runner = env
+    ctx = PanelContext(
+        settings=PanelSettings(env="dev", config_file=tmp_path / "kh.yaml", dev_user="bob@example.test"),
+        signer=None,
+        upstream=None,
+        load_config=ctx.load_config,
+    )
+    monkeypatch.setattr(
+        "knowledge_hub.panel.app.ROUTE_BUILDERS",
+        tuple(b for b in ROUTE_BUILDERS if b is not build_ops_routes)
+        + (lambda c: build_ops_routes(c, runner),),
+    )
+    with TestClient(build_panel_app(ctx)) as client:
+        body = {"op": "label.archive", "args": {"name": "old"}, "dry_run": True}
+        r = client.post("/api/ops", headers=HEADERS, json=body)
+        assert r.status_code == 403
+        assert r.json() == {"error": "forbidden", "detail": ""}
+        assert client.get("/api/ops/abc").status_code == 403
+    assert runner.submitted == []

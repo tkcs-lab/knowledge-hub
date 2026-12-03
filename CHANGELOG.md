@@ -6,6 +6,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- Panel: every route states an audience (public, user or admin) and the gate denies by default. Anyone the identity provider lets in now gets a session; only administrators reach the administration routes. `/api/me` answers `{email, is_admin}` (plus `config_sha256` for administrators). Writes under `/api/user/` are capped at 16 KiB and 10 per minute per person. `KH_PANEL_DEV_USER` signs in a dev or test person without sign-in settings. The page's content security policy adds Trusted Types.
 - `KH_DASHBOARD_URL`: the https address of the hub's dashboard. When set, `propose_doc`, `propose_doc_deletion` and `kh move` return the address of the request in the dashboard instead of the git host's address.
 - `kh key create --workflow-url URL`: an https link to the workflow that uses a hub key; `kh key list` shows it as the last column (and `--json` as `workflow_url`). Migration 0009 adds the column and `kh.source_summary()`.
 

@@ -85,13 +85,24 @@ def setup(tmp_path: Path, monkeypatch):
     return client, state, cfg_file
 
 
-def test_me(setup):
+def test_me_for_person_and_admin(setup, tmp_path):
     client, _, cfg_file = setup
     body = client.get("/api/me").json()
     assert body == {
         "email": "admin@example.test",
+        "is_admin": True,
         "config_sha256": hashlib.sha256(YAML.encode()).hexdigest(),
     }
+    ctx = PanelContext(
+        settings=PanelSettings(env="dev", config_file=cfg_file, dev_user="alice@example.test"),
+        signer=None,
+        upstream=None,
+        load_config=_config,
+        pool=object(),
+    )
+    person = TestClient(build_panel_app(ctx), base_url="http://panel.test")
+    assert person.get("/api/me").json() == {"email": "alice@example.test", "is_admin": False}
+    assert person.get("/api/labels").status_code == 403
 
 
 def test_labels(setup):

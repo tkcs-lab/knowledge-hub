@@ -21,8 +21,10 @@ from starlette.routing import Route
 from knowledge_hub.panel.api_health import build_health_routes
 from knowledge_hub.panel.api_ops import build_ops_routes
 from knowledge_hub.panel.api_read import build_read_routes
-from knowledge_hub.panel.auth import build_auth_routes, current_admin
+from knowledge_hub.panel.auth import build_auth_routes
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.gate import AudienceRoute, GateMiddleware, LimitsMiddleware, Reauth, mark
+from knowledge_hub.panel.user_routes import build_user_routes
 
 log = logging.getLogger(__name__)
 audit_log = logging.getLogger("knowledge_hub.panel.audit")
@@ -34,11 +36,13 @@ ROUTE_BUILDERS: tuple[Callable[[PanelContext], list[Route]], ...] = (
     build_read_routes,
     build_health_routes,
     build_ops_routes,
+    build_user_routes,
 )
 
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-    "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; "
+    "require-trusted-types-for 'script'; trusted-types 'none'"
 )
 SECURITY_HEADERS = {
     "Content-Security-Policy": CSP,
@@ -47,7 +51,6 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
 }
 UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
-PUBLIC_PATHS = ("/healthz", "/auth/login", "/auth/callback")
 
 CallNext = Callable[[Request], Awaitable[Response]]
 
@@ -60,6 +63,8 @@ class ErrorsAndHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: CallNext) -> Response:
         try:
             response = await call_next(request)
+        except Reauth as exc:
+            response = exc.response()
         except Exception:
             log.exception("panel request failed: %s %s", request.method, request.url.path)
             response = _error(500, "internal")
@@ -81,27 +86,6 @@ class HostMiddleware(BaseHTTPMiddleware):
             want = urlsplit(public).netloc.lower()
             if request.headers.get("host", "").lower() != want:
                 return _error(400, "bad_host", "unexpected Host header")
-        return await call_next(request)
-
-
-class AuthGateMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app, ctx: PanelContext) -> None:  # type: ignore[no-untyped-def]
-        super().__init__(app)
-        self.ctx = ctx
-
-    async def dispatch(self, request: Request, call_next: CallNext) -> Response:
-        path = request.url.path
-        request.state.email = None
-        if path in PUBLIC_PATHS or path.startswith("/static/"):
-            return await call_next(request)
-        email = current_admin(request, self.ctx)
-        if email is None:
-            if path == "/":
-                return Response(status_code=302, headers={"Location": "/auth/login"})
-            if path.startswith("/api/"):
-                return _error(401, "unauthorized", "sign in required")
-            return await call_next(request)
-        request.state.email = email
         return await call_next(request)
 
 
@@ -173,16 +157,18 @@ def build_panel_app(ctx: PanelContext) -> Starlette:
         return FileResponse(found, media_type=ctype)
 
     routes: list[Route] = [
-        Route("/healthz", healthz, methods=["GET"]),
-        Route("/", index, methods=["GET"]),
-        Route("/static/{path:path}", static, methods=["GET"]),
+        AudienceRoute("/healthz", healthz, audience="public", methods=["GET"]),
+        AudienceRoute("/", index, audience="public", methods=["GET"]),
+        AudienceRoute("/static/{path:path}", static, audience="public", methods=["GET"]),
     ]
     for builder in ROUTE_BUILDERS:
-        routes.extend(builder(ctx))
+        # A route that states its audience keeps it; the rest of a builder is administration.
+        routes.extend(mark(builder(ctx), "admin"))
     middleware = [
         Middleware(ErrorsAndHeadersMiddleware),
         Middleware(HostMiddleware, ctx=ctx),
-        Middleware(AuthGateMiddleware, ctx=ctx),
+        Middleware(GateMiddleware, ctx=ctx),
+        Middleware(LimitsMiddleware, ctx=ctx),
         Middleware(CsrfMiddleware, ctx=ctx),
     ]
     return Starlette(routes=routes, middleware=middleware)
