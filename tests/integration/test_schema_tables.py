@@ -11,7 +11,7 @@ EXPECTED = {
                      "t0_fts_hits", "t3_fts_hits", "owner_keys"],
     "schema_migrations": ["name", "sha256", "applied_at"],
     "api_keys": ["id", "secret_sha256", "name", "audience", "tools", "created_by", "created_at",
-                 "expires_at", "revoked_at", "last_used_at"],
+                 "expires_at", "revoked_at", "last_used_at", "workflow_url"],
     "oauth_clients": ["client_id", "info", "created_at", "last_used_at", "authorized_at"],
     "oauth_pending": ["state_sha256", "kind", "client_id", "params", "nonce", "verifier", "expires_at"],
     "oauth_codes": ["code_sha256", "client_id", "email", "params", "expires_at"],
