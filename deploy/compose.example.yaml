@@ -100,7 +100,8 @@ services:
       - ./config:/etc/kh:ro
 
   # The admin panel. Publish it only to a private network or behind an access proxy: there is no
-  # `ports:` entry on purpose. Only the emails in `admins:` of kh.yaml may sign in.
+  # `ports:` entry on purpose. Every account the identity provider allows by domain signs in; only
+  # the emails in `admins:` of kh.yaml see the administration routes and tabs.
   knowledge-hub-panel:
     image: ghcr.io/tkcs-lab/knowledge-hub:0.6.0   # the same image and tag as knowledge-hub
     restart: unless-stopped
