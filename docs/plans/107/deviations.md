@@ -72,7 +72,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p13-docs-guides
 
-- pending
+- worker: The old runbook said a person not in `admins` sees `not an administrator` and described an invalid kh.yaml in a way plan section 3.1 contradicts; the docs were changed, not the plan.
+- worker: The accepted residuals of the dashboard sit in the dashboard section of the design doc, next to the old panel residuals, not in the Access model list.
+- review: The worker could not run tld steps; the orchestrator ran the roles check (none required), the scope check, the docs-index check (its only error is the missing row of docs/guides/dashboard.md, added in p14), the docs-links test and the fast suite, and checked that the six residuals of plan section 5 are in design.md.
 
 ## p14-retire
 
