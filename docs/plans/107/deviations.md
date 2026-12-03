@@ -30,7 +30,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p6-gate-roles
 
-- pending
+- worker: ROUTE_BUILDERS keeps the raw builders and build_panel_app marks each builder result as admin, because wrapping them would break the tests that swap builders; the effect is the same as the plan.
+- worker: The gate falls back to the first partial match (a method mismatch) before defaulting to admin, as the stop condition allowed; require_recent raises Reauth, which the error middleware turns into 401 reauth.
+- review: The worker could not run tld steps; the orchestrator ran the roles check (none required), the scope check and the checks, and compared the gate with plan section 3.1: it matches.
 
 ## p7-user-overview
 
