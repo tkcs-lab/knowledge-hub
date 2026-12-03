@@ -1,5 +1,5 @@
 ## Purpose
-Defines the pages the panel serves to every signed-in person, administrator or not: their own change proposals with Merge, Close and Withdraw, a browser and Markdown viewer for the documents they may read, the labels and groups of the hub, the health of the service, and per group and tier the sources of the data. The git host stays out of sight: no page, link or answer of the dashboard names it.
+Defines the pages the panel serves to every signed-in person, administrator or not: their own change proposals with Accept, Decline and Withdraw, a browser and Markdown viewer for the documents they may read, the labels and groups of the hub, the health of the service, and per group and tier the sources of the data. The git host stays out of sight: no page, link or answer of the dashboard names it.
 
 ## ADDED Requirements
 
@@ -137,18 +137,18 @@ The system SHALL show one request with the changed text as a diff and the new do
 - **THEN** the page shows the title, summary, requester, the diff and the head commit
 
 ### Requirement: Review before merge
-The system SHALL offer Merge only for a request whose changed files, read for exactly the head commit that is returned with them, are one Markdown file that is added, changed or deleted, with a diff of at most 200 KiB, and SHALL answer every other request with the text that it changes more than one Markdown document or is too large to review here and an administrator should be asked.
+The system SHALL offer Accept only for a request whose changed files, read for exactly the head commit that is returned with them, are one Markdown file that is added, changed or deleted, with a diff of at most 200 KiB, and SHALL answer every other request with the text that it changes more than one Markdown document or is too large to review here and an administrator should be asked.
 
 #### Scenario: Extra file
 - **WHEN** a proposal branch also changes a file that is not Markdown
-- **THEN** the request is shown without a Merge button and with that text
+- **THEN** the request is shown without an Accept button and with that text
 
 #### Scenario: Head moves while reading
 - **WHEN** the head commit changes between reading the request and reading its diff
 - **THEN** the answer is 409 with error "changed"
 
-### Requirement: Merge
-The system SHALL let an approver of the group merge an open request through one button that sends the head commit they saw, SHALL perform the merge as that person's own account in the git host so that the host's approver rule and branch protection decide, SHALL refuse with 409 "changed" when the head moved, and SHALL answer a refusal of the host with a fixed text that names neither the host nor its reply.
+### Requirement: Accept
+The system SHALL let an approver of the group accept (merge) an open request through one button that sends the head commit they saw, SHALL perform the merge as that person's own account in the git host so that the host's approver rule and branch protection decide, SHALL refuse with 409 "changed" when the head moved, and SHALL answer a refusal of the host with a fixed text that names neither the host nor its reply.
 
 #### Scenario: Approver merges
 - **WHEN** an approver sends merge with the head commit shown
@@ -170,8 +170,8 @@ The system SHALL let an approver of the group merge an open request through one 
 - **WHEN** the person has no account in the git host for their login
 - **THEN** the response is 409 "no_account" and nothing is merged
 
-### Requirement: Close and withdraw
-The system SHALL let the requester close their own open request (Withdraw) and an approver of the group close any open request of the group (Close), each with an optional comment of at most 1000 characters, performed as that person's own account in the git host.
+### Requirement: Decline and withdraw
+The system SHALL let the requester close their own open request (Withdraw) and an approver of the group decline (close) any open request of the group (Close), each with an optional comment of at most 1000 characters, performed as that person's own account in the git host.
 
 #### Scenario: Withdraw
 - **WHEN** the requester closes their request with a comment
@@ -215,7 +215,7 @@ The system SHALL write one log line to standard output for each merge, close or 
 - **THEN** one JSON line with the fields above is printed
 
 ### Requirement: Recent sign-in for writes
-The system SHALL require for Merge, Close and Withdraw that the session was issued at most 60 minutes ago and otherwise answer 401 with error "reauth", so that the browser goes through the sign-in again.
+The system SHALL require for Accept, Decline and Withdraw that the session was issued at most 60 minutes ago and otherwise answer 401 with error "reauth", so that the browser goes through the sign-in again.
 
 #### Scenario: Old session
 - **WHEN** a person whose session is 2 hours old sends merge
