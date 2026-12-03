@@ -229,3 +229,23 @@ def test_admin_route_outside_api_is_refused_without_a_session(tmp_path, monkeypa
     r = client.get("/internal/page")
     assert r.status_code == 401
     assert r.json() == {"error": "unauthorized", "detail": "sign in required"}
+
+
+def test_head_and_options_on_admin_routes_are_not_open(tmp_path):
+    app = build_panel_app(_ctx(tmp_path, dev_user="bob@example.test"))
+    client = TestClient(app, raise_server_exceptions=False)
+    admin_routes = [r for r in app.routes if r.audience == "admin"]
+    assert admin_routes
+    for route in admin_routes:
+        path = route.path.replace("{id}", "x")
+        for method in ("HEAD", "OPTIONS"):
+            r = client.request(method, path, headers=HEADERS)
+            assert r.status_code in (403, 405), (method, path, r.status_code)
+            assert r.status_code != 200
+
+
+def test_limits_are_checked_before_csrf(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch, dev_user="bob@example.test")
+    bad_origin = {"Origin": "https://evil.test", "Content-Type": "application/json"}
+    big = client.post("/api/user/write", headers=bad_origin, content=b"x" * 16385)
+    assert big.status_code == 413  # the body cap answers before the origin check

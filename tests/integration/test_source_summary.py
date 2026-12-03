@@ -102,3 +102,13 @@ def test_dataset_mirror_rows_excluded(admin, fresh_db):
 def test_not_executable_by_public(admin, fresh_db):
     with role_conn(fresh_db, "kh_indexer", "") as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute("SELECT * FROM kh.source_summary()")
+
+
+def test_key_moved_to_another_group_does_not_leak(admin, fresh_db):
+    kid = _key(admin, audience="a", name="Secret feed", url="https://n8n.example.test/workflow/99")
+    _rec(admin, kid, audience="a")
+    admin.execute("UPDATE kh.api_keys SET audience = 'b' WHERE id = %s", (kid,))
+    rows_b = summary(fresh_db, "b")
+    assert all(r[3] != "Secret feed" and r[4] != "https://n8n.example.test/workflow/99" for r in rows_b)
+    for row in summary(fresh_db, "a"):
+        assert row[0] == "a"
