@@ -40,6 +40,14 @@ class ForgejoSudo(_Http):
         super().__init__(base_url, token, org, transport=transport)
         self._reserved = frozenset(r.lower() for r in reserved)
 
+    async def _request(self, *args: Any, **kwargs: Any) -> httpx.Response | None:
+        """Keep no cookies: a cookie set on one person's call must never ride on another's."""
+        self._http.cookies.clear()
+        try:
+            return await super()._request(*args, **kwargs)
+        finally:
+            self._http.cookies.clear()
+
     @staticmethod
     def _check(
         repo: str | None = None, number: Any = None, login: str | None = None, sha: str | None = None
