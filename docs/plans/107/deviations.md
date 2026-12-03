@@ -9,7 +9,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-catalog-view
 
-- pending
+- review: The worker could not run tld steps; the orchestrator ran the roles, scope check and checks. The catalog integration test could not run on the worker (no pgvector), so it is unverified there.
 
 ## p3-forgejo-pulls-sudo
 
