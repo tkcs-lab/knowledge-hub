@@ -7,6 +7,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 ### Added
 
 - `KH_DASHBOARD_URL`: the https address of the hub's dashboard. When set, `propose_doc`, `propose_doc_deletion` and `kh move` return the address of the request in the dashboard instead of the git host's address.
+- `kh key create --workflow-url URL`: an https link to the workflow that uses a hub key; `kh key list` shows it as the last column (and `--json` as `workflow_url`). Migration 0009 adds the column and `kh.source_summary()`.
 
 ## [0.10.1] - 2026-12-01
 

@@ -11,9 +11,10 @@ from typing import Any
 
 from knowledge_hub.auth.claims import Caller
 
-__all__ = ["KEY_RE", "KEY_TOOLS", "create_key", "new_key", "parse_key", "verify_key"]
+__all__ = ["KEY_RE", "KEY_TOOLS", "WORKFLOW_URL_RE", "create_key", "new_key", "parse_key", "verify_key"]
 
 KEY_RE = re.compile(r"^khk_([a-z2-7]{10})\.([A-Za-z0-9_-]{43})$")
+WORKFLOW_URL_RE = re.compile(r"https://[^/@\s]+(/\S*)?")  # always used with fullmatch
 
 # The tools registered by build_mcp (a unit test compares this with build_mcp).
 KEY_TOOLS = (
@@ -59,14 +60,16 @@ async def create_key(
     name: str,
     created_by: str,
     expires_days: int | None = None,
+    workflow_url: str = "",
 ) -> str:
     """Insert a key row and return the full key (shown once). ``conn`` is an async connection."""
     key_id, full, digest = new_key()
     await conn.execute(
-        "INSERT INTO kh.api_keys (id, secret_sha256, name, audience, tools, created_by, expires_at)"
+        "INSERT INTO kh.api_keys"
+        " (id, secret_sha256, name, audience, tools, created_by, expires_at, workflow_url)"
         " VALUES (%s, %s, %s, %s, %s, %s,"
-        " CASE WHEN %s::int IS NULL THEN NULL ELSE now() + make_interval(days => %s::int) END)",
-        (key_id, digest, name, group, list(tools), created_by, expires_days, expires_days),
+        " CASE WHEN %s::int IS NULL THEN NULL ELSE now() + make_interval(days => %s::int) END, %s)",
+        (key_id, digest, name, group, list(tools), created_by, expires_days, expires_days, workflow_url),
     )
     return full
 

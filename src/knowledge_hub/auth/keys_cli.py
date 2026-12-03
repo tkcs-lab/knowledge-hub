@@ -14,12 +14,12 @@ from pathlib import Path
 import psycopg
 from pydantic import ValidationError
 
-from knowledge_hub.auth.keys import KEY_TOOLS, create_key
+from knowledge_hub.auth.keys import KEY_TOOLS, WORKFLOW_URL_RE, create_key
 from knowledge_hub.config import load_config
 from knowledge_hub.settings import load_settings
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,62}$")
-HEADER = "id\tname\tgroup\ttools\texpires\tlast_used\tstatus"
+HEADER = "id\tname\tgroup\ttools\texpires\tlast_used\tstatus\tworkflow_url"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -30,6 +30,7 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--tools", default="search,ingest_record")
     c.add_argument("--name", required=True)
     c.add_argument("--expires-days", type=int, choices=range(1, 3651), metavar="D")
+    c.add_argument("--workflow-url", default="")
     c.add_argument("--out", type=Path)
     ls = sub.add_parser("list")
     ls.add_argument("--json", action="store_true")
@@ -53,6 +54,9 @@ async def _create(args: argparse.Namespace, settings, config) -> int:
         return _fail("key: unknown tool ")
     if not NAME_RE.fullmatch(args.name):
         return _fail(f"key: name {args.name} is not valid")
+    url = args.workflow_url
+    if url and (len(url) > 300 or not WORKFLOW_URL_RE.fullmatch(url)):
+        return _fail("key: workflow-url is not valid")
     async with await psycopg.AsyncConnection.connect(settings.dsn("migrator"), autocommit=True) as conn:
         full = await create_key(
             conn,
@@ -61,6 +65,7 @@ async def _create(args: argparse.Namespace, settings, config) -> int:
             name=args.name,
             created_by=f"cli:{getpass.getuser()}",
             expires_days=args.expires_days,
+            workflow_url=args.workflow_url,
         )
     key_id = full.split(".")[0][4:]
     print(f"created key {key_id} for group {args.group}")
@@ -79,7 +84,7 @@ async def _create(args: argparse.Namespace, settings, config) -> int:
 _LIST_SQL = (
     "SELECT id, name, audience, tools, expires_at, last_used_at,"
     " CASE WHEN revoked_at IS NOT NULL THEN 'revoked'"
-    " WHEN expires_at IS NOT NULL AND expires_at <= now() THEN 'expired' ELSE 'active' END"
+    " WHEN expires_at IS NOT NULL AND expires_at <= now() THEN 'expired' ELSE 'active' END, workflow_url"
     " FROM kh.api_keys ORDER BY created_at, id"
 )
 
@@ -103,6 +108,7 @@ async def _list(args: argparse.Namespace, settings) -> int:
                         "expires": stamp(r[4]) or None,
                         "last_used": stamp(r[5]) or None,
                         "status": r[6],
+                        "workflow_url": r[7],
                     }
                     for r in rows
                 ]
@@ -111,7 +117,7 @@ async def _list(args: argparse.Namespace, settings) -> int:
         return 0
     print(HEADER)
     for r in rows:
-        print("\t".join([r[0], r[1], r[2], ",".join(r[3]), stamp(r[4]), stamp(r[5]), r[6]]))
+        print("\t".join([r[0], r[1], r[2], ",".join(r[3]), stamp(r[4]), stamp(r[5]), r[6], r[7]]))
     return 0
 
 
