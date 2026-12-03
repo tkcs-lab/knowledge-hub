@@ -115,6 +115,8 @@ def _audience_of(request: Request) -> str:
         if match == Match.PARTIAL and partial is None:
             partial = route
     # A method mismatch is only PARTIAL: it still carries the route's audience.
+    if partial is None:
+        return "unmatched"  # no route: the router answers 404, no handler runs
     return getattr(partial, "audience", "admin")
 
 
@@ -128,12 +130,11 @@ class GateMiddleware(BaseHTTPMiddleware):
         request.state.person = person
         request.state.email = person.email if person else None
         audience = _audience_of(request)
-        if audience == "public":
+        if audience in ("public", "unmatched"):
             return await call_next(request)
         if person is None:
-            if request.url.path.startswith("/api/"):
-                return _error(401, "unauthorized", "sign in required")
-            return await call_next(request)
+            # Default deny: a user or admin route never reaches its handler without a session.
+            return _error(401, "unauthorized", "sign in required")
         if audience == "admin" and not person.is_admin:
             return _error(403, "forbidden")
         return await call_next(request)

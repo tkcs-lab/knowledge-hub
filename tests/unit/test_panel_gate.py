@@ -205,3 +205,27 @@ def test_reauth_becomes_401(tmp_path, monkeypatch):
     client = TestClient(build_panel_app(_ctx(tmp_path, clock, dev_user="bob@example.test")))
     r = client.post("/api/user/s", headers=HEADERS, content=b"{}")
     assert r.status_code == 401 and r.json()["error"] == "reauth"
+
+
+def test_admin_route_outside_api_is_refused_without_a_session(tmp_path, monkeypatch):
+    from starlette.routing import Route
+
+    def extra(ctx):
+        return [Route("/internal/page", _bare_ok, methods=["GET"])]  # no audience: admin
+
+    monkeypatch.setattr(app_mod, "ROUTE_BUILDERS", (*app_mod.ROUTE_BUILDERS, extra))
+    cfg = tmp_path / "kh.yaml"
+    cfg.write_text("")
+    ctx = _ctx(
+        tmp_path,
+        public_url="https://panel.example.test",
+        oidc_issuer="https://idp.example.test",
+        oidc_client_id="c",
+        oidc_client_secret_file=cfg,
+        oidc_allowed_domains="example.test",
+        session_key_file=cfg,
+    )
+    client = TestClient(build_panel_app(ctx), base_url="https://panel.example.test")
+    r = client.get("/internal/page")
+    assert r.status_code == 401
+    assert r.json() == {"error": "unauthorized", "detail": "sign in required"}
