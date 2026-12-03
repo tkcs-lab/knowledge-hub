@@ -93,4 +93,6 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- scope: The scope disposition printed no open entries; the p14 entry above stands.
+- fix round: 11 fixed, 2 declined (fix-2, merged as `Merge kh-dashboard fix-2`). Declined: F5 (the documents total stays as built) and F8 (the sysml archive needed no change). Findings F14 to F24 (reflektor and security-reviewer risks to weigh) were not part of the round's commits and stay listed in the pull request as non-blocking.
+- reflektor: HTML page not stored: the reflektor role built no checked page. The change report block is in the pull request body.
