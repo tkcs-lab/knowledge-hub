@@ -19,6 +19,8 @@ HTTP_TIMEOUT = 3.0
 QUEUE_AGE_WARN_S = 600
 ALERT_WINDOW_S = 24 * 3600
 MESSAGE_CHARS = 200
+USER_CHECKS = ("database", "hub", "indexed", "embeddings", "directory")
+USER_CHECK_TTL = 30
 
 Check = dict[str, str]
 Pending = Callable[[str], list[str]]
@@ -53,15 +55,12 @@ class _Memo:
         return self._value
 
 
-async def run_checks(
-    ctx: PanelContext,
-    *,
-    http: httpx.AsyncClient | None = None,
-    pending: Pending | None = None,
-) -> list[Check]:
+Step = tuple[str, Callable[[], Awaitable[Check]]]
+
+
+def _steps(ctx: PanelContext, client: httpx.AsyncClient, pending: Pending | None) -> list[Step]:
+    """The nine checks in order; ``run_checks`` and ``run_user_checks`` run the same functions."""
     pipeline = _Memo(lambda: stats.pipeline(ctx.pool))
-    own_http = http is None
-    client = http or httpx.AsyncClient(timeout=HTTP_TIMEOUT)
 
     async def config() -> Check:
         ctx.load_config()
@@ -153,7 +152,7 @@ async def run_checks(
             return _check("directory", "warn", f"snapshot is {int(age)} s old")
         return _check("directory", "ok")
 
-    steps: list[tuple[str, Callable[[], Awaitable[Check]]]] = [
+    return [
         ("config", config),
         ("database", database),
         ("migrations", migrations),
@@ -164,9 +163,21 @@ async def run_checks(
         ("embeddings", embeddings),
         ("directory", directory),
     ]
+
+
+async def _run_steps(
+    ctx: PanelContext,
+    http: httpx.AsyncClient | None,
+    pending: Pending | None,
+    only: tuple[str, ...] | None,
+) -> list[Check]:
+    own_http = http is None
+    client = http or httpx.AsyncClient(timeout=HTTP_TIMEOUT)
     results: list[Check] = []
     try:
-        for id_, fn in steps:
+        for id_, fn in _steps(ctx, client, pending):
+            if only is not None and id_ not in only:
+                continue
             try:
                 results.append(await fn())
             except Exception as exc:
@@ -175,3 +186,36 @@ async def run_checks(
         if own_http:
             await client.aclose()
     return results
+
+
+async def run_checks(
+    ctx: PanelContext,
+    *,
+    http: httpx.AsyncClient | None = None,
+    pending: Pending | None = None,
+) -> list[Check]:
+    return await _run_steps(ctx, http, pending, None)
+
+
+async def run_user_checks(
+    ctx: PanelContext,
+    *,
+    http: httpx.AsyncClient | None = None,
+) -> list[dict[str, str]]:
+    """The checks a signed-in person sees: ``[{"id", "status"}]``, no detail text.
+
+    One run is shared for ``USER_CHECK_TTL`` seconds by concurrent and repeated calls.
+    """
+    cache = ctx.status_cache
+    lock = cache.get("user_lock")
+    if lock is None:
+        lock = cache["user_lock"] = asyncio.Lock()
+    async with lock:
+        hit = cache.get("user")
+        now = ctx.now()
+        if hit is not None and now - hit[0] < USER_CHECK_TTL:
+            return hit[1]
+        results = await _run_steps(ctx, http, None, USER_CHECKS)
+        value = [{"id": c["id"], "status": c["status"]} for c in results]
+        cache["user"] = (now, value)
+        return value
