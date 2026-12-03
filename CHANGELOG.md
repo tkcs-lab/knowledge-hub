@@ -6,6 +6,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- Docs: new dashboard guide (`docs/guides/dashboard.md`); the design, runbook, deployment and identity guides describe the dashboard for all staff, merging from it, `KH_DASHBOARD_URL`, the Forgejo account requirement and `kh key create --workflow-url`.
 - Panel: every route states an audience (public, user or admin) and the gate denies by default. Anyone the identity provider lets in now gets a session; only administrators reach the administration routes. `/api/me` answers `{email, is_admin}` (plus `config_sha256` for administrators). Writes under `/api/user/` are capped at 16 KiB and 10 per minute per person. `KH_PANEL_DEV_USER` signs in a dev or test person without sign-in settings. The page's content security policy adds Trusted Types.
 - Panel: `GET /api/user/requests` and `/api/user/requests/{repo}/{number}` list and show the change requests a person made or may approve, with the diff and the new text, without any git host data. `kh panel serve` reads them with the indexer token.
 - Panel: `POST /api/user/requests/{repo}/{number}/merge` (Accept) and `.../close` (Decline, Withdraw) act as the person on the git host, after a recent sign-in, and print one audit line per attempt. `kh panel serve` uses the site-admin token file (`KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE`) for this.
