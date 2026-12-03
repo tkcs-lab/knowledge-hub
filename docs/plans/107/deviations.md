@@ -54,7 +54,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p10-requests-write
 
-- pending
+- worker: A body with a key other than head_sha (merge) or comment (close) is rejected as 400 bad_args with the key name as detail; any host error during close or the optional comment gives 502 unavailable and, when the comment fails, the request stays open.
+- worker: Bad-body and reauth attempts also print an audit line (outcomes bad_args and reauth), beyond the refusals the brief required.
+- review: The worker could not run tld steps; the orchestrator ran the roles check (none required), the scope check and the checks, and compared the order, permissions, outcomes and fixed texts with plan section 3.5: they match.
 
 ## p11-ui-shell-overview
 
