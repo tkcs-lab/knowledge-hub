@@ -27,15 +27,23 @@ class PanelSettings(BaseSettings):
     session_hours: int = Field(8, ge=1, le=24)
     hub_url: str = "http://knowledge-hub:8080"
     dev_admin: str | None = None
+    dev_user: str | None = None
 
     @model_validator(mode="after")
     def _check_rules(self) -> PanelSettings:
         if self.dev_admin is not None and self.env not in ("dev", "test"):
             raise ValueError("KH_PANEL_DEV_ADMIN is only allowed when KH_ENV is dev or test")
+        if self.dev_user is not None and self.env not in ("dev", "test"):
+            raise ValueError("KH_PANEL_DEV_USER is only allowed when KH_ENV is dev or test")
+        if self.dev_user is not None and self.dev_admin is not None:
+            raise ValueError("KH_PANEL_DEV_USER and KH_PANEL_DEV_ADMIN are mutually exclusive")
         if self.config_file is None:
             raise ValueError("KH_CONFIG_FILE is required")
+        if self.dev_user is not None:
+            self.dev_user = self.dev_user.strip().lower()
         if self.dev_admin is not None:
             self.dev_admin = self.dev_admin.strip().lower()
+        if self.dev_admin is not None or self.dev_user is not None:
             if self.public_url:
                 check_public_url(self.public_url, self.env, "KH_PANEL_PUBLIC_URL")
             return self

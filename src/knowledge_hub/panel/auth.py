@@ -1,4 +1,4 @@
-"""Sign-in routes of the panel and the per-request admin check."""
+"""Sign-in routes of the panel: everyone the identity provider lets in gets a session."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ import secrets
 
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
-from starlette.routing import Route
 
 from knowledge_hub.config import ConfigError
 from knowledge_hub.oauth.upstream import UpstreamError
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.gate import AudienceRoute
 
 log = logging.getLogger(__name__)
 
@@ -22,7 +22,6 @@ FLOW_TTL = 600
 
 REFUSED = "sign-in refused"
 INVALID = "invalid request"
-NOT_ADMIN = "not an administrator"
 CONFIG_INVALID = "panel unavailable: kh.yaml is invalid"
 
 CALLBACK_PAGE = (
@@ -53,28 +52,7 @@ def _refuse(ctx: PanelContext, text: str, status: int, why: str) -> Response:
     return resp
 
 
-def current_admin(request: Request, ctx: PanelContext) -> str | None:
-    dev = ctx.settings.dev_admin
-    if dev:
-        return dev
-    if ctx.signer is None:
-        return None
-    token = request.cookies.get(ctx.cookie_name(SESSION_COOKIE))
-    if not token:
-        return None
-    data = ctx.signer.verify("session", token, ctx.now())
-    email = data.get("email") if data else None
-    if not isinstance(email, str) or not email:
-        return None
-    try:
-        config = ctx.load_config()
-    except ConfigError:
-        return None
-    email = email.lower()
-    return email if email in config.admins else None
-
-
-def build_auth_routes(ctx: PanelContext) -> list[Route]:
+def build_auth_routes(ctx: PanelContext) -> list[AudienceRoute]:
     async def login(request: Request) -> Response:
         if ctx.signer is None or ctx.upstream is None:
             return _text(REFUSED, 403)
@@ -132,12 +110,10 @@ def build_auth_routes(ctx: PanelContext) -> list[Route]:
         except UpstreamError as exc:
             return _refuse(ctx, REFUSED, 403, exc.code)
         try:
-            config = ctx.load_config()
+            ctx.load_config()
         except ConfigError:
             return _refuse(ctx, CONFIG_INVALID, 403, "kh.yaml invalid")
         email = identity.email.strip().lower()
-        if email not in config.admins:
-            return _refuse(ctx, NOT_ADMIN, 403, "not an administrator")
         now = ctx.now()
         ttl = ctx.settings.session_hours * 3600
         token = ctx.signer.sign("session", {"email": email, "iat": int(now)}, ttl, now)
@@ -166,7 +142,7 @@ def build_auth_routes(ctx: PanelContext) -> list[Route]:
         return resp
 
     return [
-        Route("/auth/login", login, methods=["GET"]),
-        Route("/auth/callback", callback, methods=["GET"]),
-        Route("/api/logout", logout, methods=["POST"]),
+        AudienceRoute("/auth/login", login, audience="public", methods=["GET"]),
+        AudienceRoute("/auth/callback", callback, audience="public", methods=["GET"]),
+        AudienceRoute("/api/logout", logout, audience="user", methods=["POST"]),
     ]
