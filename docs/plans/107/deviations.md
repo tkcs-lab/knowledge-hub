@@ -13,7 +13,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-forgejo-pulls-sudo
 
-- pending
+- worker: The pull and Sudo endpoints are built from the plan and are unverified against a real Forgejo (mb1 and ma1 cover that). merge returns unavailable on a transport error, and invalid inputs raise SudoRefused with code invalid; the plan named neither.
+- review: The worker could not run tld steps; the orchestrator ran the roles check (none required), the scope check and the fast checks. The diff was compared with plan section 3.5 and matches.
 
 ## p4-hub-review-url
 
