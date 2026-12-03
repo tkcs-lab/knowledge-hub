@@ -71,7 +71,12 @@ function addSections(names) {
 
 // Returns {tab, params} for a hash, or null when it names nothing known.
 function parse(hash) {
-  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  let parts;
+  try {
+    parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  } catch (err) {
+    return hash === DEFAULT_HASH ? null : parse(DEFAULT_HASH);
+  }
   if (!parts.length) {
     return parse(DEFAULT_HASH);
   }
