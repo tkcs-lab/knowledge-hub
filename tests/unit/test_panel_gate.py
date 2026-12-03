@@ -242,3 +242,10 @@ def test_head_and_options_on_admin_routes_are_not_open(tmp_path):
             r = client.request(method, path, headers=HEADERS)
             assert r.status_code in (403, 405), (method, path, r.status_code)
             assert r.status_code != 200
+
+
+def test_limits_are_checked_before_csrf(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch, dev_user="bob@example.test")
+    bad_origin = {"Origin": "https://evil.test", "Content-Type": "application/json"}
+    big = client.post("/api/user/write", headers=bad_origin, content=b"x" * 16385)
+    assert big.status_code == 413  # the body cap answers before the origin check
