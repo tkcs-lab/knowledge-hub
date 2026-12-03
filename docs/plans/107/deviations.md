@@ -9,6 +9,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - worker: The worker also renamed test_eight_migrations_are_shipped to test_nine_migrations_are_shipped.
 - conflict: CHANGELOG.md conflicted with the p4 entry; both entries kept.
 - review: The worker could not run tld steps; the orchestrator ran the roles check (none required), the scope check and the checks. The migration SQL equals plan section 3.6 character for character.
+- scope: scope: tests/integration/test_schema_tables.py is outside touches, added on the orchestrator instruction; accepted.
 
 ## p2-catalog-view
 
