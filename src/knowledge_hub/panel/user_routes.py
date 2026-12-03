@@ -12,7 +12,7 @@ from knowledge_hub.panel.user_read import build_user_read_routes
 
 
 def build_user_routes(ctx: PanelContext) -> list[Route]:
-    # Each route added here is marked with mark(routes, "user").
+    # Each builder makes its own user routes; a route left unmarked defaults to admin (deny by default).
     return [*build_user_read_routes(ctx), *build_user_docs_routes(ctx),
         *build_prs_read_routes(ctx), *build_prs_write_routes(ctx),
     ]
