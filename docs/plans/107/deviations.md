@@ -66,7 +66,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p12-ui-documents-requests
 
-- pending
+- worker: app.js shows the busy text for a 409 answer only when it has no `detail`, so the fixed 409 texts of the merge route reach the screen.
+- worker: The `javascript:` case in md_cases.json is `[click](javascript:void)`; `javascript:alert(1)` contains a `)`, which ends the url under the plan's grammar. The case changed, not the grammar.
+- review: The worker could not run tld steps and did not open the pages in a browser; the orchestrator ran the roles check (none required), the scope check and the checks (the renderer cases ran with node), and read the anchor handling in md.js, docs.js and prs.js: hrefs are set only for allowed schemes.
 
 ## p13-docs-guides
 
