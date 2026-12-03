@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from knowledge_hub.config import load_config
 from knowledge_hub.db.pool import make_app_pool, make_indexer_pool
+from knowledge_hub.forgejo.reader import ForgejoReader
 from knowledge_hub.oauth.upstream import UpstreamClient, UpstreamConfig
 from knowledge_hub.panel.app import build_panel_app
 from knowledge_hub.panel.context import PanelContext
@@ -54,6 +55,22 @@ async def _serve(port: int) -> int:
             ),
             client,
         )
+    readers: dict[str, ForgejoReader] = {}
+    make_reader = None
+    forgejo_url = hub_settings.forgejo_url
+    token_file = hub_settings.forgejo_indexer_token_file
+    if forgejo_url and token_file:
+        try:
+            indexer_token = token_file.read_text().strip()
+        except OSError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
+        def make_reader(config):  # type: ignore[no-redef]
+            if config.org not in readers:
+                readers[config.org] = ForgejoReader(forgejo_url, indexer_token, config.org)
+            return readers[config.org]
+
     pool = make_indexer_pool(hub_settings)
     app_pool = make_app_pool(hub_settings)
     try:
@@ -68,6 +85,7 @@ async def _serve(port: int) -> int:
             hub_settings=hub_settings,
             app_pool=app_pool,
             membership=PanelMembership(app_pool, hub_settings),
+            make_reader=make_reader,
         )
         app = build_panel_app(ctx)
         server = uvicorn.Server(
@@ -76,6 +94,8 @@ async def _serve(port: int) -> int:
         await server.serve()
         return 0
     finally:
+        for reader in readers.values():
+            await reader.aclose()
         await pool.close()
         await app_pool.close()
         if client is not None:
