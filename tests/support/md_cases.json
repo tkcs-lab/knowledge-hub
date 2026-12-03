@@ -1,0 +1,613 @@
+[
+ {
+  "name": "heading level 1",
+  "input": "# Title",
+  "expect": [
+   {
+    "t": "h",
+    "level": 1,
+    "inline": [
+     {
+      "t": "text",
+      "text": "Title"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "heading level 2",
+  "input": "## Title",
+  "expect": [
+   {
+    "t": "h",
+    "level": 2,
+    "inline": [
+     {
+      "t": "text",
+      "text": "Title"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "heading level 3",
+  "input": "### Title",
+  "expect": [
+   {
+    "t": "h",
+    "level": 3,
+    "inline": [
+     {
+      "t": "text",
+      "text": "Title"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "heading level 4",
+  "input": "#### Title",
+  "expect": [
+   {
+    "t": "h",
+    "level": 4,
+    "inline": [
+     {
+      "t": "text",
+      "text": "Title"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "heading level 5",
+  "input": "##### Title",
+  "expect": [
+   {
+    "t": "h",
+    "level": 5,
+    "inline": [
+     {
+      "t": "text",
+      "text": "Title"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "heading level 6",
+  "input": "###### Title",
+  "expect": [
+   {
+    "t": "h",
+    "level": 6,
+    "inline": [
+     {
+      "t": "text",
+      "text": "Title"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "seven hashes is a paragraph",
+  "input": "####### x",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "####### x"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "hash without space is a paragraph",
+  "input": "#x",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "#x"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "paragraph",
+  "input": "one\ntwo\n\nthree",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "one two"
+     }
+    ]
+   },
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "three"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "unordered list dash",
+  "input": "- a\n- b",
+  "expect": [
+   {
+    "t": "ul",
+    "items": [
+     [
+      {
+       "t": "text",
+       "text": "a"
+      }
+     ],
+     [
+      {
+       "t": "text",
+       "text": "b"
+      }
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "unordered list star",
+  "input": "* a\n* b",
+  "expect": [
+   {
+    "t": "ul",
+    "items": [
+     [
+      {
+       "t": "text",
+       "text": "a"
+      }
+     ],
+     [
+      {
+       "t": "text",
+       "text": "b"
+      }
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "ordered list",
+  "input": "1. a\n2. b",
+  "expect": [
+   {
+    "t": "ol",
+    "items": [
+     [
+      {
+       "t": "text",
+       "text": "a"
+      }
+     ],
+     [
+      {
+       "t": "text",
+       "text": "b"
+      }
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "fenced code",
+  "input": "```py\nx = 1\n\ny = 2\n```",
+  "expect": [
+   {
+    "t": "code",
+    "text": "x = 1\n\ny = 2"
+   }
+  ]
+ },
+ {
+  "name": "unclosed fence",
+  "input": "```\nabc\ndef",
+  "expect": [
+   {
+    "t": "code",
+    "text": "abc\ndef"
+   }
+  ]
+ },
+ {
+  "name": "blockquote",
+  "input": "> a\n> b",
+  "expect": [
+   {
+    "t": "quote",
+    "inline": [
+     {
+      "t": "text",
+      "text": "a b"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "horizontal rule",
+  "input": "a\n\n---\n\nb",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "a"
+     }
+    ]
+   },
+   {
+    "t": "hr"
+   },
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "b"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "inline code",
+  "input": "use `x*y` here",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "use "
+     },
+     {
+      "t": "code",
+      "text": "x*y"
+     },
+     {
+      "t": "text",
+      "text": " here"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "bold",
+  "input": "a **b** c",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "a "
+     },
+     {
+      "t": "b",
+      "text": "b"
+     },
+     {
+      "t": "text",
+      "text": " c"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "italic",
+  "input": "a *b* c",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "a "
+     },
+     {
+      "t": "i",
+      "text": "b"
+     },
+     {
+      "t": "text",
+      "text": " c"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "nested emphasis",
+  "input": "**bold *it* x**",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "b",
+      "text": "bold *it* x"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "https link",
+  "input": "[kh](https://example.test/a?b=1)",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "a",
+      "text": "kh",
+      "href": "https://example.test/a?b=1"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "http and mailto links",
+  "input": "[a](http://x.test) [m](mailto:a@x.test)",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "a",
+      "text": "a",
+      "href": "http://x.test"
+     },
+     {
+      "t": "text",
+      "text": " "
+     },
+     {
+      "t": "a",
+      "text": "m",
+      "href": "mailto:a@x.test"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "javascript link as text",
+  "input": "[click](javascript:void)",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "click"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "data link as text",
+  "input": "[click](data:text/html,x)",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "click"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "image as text",
+  "input": "![alt text](https://x.test/i.png)",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "alt text"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "html tag as text",
+  "input": "<b>hi</b> <img src=x onerror=alert(1)>",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "<b>hi</b> <img src=x onerror=alert(1)>"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "script tag as text",
+  "input": "<script>alert(1)</script>",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "<script>alert(1)</script>"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "table as paragraph",
+  "input": "| a | b |\n|---|---|\n| 1 | 2 |",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "| a | b | |---|---| | 1 | 2 |"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "unclosed markers stay text",
+  "input": "a **b and `c and [d](e",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "a **b and `c and [d](e"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "list ends paragraph",
+  "input": "text\n- a",
+  "expect": [
+   {
+    "t": "p",
+    "inline": [
+     {
+      "t": "text",
+      "text": "text"
+     }
+    ]
+   },
+   {
+    "t": "ul",
+    "items": [
+     [
+      {
+       "t": "text",
+       "text": "a"
+      }
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "empty input",
+  "input": "",
+  "expect": []
+ },
+ {
+  "name": "bold inside list",
+  "input": "- **x** y",
+  "expect": [
+   {
+    "t": "ul",
+    "items": [
+     [
+      {
+       "t": "b",
+       "text": "x"
+      },
+      {
+       "t": "text",
+       "text": " y"
+      }
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "input over 500000 characters is raw",
+  "input": "",
+  "repeat": [
+   "a",
+   600000
+  ],
+  "expect_raw_length": 600000
+ },
+ {
+  "name": "input of exactly 500000 characters is parsed",
+  "input": "",
+  "repeat": [
+   "a",
+   500000
+  ],
+  "expect_type": "p"
+ },
+ {
+  "name": "long line of asterisks is fast",
+  "input": "",
+  "repeat": [
+   "*",
+   100000
+  ],
+  "expect_type": "p",
+  "max_ms": 1000
+ },
+ {
+  "name": "many open brackets are fast",
+  "input": "",
+  "repeat": [
+   "[",
+   100000
+  ],
+  "expect_type": "p",
+  "max_ms": 1000
+ },
+ {
+  "name": "many open brackets before one closer are fast",
+  "input": "",
+  "repeat": [
+   "[a",
+   50000
+  ],
+  "expect_type": "p",
+  "max_ms": 1000
+ }
+]

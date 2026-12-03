@@ -6,6 +6,10 @@ import "/static/repos.js";
 import "/static/datasets.js";
 import "/static/pipeline.js";
 import "/static/health.js";
+import "/static/dash.js";
+import "/static/md.js";
+import "/static/docs.js";
+import "/static/prs.js";
 
 function signIn() {
   try {
@@ -37,7 +41,7 @@ export async function api(method, path, body) {
   }
   if (!resp.ok) {
     const detail = data && (data.detail || data.error);
-    if (resp.status === 409 || (data && data.error === "busy")) {
+    if ((resp.status === 409 && !(data && data.detail)) || (data && data.error === "busy")) {
       throw new Error(BUSY_MESSAGE);
     }
     throw new Error(detail || "request failed (" + resp.status + ")");
@@ -102,7 +106,6 @@ function show(tab, params) {
     open(sections[tab], params);
   } else {
     clear(sections[tab]);
-    sections[tab].appendChild(h("p", { class: "muted" }, "Not available yet."));
   }
 }
 

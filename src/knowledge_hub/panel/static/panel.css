@@ -87,3 +87,21 @@ nav[hidden] { display: none; }
 .diff-add { color: var(--ok); }
 .diff-del { color: var(--fail); }
 .diff-hunk { color: var(--accent); }
+.filter-bar { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end; margin: 0.5rem 0; }
+.filter-bar label { display: flex; flex-direction: column; gap: 0.15rem; }
+.filter-bar input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0.25rem 0.5rem; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover, tr.clickable:focus { background: var(--line); }
+button.link { border: 0; padding: 0; color: var(--accent); text-align: left; text-decoration: underline; }
+.paging { display: flex; gap: 0.75rem; align-items: center; margin: 0.5rem 0; }
+button:disabled { color: var(--muted); cursor: not-allowed; }
+.doc-meta { list-style: none; display: flex; gap: 1rem; flex-wrap: wrap; padding: 0; margin: 0.5rem 0; color: var(--muted); }
+.banner { border: 1px solid var(--warn); border-left-width: 4px; border-radius: 4px; padding: 0.5rem 0.75rem; }
+.notice { border: 1px solid var(--ok); border-radius: 4px; padding: 0.5rem 0.75rem; font-weight: 600; }
+.viewer { max-width: 50rem; overflow-wrap: anywhere; }
+.viewer pre, .md pre { white-space: pre-wrap; }
+.md blockquote { margin: 0.5rem 0; padding-left: 0.75rem; border-left: 3px solid var(--line); color: var(--muted); }
+pre.diff { white-space: pre-wrap; word-break: break-word; max-height: 30rem; }
+pre.diff span { display: inline; }
+.actions-block { margin: 1rem 0; display: flex; flex-direction: column; gap: 0.5rem; max-width: 40rem; }
+.actions-block textarea { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0.25rem 0.5rem; }
