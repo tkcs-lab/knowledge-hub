@@ -82,6 +82,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - scope: The scope tool skipped the p14 check (my archive commit already carried the phase trailer); the changed files of the worker branch were read against the touches list by hand: all inside.
 - review: The orchestrator did step 6 (spec and architecture archive) on the feature branch: the specs on main had not changed since the branch point, the openspec change and the sysml change needed no edits for the deviations (the administration tabs are not shown to ordinary people, as built), `spec archive`, `spec validate` (13 passed), `sysml archive`, `sysml check` and `sysml render --check` all passed. After the merge the docs-index check exits 0.
 
+## fix-1
+
+- review: Fixed the blocking finding of final review 1 (a separate audit line for the close comment); the orchestrator ran the lint, the fast checks and the verify commands after the merge.
+
 ## Final review
 
 - final: Review 1 (verdict changes, 1 blocking): the merge and close routes printed one audit line per request, so a posted comment had no line of its own (prs_write.py, p10); fixed in fix-1. Non-blocking findings of the review and of the security-reviewer go to the fix round of Finishing.
