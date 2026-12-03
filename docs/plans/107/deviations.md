@@ -42,7 +42,11 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-user-documents
 
-- pending
+- worker: The integration test file is `tests/integration/test_panel_user_docs_db.py` instead of `test_panel_user_docs.py` (same basename as the unit test; pytest cannot collect both).
+- worker: `user_docs.py` carries its own small `_source_link` because `test_import_boundary` forbids the panel importing hub tools; it builds the same link as `tech_source_link`.
+- scope: tests/integration/test_panel_user_docs_db.py is outside the touches list; it is the renamed file above, accepted.
+- conflict: CHANGELOG.md had both sides adding entries under Unreleased; both were kept.
+- review: The worker could not run tld steps; the orchestrator ran the roles check (none required), the scope check and the checks, and compared the queries with plan section 3.3: they match.
 
 ## p9-requests-read
 

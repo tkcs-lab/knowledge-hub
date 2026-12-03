@@ -5,9 +5,10 @@ from __future__ import annotations
 from starlette.routing import Route
 
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.user_docs import build_user_docs_routes
 from knowledge_hub.panel.user_read import build_user_read_routes
 
 
 def build_user_routes(ctx: PanelContext) -> list[Route]:
     # Each route added here is marked with mark(routes, "user").
-    return [*build_user_read_routes(ctx)]
+    return [*build_user_read_routes(ctx), *build_user_docs_routes(ctx)]
