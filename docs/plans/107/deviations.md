@@ -36,7 +36,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-user-overview
 
-- pending
+- worker: The integration test file is `tests/integration/test_panel_user_read_db.py` instead of `test_panel_user_read.py`, because the unit test has the same basename and pytest cannot collect both in one run.
+- scope: tests/integration/test_panel_user_read_db.py is outside the touches list; it is the renamed file above, accepted.
+- review: The worker could not run tld steps; the orchestrator ran the roles check (none required), the scope check and the checks, and compared the person view and the sources reads with plan sections 3.2 and 3.3: they match.
 
 ## p8-user-documents
 
