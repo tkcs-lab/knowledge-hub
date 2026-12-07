@@ -4,25 +4,25 @@
 
 ## Summary
 
-**Use it:** Administrators define authority categories (authoritative, reference, unverified by default, with retrieval weights) and ingestion policies in `kh.yaml`, run `kh setup apply`, and bind every hub key to one policy with `kh key set-policy`. Agents search with `min_authority` and get `authority` and a revision number on every hit; `propose_doc` stores a pending revision and answers a review link. Approvers open `/review` on the hub, sign in, read the text and metadata diff, and approve, reject or ask for changes; n8n and a Git push script feed documents through `sync_document` under their policy.
+**Use it:** Administrators define authority categories (authoritative, reference, unverified by default, with retrieval weights) and ingestion policies in `kh.yaml`, run `kh setup apply`, and bind every hub key to one policy with `kh key set-policy`. n8n is the only way knowledge enters: records with `ingest_record`, documents with `sync_document` under the key's policy. Agents search with `min_authority` and get `authority` and a revision number on every hit. When a policy requires approval, approvers open `/review` on the hub, sign in, read the text and metadata diff, and approve, reject or ask for changes.
 
-**Scope:** Forgejo, the webhook, technical-repo polling and `kh repo`, `kh lint`, `kh rebuild`, `kh check` (replaced by `kh reindex`) are removed; `kh audit list`, `kh authority set` and `kh knowledge migrate` are new. Documents become immutable revisions in S3 with a lifecycle in Postgres; records gain authority and policy. Breaking (owner chose a clean break): tiers and `KH_TIER_WEIGHTS` go, `list_authority` replaces `list_repos`, `propose_withdrawal` replaces `propose_doc_deletion`, the panel loses its Repos tab, and a `kh.yaml` group with `repo:` or `slack_channel:` no longer loads. Datasets, OAuth, the directory and one-audience row-level security stay. Out of scope: a knowledge browser, an editor, new connectors, reranking.
+**Scope:** Forgejo, the webhook, technical-repo polling, `propose_doc`, `propose_doc_deletion` and `kh repo`, `kh lint`, `kh rebuild`, `kh check` (replaced by `kh reindex`) are removed; `kh audit list` and `kh authority set` are new. Documents become immutable revisions in S3 with a lifecycle in Postgres; records gain authority and policy. Breaking (owner chose a clean break): tiers and `KH_TIER_WEIGHTS` go, `list_authority` replaces `list_repos`, the panel loses its Repos tab, a `kh.yaml` group with `repo:` or `slack_channel:` no longer loads, and the last migration deletes the pilot documents and records (datasets stay; the owner backs up two documents by hand). Out of scope: a knowledge browser, an editor, new connectors, reranking.
 
 **Security:** A new review database role alone may publish, bound to a digest over the exact content and metadata; policies deny by default, enforced in Python and again in definer functions; only the migrator role writes the policy table; every blob read is checked against its SHA-256; the public review page has its own cookie, CSRF and content security policy; audit events are append-only.
 
 **Performance:** Search reads category weights from a small table instead of a setting; publication queues one indexing job per revision. No new service.
 
-**Review focus:** the publish, reject and withdraw definers and the `kh_review` role (3.5, 3.6); the policy rules that stop automatic publication at the top authority and stop source hijacking (3.3); the review page's session and CSRF design (3.9); the knowledge migration and the deny-by-default cut-over of existing hub keys (3.12).
+**Review focus:** the publish, reject and withdraw definers and the `kh_review` role (3.5, 3.6); the policy rules that stop automatic publication at the top authority and stop source hijacking (3.3); the review page's session and CSRF design (3.9); the reset migration and the deny-by-default cut-over of existing hub keys (3.12).
 
 ## 1. Goal
 
 The owner asked (issue [#109](https://github.com/tkcs-lab/knowledge-hub/issues/109)) to drop Git and Forgejo as the mandatory store and approval system, to replace the hardcoded tiers T0, T0a and T3 by configurable authority categories, and to put one ingestion policy engine in front of every way information enters the hub. After this plan the hub needs PostgreSQL, S3, Ollama and the OIDC provider only. Trust is a controlled attribute (authority) set under a policy and by approvers, independent of format, storage and ingestion path; approval binds to an exact revision; and the existing security guarantees (row-level security by audience, scoped hub keys, no existence leaks) hold or get stronger.
 
-Owner decisions on 2026-12-07 (board ask a-5ff418785d87797c): the review screen is a small page served by `kh serve` under the hub's own sign-in; an approver may publish their own proposal; external Git repositories reach the hub through a push connector, the hub has no git code; only the current text of each Forgejo document is migrated, with the commit as provenance; the MCP contract changes at once, with skills and workflows updated in the same rollout.
+Owner decisions on 2026-12-07 (board ask a-5ff418785d87797c): the review screen is a small page served by `kh serve` under the hub's own sign-in; the hub has no git code; the MCP contract changes at once, with skills and workflows updated in the same rollout. Revised on 2026-12-07 in chat: nothing is migrated (pilot use only; the owner backs up the two Git documents by hand), the pilot records are deleted and datasets kept, and n8n is the only ingress: `propose_doc` is removed and there is no Git push script, so no knowledge exists only in the hub.
 
 Classification of the request's items, as the request asked:
 
-- **Confirmed requirements:** sections 2-9 of the request, with the five owner decisions above.
+- **Confirmed requirements:** sections 2-9 of the request, with the owner decisions above.
 - **Existing constraints kept:** one audience per item under row-level security (design.md "Access model"), hub keys with one group and a tool allowlist, `kh.yaml` as the administrator's source of truth with the exit-75 restart, the panel never mounted in `kh serve`, datasets unchanged.
 - **Proposed decisions:** section 3 of this plan.
 - **Optional future capabilities:** a knowledge browser, a rich editor, multi-group grants, independent (four-eyes) approval, more connectors, a physical merge of records and documents (3.1).
@@ -50,9 +50,10 @@ Classification of the request's items, as the request asked:
 | Approve, then publish? | (a) one call; (b) approve and a later publish step; (c) one call that publishes and queues indexing | (c). Publication is one definer call; chunks follow through an `index_document` job that swaps them; withdrawal deletes chunks in the same transaction. |
 | Where policy is enforced | (a) Python only; (b) definers only; (c) both | (c). Python evaluates the whole policy and gives good errors; definers re-check the invariants (policy row, authority rank, approver, base revision, digest, same audience, state transitions). |
 | Approver identity | (a) a GUC set by `kh_app`; (b) a separate `kh_review` database role and pool used only by `/review` | (b). `kh_app` sets its own GUCs (`src/knowledge_hub/db/caller_tx.py:31-33`), so a GUC is no boundary. This protects against code bugs in the MCP path, not against a compromised process (accepted residual, 3.13). |
-| Multiple group grants per item | (a) keep one audience; (b) grant lists with read/write/approve per item | (a). No requirement needs more: read = group members, contribute = members (people policy) or a key (key policy), approve = approvers of the policy's approver group, administer = `admins`. Derived knowledge is held to the same audience (3.7). |
-| Formal four-eyes approval | required / per policy / not required | Not required (owner): publication right is enough, as with Forgejo today. Agents and keys never approve (3.6). |
-| Git sources | built-in reader / push connector | Push connector (owner): `scripts/kh_git_sync.py` calls `sync_document`; no git in the hub. |
+| Multiple group grants per item | (a) keep one audience; (b) grant lists with read/write/approve per item | (a). No requirement needs more: read = group members, contribute = a hub key bound to the group's policy (n8n), approve = approvers of the policy's approver group, administer = `admins`. Derived knowledge is held to the same audience (3.7). |
+| Formal four-eyes approval | required / per policy / not required | Not needed: submitters are hub keys only, so the approver is always a person other than the submitter. Agents and keys never approve (3.6). |
+| Git sources | built-in reader / push connector / n8n | n8n (owner, revised): an n8n workflow reads the repository and calls `sync_document`; no git code in the hub or the repository. |
+| Documents authored in the hub | keep `propose_doc` / remove it | Removed (owner): every document has an external source fed by n8n. |
 | Revision content | Postgres text / S3 | S3, as the request requires, with the SHA-256 in an immutable row and a check on every read (3.5). |
 | New frameworks (RAG, policy engine, workflow engine) | — | None. The search statement already weights by a per-owner key (`search/sql.py:127`); a table join replaces the setting. |
 
@@ -61,7 +62,7 @@ Classification of the request's items, as the request asked:
 - `kh.yaml` gains `authority:`, a mapping of name to `{rank: int 1..100, weight: float > 0 and <= 10, description: str <= 200}`; name matches `^[a-z][a-z0-9_-]{0,30}$`; at most 10; ranks unique (error `config: authority rank <n> is used twice`). Absent section means the defaults `authoritative {rank 3, weight 1.0}`, `reference {rank 2, weight 0.7}`, `unverified {rank 1, weight 0.4}`. The top category is the one with the highest rank.
 - Table `kh.authority (name text PK CHECK (name ~ '^[a-z][a-z0-9_-]{0,30}$'), rank int NOT NULL UNIQUE, weight float8 NOT NULL CHECK (weight > 0), description text NOT NULL DEFAULT '')`, FORCE RLS; `kh_migrator` writes; `kh_app` and `kh_indexer` SELECT (`kh_review` from 0012). Migration 0009 seeds the three defaults.
 - `documents.authority`, `records.authority` and `chunks.authority` are `text NOT NULL REFERENCES kh.authority(name)`. The chunk triggers copy the owner's authority and propagate `UPDATE OF authority`. Deleting a category in use fails `authority <name> is in use` (FK, message mapped by the governance step).
-- Tier mapping in migration 0009: T0 -> authoritative, T0a -> reference, T3 -> unverified. `kh.records` has no tier column (record chunks get `'T3'` from the trigger of 0004): records get `authority DEFAULT 'unverified'`. On `kh.documents` a trigger `kh.tier_authority_sync` keeps `tier` and `authority` in step and fills `authority` from `tier` on INSERT when it is NULL (`tier` defaults to `'T0'`), so existing writers keep working. Until phase p23 the old `tier` columns stay; no code reads `tier` after p7, p8, p10 and p17.
+- Tier mapping in migration 0009: T0 -> authoritative, T0a -> reference, T3 -> unverified. `kh.records` has no tier column (record chunks get `'T3'` from the trigger of 0004): records get `authority DEFAULT 'unverified'`. On `kh.documents` a trigger `kh.tier_authority_sync` keeps `tier` and `authority` in step and fills `authority` from `tier` on INSERT when it is NULL (`tier` defaults to `'T0'`), so existing writers keep working. Until phase p21 the old `tier` columns stay; no code reads `tier` after p7, p8, p10 and p16.
 
 ### 3.3 Ingestion policies
 
@@ -71,8 +72,8 @@ Classification of the request's items, as the request asked:
 |---|---|---|
 | `group` | group name, required | target audience; must be an active group |
 | `kind` | `record` or `document`, required | which table |
-| `submitters` | `keys` or `people`, required | hub keys bound to the policy, or people through `propose_doc` / `propose_withdrawal` |
-| `sources` | list of source names, required for keys | allowed `source`; `^[a-z0-9][a-z0-9:._-]{0,99}$`; a key policy may not list `hub` or a name starting `hub:`; people policies have the implicit source `hub` |
+
+| `sources` | list of source names, required | allowed `source`; `^[a-z0-9][a-z0-9:._-]{0,99}$` |
 | `scope` | list of source_ref prefixes, default `[]` (any) | allowed source_ref prefixes |
 | `content_types` | list, default `["text/plain", "text/markdown"]` | allowed content types |
 | `authority` | category, default the lowest-ranked | default authority |
@@ -85,30 +86,30 @@ Classification of the request's items, as the request asked:
 | `on_source_delete` | `withdraw` or `keep`, default `withdraw` | `withdraw_documents` |
 | `approvers` | group name, default `group` | whose approvers approve |
 
-Validation (in `KhConfig`, error prefix `config: policy <name> `): `authority` ranks <= `max_authority`; `submitters: people` requires `kind: document` and `publish: approval` and `on_update: approval` (`... of people must require approval`); `kind: record` requires `publish: auto`, `on_update` absent and `max_authority` below the top rank (`... record policies cannot reach the top authority`); `kind: document` with `publish: auto` or `on_update` in `publish`, `publish_reduced` requires `max_authority` below the top rank (`... publishes automatically at the top authority`); a key policy must list at least one source and none may be `hub`/`hub:*` (`... may not use the hub source`); no two policies share `(group, source)`, people policies counting as source `hub` (`... shares group and source with <other>`); each group has at most one people policy; labels and categories must exist; `approvers` must be an active group with at least one approver.
+Validation (in `KhConfig`, error prefix `config: policy <name> `): `authority` ranks <= `max_authority`; `kind: record` requires `publish: auto`, `on_update` absent and `max_authority` below the top rank (`... record policies cannot reach the top authority`); `kind: document` with `publish: auto` or `on_update` in `publish`, `publish_reduced` requires `max_authority` below the top rank (`... publishes automatically at the top authority`); a policy lists at least one source (`... needs a source`); no two policies share `(group, source)` (`... shares group and source with <other>`); labels and categories must exist; `approvers` must be an active group with at least one approver.
 
-Database copy: `kh.policies (name text PK, audience text NOT NULL, kind text, submitters text, sources text[], scope text[], content_types text[], authority text REFERENCES kh.authority, max_authority text REFERENCES kh.authority, labels text[], operations text[], publish text, on_update text, reduced_authority text, on_source_delete text, approver_group text NOT NULL)` and `kh.governance_state (id int PK CHECK (id = 1), config_digest text NOT NULL, applied_at timestamptz NOT NULL)`; FORCE RLS, written only by `kh_migrator` (the governance step), SELECT for `kh_app`, `kh_indexer`, `kh_review`. The digest is the SHA-256 of the canonical JSON of the `authority` and `policies` sections.
+Database copy: `kh.policies (name text PK, audience text NOT NULL, kind text, sources text[], scope text[], content_types text[], authority text REFERENCES kh.authority, max_authority text REFERENCES kh.authority, labels text[], operations text[], publish text, on_update text, reduced_authority text, on_source_delete text, approver_group text NOT NULL)` and `kh.governance_state (id int PK CHECK (id = 1), config_digest text NOT NULL, applied_at timestamptz NOT NULL)`; FORCE RLS, written only by `kh_migrator` (the governance step), SELECT for `kh_app`, `kh_indexer`, `kh_review`. The digest is the SHA-256 of the canonical JSON of the `authority` and `policies` sections.
 
-Evaluation (`knowledge_hub/policy/engine.py`, pure): `evaluate(policy: PolicyRow | None, request: WriteRequest, ranks: dict[str, int]) -> Decision` where `WriteRequest(operation: Literal["create","update","withdraw"], submitter_type: Literal["keys","people"], source: str, source_ref: str, content_type: str, authority: str | None, labels: list[str])` and `Decision(allowed: bool, reason: str, authority: str, labels: list[str], publish: Literal["now","reduced","pending"])`. Order: no policy -> deny `no_policy`; submitter type, operation, source, scope prefix, content type -> deny with that reason; requested authority above max -> deny `authority_above_max` (the only refusal with its own error text, `authority above the policy maximum`); otherwise allow with labels = policy labels union request labels and publish from the policy (create: `auto`->now, `approval`->pending; update: `publish`->now, `publish_reduced`->reduced, `approval`->pending). Every denial is answered `no ingestion policy permits this write` (except the authority one) and audited as `policy_denied` with the reason in `detail`.
+Evaluation (`knowledge_hub/policy/engine.py`, pure): `evaluate(policy: PolicyRow | None, request: WriteRequest, ranks: dict[str, int]) -> Decision` where `WriteRequest(operation: Literal["create","update","withdraw"], source: str, source_ref: str, content_type: str, authority: str | None, labels: list[str])` and `Decision(allowed: bool, reason: str, authority: str, labels: list[str], publish: Literal["now","reduced","pending"])`. Order: no policy -> deny `no_policy`; operation, source, scope prefix, content type -> deny with that reason; requested authority above max -> deny `authority_above_max` (the only refusal with its own error text, `authority above the policy maximum`); otherwise allow with labels = policy labels union request labels and publish from the policy (create: `auto`->now, `approval`->pending; update: `publish`->now, `publish_reduced`->reduced, `approval`->pending). Every denial is answered `no ingestion policy permits this write` (except the authority one) and audited as `policy_denied` with the reason in `detail`.
 
 The hub reads policies from `kh.policies` at every write (one indexed SELECT in the caller's transaction), never from the loaded config.
 
-### 3.4 Data model (after p23)
+### 3.4 Data model (after p21)
 
-- `kh.documents`: `id uuid PK` (the `doc:` id, unchanged by migration), `audience`, `doc_key text NOT NULL` (unique per audience), `source text NOT NULL` (`hub` for authored, otherwise the policy source), `source_ref text NOT NULL` (`doc_key` for `hub`), `UNIQUE (audience, source, source_ref)`, `title`, `labels`, `authority`, `policy text NOT NULL`, `state text NOT NULL DEFAULT 'published' CHECK (state IN ('draft','published','withdrawn'))` (the default exists only from 0011 to 0017, so writers of the Git path keep working; 0017 drops it), `published_revision uuid`, `review_by date NULL`, `stale`, `supersedes text[]`, `superseded_by uuid`, `source_url text NOT NULL DEFAULT ''`, `created_at`, `updated_at`, `withdrawn_at`.
-- `kh.document_revisions`: `id uuid PK`, `document_id uuid NOT NULL REFERENCES kh.documents ON DELETE CASCADE`, `number int NOT NULL` (`UNIQUE (document_id, number)`), `kind text CHECK (kind IN ('content','withdraw'))`, `blob_key text` (NULL for withdraw), `sha256 text` (hex), `size int`, `content_type`, `title`, `labels text[]`, `review_by date`, `supersedes text[]`, `derived_from text[]`, `authority text` (requested), `base_revision uuid NULL`, `source_revision text NOT NULL DEFAULT ''`, `source_url text NOT NULL DEFAULT ''`, `policy text NOT NULL`, `digest text NOT NULL` (3.6), `submitted_by_sub`, `submitted_by_type`, `summary text NOT NULL DEFAULT ''`, `created_at`, plus the mutable decision fields `state text CHECK (state IN ('pending','changes_requested','rejected','stale','published','retired'))`, `decided_by text`, `decided_at`, `decision_note text`, `published_authority text`. A BEFORE UPDATE trigger refuses any change except to the decision fields; nobody but `kh_migrator`'s purge deletes rows.
-- `kh.records`: gains `authority` and `policy text NOT NULL DEFAULT ''` (`''` only for dataset mirror rows, CHECK `(policy = '') = (dataset_row <> '')` after migration of existing rows to their key's policy, enforced from p23).
+- `kh.documents`: `id uuid PK` (the `doc:` id, unchanged by migration), `audience`, `doc_key text NOT NULL` (unique per audience), `source text NOT NULL` (one of the policy's sources), `source_ref text NOT NULL`, `UNIQUE (audience, source, source_ref)`, `title`, `labels`, `authority`, `policy text NOT NULL`, `state text NOT NULL DEFAULT 'published' CHECK (state IN ('draft','published','withdrawn'))` (the default exists only from 0011 to 0017, so writers of the Git path keep working; 0017 drops it), `published_revision uuid`, `review_by date NULL`, `stale`, `supersedes text[]`, `superseded_by uuid`, `source_url text NOT NULL DEFAULT ''`, `created_at`, `updated_at`, `withdrawn_at`.
+- `kh.document_revisions`: `id uuid PK`, `document_id uuid NOT NULL REFERENCES kh.documents ON DELETE CASCADE`, `number int NOT NULL` (`UNIQUE (document_id, number)`), `blob_key text NOT NULL`, `sha256 text` (hex), `size int`, `content_type`, `title`, `labels text[]`, `review_by date`, `supersedes text[]`, `derived_from text[]`, `authority text` (requested), `base_revision uuid NULL` (the published revision when the server stored it), `source_revision text NOT NULL DEFAULT ''`, `source_url text NOT NULL DEFAULT ''`, `policy text NOT NULL`, `digest text NOT NULL` (3.6), `submitted_by_sub`, `submitted_by_type`, `summary text NOT NULL DEFAULT ''`, `created_at`, plus the mutable decision fields `state text CHECK (state IN ('pending','changes_requested','rejected','stale','published','retired'))`, `decided_by text`, `decided_at`, `decision_note text`, `published_authority text`. A BEFORE UPDATE trigger refuses any change except to the decision fields; nobody but `kh_migrator`'s purge deletes rows.
+- `kh.records`: gains `authority` and `policy text NOT NULL DEFAULT ''` (`''` only for dataset mirror rows, CHECK `(policy = '') = (dataset_row <> '')`, enforced from p21 after 0017 deleted the pilot records).
 - `kh.chunks`: `authority` replaces `tier`; gains `revision_id uuid NULL` (documents only).
 - `kh.api_keys`: gains `policy text NULL REFERENCES kh.policies(name) ON DELETE SET NULL` (NULL means no ingestion tool works).
-- `kh.approvers (audience text, email text, PRIMARY KEY (audience, email))`: effective approvers (static `kh.yaml` approvers, which are logins, mapped to their email through `people` — `KhConfig` already requires every approver to be in `people` — plus the directory's approvers, already emails), replaced as a whole by the definer `kh.approvers_put(jsonb)` (EXECUTE for `kh_indexer` and `kh_migrator`), called by `kh setup apply` (governance step) and after every snapshot by `kh directory sync`. SELECT for `kh_review` only (granted in 0012, where the role is created; 0010 grants nothing to `kh_review`). Phase p18 makes `kh directory sync` call it.
+- `kh.approvers (audience text, email text, PRIMARY KEY (audience, email))`: effective approvers (static `kh.yaml` approvers, which are logins, mapped to their email through `people` — `KhConfig` already requires every approver to be in `people` — plus the directory's approvers, already emails), replaced as a whole by the definer `kh.approvers_put(jsonb)` (EXECUTE for `kh_indexer` and `kh_migrator`), called by `kh setup apply` (governance step) and after every snapshot by `kh directory sync`. SELECT for `kh_review` only (granted in 0012, where the role is created; 0010 grants nothing to `kh_review`). Phase p17 makes `kh directory sync` call it.
 - `kh.audit_events (id bigint identity PK, at timestamptz DEFAULT now(), actor_sub text, actor_type text, action text, target text, policy text, detail jsonb)`; no UPDATE or DELETE grant for any role; inserts only inside definer functions (`kh.audit_put(action, target, policy, detail)` takes the actor from `kh.caller_sub()` / `kh.caller_type()`, EXECUTE for `kh_app`, `kh_indexer`, `kh_review`); SELECT for `kh_indexer` (`kh audit list`). Actions: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`. `detail` never holds content.
-- Dropped in p23: `documents.repo`, `path`, `body`, `commit_sha`, `blob_sha`, `tier`; `chunks.tier`; `groups.repo`; `kh.repo_state`; `kh.index_alerts`; job kind `git_push`.
+- Dropped in p21: `documents.repo`, `path`, `body`, `commit_sha`, `blob_sha`, `tier`; `chunks.tier`; `groups.repo`; `kh.repo_state`; `kh.index_alerts`; job kind `git_push`.
 
 ### 3.5 Revision store
 
-- S3 key `docs/<document uuid>/<revision uuid>/<sha256>`; written with `If-None-Match: *` (a new `put_new` method on `BlobStore` in `src/knowledge_hub/blobs/s3.py`, failing on 412); max size `KH_PROPOSE_MAX_BYTES` for people and `KH_MAX_RECORD_BYTES` for keys.
+- S3 key `docs/<document uuid>/<revision uuid>/<sha256>`; written with `If-None-Match: *` (a new `put_new` method on `BlobStore` in `src/knowledge_hub/blobs/s3.py`, failing on 412); max size `KH_MAX_RECORD_BYTES`.
 - `knowledge_hub/revisions/store.py`: `async def submit(call, doc_fields, rev_fields, body: bytes) -> SubmitResult` writes the blob, then calls the definer `kh.submit_revision`; on any database error it deletes the blob. `async def read_verified(blobs, blob_key, sha256) -> bytes` raises `BlobIntegrityError` when the SHA-256 differs; every content read goes through it.
-- Text rules (`knowledge_hub/revisions/text.py`, moved from `propose_render.check_text`): UTF-8 only; no control characters other than tab and newline; no bidirectional controls (U+202A-202E, U+2066-2069); no HTML comment or tag; applied to propose_doc and sync_document.
+- Text rules (`knowledge_hub/revisions/text.py`, moved from `propose_render.check_text`): UTF-8 only; no control characters other than tab and newline; no bidirectional controls (U+202A-202E, U+2066-2069); no HTML comment or tag; applied to sync_document.
 
 ### 3.6 Definer functions and roles
 
@@ -116,17 +117,17 @@ Migration 0012 creates `submit_revision`, `withdraw_source_documents`, `revision
 
 | Function | Granted to | Does |
 |---|---|---|
-| `kh.submit_revision(doc jsonb, rev jsonb) RETURNS jsonb` | `kh_app` | Loads the policy row named in `rev.policy` (missing -> `P0K10` deny); re-checks audience held (`kh.can_read`), submitter type vs `kh.caller_type()` (`n8n_workflow` = keys, `claude_client` = people), source and scope, authority rank <= max, every `supersedes`/`derived_from` target readable by the caller, in the same audience and (supersedes) the same policy (`P0K11` uniform); for an existing document requires `documents.policy = rev.policy` and `base_revision = published_revision` (`P0K12` when not); refuses when the content sha, metadata and authority equal the published revision (answers `{"unchanged": true}`); computes `digest`; inserts the revision (state `pending`); applies the policy's publish rule: `now` publishes in the same call, `reduced` publishes with `reduced_authority` and inserts a second pending revision row that restores the requested authority (same content, `base_revision` = the new one), `pending` leaves it; writes `submitted` (and `published`) audit events. Returns `{document_id, revision_id, number, state}`. |
-| `kh.publish_revision(rev uuid, digest text, authority text) RETURNS jsonb` | `kh_review` | `SELECT ... FOR UPDATE` on the document; the caller (`kh.caller_sub()` = `u:<email>`) must be in `kh.approvers` for the policy's `approver_group` (else `P0K13`, answered not found); state must be `pending`; digest must equal; `base_revision` must equal `published_revision` (else the revision becomes `stale`, `P0K12`); authority rank <= policy max; sets the revision `published`, the previous published revision `retired`, other pending revisions on the same base `stale`, the document's `published_revision`, `title`, `labels`, `review_by`, `supersedes`, `authority`, `state = 'published'`; for kind `withdraw` sets the document `withdrawn`, `withdrawn_at`, deletes its chunks; queues `index_document` (content); audits `published`/`withdrawn` with submitter and approver. |
+| `kh.submit_revision(doc jsonb, rev jsonb) RETURNS jsonb` | `kh_app` | Loads the policy row named in `rev.policy` (missing -> `P0K10` deny); re-checks audience held (`kh.can_read`), `kh.caller_type() = 'n8n_workflow'` and `rev.policy = kh.caller_policy()`, source and scope, authority rank <= max, every `supersedes`/`derived_from` target readable by the caller, in the same audience and (supersedes) the same policy (`P0K11` uniform); for an existing document requires `documents.policy = rev.policy` (`P0K11` when not) and sets `base_revision` to its `published_revision`; refuses when the content sha, metadata and authority equal the published revision (answers `{"unchanged": true}`); computes `digest`; inserts the revision (state `pending`); applies the policy's publish rule: `now` publishes in the same call, `reduced` publishes with `reduced_authority` and inserts a second pending revision row that restores the requested authority (same content, `base_revision` = the new one), `pending` leaves it; writes `submitted` (and `published`) audit events. Returns `{document_id, revision_id, number, state}`. |
+| `kh.publish_revision(rev uuid, digest text, authority text) RETURNS jsonb` | `kh_review` | `SELECT ... FOR UPDATE` on the document; the caller (`kh.caller_sub()` = `u:<email>`) must be in `kh.approvers` for the policy's `approver_group` (else `P0K13`, answered not found); state must be `pending`; digest must equal; `base_revision` must equal `published_revision` (else the revision becomes `stale`, `P0K12`); authority rank <= policy max; sets the revision `published`, the previous published revision `retired`, other pending revisions on the same base `stale`, the document's `published_revision`, `title`, `labels`, `review_by`, `supersedes`, `authority`, `state = 'published'`; queues `index_document`; audits `published` with submitter and approver. |
 | `kh.decide_revision(rev uuid, digest text, decision text, note text)` | `kh_review` | `rejected` or `changes_requested`, same approver and digest checks; audits. |
 | `kh.withdraw_source_documents(source text, refs text[]) RETURNS int` | `kh_app` | For the caller's key policy (`kh.caller_policy()` GUC set from the key row by the server — see below) with `on_source_delete = withdraw`; only documents with `policy` = that policy; withdraws and deletes chunks; audits each. |
-| `kh.revision_view(rev uuid) RETURNS jsonb` | `kh_app`, `kh_review` | Submitter's own revision (`submitted_by_sub = caller_sub`) or, for `kh_review`, a revision whose approver group lists the caller; else NULL. |
+| `kh.revision_view(rev uuid) RETURNS jsonb` | `kh_review` | A revision whose policy's approver group lists the caller; else NULL. |
 | `kh.pending_for_reviewer() RETURNS SETOF jsonb` | `kh_review` | Pending revisions of approver groups that list the caller. |
 | `kh.set_authority(id text, authority text)` | `kh_migrator` | Admin command (3.11); audits `authority_changed`. |
 | `kh.move_document(doc uuid, from_aud text, to_aud text)` | `kh_migrator` | Admin move; refuses linked documents; moves revisions and chunks with the row; audits `moved`. |
 | `kh.documents_purge(days int) RETURNS SETOF text` | `kh_indexer` | Deletes withdrawn documents older than `days` (revisions cascade), clears `records.replaced_by = 'doc:<id>'`, returns the blob keys to delete, audits `purged`. |
 
-- **Policy of a key.** `kh.api_key_get` is dropped and recreated returning `policy` too; `caller_tx` sets the GUC `kh.policy` for key callers. A key's policy is trusted for routing only; `kh.submit_revision` and `kh.withdraw_source_documents` re-check that `kh.caller_type() = 'n8n_workflow'`, the policy's `submitters = 'keys'` and its audience is held.
+- **Policy of a key.** `kh.api_key_get` is dropped and recreated returning `policy` too; `caller_tx` sets the GUC `kh.policy` for key callers. A key's policy is trusted for routing only; `kh.submit_revision` and `kh.withdraw_source_documents` re-check that `kh.caller_type() = 'n8n_workflow'` and the policy's audience is held.
 - **`kh_review`.** A LOGIN role created like the others (`tests/support/pg.py`, `src/knowledge_hub/setup/postgres.py`), not superuser, no BYPASSRLS, password from `KH_DB_REVIEW_PASSWORD_FILE` (setting `db_review_password_file`, mapped in `Settings` like `db_indexer_password_file`, `src/knowledge_hub/settings.py:34-36,182-185`); its pool (`max_size 4`) is created only when the review page is configured and is used only by `knowledge_hub/review/`. It has USAGE on schema `kh`, SELECT on `kh.authority`, `kh.policies`, `kh.approvers`, and EXECUTE on `publish_revision`, `decide_revision`, `revision_view`, `pending_for_reviewer`, `audit_put`, `can_read`, `caller_*`. No table write grant.
 - **Row-level security.** `kh_app` SELECT on `kh.documents` becomes `kh.can_read(audience) AND state = 'published'`; no `kh_app` grant on `document_revisions` (reads through `revision_view` and the published text through `get_doc`, which reads the published revision row in the definer `kh.published_revision(doc uuid)` granted to `kh_app`, returning NULL unless the document is published and readable). `kh_indexer` ALL on documents, revisions and chunks. `0008_record_delete.sql:210` (successor lookup) gains `AND state = 'published'` in a `CREATE OR REPLACE` in migration 0011.
 
@@ -142,7 +143,7 @@ Migration 0012 creates `submit_revision`, `withdraw_source_documents`, `revision
 
 - `search(query, min_authority="", authority=[], labels=[], audience="", limit=10, cursor="", include_outdated=false)`. Empty `min_authority` means the lowest rank. The SQL takes `authorities` (names at or above the minimum, intersected with `authority` when given) and `low_authorities` (the rest), joins `kh.authority` for the weight (`m.rrf * a.weight * ...`) and applies the overdue decay to `c.document_id IS NOT NULL` instead of `c.tier = 'T0'`. Meta columns become `total`, `top_hits` (hits at the top rank), `low_hits` (lower-ranked matches outside the searched set), `top_fts_hits`, `record_fts_hits`. Error when only lower items match: `only items below <min_authority> match; repeat with a lower min_authority to see them` (new constant `BELOW_MIN_AUTHORITY` in `mcp/errors.py`, replacing `NORMATIVE` and `NORMATIVE_T0A`).
 - Hit fields: `id, authority, title, audience, labels, source, source_url, revision (documents), occurred_at (records), dataset_row, score, similarity, stale, outdated, replaced_by`. `tier`, `repo`, `path`, `blob_sha` are gone.
-- `get_doc` for documents: `id, authority, state, audience, labels, title, body, revision, revision_id, review_by, stale, source, source_ref, source_url, policy, submitted_by_type, published_at, supersedes, superseded_by, derived_from`; the body comes from `read_verified`.
+- `get_doc` for documents: `id, authority, state, audience, labels, title, body, revision, revision_id, review_by, stale, source, source_ref, source_url, policy, submitted_by_type, approved_by (the approver's email, "" for automatic publication), published_at, supersedes, superseded_by, derived_from`; the body comes from `read_verified`.
 - `list_groups` drops `repo` and `slack_channel`; `list_repos` is deleted; new `list_authority` (kh:read) returns `[{name, rank, weight, description}]`.
 - Usage: `usage_events.min_tier` becomes `min_authority text` (migration 0014 renames the column, drops the tier CHECK, maps T0->authoritative, T0a->reference, T3->unverified), `t0_fts_hits`/`t3_fts_hits` become `top_fts_hits`/`record_fts_hits`; the usage tool fields `outranked_t0`, `asked_for_t0`, `t3_matches` become `outranked_authoritative`, `asked_for_authoritative`, `record_matches`.
 
@@ -154,7 +155,7 @@ Migration 0012 creates `submit_revision`, `withdraw_source_documents`, `revision
 - POST rules: `Origin` must equal the origin of `KH_PUBLIC_URL`; `Sec-Fetch-Site`, when sent, must be `same-origin`; `Content-Type: application/x-www-form-urlencoded`; `csrf` = HMAC(review key, `csrf|<session iat>|<email>|<rev>|<digest>`), compared in constant time; any failure answers 403 with an empty body and changes nothing.
 - Headers on every review response: `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, `X-Frame-Options: DENY`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`. HTML is built with an escaping helper only; no script; one static CSS file `review/static/review.css` served at `/review/static/review.css`.
 - The decision calls the definers through the `kh_review` pool in a transaction that sets `kh.sub = u:<email>`, `kh.principal_type = 'reviewer'` and the person's audiences.
-- Enabled only when `KH_PUBLIC_URL`, the `KH_OIDC_*` settings, `KH_REVIEW_KEY_FILE` and `KH_DB_REVIEW_PASSWORD_FILE` are set; partly set fails start (`KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together`). `propose_doc` answers `review_url` = `<KH_PUBLIC_URL>/review/<rev>` or `""` when the page is off.
+- Enabled only when `KH_PUBLIC_URL`, the `KH_OIDC_*` settings, `KH_REVIEW_KEY_FILE` and `KH_DB_REVIEW_PASSWORD_FILE` are set; partly set fails start (`KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together`). `sync_document` answers `review_url` = `<KH_PUBLIC_URL>/review/<rev>` for a pending revision, or `""` when the page is off or nothing waits.
 
 ### 3.10 MCP tool changes
 
@@ -163,15 +164,14 @@ Migration 0012 creates `submit_revision`, `withdraw_source_documents`, `revision
 | `search`, `get_doc`, `list_stale`, `list_groups`, `usage` | kh:read | 3.8 |
 | `list_authority` | kh:read | new, 3.8 |
 | `list_repos` | — | deleted |
-| `propose_doc(group, id, title, body, review_by="", labels=[], supersedes=[], derived_from=[], authority="", base_revision="", summary="")` | kh:write | Under the group's people policy: `base_revision` empty and `id` unused in the group -> new draft document (`source = 'hub'`, `source_ref = id`); `base_revision` given -> revision of the published document with that `doc_key`. Answers `{"id": "doc:<uuid>", "revision": "<uuid>", "number": n, "state": "pending", "review_url": ..., "similar": [...]}`. Errors: `the document changed since base_revision` (`P0K12`), `derived_from or supersedes is invalid` (`P0K11`), the existing bad-text, bad-label, too-large and id errors, `too many open proposals` at `KH_PROPOSE_MAX_OPEN` pending revisions of the caller in the group. |
-| `propose_withdrawal(id, summary="")` | kh:write | replaces `propose_doc_deletion`; keeps its guards (`another item names this document as its replacement or successor; clear that first`, `a withdrawal of this document is already pending`). |
+| `propose_doc`, `propose_doc_deletion` | — | deleted: documents enter only through `sync_document` |
 | `ingest_record(..., authority="")` | keys | 3.3 evaluation with kind `record`; stores `authority` and `policy`; dataset mirror records keep the lowest-ranked category and `policy ''`. |
-| `sync_document(source, source_ref, title, body, content_type="text/markdown", labels=[], source_revision="", source_url="", review_by="")` | keys | creates the document (operation create) or a revision (update) under the key's policy; `{"id", "revision", "number", "state", "unchanged"}`. |
+| `sync_document(source, source_ref, title, body, content_type="text/markdown", labels=[], source_revision="", source_url="", review_by="", supersedes=[], derived_from=[], authority="")` | keys | creates the document (operation create) or a revision (update) under the key's policy; `{"id", "revision", "number", "state", "unchanged", "review_url"}`. |
 | `withdraw_documents(source, source_refs)` | keys | at most 500 refs; answers `{"withdrawn": n, "not_found": [refs]}`. |
 | `list_source_documents(source, cursor="", limit=500)` | keys | `{"items": [{"source_ref", "id", "state", "sha256", "source_revision"}], "cursor"}` of the key's own policy only. |
 | `mark_record_outdated`, `delete_records`, dataset tools | unchanged | — |
 
-`auth/bearer.py` `WRITE_TOOLS` and `auth/keys.py` `KEY_TOOLS` follow; `propose_doc_deletion` and `list_repos` leave every allowlist (existing keys that list them keep working for the other tools; `kh key list` shows the stale names).
+`auth/bearer.py` `WRITE_TOOLS` and `auth/keys.py` `KEY_TOOLS` follow; `propose_doc`, `propose_doc_deletion` and `list_repos` leave every allowlist; kh:write keeps `mark_record_outdated` and `save_query` (existing keys that list them keep working for the other tools; `kh key list` shows the stale names).
 
 ### 3.11 Admin commands and panel
 
@@ -182,29 +182,27 @@ Migration 0012 creates `submit_revision`, `withdraw_source_documents`, `revision
 - `kh move` keeps its arguments; documents move through `kh.move_document`.
 - `kh reindex [--doc ID] [--check]` replaces `kh rebuild` and `kh check`; `kh lint` and `kh repo` are deleted.
 - `kh daily` adds the document purge (`kh.documents_purge`, then blob deletes) after the record purge.
-- `kh knowledge migrate --plan|--apply` (3.12).
 - Panel: the Repos tab, `repo.*` operations and `repo.rebuild` are deleted; new read endpoints `/api/authority` and `/api/policies` (with `in_sync`); `documents.reindex` operation; group view drops repo and Slack channel. The panel still never imports hub modules (`tests/unit/test_import_boundary.py`).
 
-### 3.12 Migration and cut-over
+### 3.12 Cut-over (reset, no migration)
 
-Order on the production host (also in Manual steps):
+The hub is in pilot use, so nothing is migrated (owner, revised). Order on the production host (also in Manual steps):
 
-1. Back up with `deploy/backup-kh.sh` (database and bucket).
-2. Deploy the new image with Forgejo still running (it is no longer read). Create the `kh_review` password file (`KH_DB_REVIEW_PASSWORD_FILE`) first, then run `kh setup apply --only postgres`: it creates the roles, `kh_review` included, and applies migrations 0009-0016 (0012 grants to `kh_review`, so `kh migrate` alone before the role exists would fail). Migration 0017 (drop git columns) refuses to run while any document has no published revision: it checks `NOT EXISTS (SELECT 1 FROM kh.documents WHERE published_revision IS NULL AND state <> 'withdrawn')` and raises `run kh knowledge migrate --apply before this migration`, so this first run ends with that message and exit 1, after 0009-0016 are committed (each migration is its own transaction). Then step 3, then `kh migrate` again.
-3. `kh knowledge migrate --plan` prints: documents per group and tier, the people policy each T0 group needs, the key policy each tech repo needs (`git:<repo>`), and for each hub key a suggested key record policy (`kind: record`, `sources` = the distinct sources of its records, `authority`/`max_authority: unverified`, `publish: auto`). The administrator puts them in `kh.yaml`, runs `kh setup apply` and `kh key set-policy` for each key. `--apply` refuses while anything is missing and then, per document in one transaction each: writes `body` to S3 as revision 1 (`source_revision` = commit sha, provenance in `summary` as `migrated from <repo>/<path>@<commit> blob <blob_sha>`), sets `source`/`source_ref` (T0: `hub`/`doc_key`; T0a: `git:<repo>`/`path`), `policy`, `state = 'published'`, `published_revision`, keeps `id`, `doc_key`, labels, review_by, supersede links and chunks (setting `revision_id`); records get the policy of the key that created them (`created_by_sub = key:<id>`), others `unverified` under the group's suggested policy. Idempotent: a document with `published_revision` is skipped. Prints `migrated <n> documents, <m> records`.
-4. `kh migrate` again (0017 drops the old columns), `kh reindex --check`.
-5. Update the n8n workflows and skills to the new contract (min_authority, authority, propose_doc answer, sync_document for Drive feeds); set up the Git push job for each former tech repo.
+1. The owner copies the two Git documents somewhere outside the hub and runs `deploy/backup-kh.sh` (database and bucket).
+2. Create the `kh_review` password file (`KH_DB_REVIEW_PASSWORD_FILE`) and the review key file, add the policies and the `authority:` section to `kh.yaml`, deploy the new image, and run `kh setup apply`. Its `postgres` step creates the roles, `kh_review` included, and applies migrations 0009-0017 (0012 grants to `kh_review`, so `kh migrate` alone before the role exists would fail); its `governance` step writes the categories, policies and approvers.
+3. Migration 0017 deletes before it drops the Git columns: every document from the Git path (`source = 'legacy'`, set by 0011) with its chunks; every record that is not a dataset mirror row (`dataset_row = ''`) with its chunks; all `kh.record_moves` tombstones; `git_push` jobs and jobs that name a deleted row; and `replaced_by` pointers to deleted ids. It writes one audit event `retired` with the counts in `detail`. Datasets, their mirror records and `kh.usage_events` are kept.
+4. `kh key set-policy` for each hub key that n8n uses; until then the key's writes are refused (deny by default).
+5. Update the n8n workflows and skills to the new contract (min_authority, authority, `sync_document` for documents, including a workflow that feeds the Git repositories); let n8n feed again; `kh reindex --check`.
 6. Verify (Manual steps, after), then stop Forgejo and remove its secrets.
 
-Rollback: before step 4, restore the image and `kh migrate` cannot go back, so rollback is the backup of step 1 (database and bucket) and the old image; Forgejo was never changed. After step 4 the same backup applies plus re-proposing documents created since. The plan never deletes Forgejo data.
+Rollback is the backup of step 1 and the old image; Forgejo is never changed by this plan.
 
-Security is not weakened during migration: T0a documents land at `reference` under a key policy that, by 3.3, cannot auto-publish to the top rank; T0 documents keep `authoritative` because a Forgejo approver merged them; keys without a policy are refused from the moment p9 is deployed, so the cut-over must follow step 3 before n8n runs again (release note).
+Security is not weakened during the cut-over: there is a window with no documents rather than one with unreviewed ones, and keys without a policy are refused from the moment the release runs (release note).
 
 ### 3.13 Accepted residuals (new)
 
 - A compromised `kh serve` holds the `kh_app`, `kh_indexer`, `kh_review` passwords and the S3 keys; it can publish and write approvers. The `kh_review` role guards against code bugs in the MCP path only.
 - `kh_app` still sets its own audiences, subject, type and key policy GUCs (as today); the definers trust them for routing and re-check the rest.
-- Self-approval: a prompt-injected approver session can propose; the approver's click on the review page is the only human check.
 - The review cookie cannot be revoked server-side inside its lifetime (at most 60 minutes); removing an approver takes effect at the next request because rights are re-checked.
 - Old chunks of a document stay searchable until the `index_document` job after a publication swaps them (seconds); hits carry the revision number of the chunk.
 - Hidden is not secret: a withdrawn document's blobs stay in S3 until the purge, and in backups after it.
@@ -212,14 +210,14 @@ Security is not weakened during migration: T0a documents land at `reference` und
 ### 3.14 Tests that prove the security invariants
 
 - `tests/integration/test_governance_rls.py`: `kh_app` cannot SELECT `document_revisions`, cannot write `kh.policies`/`kh.authority`/`kh.audit_events`, sees no draft or withdrawn document, cannot EXECUTE `publish_revision`; `kh_review` cannot write any table.
-- `tests/integration/test_publish_definers.py`: digest mismatch, stale base, non-approver (answers not found), authority above max, self-approval allowed, withdrawal deletes chunks, other pending revisions become stale, audit rows written with the right actor.
-- `tests/integration/test_submit_definer.py`: source hijack (a key policy cannot touch a `hub` document or another policy's document), cross-audience `derived_from`/`supersedes` answer the same error as a missing id, unchanged content, publish_reduced creates the restore revision.
+- `tests/integration/test_publish_definers.py`: digest mismatch, stale base, non-approver (answers not found), authority above max, submitter and approver in the audit event, other pending revisions become stale, audit rows written with the right actor.
+- `tests/integration/test_submit_definer.py`: source hijack (a key policy cannot touch another policy's document), cross-audience `derived_from`/`supersedes` answer the same error as a missing id, unchanged content, publish_reduced creates the restore revision.
 - `tests/integration/test_review_page.py`: no cookie -> redirect, wrong Origin -> 403, wrong CSRF -> 403, approver of another group sees nothing, HTML in a body is escaped, headers present, guard prefix does not admit `/reviewx`.
 - `tests/unit/test_policy_model.py`, `tests/unit/test_policy_engine.py`: every validation rule and every evaluation branch.
 
 ### 3.15 The spec change
 
-`openspec/changes/unified-knowledge-model/` (validated with `tld ops spec validate --change unified-knowledge-model`): a new capability `knowledge-governance` (authority, policies, revisions, approval, review page, lifecycle, audit) and deltas for access-control, admin-cli, admin-panel-and-ops, caller-authentication, configuration, document-indexing, document-proposals, mcp-search-and-read and record-ingest-and-lifecycle. Requirements whose wording names tiers, repositories or Forgejo are REMOVED with Reason and Migration and replaced by ADDED requirements under new names. The 69 scenarios are named in the acceptance of the phases below.
+`openspec/changes/unified-knowledge-model/` (validated with `tld ops spec validate --change unified-knowledge-model`): a new capability `knowledge-governance` (authority, policies, revisions, approval, review page, lifecycle, audit) and deltas for access-control, admin-cli, admin-panel-and-ops, caller-authentication, configuration, document-indexing, document-proposals, mcp-search-and-read and record-ingest-and-lifecycle. Requirements whose wording names tiers, repositories or Forgejo are REMOVED with Reason and Migration and replaced by ADDED requirements under new names. The 62 scenarios are named in the acceptance of the phases below.
 
 ### 3.16 The architecture change
 
@@ -247,26 +245,25 @@ No step is needed before implementation: every phase runs against the test Postg
 2. Under **Authorized redirect URIs** (Google) or **Valid redirect URIs** (Keycloak) add `<KH_PUBLIC_URL>/review/callback` of the staging hub, exactly, and save. You see the new URI in the list.
 3. Report in the pull request: `ma1: redirect added for <host>` or what failed.
 
-**ma2-staging-cutover: rehearse the migration on a copy of production (about 60 minutes)**
-1. Restore last night's production backup (database and bucket, [runbook, restore](https://github.com/tkcs-lab/knowledge-hub/blob/feature/unified-knowledge-model/docs/guides/runbook.md)) into the staging stack.
-2. Create the review key and the `kh_review` password as files in the staging secrets (names `kh_review_key`, `kh_review_password`; the [deployment guide](https://github.com/tkcs-lab/knowledge-hub/blob/feature/unified-knowledge-model/docs/guides/deployment.md) of this branch lists them); never paste them anywhere else.
-3. Deploy the image of this branch to staging, create the `kh_review` password file, run `kh setup apply --only postgres` (it creates the `kh_review` role and stops before migration 0017 with `run kh knowledge migrate --apply before this migration`), `kh knowledge migrate --plan`, add the printed policies to `kh.yaml`, `kh setup apply`, `kh key set-policy` for each key, `kh knowledge migrate --apply`, `kh migrate`, `kh reindex --check`.
-4. Run three searches you know answers for, with Claude connected to staging; each hit shows `authority`.
-5. Report: document and record counts before and after, the `kh reindex --check` exit code, pass/fail.
+**ma2-staging-cutover: rehearse the cut-over on staging (about 30 minutes)**
+1. Restore last night's production backup (database and bucket, [runbook, restore](https://github.com/tkcs-lab/knowledge-hub/blob/feature/unified-knowledge-model/docs/guides/runbook.md)) into the staging stack, so the reset runs on real pilot data.
+2. Create the review key and the `kh_review` password as files in the staging secrets (names `kh_review_key`, `kh_db_review_password`; the [deployment guide](https://github.com/tkcs-lab/knowledge-hub/blob/feature/unified-knowledge-model/docs/guides/deployment.md) of this branch lists them); never paste them anywhere else.
+3. Add the policies to the staging `kh.yaml` ([governance guide](https://github.com/tkcs-lab/knowledge-hub/blob/feature/unified-knowledge-model/docs/guides/governance.md)), deploy the image of this branch, run `kh setup apply` and `kh key set-policy` for each key. You see 0009-0017 applied and no documents or pilot records left; `kh dataset list` still shows every dataset.
+4. Report: the dataset count before and after, the exit code of `kh setup apply`, pass/fail.
 
-**ma3-review-page: approve a proposal on staging (about 15 minutes)**
-1. As a group member in Claude (staging connector), ask Claude to propose a small test document for your group; it answers a review link.
+**ma3-review-page: approve and reject on staging (about 15 minutes)**
+1. In staging n8n, run a workflow that calls `sync_document` under a policy with `publish: approval`; its answer carries a `review_url`.
 2. Open the link, sign in, check the diff and the digest, choose an authority, approve. The page says "published".
-3. Search for the document in Claude; it is found with that authority. Then propose its withdrawal and reject it on the page.
+3. Search for the document in Claude (staging connector); it is found with that authority. Send a changed version, open its review link and reject it; search still shows the first version.
 4. Report pass/fail per step.
 
-**ma4-workflows-and-skills: prepare the clean break (about 60 minutes)**
+**ma4-workflows-and-skills: move n8n to the new contract (about 60 minutes)**
 1. In n8n, list the workflows that call `ingest_record`, `search` with `min_tier`, or `propose_doc`; change them to the new arguments (plan section 3.10) on staging.
-2. Update the skills `knowledge-hub-t0-feed`, `n8n-drive-to-kh-t3-feed` and `n8n-source-to-kh-dataset-feed` in the skill catalogue to the new contract (the Drive feed uses `sync_document` for documents).
-3. Set up `scripts/kh_git_sync.py` as a scheduled CI job in each former technical repository with a staging hub key bound to its `git:<repo>` policy.
+2. Build one n8n workflow per former Git source (the two pilot documents' repository) that reads the Markdown files and calls `sync_document` with source `git:<repo>` and `withdraw_documents` for removed files.
+3. Update the skills `knowledge-hub-t0-feed`, `n8n-drive-to-kh-t3-feed` and `n8n-source-to-kh-dataset-feed` in the skill catalogue to the new contract; retire `knowledge-hub-t0-feed`'s `propose_doc` flow.
 4. Report the list of workflows and skills changed.
 
-After the release (not part of this pull request): run ma2's steps on production, then stop Forgejo and delete its tokens and the webhook secret.
+After the release (not part of this pull request): run the steps of 3.12 on production, then stop Forgejo and delete its tokens and the webhook secret.
 
 ## 6. Risks and open questions
 
@@ -276,8 +273,8 @@ After the release (not part of this pull request): run ma2's steps on production
 - **Settings and fixtures shared by many tests** (`tests/support/seed.py`, `tests/support/pg.py`, `tests/conftest.py`): only the phases that list them in `touches` change them; another phase that needs a change there stops with `status=blocked`.
 - **Panel import boundary**: moving `Signer` to `knowledge_hub/websession.py` must keep `tests/unit/test_import_boundary.py` and `test_panel_app.py` green; if not, stop.
 - **Security reviewer at implement_final is blocking** (profile): the review page and the definers are the expected focus.
-- **Open (owner, not blocking the plan):** whether `KH_DOCUMENT_PURGE_DAYS` 90 suits retention; whether records should later merge into documents (3.1); whether four-eyes approval is wanted per policy later.
-- Non-blocking reviewer notes kept here: approval cookie revocation and self-approval are residuals (3.13).
+- **Open (owner, not blocking the plan):** whether `KH_DOCUMENT_PURGE_DAYS` 90 suits retention; whether records should later merge into documents (3.1).
+- Non-blocking reviewer notes kept here: approval cookie revocation is a residual (3.13).
 
 ## Implementation manifest
 
@@ -294,13 +291,13 @@ manual_after:
     title: "Register <KH_PUBLIC_URL>/review/callback at the OIDC provider of staging"
     why: "The review sign-in is tested against a fake provider; only the real provider proves the redirect URI"
   - id: ma2-staging-cutover
-    title: "Rehearse the cut-over of plan 3.12 on a copy of production in staging"
-    why: "Only real data proves kh knowledge migrate, the policy suggestions and 0017 end to end"
+    title: "Rehearse the reset cut-over of plan 3.12 on a copy of production in staging"
+    why: "Only a copy of the pilot data proves that 0017 deletes the pilot documents and records and keeps every dataset"
   - id: ma3-review-page
-    title: "Approve and reject a real proposal on the staging review page"
+    title: "Approve and reject a revision sent by an n8n workflow on the staging review page"
     why: "Only a real browser and provider prove the cookie, CSRF and sign-in flow together"
   - id: ma4-workflows-and-skills
-    title: "Move the n8n workflows, the skills and the Git push jobs to the new contract on staging"
+    title: "Move the n8n workflows and skills to the new contract and add the n8n Git feed on staging"
     why: "The clean break stops the old arguments; CI cannot see n8n or the skill catalogue"
 verify_after_merge:
   - .venv/bin/python -m pytest -q -m unit
@@ -311,7 +308,7 @@ final_checks:
   - "`tld ops docs-index check --profile .tld/toolkit.yaml` exits 0"
   - "`tld ops spec validate --profile .tld/toolkit.yaml` exits 0 and `openspec/changes/unified-knowledge-model` does not exist"
   - "`tld ops sysml render --check --profile .tld/toolkit.yaml` and `tld ops sysml check --profile .tld/toolkit.yaml` exit 0 and `sysml/changes/unified-knowledge-model` does not exist"
-  - "`grep -rniE 'forgejo|\\bT0a?\\b|\\bT3\\b' src/knowledge_hub` prints only lines in src/knowledge_hub/migrations/00(0[1-9]|1[0-7])_*.sql and src/knowledge_hub/knowledge/migrate.py"
+  - "`grep -rniE 'forgejo|\\bT0a?\\b|\\bT3\\b' src/knowledge_hub` prints only lines in src/knowledge_hub/migrations/00(0[1-9]|1[0-7])_*.sql"
   - "`.venv/bin/python -m pytest -q` passes with Postgres from scripts/ensure_test_pg.sh"
 phases:
   - id: p1-authority-schema
@@ -378,8 +375,8 @@ phases:
          `operation`, `source`, `scope`, `content_type`, `authority_above_max`, and the constants
          `DENIED = "no ingestion policy permits this write"` and `AUTHORITY_ABOVE_MAX = "authority above the policy maximum"`.
       4. tests/unit/test_policy_model.py: one test per validation rule, including test_default_categories,
-         test_duplicate_authority_rank, test_auto_publication_cannot_reach_top, test_people_policies_require_approval,
-         test_key_policy_hub_source_refused, test_group_source_shared_refused. tests/unit/test_policy_engine.py: one
+         test_duplicate_authority_rank, test_auto_publication_cannot_reach_top, test_policy_needs_source,
+         test_group_source_shared_refused. tests/unit/test_policy_engine.py: one
          test per branch, including test_source_outside_scope_refused and test_authority_above_max_refused. Change
          tests/unit/test_config.py only where an existing test breaks.
       5. Nothing reads the new sections yet. `.venv/bin/python -m pytest -q -m unit`.
@@ -387,7 +384,6 @@ phases:
       - "Scenario 'Default categories': test_default_categories passes"
       - "Scenario 'Duplicate authority rank': test_duplicate_authority_rank passes"
       - "Scenario 'Automatic publication cannot reach the top authority': test_auto_publication_cannot_reach_top passes"
-      - "Scenario 'People policies require approval': test_people_policies_require_approval passes"
       - "Scenario 'Source outside the policy scope is refused': test_source_outside_scope_refused passes"
       - "Scenario 'Authority above the policy maximum is refused': test_authority_above_max_refused passes"
       - "`.venv/bin/python -m pytest -q -m unit` passes"
@@ -417,7 +413,7 @@ phases:
          kh.approvers with KhConfig and prints each difference as `governance: <what>`; apply writes them as
          kh_migrator in one transaction (upsert, delete removed rows; a delete of a category in use fails with
          `authority <name> is in use`). The approvers it writes are each group's `approvers` logins mapped to their
-         `people` email (KhConfig guarantees every approver is in people); directory approvers are added by p18.
+         `people` email (KhConfig guarantees every approver is in people); directory approvers are added by p17.
          Register the step in setup/steps.py after `labels`.
       3. `kh audit list [--since YYYY-MM-DD] [--action A] [--target ID] [--limit 1000]` in src/knowledge_hub/audit/cli.py,
          routed in src/knowledge_hub/cli.py, runs as kh_indexer, prints JSON lines.
@@ -491,7 +487,7 @@ phases:
          derived_from, 'authority', authority, 'base_revision', base_revision, 'policy', policy, 'document_id',
          document_id)::text, 'UTF8')), 'hex')`.
       4. Tests (copy fixtures from tests/integration/test_rls_policies.py): tests/integration/test_submit_definer.py:
-         test_derived_from_other_group_refused (same error as a missing id), test_key_policy_cannot_touch_hub_document,
+         test_derived_from_other_group_refused (same error as a missing id), test_key_policy_cannot_touch_other_policy_document,
          test_unchanged_content, test_publish_reduced_restore_revision, test_withdraw_source_documents_own_policy_only.
          tests/integration/test_governance_rls.py: the kh_app and kh_review grant checks of plan 3.14 that apply to
          0009-0012. tests/integration/test_setup_postgres.py: kh_review is created. tests/unit/test_settings.py: the setting.
@@ -517,7 +513,7 @@ phases:
          `index_document` with payload `{"revision_id": ...}`; CREATE OR REPLACE kh.submit_revision of 0012 so its
          `now` and `reduced` paths queue the same job.
       2. tests/integration/test_publish_definers.py: test_approval_with_stale_base_refused,
-         test_approval_digest_mismatch_refused, test_approver_may_publish_own_proposal, test_non_approver_cannot_publish
+         test_approval_digest_mismatch_refused, test_approval_records_submitter_and_approver, test_non_approver_cannot_publish
          (answers not found), test_previous_revision_stays_published, test_withdrawn_document_disappears,
          test_other_pending_become_stale, test_audit_actor, test_publish_queues_index_document.
          tests/integration/test_governance_rls.py: test_application_role_cannot_publish.
@@ -525,7 +521,7 @@ phases:
     acceptance:
       - "Scenario 'Approval with a stale base is refused': test_approval_with_stale_base_refused passes"
       - "Scenario 'Approval digest mismatch is refused': test_approval_digest_mismatch_refused passes"
-      - "Scenario 'Approver may publish own proposal': test_approver_may_publish_own_proposal passes"
+      - "Scenario 'Approval records submitter and approver': test_approval_records_submitter_and_approver passes"
       - "Scenario 'Application role cannot publish': test_application_role_cannot_publish passes"
       - "Scenario 'Non-approver cannot publish': test_non_approver_cannot_publish passes"
       - "Scenario 'Previous revision stays published during review': test_previous_revision_stays_published passes"
@@ -681,7 +677,7 @@ phases:
       4. deps.py: build the Worker whenever the database is configured, not only with KH_FORGEJO_URL (lines 97-108);
          the Forgejo handlers stay registered only when Forgejo is configured.
       5. tools/docs.py: get_doc of a document returns the fields of plan 3.8 (body through read_verified when the
-         document has a published revision; legacy rows keep `body` until p16); delete `source_link` and
+         document has a published revision; legacy rows keep `body` until the reset in p21); delete `source_link` and
          `tech_source_link` (lines 68-80; tools/search.py stopped importing it in p7); records and dataset rows answer
          `authority` instead of `"tier": "T3"` (lines 159, 208). Update test_dataset_get_doc.py and test_dataset_mirror.py.
       6. Tests: test_tampered_blob_fails_closed (tests/integration/test_revision_store.py), test_publication_replaces_chunks
@@ -710,7 +706,9 @@ phases:
       - tests/unit/test_tool_schemas.py
     brief: |
       Read first: README.md, docs/guides/feeds.md, docs/plans/109/plan.md sections 3.3, 3.5, 3.6 and 3.10
-      1. tools/sync.py: the three tools of plan 3.10. sync_document: revisions.text.check_text, the policy engine with
+      1. tools/sync.py: the three tools of plan 3.10 with every argument there (supersedes, derived_from, authority,
+         and review_url in the answer). sync_document: revisions.text.check_text and the rules of the spec requirement
+         "Synced text rules", the policy engine with
          kind document (operation create when no document has (audience, source, source_ref), else update), then
          revisions.store.submit. withdraw_documents calls kh.withdraw_source_documents; list_source_documents reads only
          the key's policy.
@@ -718,7 +716,8 @@ phases:
       3. tests/integration/test_sync_document.py: test_sync_unchanged_creates_no_revision,
          test_key_lists_only_own_source_documents, test_update_published_automatically,
          test_update_published_with_reduced_authority, test_update_waits_for_approval,
-         test_source_deletion_withdraws_document, test_sync_source_outside_scope_refused.
+         test_source_deletion_withdraws_document, test_sync_source_outside_scope_refused,
+         test_synced_document_with_control_characters_refused.
     acceptance:
       - "Scenario 'Sync of an unchanged document creates no revision': test_sync_unchanged_creates_no_revision passes"
       - "Scenario 'Key lists only its own source documents': test_key_lists_only_own_source_documents passes"
@@ -726,6 +725,7 @@ phases:
       - "Scenario 'Update published with reduced authority': test_update_published_with_reduced_authority passes"
       - "Scenario 'Update waits for approval': test_update_waits_for_approval passes"
       - "Scenario 'Source deletion withdraws the document': test_source_deletion_withdraws_document passes"
+      - "Scenario 'Synced document with control characters is refused': test_synced_document_with_control_characters_refused passes"
       - "`.venv/bin/python -m pytest -q` passes"
 
   - id: p12-review-foundation
@@ -783,7 +783,7 @@ phases:
          tests/unit/test_review_render.py for escaping, shown control characters and truncation.
     acceptance:
       - "Scenario 'Review page requires sign-in': test_review_page_requires_sign_in passes"
-      - "Scenario 'Approver sees only own groups' proposals': test_approver_sees_only_own_groups passes"
+      - "Scenario 'Approver sees only own groups' revisions': test_approver_sees_only_own_groups passes"
       - "Scenario 'Review body shown as text': test_review_body_shown_as_text passes"
       - "`.venv/bin/python -m pytest -q` passes"
 
@@ -801,87 +801,58 @@ phases:
       Read first: README.md, docs/plans/109/plan.md sections 3.6 and 3.9
       1. review/actions.py: `POST /review/{rev}/decision` with every POST rule of plan 3.9, calling kh.publish_revision
          or kh.decide_revision through the review pool with the GUCs of plan 3.9; P0K12 answers
-         "this proposal changed or is outdated; reload", P0K13 answers 404. `POST /review/logout`. Route both in review/app.py.
+         "the document changed since this proposal; ask for a new proposal", P0K13 answers 404. `POST /review/logout`. Route both in review/app.py.
       2. tests/integration/test_review_actions.py: test_cross_site_approval_refused (wrong Origin, wrong Sec-Fetch-Site,
          wrong csrf: 403, nothing changes), test_approve_publishes, test_reject, test_request_changes, test_stale_digest_reloads.
     acceptance:
       - "Scenario 'Cross-site approval is refused': test_cross_site_approval_refused passes"
       - "`.venv/bin/python -m pytest -q` passes"
 
-  - id: p15-propose-revisions
-    title: "propose_doc and propose_withdrawal create revisions"
+  - id: p15-remove-propose
+    title: "Remove propose_doc and propose_doc_deletion; OAuth callers only read and mark"
     depends_on: [p11-source-sync-tools, p14-review-page-actions]
-    complexity: M
+    complexity: S
     touches:
       - src/knowledge_hub/tools/propose.py
       - src/knowledge_hub/tools/propose_deletion.py
-      - src/knowledge_hub/tools/propose_withdrawal.py
-      - src/knowledge_hub/propose_render.py
       - src/knowledge_hub/mcp/server.py
       - src/knowledge_hub/auth/bearer.py
       - src/knowledge_hub/auth/keys.py
       - tests/integration/test_propose_doc.py
       - tests/integration/test_propose_doc_deletion.py
-      - tests/integration/test_propose_withdrawal.py
       - tests/integration/test_archive_tools.py
+      - tests/integration/test_http_e2e.py
+      - tests/integration/test_similar_items.py
       - tests/unit/test_bearer_middleware.py
-      - tests/unit/test_propose_render.py
       - tests/unit/test_tool_schemas.py
     brief: |
-      Read first: README.md, docs/plans/109/plan.md sections 3.3, 3.6, 3.9 and 3.10
-      1. tools/propose.py: the signature and answers of plan 3.10 under the group's people policy, through
-         revisions.store.submit; no Forgejo call and no import of knowledge_hub.forgejo. `review_url` is
-         `<KH_PUBLIC_URL>/review/<rev>` when `settings.review_enabled`, else "".
-      2. Delete tools/propose_deletion.py; tools/propose_withdrawal.py keeps its guards (plan 3.10) and submits a
-         revision of kind `withdraw`.
-      3. auth/bearer.py WRITE_TOOLS and auth/keys.py KEY_TOOLS per plan 3.10. propose_render.py keeps only what
-         admin/move.py imports (grep it); tests/unit/test_propose_render.py follows.
-      4. Rewrite tests/integration/test_propose_doc.py; delete test_propose_doc_deletion.py; write
-         test_propose_withdrawal.py. Tests: test_proposal_creates_pending_revision,
-         test_proposal_with_outdated_base_refused, test_withdrawal_proposal, test_proposal_with_control_characters_refused,
-         test_read_only_token_cannot_propose (tests/unit/test_bearer_middleware.py), test_archived_group_documents_hidden
-         (tests/integration/test_archive_tools.py).
+      Read first: README.md, docs/plans/109/plan.md sections 1 (revised decisions) and 3.10
+      1. Delete tools/propose.py and tools/propose_deletion.py and their registration in mcp/server.py; delete
+         tests/integration/test_propose_doc.py and test_propose_doc_deletion.py. Keep src/knowledge_hub/propose_render.py
+         (admin/move.py imports it; p16 removes it).
+      2. auth/bearer.py WRITE_TOOLS = mark_record_outdated and save_query; auth/keys.py KEY_TOOLS per plan 3.10.
+      3. Tests: test_read_only_token_cannot_write (tests/unit/test_bearer_middleware.py: a kh:read token calling
+         mark_record_outdated gets "this credential may not call this tool"), test_archived_group_documents_hidden
+         (tests/integration/test_archive_tools.py: after archiving, search and get_doc return nothing and
+         sync_document into the group is refused); update test_http_e2e.py and test_tool_schemas.py; delete
+         test_propose_doc_excludes_the_document_being_edited from tests/integration/test_similar_items.py.
+      4. `grep -rn "propose_doc" src/knowledge_hub` prints nothing.
     acceptance:
-      - "Scenario 'Proposal creates a pending revision': test_proposal_creates_pending_revision passes"
-      - "Scenario 'Proposal with outdated base is refused': test_proposal_with_outdated_base_refused passes"
-      - "Scenario 'Withdrawal proposal': test_withdrawal_proposal passes"
-      - "Scenario 'Proposal with control characters is refused': test_proposal_with_control_characters_refused passes"
-      - "Scenario 'Read-only token cannot propose': test_read_only_token_cannot_propose passes"
+      - "Scenario 'Read-only token cannot write': test_read_only_token_cannot_write passes"
       - "Scenario 'Archived group's documents are hidden': test_archived_group_documents_hidden passes"
-      - "`grep -rln \"forgejo\" src/knowledge_hub/tools` prints nothing"
-
-  - id: p16-knowledge-migrate
-    title: "kh knowledge migrate --plan and --apply"
-    depends_on: [p15-propose-revisions]
-    complexity: M
-    touches:
-      - src/knowledge_hub/knowledge/__init__.py
-      - src/knowledge_hub/knowledge/migrate.py
-      - src/knowledge_hub/knowledge/cli.py
-      - src/knowledge_hub/cli.py
-      - tests/integration/test_knowledge_migrate.py
-    brief: |
-      Read first: README.md, docs/guides/runbook.md, docs/plans/109/plan.md section 3.12
-      1. knowledge/migrate.py: `plan(conn, cfg) -> MigrationPlan` and `apply(conn, blobs, cfg) -> tuple[int, int]` exactly
-         as plan 3.12 step 3, one transaction per document, idempotent, with the printed texts of 3.12.
-      2. knowledge/cli.py, routed as `kh knowledge migrate --plan|--apply` in cli.py; it connects as kh_indexer.
-      3. tests/integration/test_knowledge_migrate.py: test_migration_imports_documents_as_revision_1 (T0 and T0a rows,
-         body in S3 with the SHA-256 verified, chunks kept with revision_id set), test_migration_is_idempotent,
-         test_apply_refuses_missing_policy.
-    acceptance:
-      - "Scenario 'Migration imports documents as revision 1': test_migration_imports_documents_as_revision_1 passes"
-      - "Scenario 'Migration is idempotent': test_migration_is_idempotent passes"
+      - "`grep -rn \"propose_doc\" src/knowledge_hub` prints nothing"
       - "`.venv/bin/python -m pytest -q` passes"
 
-  - id: p17-admin-governance
+  - id: p16-admin-governance
     title: "kh authority set, kh reindex, kh move through definers, document purge (migration 0016)"
-    depends_on: [p16-knowledge-migrate]
+    depends_on: [p15-remove-propose]
     complexity: M
     touches:
       - src/knowledge_hub/migrations/0016_admin_definers.sql
       - src/knowledge_hub/admin/authority_cmd.py
       - src/knowledge_hub/admin/reindex_cmd.py
       - src/knowledge_hub/admin/move.py
+      - src/knowledge_hub/propose_render.py
       - src/knowledge_hub/admin/cli.py
       - src/knowledge_hub/cli.py
       - src/knowledge_hub/jobs/daily.py
@@ -892,17 +863,20 @@ phases:
       - tests/integration/test_daily.py
       - tests/integration/test_reindex.py
       - tests/unit/test_admin_move_cmd.py
+      - tests/unit/test_propose_render.py
       - tests/unit/test_settings.py
     brief: |
       Read first: README.md, docs/guides/runbook.md, docs/plans/109/plan.md sections 3.6, 3.7 and 3.11
       1. 0016_admin_definers.sql: kh.set_authority, kh.move_document, kh.documents_purge exactly as plan 3.6.
       2. admin/move.py: documents move through kh.move_document; remove the Forgejo path (`deps.forgejo_bot` at about
          line 71, `ForgejoError` at about lines 10, 198 and 220) and the tier fields (lines 53, 76-136): answers carry
-         `authority`.
+         `authority`. Delete propose_render.py and tests/unit/test_propose_render.py once admin/move.py no longer
+         imports it (check_text lives in revisions/text.py since p10).
       3. admin/authority_cmd.py (`kh authority set ID CATEGORY --by EMAIL`) and admin/reindex_cmd.py
          (`kh reindex [--doc ID] [--check]`, printing `queued <n>`; an invalid kh.yaml prints the config error and exits
          2), wired in admin/cli.py and in the command tuple of cli.py (about line 171).
-      4. settings.py: `document_purge_days` (KH_DOCUMENT_PURGE_DAYS, default 90, 1-3650); jobs/daily.py runs
+      4. settings.py: `document_purge_days` (KH_DOCUMENT_PURGE_DAYS, default 90, 1-3650); remove `propose_max_bytes` and
+         `propose_max_open` (KH_PROPOSE_MAX_BYTES, KH_PROPOSE_MAX_OPEN) once admin/move.py no longer reads them (lines 125, 178); jobs/daily.py runs
          kh.documents_purge after the record purge and deletes the returned blob keys.
       5. Tests: test_administrator_sets_authority (tests/integration/test_admin_authority.py),
          test_document_move_keeps_its_id (tests/integration/test_admin_move_doc.py), test_withdrawn_document_purged_by_daily
@@ -917,9 +891,9 @@ phases:
       - "`grep -n \"forgejo\" src/knowledge_hub/admin/move.py` prints nothing"
       - "`.venv/bin/python -m pytest -q` passes"
 
-  - id: p18-approvers-sync-panel-api
+  - id: p17-approvers-sync-panel-api
     title: "Directory approvers in kh.approvers, panel /api/authority and /api/policies"
-    depends_on: [p16-knowledge-migrate]
+    depends_on: [p15-remove-propose]
     complexity: S
     touches:
       - src/knowledge_hub/policy/approvers.py
@@ -945,9 +919,9 @@ phases:
       - "`.venv/bin/python -m pytest -q -k approver` passes"
       - "`.venv/bin/python -m pytest -q` passes"
 
-  - id: p19-remove-git-indexing
+  - id: p18-remove-git-indexing
     title: "Remove the webhook, Git sync, tech indexing and rebuild from kh serve and kh"
-    depends_on: [p17-admin-governance, p18-approvers-sync-panel-api]
+    depends_on: [p16-admin-governance, p17-approvers-sync-panel-api]
     complexity: M
     touches:
       - src/knowledge_hub/indexer/sync.py
@@ -963,6 +937,7 @@ phases:
       - src/knowledge_hub/jobs/rebuild_queue.py
       - src/knowledge_hub/jobs/requeue.py
       - src/knowledge_hub/panel/pipeline_ops.py
+      - src/knowledge_hub/setup/labels.py
       - src/knowledge_hub/metrics.py
       - src/knowledge_hub/app.py
       - src/knowledge_hub/cli.py
@@ -985,6 +960,7 @@ phases:
       - tests/integration/test_rebuild_queue.py
       - tests/integration/test_panel_pipeline_ops.py
       - tests/integration/test_wiring.py
+      - tests/integration/test_admin_labels.py
       - tests/integration/test_archive_indexing.py
       - tests/support/tech.py
     brief: |
@@ -994,7 +970,8 @@ phases:
          indexer/frontmatter.py only if `grep -rn "indexer.frontmatter" src` shows no importer outside the deleted set
          after step 3; otherwise keep it and say so in the report.
       2. app.py: remove `/webhooks/forgejo` and its PUBLIC_PATHS entry. deps.py: remove the webhook and sync handlers
-         (the Forgejo client itself goes in p20). indexer/worker.py and jobs/requeue.py: remove the `git_push` job kind.
+         (the Forgejo client itself goes in p19). indexer/worker.py and jobs/requeue.py: remove the `git_push` job kind;
+         setup/labels.py stops queuing git_push jobs after a label change (about lines 64-70).
          metrics.py: remove the webhook and forgejo_error metrics (lines 19, 61, 104).
       3. cli.py: remove `kh lint`, `kh rebuild`, `kh check` (lines 79-144) and their imports.
          panel/pipeline_ops.py: remove `repo.rebuild` and the rebuild_queue import; keep requeue operations that remain.
@@ -1005,9 +982,9 @@ phases:
       - "`grep -rln \"webhook\\|rebuild_queue\\|indexer.sync\" src/knowledge_hub` prints nothing"
       - "`.venv/bin/python -m pytest -q` passes"
 
-  - id: p20-remove-forgejo-admin
+  - id: p19-remove-forgejo-admin
     title: "Remove the forgejo package, forge setup steps and kh repo"
-    depends_on: [p19-remove-git-indexing]
+    depends_on: [p18-remove-git-indexing]
     complexity: M
     touches:
       - src/knowledge_hub/forgejo/**
@@ -1043,7 +1020,7 @@ phases:
       2. setup/steps.py and setup/cli.py: the steps postgres, labels, governance, ollama, s3.
       3. admin/apply.py: remove ForgejoStep and `Steps.forgejo` (lines 18, 59-60). admin/persons_cmd.py: remove the
          `steps.forgejo().sync_group` call (line 37). admin/groups_cmd.py: `kh group add` creates no repository or
-         forge team. mcp/server.py: remove `forgejo_bot` (line 29). deps.py: remove the Forgejo client.
+         forge team and no longer calls `repo_for_group` (lines 32, 178). mcp/server.py: remove `forgejo_bot` (line 29). deps.py: remove the Forgejo client.
       4. tests/unit/test_import_boundary.py: drop the forgejo.admin entry only.
       5. Tests: test_setup_has_no_forgejo_step (tests/unit/test_setup_steps.py), test_group_add_without_forge_account
          (tests/integration/test_admin_groups.py).
@@ -1053,15 +1030,17 @@ phases:
       - "`test ! -e src/knowledge_hub/forgejo` succeeds"
       - "`.venv/bin/python -m pytest -q` passes"
 
-  - id: p21-remove-forgejo-config-panel
+  - id: p20-remove-forgejo-config-panel
     title: "Remove Forgejo settings, repo config keys and the panel Repos tab"
-    depends_on: [p20-remove-forgejo-admin]
+    depends_on: [p19-remove-forgejo-admin]
     complexity: M
     touches:
       - src/knowledge_hub/config.py
       - src/knowledge_hub/settings.py
       - src/knowledge_hub/admin/yamledit.py
       - src/knowledge_hub/admin/ops.py
+      - src/knowledge_hub/setup/postgres.py
+      - tests/integration/test_setup_postgres.py
       - src/knowledge_hub/panel/api_read.py
       - src/knowledge_hub/panel/api_ops.py
       - src/knowledge_hub/panel/ops.py
@@ -1081,7 +1060,10 @@ phases:
       Read first: README.md, docs/reference/configuration.md, docs/plans/109/plan.md sections 3.11 and 3.12
       1. config.py: delete forgejo_web_url, bot_login, indexer_login, tech_org, tech_repos, GroupConfig.repo and
          slack_channel; a group with a `repo` key fails with a config error naming repo (extra=forbid as today).
-         settings.py: delete every KH_FORGEJO_* and KH_WEBHOOK_* setting. admin/yamledit.py and admin/ops.py: no repo.
+         settings.py: delete every KH_FORGEJO_* and KH_WEBHOOK_* setting. admin/yamledit.py and admin/ops.py: no repo. Delete
+         `KhConfig.repo_for_group`; setup/postgres.py group sync (lines 166-199) inserts and compares groups by name only
+         (kh.groups.repo is nullable since 0009, dropped in 0017).
+         `grep -rn "repo_for_group" src` prints nothing.
       2. Panel: remove the Repos tab (static files), `repo.*` operations; add the operation `documents.reindex` (runs
          `kh reindex`); the groups view drops repo and Slack channel; panel/health.py drops kh.index_alerts and
          kh.repo_state checks.
@@ -1095,28 +1077,9 @@ phases:
       - "Scenario 'repo.rebuild is unknown': test_repo_rebuild_is_unknown passes"
       - "`grep -rni \"forgejo\" src/knowledge_hub/config.py src/knowledge_hub/settings.py src/knowledge_hub/panel deploy` prints nothing"
 
-  - id: p22-git-connector
-    title: "scripts/kh_git_sync.py push connector"
-    depends_on: [p11-source-sync-tools]
-    complexity: S
-    touches:
-      - scripts/kh_git_sync.py
-      - tests/unit/test_kh_git_sync.py
-    brief: |
-      Read first: README.md, docs/guides/feeds.md, docs/plans/109/plan.md sections 3.1 (Git sources) and 3.10
-      1. scripts/kh_git_sync.py: standard library only (urllib, json, subprocess); arguments `--hub URL --repo NAME
-         --dir DIR [--dir DIR] --key-file PATH`; reads the key from the file (never an argument or variable);
-         `git rev-parse HEAD`; calls list_source_documents, sync_document for each Markdown file whose SHA-256 differs,
-         withdraw_documents for refs whose file is gone; source `git:<repo>`; exits 1 on any refused call.
-      2. tests/unit/test_kh_git_sync.py with a fake MCP endpoint (http.server in a thread):
-         test_git_connector_withdraws_deleted_files, test_unchanged_file_not_sent, test_key_read_from_file.
-    acceptance:
-      - "Scenario 'Git connector withdraws deleted files': test_git_connector_withdraws_deleted_files passes"
-      - "`.venv/bin/python -m pytest -q -m unit` passes"
-
-  - id: p23-drop-git
-    title: "Migration 0017: drop git columns, tier and repo state; governance columns NOT NULL"
-    depends_on: [p21-remove-forgejo-config-panel, p22-git-connector]
+  - id: p21-drop-git
+    title: "Migration 0017: delete pilot documents and records, drop git columns and tier"
+    depends_on: [p20-remove-forgejo-config-panel]
     complexity: M
     touches:
       - src/knowledge_hub/migrations/0017_drop_git.sql
@@ -1126,14 +1089,22 @@ phases:
       - tests/**
     brief: |
       Read first: README.md, docs/plans/109/plan.md sections 3.4 and 3.12
-      1. 0017_drop_git.sql: first the guard of plan 3.12 step 2 with its exact error text; then drop the columns,
-         tables and job kind listed in plan 3.4 "Dropped in p23", the tier_authority_sync trigger of 0009 and the
-         `state` default of 0011; set documents.source, source_ref, policy NOT NULL and the records policy CHECK of plan
-         3.4; recreate the chunk trigger functions without tier.
+      1. 0017_drop_git.sql, in this order: delete the chunks and rows of every kh.documents row with
+         source = 'legacy' (set by 0011); delete the chunks and rows of every kh.records row with dataset_row = '';
+         delete every kh.record_moves row; set replaced_by = NULL on remaining records whose replaced_by names a deleted
+         `rec:` or `doc:` id; delete every kh.index_jobs row of kind git_push and every job whose payload id names a
+         deleted row; insert one
+         kh.audit_events row (action retired, target 'reset-0017', detail {"documents": n, "records": m}); then drop the
+         columns, tables and job kind listed in plan 3.4 "Dropped in p21", the tier_authority_sync trigger of 0009, the
+         `state` default of 0011 and `index_jobs.repo`; narrow the index_jobs kind CHECK to embed_record,
+         dataset_refresh, index_document; set documents.source, source_ref, policy NOT NULL and the records policy CHECK of
+         plan 3.4; recreate the chunk trigger functions without tier. Dataset tables and mirror records stay untouched.
       2. indexer/worker.py: the record chunk insert (about line 125) stops writing tier. panel/stats.py: group by
          authority instead of tier. setup/postgres.py: drop grants on kh.repo_state and kh.index_alerts.
-      3. tests: tests/support/seed.py stops writing tier, repo, path, commit_sha, blob_sha; fix every test that uses
-         them. tests/integration/test_migration_0017.py: test_guard_refuses_unmigrated_documents, test_columns_dropped.
+      3. tests: tests/support/seed.py stops writing tier, repo, path, commit_sha, blob_sha and seeds documents through
+         revisions; fix every test that uses them. tests/integration/test_migration_0017.py:
+         test_reset_deletes_pilot_documents_and_records, test_reset_keeps_datasets, test_reset_clears_jobs_and_moves,
+         test_columns_dropped.
       4. `grep -rnwE "tier|commit_sha|blob_sha|repo_state|index_alerts" src/knowledge_hub --include=*.py` must print
          nothing; a hit in a file outside `touches`: stop with status=blocked and name it.
     acceptance:
@@ -1141,9 +1112,9 @@ phases:
       - "`grep -rnw \"tier\" src/knowledge_hub --include=*.py` prints nothing"
       - "`.venv/bin/python -m pytest -q` passes"
 
-  - id: p24-docs
+  - id: p22-docs
     title: "Guides and reference for the new model"
-    depends_on: [p23-drop-git]
+    depends_on: [p21-drop-git]
     complexity: M
     touches:
       - README.md
@@ -1158,10 +1129,11 @@ phases:
     brief: |
       Read first: README.md, docs/README.md, docs/plans/109/plan.md sections 3 and 5
       1. docs/guides/governance.md (new): authority categories, policies with one example per publication mode
-         (automatic records from n8n, a trusted Drive folder, people with approval), the review page, kh audit list.
-      2. docs/guides/feeds.md: the new tool contract (min_authority, authority, sync_document, withdraw_documents,
-         scripts/kh_git_sync.py). docs/guides/deployment.md: KH_DB_REVIEW_PASSWORD_FILE, KH_REVIEW_KEY_FILE, the kh_review
-         role, no Forgejo. docs/guides/runbook.md: the cut-over of plan 3.12, kh reindex, kh audit list, kh authority set.
+         (automatic records from n8n, a trusted Drive folder, documents that wait for approval), the review page,
+         kh audit list.
+      2. docs/guides/feeds.md: n8n is the only ingress; the new tool contract (min_authority, authority, sync_document,
+         withdraw_documents) and the pattern of an n8n workflow that feeds a Git repository. docs/guides/deployment.md: KH_DB_REVIEW_PASSWORD_FILE, KH_REVIEW_KEY_FILE, the kh_review
+         role, no Forgejo. docs/guides/runbook.md: the reset cut-over of plan 3.12, kh reindex, kh audit list, kh authority set.
          docs/guides/runbook-identity.md: approvers come from kh.yaml and the directory, no forge accounts.
          docs/reference/configuration.md: every new and removed key and setting. docs/architecture/design.md: replace
          the Forgejo, tier and webhook sections; add the rejected options of plan 3.1 to "Rejected alternatives".
@@ -1174,9 +1146,9 @@ phases:
       - "`test -f docs/guides/governance.md` succeeds"
       - "`grep -rniE \"forgejo|T0a\" docs/guides docs/reference README.md` prints only lines in docs/guides/runbook.md"
 
-  - id: p25-retirement
+  - id: p23-retirement
     title: "Archive the spec and architecture changes, index row, changelog"
-    depends_on: [p24-docs]
+    depends_on: [p22-docs]
     complexity: S
     touches:
       - openspec/**
@@ -1209,8 +1181,8 @@ phases:
       11. docs/README.md: add the row for docs/guides/governance.md; fix rows that name Forgejo, tiers or repositories;
           run `tld ops docs-index check --profile .tld/toolkit.yaml` until it exits 0.
       12. CHANGELOG.md under `## [Unreleased]`: Added (authority categories, ingestion policies, revisions, review
-          page, sync tools, kh audit/authority/reindex/knowledge migrate), Changed (search min_authority, hit fields,
-          propose_doc answer), Removed (Forgejo, tiers, list_repos, propose_doc_deletion, kh lint/rebuild/check/repo),
+          page, sync tools, kh audit/authority/reindex), Changed (search min_authority, hit fields),
+          Removed (Forgejo, tiers, list_repos, propose_doc, propose_doc_deletion, kh lint/rebuild/check/repo, pilot documents and records),
           a Breaking note pointing at docs/guides/runbook.md for the cut-over.
     acceptance:
       - "Archived change: `test ! -e openspec/changes/unified-knowledge-model` and `test ! -e sysml/changes/unified-knowledge-model` succeed"

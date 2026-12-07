@@ -2,7 +2,7 @@
 
 ### Requirement: Ingest a record
 **Reason**: Records now carry an authority and are written under the key's ingestion policy.
-**Migration**: Every hub key gets a policy (`kh key set-policy`); `kh knowledge migrate --plan` prints the policies.
+**Migration**: Every hub key gets a policy (`kh key set-policy`); the pilot records are deleted at the cut-over and fed again by n8n.
 
 ## ADDED Requirements
 

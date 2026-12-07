@@ -15,7 +15,7 @@ The system SHALL keep authority categories (name, rank, retrieval weight, descri
 - **THEN** the apply fails with "authority <name> is in use" and the database is unchanged
 
 ### Requirement: Ingestion policies deny by default
-The system SHALL accept a write of knowledge (ingest_record, sync_document, withdraw_documents, propose_doc, propose_withdrawal) only when an ingestion policy of the target group permits the submitter, source, source_ref prefix, content type and authority, SHALL refuse every other write with one fixed error, and SHALL read the running policies only from the database copy written by `kh setup apply`.
+The system SHALL accept a write of knowledge (ingest_record, sync_document, withdraw_documents) only from a hub key bound to an ingestion policy of the target group that permits the source, source_ref prefix, content type and authority, SHALL refuse every other write with one fixed error, and SHALL read the running policies only from the database copy written by `kh setup apply`.
 
 #### Scenario: Key without a policy is refused
 - **WHEN** a hub key that names no policy calls ingest_record
@@ -34,15 +34,11 @@ The system SHALL accept a write of knowledge (ingest_record, sync_document, with
 - **THEN** `kh setup plan` reports the difference and exits 1
 
 ### Requirement: Policy limits on authority and publication
-The system SHALL refuse a policy whose default authority ranks above its maximum, a people policy without approval, a record policy whose maximum is the top category, a document policy that publishes automatically up to the top category, a key policy with source `hub` or `hub:*`, and two policies sharing a group and source; and SHALL refuse, never clamp, a requested authority above the policy maximum.
+The system SHALL refuse a policy whose default authority ranks above its maximum, a record policy whose maximum is the top category, a document policy that publishes automatically up to the top category, a key policy with source `hub` or `hub:*`, and two policies sharing a group and source; and SHALL refuse, never clamp, a requested authority above the policy maximum.
 
 #### Scenario: Automatic publication cannot reach the top authority
 - **WHEN** kh.yaml holds a key document policy with publish auto and max_authority authoritative
 - **THEN** loading the configuration fails with "config: policy <name> publishes automatically at the top authority"
-
-#### Scenario: People policies require approval
-- **WHEN** kh.yaml holds a people policy with publish auto
-- **THEN** loading the configuration fails with "config: policy <name> of people must require approval"
 
 #### Scenario: Authority above the policy maximum is refused
 - **WHEN** a key whose policy maximum is unverified sends ingest_record with authority reference
@@ -60,7 +56,7 @@ The system SHALL store each revision's content as an S3 object written only if a
 - **THEN** get_doc fails with an internal error and the indexing job fails without writing chunks
 
 ### Requirement: Approval publishes exactly the reviewed revision
-The system SHALL publish a pending revision only through the review database role, only with the revision's approval digest (SHA-256 over content hash, metadata, base revision, policy and kind), only while the document's published revision equals the revision's base, and only up to the policy maximum; SHALL mark other pending revisions on that base stale; and SHALL let an approver publish their own proposal.
+The system SHALL publish a pending revision only through the review database role, only with the revision's approval digest (SHA-256 over content hash, metadata, base revision, policy and kind), only while the document's published revision equals the revision's base, and only up to the policy maximum; SHALL mark other pending revisions on that base stale. Documents enter the hub only from hub keys, so a submitter is never an approver.
 
 #### Scenario: Approval with a stale base is refused
 - **WHEN** a revision is approved after another revision of the same document was published
@@ -70,9 +66,9 @@ The system SHALL publish a pending revision only through the review database rol
 - **WHEN** an approval carries a digest that differs from the revision's digest
 - **THEN** nothing is published
 
-#### Scenario: Approver may publish own proposal
-- **WHEN** an approver of the group approves a revision that they submitted through Claude
-- **THEN** the revision is published and the audit event names the same person as submitter and approver
+#### Scenario: Approval records submitter and approver
+- **WHEN** an approver of the group approves a revision that a hub key submitted
+- **THEN** the revision is published and the audit event names the key as submitter and the person as approver
 
 ### Requirement: Only the review role approves
 The system SHALL grant the publish, reject and request-changes functions only to the review database role, SHALL decide in the database whether the signed-in person approves the policy's approver group from the stored approver list, and SHALL never let an MCP caller, hub key or workflow approve.
@@ -126,8 +122,8 @@ The system SHALL, when a key withdraws source documents, withdraw them when the 
 The system SHALL accept supersedes and derived_from ids on a revision only when the submitter can read each target and each target is in the document's group (supersedes also under the same policy), SHALL answer every failure with the same error, and SHALL apply supersede links only when the revision is published.
 
 #### Scenario: Derived from another group is refused
-- **WHEN** a proposal names in derived_from a record of a group other than the document's group
-- **THEN** the proposal fails with "derived_from or supersedes is invalid"
+- **WHEN** a sync_document call names in derived_from a record of a group other than the document's group
+- **THEN** the call fails with "derived_from or supersedes is invalid"
 
 ### Requirement: Security-relevant operations are audited
 The system SHALL append an audit event (time, actor, actor type, action, target, policy, detail without content) for every policy refusal, submitted revision, approval, rejection, request for changes, publication, withdrawal, authority change and purge, written by the database function that performs the operation, and SHALL let no role update or delete an audit event except the retention purge.
@@ -154,7 +150,7 @@ The system SHALL serve on the public host `/review` (pending revisions of the gr
 - **WHEN** a request without the review cookie opens /review
 - **THEN** it is redirected to the sign-in and no proposal is shown
 
-#### Scenario: Approver sees only own groups' proposals
+#### Scenario: Approver sees only own groups' revisions
 - **WHEN** an approver of group sales opens /review
 - **THEN** only pending revisions whose policy approver group is sales are listed
 
@@ -163,5 +159,5 @@ The system SHALL serve on the public host `/review` (pending revisions of the gr
 - **THEN** it is answered 403 and nothing changes
 
 #### Scenario: Review body shown as text
-- **WHEN** a proposed body contains HTML tags, bidirectional controls or zero-width characters
+- **WHEN** a submitted body contains HTML tags, bidirectional controls or zero-width characters
 - **THEN** the page shows them escaped and marked, never rendered

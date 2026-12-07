@@ -35,7 +35,7 @@
 ## ADDED Requirements
 
 ### Requirement: Settings errors exit 2 for every command
-The system SHALL print the error and exit with code 2 when the settings or kh.yaml cannot be loaded for serve, migrate, reindex, daily, requeue-embeddings, knowledge, authority and audit.
+The system SHALL print the error and exit with code 2 when the settings or kh.yaml cannot be loaded for serve, migrate, reindex, daily, requeue-embeddings, authority and audit.
 
 #### Scenario: Reindex with invalid settings
 - **WHEN** kh reindex runs with an invalid kh.yaml
@@ -72,14 +72,3 @@ The system SHALL provide `kh authority set ID CATEGORY --by EMAIL` for administr
 #### Scenario: Audit list filters by action
 - **WHEN** kh audit list --action published runs
 - **THEN** only publication events are printed
-
-### Requirement: Knowledge migration command
-The system SHALL provide `kh knowledge migrate --plan|--apply`, which turns every document indexed from Forgejo into a published hub document with revision 1 (its current text in S3, provenance repo, path, commit and blob sha), maps T0 to authoritative under the group's people policy and T0a to reference under the policy whose sources contain git:<repo>, keeps chunks and embeddings, refuses to apply while a document or hub key has no policy, and does nothing for documents already migrated.
-
-#### Scenario: Migration imports documents as revision 1
-- **WHEN** kh knowledge migrate --apply runs on a database with indexed T0 documents and complete policies
-- **THEN** each document is published with revision 1, authority authoritative and unchanged chunks
-
-#### Scenario: Migration is idempotent
-- **WHEN** kh knowledge migrate --apply runs twice
-- **THEN** the second run reports 0 migrated

@@ -2,19 +2,19 @@
 
 ### Requirement: Group names are restricted
 **Reason**: Groups no longer have repositories and the tiers are replaced by authority categories.
-**Migration**: The repo column and the tier columns are dropped after `kh knowledge migrate`.
+**Migration**: The repo column and the tier columns are dropped; the reset migration deletes the pilot documents and records first.
 
 ### Requirement: Tiers set trust and visibility of results
 **Reason**: Groups no longer have repositories and the tiers are replaced by authority categories.
-**Migration**: The repo column and the tier columns are dropped after `kh knowledge migrate`.
+**Migration**: The repo column and the tier columns are dropped; the reset migration deletes the pilot documents and records first.
 
 ### Requirement: Search tier filter respects tiers
 **Reason**: Groups no longer have repositories and the tiers are replaced by authority categories.
-**Migration**: The repo column and the tier columns are dropped after `kh knowledge migrate`.
+**Migration**: The repo column and the tier columns are dropped; the reset migration deletes the pilot documents and records first.
 
 ### Requirement: Archived groups act as removed
 **Reason**: Groups no longer have repositories and the tiers are replaced by authority categories.
-**Migration**: The repo column and the tier columns are dropped after `kh knowledge migrate`.
+**Migration**: The repo column and the tier columns are dropped; the reset migration deletes the pilot documents and records first.
 
 ## ADDED Requirements
 
@@ -41,4 +41,4 @@ The system SHALL treat a group marked archived as held by nobody, so that its do
 
 #### Scenario: Archived group's documents are hidden
 - **WHEN** a group is archived
-- **THEN** search and get_doc return none of its documents and propose_doc into it is refused
+- **THEN** search and get_doc return none of its documents and sync_document into it is refused
