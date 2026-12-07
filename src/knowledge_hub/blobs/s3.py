@@ -16,8 +16,14 @@ class BlobNotFound(KeyError):
     """The key does not exist in the store."""
 
 
+class BlobExistsError(Exception):
+    """``put_new`` found the key already taken (HTTP 412 on ``If-None-Match: *``)."""
+
+
 class BlobStore(Protocol):
     async def put(self, key: str, data: bytes, content_type: str) -> None: ...
+
+    async def put_new(self, key: str, data: bytes, content_type: str) -> None: ...
 
     async def get(self, key: str) -> bytes: ...
 
@@ -39,6 +45,17 @@ class S3BlobStore:
     def _put(self, key: str, data: bytes, content_type: str) -> None:
         self._client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType=content_type)
 
+    def _put_new(self, key: str, data: bytes, content_type: str) -> None:
+        try:
+            self._client.put_object(
+                Bucket=self.bucket, Key=key, Body=data, ContentType=content_type, IfNoneMatch="*"
+            )
+        except ClientError as exc:
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if status == 412 or exc.response.get("Error", {}).get("Code") == "PreconditionFailed":
+                raise BlobExistsError(key) from exc
+            raise
+
     def _get(self, key: str) -> bytes:
         try:
             response = self._client.get_object(Bucket=self.bucket, Key=key)
@@ -53,6 +70,10 @@ class S3BlobStore:
 
     async def put(self, key: str, data: bytes, content_type: str) -> None:
         await asyncio.to_thread(self._put, key, data, content_type)
+
+    async def put_new(self, key: str, data: bytes, content_type: str) -> None:
+        """Write only when the key is free; ``BlobExistsError`` otherwise."""
+        await asyncio.to_thread(self._put_new, key, data, content_type)
 
     async def get(self, key: str) -> bytes:
         return await asyncio.to_thread(self._get, key)

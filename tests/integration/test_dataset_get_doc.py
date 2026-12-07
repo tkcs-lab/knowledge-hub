@@ -38,7 +38,7 @@ async def test_row_with_a_visible_ref(mcp_client, world):
     res = await mcp_client.call(alice_all, "get_doc", {"id": f"row:deals:{deal}"})
     assert not res.is_error, res.text
     got = res.data
-    assert got["id"] == f"row:deals:{deal}" and got["tier"] == "T3"
+    assert got["id"] == f"row:deals:{deal}" and got["authority"] == "unverified" and "tier" not in got
     assert (got["dataset"], got["audience"], got["key"], got["title"]) == ("deals", "all", "d1", "Big deal")
     assert got["outdated"] is False and got["outdated_reason"] == ""
     assert got["fields"]["secret_note"] == "hush" and got["fields"]["amount"] == 5

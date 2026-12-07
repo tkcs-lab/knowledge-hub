@@ -18,24 +18,24 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from knowledge_hub.blobs import BlobNotFound
-from knowledge_hub.config import KhConfig
 from knowledge_hub.datasets import catalog
 from knowledge_hub.datasets.model import DATASET_RE, Dataset, to_json_value
 from knowledge_hub.mcp import errors
 from knowledge_hub.mcp.errors import ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
+from knowledge_hub.revisions.store import read_verified
 from knowledge_hub.usage import UsageEvent
 
 MAX_LIST_LIMIT = 50
 
 _DOC_SQL = """
-SELECT id, repo, path, tier, audience, labels, title, body, review_by, stale, commit_sha, blob_sha,
-       supersedes, superseded_by
+SELECT id, authority, state, audience, labels, title, body, review_by, stale, source, source_ref, source_url,
+       policy, supersedes, superseded_by, published_revision
   FROM kh.documents WHERE id = %s
 """
 _REC_SQL = """
 SELECT id, audience, labels, title, excerpt, blob_key, source, source_ref, source_url, occurred_at,
-       written_by, outdated, outdated_at, outdated_note, replaced_by, dataset_row
+       written_by, authority, outdated, outdated_at, outdated_note, replaced_by, dataset_row
   FROM kh.records WHERE id = %s
 """
 
@@ -63,23 +63,6 @@ def parse_row_id(value: str) -> tuple[str, uuid.UUID] | None:
     except ValueError:
         return None
     return (dataset, parsed) if str(parsed) == raw else None
-
-
-def tech_source_link(config: KhConfig, repo: str, commit_sha: str, path: str) -> str:
-    """Link into the ORIGINAL repository of a T0a document; empty without an ``origin_url``."""
-    tech = config.tech_repos.get(repo)
-    if tech is None or not tech.origin_url:
-        return ""
-    return f"{tech.origin_url}/blob/{commit_sha}/{path}"
-
-
-def source_link(deps: Deps, repo: str, commit_sha: str, path: str, tier: str = "T0") -> str:
-    if tier == "T0a":
-        return tech_source_link(deps.config, repo, commit_sha, path)
-    base = deps.config.forgejo_web_url
-    if not base:
-        return ""
-    return f"{base.rstrip('/')}/{deps.config.org}/{repo}/src/commit/{commit_sha}/{path}"
 
 
 def _iso(value: Any) -> str:
@@ -144,7 +127,9 @@ async def _get_row(call: ToolCall, dataset: str, key: uuid.UUID) -> dict[str, An
         row = await cur.fetchone()
         if row is None:
             raise kh_error("not_found", errors.NOT_FOUND)
-        await cur.execute("SELECT id FROM kh.records WHERE dataset_row = %s", (f"row:{dataset}:{key}",))
+        await cur.execute(
+            "SELECT id, authority FROM kh.records WHERE dataset_row = %s", (f"row:{dataset}:{key}",)
+        )
         mirror = await cur.fetchone()
     refs: dict[str, Any] = {}
     for col in ds.columns:
@@ -152,11 +137,12 @@ async def _get_row(call: ToolCall, dataset: str, key: uuid.UUID) -> dict[str, An
             refs[col.name] = await _ref_target(call, col.ref_dataset, row["_audience"], row.get(col.name))
     ordered = sorted(ds.columns, key=lambda c: c.ordinal)
     record = f"rec:{mirror['id']}" if mirror is not None else ""
+    mirror_authority = mirror["authority"] if mirror is not None else "unverified"
     if mirror is not None:
         call.events.append(UsageEvent.opened(record))
     return {
         "id": f"row:{dataset}:{key}",
-        "tier": "T3",
+        "authority": mirror_authority,
         "dataset": dataset,
         "audience": row["_audience"],
         "key": row["_key"],
@@ -167,6 +153,63 @@ async def _get_row(call: ToolCall, dataset: str, key: uuid.UUID) -> dict[str, An
         "fields": {c.name: to_json_value(row.get(c.name)) for c in ordered},
         "refs": refs,
         "record": record,
+    }
+
+
+async def _visible_links(call: ToolCall, targets: Iterable[str]) -> list[str]:
+    """The ``doc:``/``rec:`` ids among ``targets`` the caller may read (row-level security decides)."""
+    docs = [t[4:] for t in targets if t.startswith("doc:")]
+    recs = [t[4:] for t in targets if t.startswith("rec:")]
+    seen: set[str] = set()
+    async with call.conn.cursor() as cur:
+        if docs:
+            await cur.execute("SELECT 'doc:' || id FROM kh.documents WHERE id::text = ANY(%s)", (docs,))
+            seen.update(r[0] for r in await cur.fetchall())
+        if recs:
+            await cur.execute("SELECT 'rec:' || id FROM kh.records WHERE id::text = ANY(%s)", (recs,))
+            seen.update(r[0] for r in await cur.fetchall())
+    return [t for t in targets if t in seen]
+
+
+async def _get_document(call: ToolCall, key: uuid.UUID) -> dict[str, Any]:
+    row = await _one(call, _DOC_SQL, key)
+    call.events.append(UsageEvent.opened(f"doc:{row['id']}"))
+    rev: dict[str, Any] | None = None
+    body = row["body"]  # legacy rows keep their body until the reset (p21)
+    if row["published_revision"] is not None:
+        async with call.conn.cursor() as cur:
+            await cur.execute("SELECT kh.published_revision(%s)", (row["id"],))
+            got = await cur.fetchone()
+        rev = got[0] if got is not None else None
+        if rev is None:
+            raise kh_error("not_found", errors.NOT_FOUND)
+        blobs = call.deps.blobs
+        if blobs is None:
+            raise RuntimeError("no blob store configured")
+        body = (await read_verified(blobs, rev["blob_key"], rev["sha256"])).decode("utf-8", errors="replace")
+    derived = await _visible_links(call, rev["derived_from"]) if rev is not None else []
+    return {
+        "id": f"doc:{row['id']}",
+        "authority": row["authority"],
+        "state": row["state"],
+        "audience": row["audience"],
+        "labels": call.deps.config.visible_labels(row["labels"] or []),
+        "title": row["title"],
+        "body": body,
+        "revision": rev["number"] if rev is not None else None,
+        "revision_id": rev["id"] if rev is not None else None,
+        "review_by": _iso(row["review_by"]),
+        "stale": bool(row["stale"]),
+        "source": row["source"] or "",
+        "source_ref": row["source_ref"] or "",
+        "source_url": row["source_url"] or "",
+        "policy": row["policy"] or "",
+        "submitted_by_type": rev["submitted_by_type"] if rev is not None else "",
+        "approved_by": rev["approved_by"] if rev is not None else "",
+        "published_at": rev["published_at"] if rev is not None else "",
+        "supersedes": list(row["supersedes"] or []),
+        "superseded_by": f"doc:{row['superseded_by']}" if row["superseded_by"] is not None else "",
+        "derived_from": derived,
     }
 
 
@@ -181,31 +224,12 @@ async def get_doc(call: ToolCall, id: str) -> dict[str, Any]:
         raise kh_error("bad_get_id", errors.BAD_GET_ID)
     kind, key = parsed
     if kind == "doc":
-        row = await _one(call, _DOC_SQL, key)
-        call.events.append(UsageEvent.opened(f"doc:{row['id']}"))
-        return {
-            "id": f"doc:{row['id']}",
-            "tier": row["tier"],
-            "repo": row["repo"],
-            "path": row["path"],
-            "audience": row["audience"],
-            "labels": call.deps.config.visible_labels(row["labels"] or []),
-            "title": row["title"],
-            "body": row["body"],
-            "review_by": _iso(row["review_by"]),
-            "stale": bool(row["stale"]),
-            "commit_sha": row["commit_sha"],
-            "blob_sha": row["blob_sha"],
-            "supersedes": list(row["supersedes"] or []),
-            "superseded_by": f"doc:{row['superseded_by']}" if row["superseded_by"] is not None else "",
-            "outdated": row["superseded_by"] is not None,
-            "source_link": source_link(call.deps, row["repo"], row["commit_sha"], row["path"], row["tier"]),
-        }
+        return await _get_document(call, key)
     row = await _one(call, _REC_SQL, key)
     call.events.append(UsageEvent.opened(f"rec:{row['id']}"))
     return {
         "id": f"rec:{row['id']}",
-        "tier": "T3",
+        "authority": row["authority"],
         "audience": row["audience"],
         "labels": call.deps.config.visible_labels(row["labels"] or []),
         "title": row["title"],
