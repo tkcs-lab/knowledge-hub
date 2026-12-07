@@ -29,8 +29,9 @@ async def caller_tx(
     async with pool.connection(timeout=timeout) as conn, conn.transaction():
         await conn.execute(
             "SELECT set_config('kh.audiences', %s, true),"
-            " set_config('kh.principal_type', %s, true), set_config('kh.sub', %s, true)",
-            (audiences, caller.principal_type, caller.sub),
+            " set_config('kh.principal_type', %s, true), set_config('kh.sub', %s, true),"
+            " set_config('kh.policy', %s, true)",
+            (audiences, caller.principal_type, caller.sub, caller.policy or ""),
         )
         await conn.execute("SET LOCAL statement_timeout = '5s'")
         yield conn

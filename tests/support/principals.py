@@ -32,29 +32,34 @@ bob_mgmt = _person("bob")
 carol_hr = _person("carol")
 dave_none = _person("dave")
 multi = _person("multi")
+# Every seeded group has the record policy ``wf-<group>`` (tests/support/seed.py), and the workflow keys
+# below are bound to it; ``wf_none`` and ``wf_unbound`` have no policy.
 wf_token = Caller(
     sub="n8n-token:t1",
     principal_type="n8n_workflow",
     email=None,
     audiences=frozenset({"all"}),
     token_id=None,
+    policy="wf-all",
 )
 
 
-def _workflow(name: str, *groups: str) -> Caller:
+def _workflow(name: str, *groups: str, policy: str | None = None) -> Caller:
     return Caller(
         sub=f"key:{name}",
         principal_type="n8n_workflow",
         email=None,
         audiences=frozenset(groups),
         token_id=None,
+        policy=policy,
     )
 
 
-wf_all = _workflow("wf-all", "all")
-wf_mgmt = _workflow("wf-mgmt", "mgmt")
-wf_hr = _workflow("wf-hr", "hr")
+wf_all = _workflow("wf-all", "all", policy="wf-all")
+wf_mgmt = _workflow("wf-mgmt", "mgmt", policy="wf-mgmt")
+wf_hr = _workflow("wf-hr", "hr", policy="wf-hr")
 wf_none = _workflow("wf-none")
+wf_unbound = _workflow("wf-unbound", "all")  # a key of group all that names no policy
 
 
 def _legacy(sub: str, audiences: tuple[str, ...], email: str | None, ptype: str = "claude_client") -> Caller:

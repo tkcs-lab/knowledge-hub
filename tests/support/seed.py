@@ -42,6 +42,23 @@ def add_doc(conn: psycopg.Connection, **fields) -> str:
     return _insert(conn, "documents", row)
 
 
+def add_policy(conn: psycopg.Connection, name: str, audience: str, **fields) -> str:
+    """Insert an ingestion policy of kind record (defaults fill what ``fields`` leaves out); returns its name."""
+    row = dict(
+        name=name, audience=audience, kind="record", sources=["meet", "seed", "drive"], scope=[],
+        content_types=["text/plain", "text/markdown"], authority="unverified", max_authority="reference",
+        labels=[], operations=["create", "update", "withdraw"], publish="auto", on_source_delete="withdraw",
+        approver_group=audience,
+    )
+    row.update(fields)
+    cols = list(row)
+    conn.execute(
+        f"INSERT INTO kh.policies ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",
+        list(row.values()),
+    )
+    return name
+
+
 def add_record(conn: psycopg.Connection, **fields) -> str:
     """Insert a record (defaults fill what ``fields`` leaves out) and return its id."""
     n = uuid.uuid4().hex
@@ -126,6 +143,8 @@ def seed_rows(admin_dsn: str) -> dict[str, dict[str, str]]:
                          (name, KH_CONFIG.repo_for_group(name)))
         for name, desc in SEED_LABELS.items():
             conn.execute("INSERT INTO kh.labels (name, description) VALUES (%s, %s)", (name, desc))
+        for name in KH_CONFIG.groups:
+            add_policy(conn, f"wf-{name}", name)
         for group, caller in SEED_WRITERS.items():
             repo = KH_CONFIG.repo_for_group(group)
             doc = add_doc(conn, repo=repo, doc_key=f"doc-{group}", path=f"{group}.md", audience=group,
