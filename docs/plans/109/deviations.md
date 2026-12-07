@@ -93,7 +93,14 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p9-key-policies
 
-- pending
+- worker: Caller gains a policy field (auth/claims.py); kh key set-policy and create check that the policy exists in kh.policies and belongs to the key's group; kh.api_keys.policy references kh.policies ON DELETE SET NULL, so governance apply reads the orphaned keys before deleting policies and then calls kh.retire_pending for each (key:<id>)
+- review: Checked by diff: ingest_record refuses a key without a record policy, a policy of another group and anything the engine denies; the refusal is audited in its own transaction (the call's transaction rolls back); the idempotent re-send runs through the engine too
+- scope: src/knowledge_hub/auth/claims.py: Caller.policy field
+- scope: tests/integration/test_governance_rls.py: updated for the 0015 column and function; also named by p5,p6,p21
+- scope: tests/integration/test_migration_0006.py: updated for the 0015 column and function; also named by p21
+- scope: tests/integration/test_migrate_runner.py: inventory test updated under owner decision a-17f3c6f4bb4149d0; also touched by p21-drop-git
+- scope: tests/integration/test_migration_0002.py: inventory test updated under owner decision a-17f3c6f4bb4149d0; also touched by p21-drop-git
+- scope: tests/integration/test_schema_tables.py: inventory test updated under owner decision a-17f3c6f4bb4149d0; also touched by p21-drop-git
 
 ## p10-revision-store-indexing
 
