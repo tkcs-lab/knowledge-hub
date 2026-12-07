@@ -90,11 +90,13 @@ BEGIN
            authority = p_authority, state = 'published', source_url = r.source_url,
            updated_at = now()
      WHERE id = r.document_id;
-    -- supersede links take effect on publication (targets were checked at submission)
+    -- supersede links take effect on publication, re-checked: same audience and policy, still published
     UPDATE kh.documents
        SET superseded_by = r.document_id
      WHERE id IN (SELECT substr(t, 5)::uuid FROM unnest(r.supersedes) AS t)
-       AND superseded_by IS DISTINCT FROM r.document_id;
+       AND superseded_by IS DISTINCT FROM r.document_id
+       AND state = 'published'
+       AND (audience, policy) = (SELECT audience, policy FROM kh.documents WHERE id = r.document_id);
     RETURN jsonb_build_object('previous', prev, 'retired', n_retired, 'stale', n_stale);
 END $$;
 REVOKE EXECUTE ON FUNCTION kh.revision_make_published(uuid, text, text) FROM PUBLIC;
@@ -153,10 +155,10 @@ BEGIN
         RAISE EXCEPTION '%', deny USING ERRCODE = 'P0K10';
     END IF;
     -- source, scope, content type, authority
-    IF v_source IS NULL OR v_ref IS NULL OR v_ref = '' OR NOT (v_source = ANY (pol.sources))
+    IF v_source IS NULL OR v_ref IS NULL OR v_ref = '' OR (v_source = ANY (pol.sources)) IS NOT TRUE
        OR (cardinality(pol.scope) > 0
            AND NOT EXISTS (SELECT 1 FROM unnest(pol.scope) p WHERE left(v_ref, length(p)) = p))
-       OR v_ctype IS NULL OR NOT (v_ctype = ANY (pol.content_types))
+       OR v_ctype IS NULL OR (v_ctype = ANY (pol.content_types)) IS NOT TRUE
        OR v_auth IS NOT NULL AND (kh.authority_rank(v_auth) IS NULL
                                   OR kh.authority_rank(v_auth) > kh.authority_rank(pol.max_authority)) THEN
         RAISE EXCEPTION '%', deny USING ERRCODE = 'P0K10';
@@ -227,7 +229,9 @@ BEGIN
         v_rule := CASE pol.publish WHEN 'auto' THEN 'now' ELSE 'pending' END;
         v_auth := coalesce(v_auth, pol.authority);
     END IF;
-    IF NOT (v_op = ANY (pol.operations)) THEN
+    IF (v_op = ANY (pol.operations)) IS NOT TRUE
+       OR kh.authority_rank(v_auth) IS NULL                -- an inherited authority is held to the maximum too
+       OR kh.authority_rank(v_auth) > kh.authority_rank(pol.max_authority) THEN
         RAISE EXCEPTION '%', deny USING ERRCODE = 'P0K10';
     END IF;
 
@@ -295,6 +299,9 @@ BEGIN
 
     RETURN jsonb_build_object('unchanged', false, 'document_id', d.id, 'revision_id', v_rev_id,
                               'number', v_number, 'state', v_state, 'restore_revision_id', v_restore);
+EXCEPTION WHEN unique_violation THEN
+    -- a caller-chosen document or revision id that already exists (anywhere) answers like a refusal
+    RAISE EXCEPTION '%', deny USING ERRCODE = 'P0K10';
 END $$;
 REVOKE EXECUTE ON FUNCTION kh.submit_revision(jsonb, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION kh.submit_revision(jsonb, jsonb) TO kh_app;
@@ -315,8 +322,8 @@ BEGIN
     SELECT * INTO pol FROM kh.policies WHERE name = kh.caller_policy();
     IF NOT FOUND OR pol.kind <> 'document' OR kh.caller_sub() IS NULL
        OR kh.caller_type() IS DISTINCT FROM 'n8n_workflow'
-       OR NOT kh.can_read(pol.audience) OR NOT ('withdraw' = ANY (pol.operations))
-       OR p_source IS NULL OR NOT (p_source = ANY (pol.sources)) THEN
+       OR NOT kh.can_read(pol.audience) OR ('withdraw' = ANY (pol.operations)) IS NOT TRUE
+       OR p_source IS NULL OR (p_source = ANY (pol.sources)) IS NOT TRUE THEN
         RAISE EXCEPTION 'no ingestion policy permits this write' USING ERRCODE = 'P0K10';
     END IF;
     IF pol.on_source_delete <> 'withdraw' THEN
@@ -326,6 +333,8 @@ BEGIN
         SELECT id, source_ref FROM kh.documents
          WHERE audience = pol.audience AND source = p_source AND source_ref = ANY (p_refs)
            AND policy = pol.name AND state <> 'withdrawn'
+           AND (cardinality(pol.scope) = 0
+                OR EXISTS (SELECT 1 FROM unnest(pol.scope) p WHERE left(source_ref, length(p)) = p))
          ORDER BY id
            FOR UPDATE
     LOOP

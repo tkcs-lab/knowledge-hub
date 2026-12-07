@@ -307,3 +307,43 @@ def test_retire_pending_by_submitter(admin, fresh_db):
     assert revisions(admin, got["document_id"]) == [(1, "retired", "unverified", None, False)]
     retired = admin.execute("SELECT target, detail FROM kh.audit_events WHERE action = 'retired'").fetchall()
     assert retired == [(KEY_SUB, {"pending": 1})]
+
+
+def test_inherited_authority_held_to_lowered_maximum(admin, fresh_db):
+    add_policy(admin, "ref", authority="reference", max_authority="reference")
+    with key_conn(fresh_db, policy="ref") as key:
+        submit(key, body="v1", policy="ref")
+    admin.execute("UPDATE kh.policies SET authority = 'unverified', max_authority = 'unverified'"
+                  " WHERE name = 'ref'")
+    with key_conn(fresh_db, policy="ref") as key:
+        # no authority requested: the published revision's reference is above the new maximum
+        assert error_of(lambda: submit(key, body="v2", policy="ref"))[0] == "P0K10"
+        assert submit(key, body="v2", policy="ref", authority="unverified")["state"] == "published"
+
+
+def test_existing_id_answers_like_a_refusal(admin, fresh_db, seeded_db):
+    other_doc = seeded_db["documents"]["mgmt"]
+    with key_conn(fresh_db) as key:
+        first = submit(key, ref="drive:specs/one")
+        doc_taken = error_of(lambda: key.execute(
+            "SELECT kh.submit_revision(%s::jsonb, %s::jsonb)",
+            (json.dumps({"id": other_doc, "source": "drive", "source_ref": "drive:specs/two"}),
+             json.dumps({"policy": "docs", "blob_key": "docs/x", "sha256": sha("x"),
+                         "content_type": "text/markdown", "title": "T"}))))
+        rev_taken = error_of(lambda: submit(key, ref="drive:specs/three", id=first["revision_id"]))
+    assert doc_taken == rev_taken == ("P0K10", "no ingestion policy permits this write")
+
+
+def test_supersede_link_rechecked_at_publication(admin, fresh_db):
+    add_policy(admin, "slow", sources=["wiki"], publish="auto", on_update="approval")
+    with key_conn(fresh_db, policy="slow") as key:
+        old = submit(key, ref="wiki:old", source="wiki", policy="slow")
+        submit(key, ref="wiki:new", source="wiki", policy="slow", body="v1")
+        link = [f"doc:{old['document_id']}"]
+        new = submit(key, ref="wiki:new", source="wiki", policy="slow", body="v2", supersedes=link)
+        assert new["state"] == "pending"
+    # the target left the policy after the check; publishing the link must not touch it
+    admin.execute("UPDATE kh.documents SET policy = 'docs' WHERE id = %s", (old["document_id"],))
+    admin.execute("SELECT kh.revision_make_published(%s, 'unverified', NULL)", (new["revision_id"],))
+    got = one(admin, "SELECT superseded_by FROM kh.documents WHERE id = %s", (old["document_id"],))
+    assert got == (None,)
