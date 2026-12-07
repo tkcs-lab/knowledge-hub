@@ -159,7 +159,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p18-remove-git-indexing
 
-- pending
+- gate: Orchestrator allowed p18 to edit tests outside touches that only exercised removed paths: test_metrics.py, test_oauth_http_security.py, test_setup_labels_tech.py, test_setup_postgres.py (and same-kind failures).
 
 ## p19-remove-forgejo-admin
 
