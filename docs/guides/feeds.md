@@ -1,6 +1,18 @@
-# Feeding a dataset from n8n
+# Feeding the hub from n8n
 
-A dataset is a typed table that the hub owns. An n8n workflow keeps its rows in step with a source system through three hub tools. This guide covers the setup, the two kinds of run and a reference recipe for Salesforce. The recipe is the only Salesforce-specific part: another source needs a different export step and mapping, and nothing else changes.
+**n8n is the only way knowledge enters the hub.** A workflow holds a hub key, reads a source system and calls the hub's tools; Claude and people write nothing into it, and the hub reads no Git repository, Drive or API itself. Three kinds of feed exist:
+
+| Feed | Tools | Needs a policy |
+|---|---|---|
+| Documents (Markdown or text with a source and a revision history) | `sync_document`, `withdraw_documents`, `list_source_documents` | yes, kind `document` |
+| Records (raw captures) | `ingest_record`, `delete_records` | yes, kind `record` |
+| Datasets (typed rows) | `upsert_rows`, `finish_sync`, `delete_rows` | no |
+
+What a key may write, up to which authority and whether a person must approve is decided by its **policy**; see the [governance guide](governance.md). A key without a policy is refused for documents and records (`no ingestion policy permits this write`); dataset tools need none.
+
+The sections below start with datasets and the setup of a key, then the document feed, the record feed and a reference recipe for Salesforce. This guide covers the setup, the two kinds of dataset run and the recipe.
+
+A dataset is a typed table that the hub owns. An n8n workflow keeps its rows in step with a source system through three hub tools. The recipe is the only Salesforce-specific part: another source needs a different export step and mapping, and nothing else changes.
 
 ## Set up the dataset and the key
 
@@ -22,7 +34,7 @@ Create a hub key for the workflow. It holds one group and only the tools the fee
 kh key create --group sales --tools list_datasets,upsert_rows,finish_sync,delete_rows --name sf-opportunities-feed --out feed.key
 ```
 
-A feed of T3 records adds `ingest_record,delete_records` to `--tools`.
+A feed of records adds `ingest_record,delete_records` to `--tools` and `--policy <record policy>` to the command; a feed of documents uses `sync_document,withdraw_documents,list_source_documents` and a document policy.
 
 The file holds the line `key: khk_<id>.<secret>`; store the part after `key: ` as a header credential in n8n (see [identity runbook](runbook-identity.md), "Hub keys"). The three write tools are for hub keys only: any other caller gets `this tool is available to workflows only`.
 
@@ -69,9 +81,50 @@ A full run re-sends every row and then removes the ones the source no longer has
 
 A finished `sync_id` cannot be reused. `finish_sync` refuses when it would outdate more than the dataset's `max_outdated_percent` (default 20) of the live rows: `finish_sync would mark N of M rows outdated, more than P percent; repeat with force=true if that is right`. Check the export first; a truncated export is the usual cause. Repeat with `force=true` only when the loss is real, and raise the limit with `kh dataset set <dataset> --max-outdated-percent N` when the source legitimately shrinks.
 
-## Removing what the source removed (T3 records)
+## Feeding documents with `sync_document`
 
-Records (documents ingested with `ingest_record`) are removed with `delete_records`. It is for hub keys only.
+A document is a text with a stable identity in its source: `source` (a name the policy lists, such as `git:company-policies` or `drive:handbook`) and `source_ref` (the id inside that source, such as a file path). The hub keeps every version as an immutable revision.
+
+`sync_document(source, source_ref, title, body, content_type="text/markdown", labels=[], source_revision="", source_url="", review_by="", supersedes=[], derived_from=[], authority="")`
+
+- The first call for a `(source, source_ref)` creates the document, later calls with other content add a revision. The policy decides whether the revision is published at once or waits for an approver.
+- `authority` is optional: empty means the policy's default; a value above the policy's `max_authority` is refused with `authority above the policy maximum`.
+- `source_revision` (a commit sha or a modified time) and `source_url` are stored for people to trace the text back; the hub does not read them.
+- `supersedes` and `derived_from` list `doc:` ids in the same group; an id the key cannot read is answered like a missing one.
+- The answer is `{"id", "revision", "number", "state", "unchanged", "review_url"}`. `state` is `published` or `pending`; `unchanged: true` means the content, metadata and authority equal the published (or newest pending) revision and nothing was stored, so a workflow may send every file on every run. `review_url` is the review page of a pending revision, or empty when nothing waits or the page is off (see the governance guide).
+- Text must be UTF-8 without control characters other than tab and newline, bidirectional controls, HTML comments or tags (`text contains forbidden characters`), and at most `KH_MAX_RECORD_BYTES`.
+- A withdrawn document cannot be synced again (`the document was withdrawn; it cannot be synced again`): use a new `source_ref`.
+
+`withdraw_documents(source, source_refs)` withdraws up to 500 documents of the key's own policy when the policy's `on_source_delete` is `withdraw`; the answer is `{"withdrawn": n, "not_found": [refs]}`. `list_source_documents(source, cursor="", limit=500)` lists the key's own published documents (`source_ref`, `id`, `state`, `sha256`, `source_revision`), which a workflow compares with the source to find what is gone.
+
+### Pattern: an n8n workflow that feeds a Git repository
+
+The hub holds no Git code. A workflow does the reading; one per repository.
+
+1. **Trigger.** A schedule, or a push webhook from the Git host to n8n.
+2. **List.** Read the Markdown files of the repository at one commit with the Git host's node or API, keeping `<commit sha>` and the file paths.
+3. **Send.** For each file call `sync_document` with `source = git:<repo>`, `source_ref = <path>`, `title` from the first heading or the front matter, `body`, `source_revision = <commit sha>` and `source_url` set to the file's link. Unchanged files answer `unchanged: true`, so the run can always send everything.
+4. **Remove.** Call `list_source_documents` for the source, and send the `source_ref` values that are no longer in the repository to `withdraw_documents`. When the listing of the repository failed or came back empty, send no withdrawal.
+5. **Review.** With a policy that requires approval, the answers carry `review_url`; the workflow may post them to the approvers' channel. It does not wait for the decision.
+
+A policy for this: `kind: document`, `sources: [git:<repo>]`, `publish: approval`, `on_update: approval`. See the governance guide for the three publication modes.
+
+## Feeding records with `ingest_record`
+
+`ingest_record(source, source_ref, title, body, audience, occurred_at, labels=[], source_url="", content_type="text/plain", authority="")` stores a raw record. The key's policy (kind `record`) must list the `source` and `content_type` and the key's group must equal `audience`. `authority` is optional: empty means the policy's default, and a record policy never allows the top category. The answer still lists up to three `similar` items of the group. Records are published at once; a record has no revisions.
+
+## Changes for existing workflows
+
+| Before | Now |
+|---|---|
+| `search(min_tier="T0")` and the tier of a hit | `search(min_authority="authoritative")`, optionally `authority=["reference"]`; hits carry `authority` and, for documents, `revision`. `list_authority` names the categories. |
+| `ingest_record` accepted any source of its group | needs a record policy on the key (`kh key set-policy`) |
+| `propose_doc`, `propose_doc_deletion` | removed; a workflow calls `sync_document` and `withdraw_documents` |
+| `list_repos` | removed |
+
+## Removing what the source removed (records)
+
+Records (raw captures ingested with `ingest_record`) are removed with `delete_records`. It is for hub keys only.
 
 `delete_records(audience, source, source_refs, prefix=false, force=false)` hides the records of one `source` whose `source_ref` is in `source_refs` (an exact match, or with `prefix=true` the start of the `source_ref`; the match is literal, so `_` is not a wildcard). The reply is `{"outdated": n}`, the number of records hidden by this call. A call:
 
@@ -115,4 +168,4 @@ Salesforce is only steps 3 and 4. The dataset, the key, the batching, the waterm
 | `delete_records would hide ... repeat with force=true if that is right` | The shrink guard of `delete_records`: it would hide too large a share of the source within 24 hours; check the listing, and repeat with `force=true` only if the loss is real. |
 | `this record is being deleted; send it again after the next kh daily` | The purge has claimed the record and could not finish deleting it yet; `ingest_record` works again once `kh daily` has removed it. |
 
-Search finds a row as a T3 hit with a `row` id; `get_doc` opens `row:<dataset>:<uuid>`; `query` and `save_query` build tables and charts; `query(as_of=...)` reads history when the dataset keeps it (`kh dataset set <dataset> --history`).
+Search finds a row as a hit with a `row` id (the lowest authority category); `get_doc` opens `row:<dataset>:<uuid>`; `query` and `save_query` build tables and charts; `query(as_of=...)` reads history when the dataset keeps it (`kh dataset set <dataset> --history`).
