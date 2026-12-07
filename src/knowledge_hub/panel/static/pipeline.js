@@ -153,34 +153,8 @@ function render(body, data, reload) {
     )
   );
 
-  body.appendChild(h("h3", {}, "Repos"));
-  body.appendChild(
-    table(
-      ["Repo", "Last indexed sha", "Indexed", "Actions"],
-      (data.repos || []).map((r) => {
-        return h(
-          "tr",
-          {},
-          h("td", {}, r.repo),
-          h("td", {}, r.last_indexed_sha ? r.last_indexed_sha.slice(0, 8) : ""),
-          h("td", {}, r.indexed_at ? when(r.indexed_at) : ""),
-          h("td", {}, action("repo.rebuild", { repo: r.repo }, `Rebuild ${r.repo}`, reload, `Rebuild ${r.repo}?`))
-        );
-      }),
-      "No repos indexed yet."
-    )
-  );
-
-  body.appendChild(h("h3", {}, "Alerts"));
-  body.appendChild(
-    table(
-      ["Id", "Repo", "Path", "Message", "Created"],
-      (data.alerts || []).map((a) =>
-        h("tr", {}, h("td", {}, a.id), h("td", {}, a.repo || ""), h("td", {}, a.path || ""), h("td", {}, a.message || ""), h("td", {}, when(a.created_at)))
-      ),
-      "No alerts."
-    )
-  );
+  body.appendChild(h("h3", {}, "Documents"));
+  body.appendChild(action("documents.reindex", {}, "Reindex documents", reload, "Queue the indexing of all published documents?"));
 }
 
 window.panelTabs = window.panelTabs || {};

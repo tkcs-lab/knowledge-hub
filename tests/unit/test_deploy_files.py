@@ -21,7 +21,6 @@ TABLES = ["records", "datasets", "columns", "saved_queries", "dataset_syncs", "b
 def test_example_config_loads():
     cfg = load_config(ROOT / "deploy" / "kh.example.yaml")
     assert set(cfg.groups) == {"all", "mgmt"}
-    assert cfg.repo_for_group("all") == "kb-all" and cfg.repo_for_group("mgmt") == "kb-mgmt"
     assert len(cfg.labels) == 2
     assert {m for g in cfg.groups.values() for m in g.members} <= set(cfg.people)
 

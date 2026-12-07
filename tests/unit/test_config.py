@@ -17,7 +17,7 @@ pytestmark = pytest.mark.unit
 PEOPLE = {"alice": "alice@example.com", "bob": "Bob@Example.com"}
 GROUPS = {
     "all": {"members": ["alice", "bob"], "approvers": ["alice"]},
-    "mgmt": {"repo": "mgmt-docs", "members": ["alice"], "approvers": ["alice"]},
+    "mgmt": {"members": ["alice"], "approvers": ["alice"]},
 }
 
 
@@ -37,7 +37,7 @@ def refused(data, text):
 def test_default_config_is_valid():
     c = KhConfig()
     assert (c.org, c.bot_login, c.indexer_login) == ("kh", "kh-bot", "kh-indexer")
-    assert c.forgejo_web_url is None and c.hub_url is None
+    assert c.hub_url is None
     assert c.people == {} and c.groups == {} and c.labels == {}
     assert load_config() == c and load_config(None) == c
     assert parse_config(None) == c
@@ -50,12 +50,11 @@ def test_regexes():
     assert LOGIN_RE.fullmatch("a.b-c_d") and not LOGIN_RE.fullmatch("-a") and not LOGIN_RE.fullmatch("a" * 40)
 
 
-def test_valid_config_and_repo_default():
-    c = cfg(labels={"product:ember": "Ember"})
-    assert c.repo_for_group("all") == "kb-all" and c.repo_for_group("mgmt") == "mgmt-docs"
-    assert c.group_for_repo("kb-all") == "all" and c.group_for_repo("mgmt-docs") == "mgmt"
-    assert c.group_for_repo("nope") is None
-    assert c.people["bob"] == "bob@example.com"
+def test_removed_key_refused():
+    for key in ("forgejo_web_url", "bot_login", "indexer_login", "tech_org", "tech_repos"):
+        refused({key: None}, key)
+    refused({"groups": {"all": {"repo": "kb-all", "members": [], "approvers": ["a"]}}}, "repo")
+    refused({"groups": {"all": {"slack_channel": "#x", "members": [], "approvers": ["a"]}}}, "slack_channel")
 
 
 def test_unknown_key_refused():
@@ -96,29 +95,11 @@ def test_approvers_non_empty_and_subset():
     )
 
 
-def test_repo_names():
-    group = {"repo": "Bad Repo", "members": [], "approvers": ["alice"]}
-    refused({"people": PEOPLE, "groups": {"g": group}}, "repo")
-    groups = {
-        "a": {"repo": "same", "members": ["alice"], "approvers": ["alice"]},
-        "b": {"repo": "same", "members": ["alice"], "approvers": ["alice"]},
-    }
-    refused({"people": PEOPLE, "groups": groups}, "same")
-    groups = {
-        "a": {"members": ["alice"], "approvers": ["alice"]},
-        "b": {"repo": "kb-a", "members": ["alice"], "approvers": ["alice"]},
-    }
-    refused({"people": PEOPLE, "groups": groups}, "kb-a")
-
-
 def test_bots():
-    refused({"bot_login": "same", "indexer_login": "same"}, "differ")
-    refused({"bot_login": "-x"}, "login")
     refused({"people": {"kh-bot": "b@x.io"}}, "bot")
     refused({"people": {"KH-Indexer": "b@x.io"}}, "bot")
-    group = {"members": ["bot"], "approvers": ["bot"]}
-    refused({"people": PEOPLE, "bot_login": "bot", "groups": {"g": group}}, "bot")
-    assert parse_config({"bot_login": "b1", "indexer_login": "i1"}).bots == frozenset({"b1", "i1"})
+    group = {"members": ["kh-bot"], "approvers": ["kh-bot"]}
+    refused({"people": PEOPLE, "groups": {"g": group}}, "bot")
 
 
 def test_labels():
@@ -127,11 +108,6 @@ def test_labels():
     refused({"labels": {"a": "x" * 201}}, "description")
     refused({"labels": {f"l{i}": "" for i in range(501)}}, "500")
     assert len(parse_config({"labels": {f"l{i}": "" for i in range(500)}}).labels) == 500
-
-
-def test_forgejo_web_url():
-    assert parse_config({"forgejo_web_url": "https://f.example.com"}).forgejo_web_url
-    refused({"forgejo_web_url": "http://f.example.com"}, "forgejo_web_url")
 
 
 def test_hub_url():
@@ -226,150 +202,6 @@ def test_audiences_for_email_skips_archived_groups():
     assert c.audiences_for_email("bob@example.com") == {"all"}
 
 
-TECH = {"tech_org": "kh-tech", "tech_repos": {"ember-core": {"labels": ["ember"]}}}
-
-
-def tech_cfg(**over):
-    data = {"labels": {"ember": "Ember"}, **TECH}
-    data.update(over)
-    return cfg(**data)
-
-
-def test_tech_repo_origin_url_defaults_to_none():
-    assert tech_cfg().tech_repos["ember-core"].origin_url is None
-
-
-def test_tech_repo_origin_url_is_stored_without_a_trailing_slash():
-    c = tech_cfg(tech_repos={"r": {"origin_url": "https://github.com/acme/ember-core/"}})
-    assert c.tech_repos["r"].origin_url == "https://github.com/acme/ember-core"
-
-
-@pytest.mark.parametrize(
-    "value",
-    ["http://x", "https://x/?a=b", "https://x/a#frag", "https://u:p@x/a", "https://", "ftp://x/a", "x/y", ""],
-)
-def test_tech_repo_origin_url_is_refused(value):
-    refused(
-        {"people": PEOPLE, "groups": GROUPS, "tech_org": "t", "tech_repos": {"r": {"origin_url": value}}},
-        "origin_url must be null or an https URL without query or fragment",
-    )
-
-
-def test_tech_repos_need_tech_org():
-    refused(
-        {"people": PEOPLE, "groups": GROUPS, "tech_repos": {"ember-core": {}}},
-        "config: tech_repos needs tech_org",
-    )
-    refused({"tech_org": "-bad"}, "tech_org '-bad' is not a valid login")
-
-
-def test_tech_repos_need_a_non_empty_tech_org():
-    refused(
-        {"people": PEOPLE, "groups": GROUPS, "tech_org": "", "tech_repos": {"ember-core": {}}},
-        "config: tech_repos needs tech_org",
-    )
-
-
-def test_tech_org_must_differ_from_org():
-    refused({"org": "KH", "tech_org": "kh"}, "config: tech_org must differ from org")
-
-
-def test_tech_repo_cannot_be_a_group_repo():
-    refused(
-        {"people": PEOPLE, "groups": GROUPS, "tech_org": "t", "tech_repos": {"mgmt-docs": {}}},
-        "config: tech repo mgmt-docs is also the repo of group mgmt",
-    )
-    old = {**GROUPS, "old": {"members": ["bob"], "approvers": ["bob"], "archived": True}}
-    refused(
-        {"people": PEOPLE, "groups": old, "tech_org": "t", "tech_repos": {"kb-old": {}}},
-        "config: tech repo kb-old is also the repo of group old",
-    )
-    refused(
-        {"people": PEOPLE, "groups": GROUPS, "tech_org": "t", "tech_repos": {"Bad": {}}},
-        "config: tech repo 'Bad' is not a valid repository name",
-    )
-
-
-def test_tech_repo_audience_must_be_a_group():
-    groups = {"mgmt": GROUPS["mgmt"]}
-    refused(
-        {"people": PEOPLE, "groups": groups, "tech_org": "t", "tech_repos": {"r": {}}},
-        "config: tech repo r audience 'all' is not a group",
-    )
-
-
-def test_tech_repo_audience_must_be_active():
-    groups = {**GROUPS, "all": {**GROUPS["all"], "archived": True}}
-    refused(
-        {"people": PEOPLE, "groups": groups, "tech_org": "t", "tech_repos": {"r": {}}},
-        "config: tech repo r audience all is archived",
-    )
-
-
-def test_tech_repo_audience_defaults_to_all():
-    c = tech_cfg(tech_repos={"r": {}})
-    assert c.tech_audience("r") == "all"
-
-
-def test_tech_repo_audience_may_be_another_group():
-    groups = {"mgmt": GROUPS["mgmt"]}
-    c = KhConfig.model_validate(
-        {"people": PEOPLE, "groups": groups, "tech_org": "t", "tech_repos": {"r": {"audience": "mgmt"}}}
-    )
-    assert c.tech_audience("r") == "mgmt"
-
-
-def test_tech_repo_label_must_exist():
-    refused(
-        {"people": PEOPLE, "groups": GROUPS, "tech_org": "t", "tech_repos": {"r": {"labels": ["x"]}}},
-        "config: tech repo r label 'x' is not in labels",
-    )
-
-
-def test_tech_repo_archived_label_is_accepted():
-    c = tech_cfg(archived_labels=["ember"])
-    assert c.tech_labels("ember-core") == ["ember"]
-
-
-def test_tech_repo_label_listed_twice():
-    refused(
-        {
-            "people": PEOPLE,
-            "groups": GROUPS,
-            "labels": {"a": "A"},
-            "tech_org": "t",
-            "tech_repos": {"r": {"labels": ["a", "a"]}},
-        },
-        "config: tech repo r lists label 'a' twice",
-    )
-
-
-def test_tech_helpers():
-    c = tech_cfg(tech_repos={"zeta": {}, "ember-core": {"labels": ["ember"]}})
-    assert c.is_tech_repo("ember-core") and not c.is_tech_repo("kb-all")
-    assert c.tech_labels("ember-core") == ["ember"] and c.tech_labels("zeta") == []
-    assert c.tech_repo_names == ["ember-core", "zeta"]
-
-
-def test_config_without_tech_keys_is_unchanged():
-    c = cfg()
-    assert c.tech_org is None and c.tech_repos == {}
-    assert c.tech_repo_names == [] and not c.is_tech_repo("kb-all")
-
-
-def test_slack_channel_optional_and_validated():
-    assert cfg().groups["all"].slack_channel is None
-    groups = {**GROUPS, "all": {**GROUPS["all"], "slack_channel": "#kh-all-approvers"}}
-    assert cfg(groups=groups).groups["all"].slack_channel == "#kh-all-approvers"
-    for value in ("kh-all", "#Kh", "#", "#" + "a" * 81):
-        groups = {**GROUPS, "all": {**GROUPS["all"], "slack_channel": value}}
-        with pytest.raises(ConfigError) as exc:
-            parse_config({"people": PEOPLE, "groups": groups})
-        assert str(exc.value) == (
-            f"config: slack_channel {value!r} is not a valid Slack channel (#name, lower case)"
-        )
-
-
 def _grp(**over):
     g = {"members": ["alice"], "approvers": ["alice"]}
     g.update(over)
@@ -420,27 +252,6 @@ def test_example_config_still_loads():
     from pathlib import Path
 
     load_config(Path(__file__).resolve().parents[2] / "deploy" / "kh.example.yaml")
-
-
-def test_tech_dirs_default_and_nested():
-    c = tech_cfg(tech_repos={"ember-core": {"labels": ["ember"]}, "r": {"dirs": ["docs/adr", "adr"]}})
-    assert c.tech_dirs("ember-core") == ["docs"]
-    assert c.tech_dirs("r") == ["docs/adr", "adr"]
-
-
-def dirs_refused(dirs, message):
-    refused(
-        {"people": PEOPLE, "groups": GROUPS, "tech_org": "t", "tech_repos": {"r": {"dirs": dirs}}},
-        message,
-    )
-
-
-def test_tech_dirs_rejections():
-    dirs_refused([], "config: tech repo r needs at least one dir")
-    dirs_refused([f"d{i}" for i in range(21)], "config: tech repo r has more than 20 dirs")
-    for bad in ["", "/docs", "docs/", "../x", ".github", "docs//x"]:
-        dirs_refused([bad], f"config: tech repo r dir {bad!r} is not a valid directory")
-    dirs_refused(["docs", "docs"], "config: tech repo r lists dir 'docs' twice")
 
 
 def test_admins_lowercased_and_optional():

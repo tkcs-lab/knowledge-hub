@@ -35,7 +35,7 @@ def kh_config():
             "archived_labels": ["other"],
             "groups": {
                 **KH_CONFIG.groups,
-                "hr": GroupConfig(repo="kb-hr", members=["carol"], approvers=["carol"], archived=True),
+                "hr": GroupConfig(members=["carol"], approvers=["carol"], archived=True),
             },
         }
     )

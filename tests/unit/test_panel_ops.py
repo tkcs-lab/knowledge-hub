@@ -106,37 +106,9 @@ EXAMPLES = [
         None,
         ["group", "approver", "remove", CFG, "--", "eng", "bob"],
     ),
-    ("repo.add", {"name": "tech-a"}, False, None, ["repo", "add", CFG, "--", "tech-a"]),
-    (
-        "repo.add",
-        {"name": "tech-a", "dirs": ["docs", "a/b"], "labels": ["x"]},
-        False,
-        None,
-        ["repo", "add", CFG, "--dirs=docs,a/b", "--labels=x", "--", "tech-a"],
-    ),
-    (
-        "repo.set",
-        {"name": "tech-a", "labels": []},
-        False,
-        None,
-        ["repo", "set", CFG, "--labels=", "--", "tech-a"],
-    ),
-    (
-        "repo.set",
-        {"name": "tech-a", "dirs": ["docs"]},
-        True,
-        SHA,
-        ["repo", "set", CFG, "--dry-run", IFSHA, "--dirs=docs", "--", "tech-a"],
-    ),
-    (
-        "repo.remove",
-        {"name": "tech-a", "confirm": True},
-        False,
-        None,
-        ["repo", "remove", CFG, "--yes", "--", "tech-a"],
-    ),
     ("health.setup_plan", {}, False, None, ["setup", "plan", CFG]),
     ("health.index_check", {}, False, None, ["check"]),
+    ("documents.reindex", {}, False, None, ["reindex"]),
     (
         "item.move",
         {"id": MOVE_ID, "from_group": "mgmt", "to_group": "all"},
@@ -147,7 +119,6 @@ EXAMPLES = [
 ]
 
 INPROC = [
-    ("repo.rebuild", {"repo": "kb-eng"}),
     ("jobs.retry", {}),
     ("jobs.retry", {"ids": [1, 2]}),
     ("jobs.reclaim", {}),
@@ -309,8 +280,14 @@ def test_dataset_argv_parses_with_the_dataset_parser(op, args, expected):
     assert str(ns.config) == "/etc/kh.yaml"
 
 
-def test_ops_table_has_32_operations():
-    assert len(OPS) == 32
+def test_ops_table_has_29_operations():
+    assert len(OPS) == 29
+
+
+def test_repo_rebuild_is_unknown():
+    for op in ("repo.rebuild", "repo.add", "repo.set", "repo.remove"):
+        with pytest.raises(OpError, match="unknown operation"):
+            validate(op, {}, False, None)
 
 
 def test_every_op_has_an_example():
@@ -350,8 +327,8 @@ REFUSALS = [
     ("label.add", {"name": "ops"}, False, None),
     ("label.add", {"name": "ops", "description": "d", "dry_run": True}, False, None),
     ("health.index_check", {"x": 1}, False, None),
+    ("documents.reindex", {"x": 1}, False, None),
     ("jobs.reclaim", {"ids": [1]}, False, None),
-    ("repo.set", {"name": "tech-a"}, False, None),
     # wrong types
     ("label.archive", {"name": 5}, False, None),
     ("label.archive", {"name": None}, False, None),
@@ -361,7 +338,6 @@ REFUSALS = [
     ("group.remove", {"name": "eng", "confirm": None}, False, None),
     ("group.add", {"name": "eng", "members": "a,b", "approvers": []}, False, None),
     ("group.add", {"name": "eng", "members": [1], "approvers": []}, False, None),
-    ("repo.add", {"name": "tech-a", "dirs": "docs"}, False, None),
     ("jobs.retry", {"ids": "1"}, False, None),
     ("jobs.retry", {"ids": [True]}, False, None),
     ("jobs.retry", {"ids": ["1"]}, False, None),
@@ -392,13 +368,6 @@ REFUSALS = [
     ("group.archive", {"name": "owners"}, False, None),
     ("member.add", {"group": "-g", "login": "bob"}, False, None),
     ("member.add", {"group": "eng", "login": "b ob"}, False, None),
-    ("repo.add", {"name": "tech-a", "dirs": ["-d"]}, False, None),
-    ("repo.add", {"name": "tech-a", "dirs": ["a,b"]}, False, None),
-    ("repo.add", {"name": "tech-a", "dirs": ["../x"]}, False, None),
-    ("repo.add", {"name": "tech-a", "labels": ["--x"]}, False, None),
-    ("repo.add", {"name": "tech-a", "labels": ["l"] * 51}, False, None),
-    ("repo.remove", {"name": "--yes", "confirm": True}, False, None),
-    ("repo.rebuild", {"repo": "-r"}, False, None),
     ("jobs.retry", {"ids": [0]}, False, None),
     ("jobs.retry", {"ids": [-1]}, False, None),
     ("jobs.retry", {"ids": list(range(1, 102))}, False, None),
@@ -407,10 +376,10 @@ REFUSALS = [
     ("jobs.retry", {}, True, None),
     ("jobs.retry", {"ids": [1]}, True, None),
     ("jobs.reclaim", {}, True, None),
-    ("repo.rebuild", {"repo": "kb-eng"}, True, None),
     ("embeddings.requeue", {}, True, None),
     ("health.setup_plan", {}, True, None),
     ("health.index_check", {}, True, None),
+    ("documents.reindex", {}, True, None),
     ("label.archive", {"name": "ops"}, "true", None),
     ("label.archive", {"name": "ops"}, 1, None),
     ("label.archive", {"name": "ops"}, None, None),
@@ -422,9 +391,9 @@ REFUSALS = [
     ("label.archive", {"name": "ops"}, False, 5),
     ("label.archive", {"name": "ops"}, False, ""),
     ("jobs.reclaim", {}, False, SHA),
-    ("repo.rebuild", {"repo": "kb-eng"}, False, SHA),
     ("health.setup_plan", {}, False, SHA),
     ("health.index_check", {}, False, SHA),
+    ("documents.reindex", {}, False, SHA),
 ]
 
 
@@ -483,14 +452,7 @@ def parsed(op, ns):
         return {"group": ns.group, "login": ns.login, "with_approver": ns.with_approver}
     if op in ("member.add", "approver.add", "approver.remove"):
         return {"group": ns.group, "login": ns.login}
-    if op == "repo.remove":
-        return {"name": ns.name, "confirm": ns.yes}
-    out = {"name": ns.name}
-    if ns.dirs is not None:
-        out["dirs"] = split(ns.dirs)
-    if ns.labels is not None:
-        out["labels"] = split(ns.labels)
-    return out
+    raise AssertionError(op)
 
 
 HOSTILE = [
@@ -506,8 +468,7 @@ HOSTILE = [
 
 @pytest.mark.parametrize(
     ("op", "args", "dry", "sha"),
-    # no `repo.` ops: `kh repo` is gone (p19); p20 deletes the ops and their examples
-    [(e[0], e[1], e[2], e[3]) for e in EXAMPLES if not e[0].startswith(("health.", "item.", "repo."))]
+    [(e[0], e[1], e[2], e[3]) for e in EXAMPLES if not e[0].startswith(("health.", "item.", "documents."))]
     + [(op, args, True, SHA) for op, args in HOSTILE]
     + [(op, args, False, None) for op, args in HOSTILE],
 )
@@ -523,7 +484,7 @@ def test_argv_round_trips_through_the_real_parser(op, args, dry, sha):
 
 def test_every_config_op_is_round_tripped():
     cli_ops = {n for n, o in OPS.items() if o.is_config_op}
-    assert cli_ops == {e[0] for e in EXAMPLES if not e[0].startswith(("health.", "item."))}
+    assert cli_ops == {e[0] for e in EXAMPLES if not e[0].startswith(("health.", "item.", "documents."))}
 
 
 def test_ops_module_exports():

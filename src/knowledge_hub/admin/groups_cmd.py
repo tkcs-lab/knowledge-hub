@@ -36,7 +36,7 @@ def _add(args: argparse.Namespace) -> int:
 
     return run(
         args,
-        lambda d: ops.group_add(d, name, members, approvers, args.repo, args.slack_channel),
+        lambda d: ops.group_add(d, name, members, approvers),
         after=after,
         target=f"group {name}",
         notes=[TOKEN_NOTE],
@@ -117,18 +117,17 @@ def _list(args: argparse.Namespace) -> int:
             "archived": g.archived,
             "members": list(g.members),
             "approvers": list(g.approvers),
-            "slack_channel": g.slack_channel,
         }
         for name, g in config.groups.items()
     ]
     if args.json:
         print(json.dumps(rows))
     else:
-        print("NAME  STATE  MEMBERS  APPROVERS  SLACK")
+        print("NAME  STATE  MEMBERS  APPROVERS")
         for r in rows:
             print(
                 f"{r['name']}  {'archived' if r['archived'] else 'active'}  "
-                f"{','.join(r['members'])}  {','.join(r['approvers'])}  {r['slack_channel'] or '-'}"
+                f"{','.join(r['members'])}  {','.join(r['approvers'])}"
             )
     return 0
 
@@ -143,8 +142,6 @@ def register(sub: Any) -> None:
     p.add_argument("name")
     p.add_argument("--members", required=True, help="comma separated logins")
     p.add_argument("--approvers", required=True, help="comma separated logins")
-    p.add_argument("--repo")
-    p.add_argument("--slack-channel")
     add_common(p, mutating=True)
     p.set_defaults(func=_add)
 

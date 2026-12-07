@@ -8,7 +8,7 @@ import httpx
 import psycopg
 import pytest
 
-from knowledge_hub.config import GroupConfig, KhConfig, TechRepoConfig
+from knowledge_hub.config import GroupConfig, KhConfig
 from knowledge_hub.indexer.worker import MAX_ATTEMPTS
 from knowledge_hub.panel import stats
 from knowledge_hub.panel.app import build_panel_app
@@ -28,8 +28,6 @@ def _config() -> KhConfig:
     return KhConfig(
         people={"alice": "alice@example.test", "bob": "bob@example.test"},
         labels={"ember": "Ember", "other": "Other", "unused": "Unused"},
-        tech_org="tech",
-        tech_repos={"svc": TechRepoConfig(labels=["ember"], dirs=["docs"])},
         groups={
             "all": GroupConfig(members=["alice"], approvers=["alice"]),
             "mgmt": GroupConfig(members=["bob"], approvers=["bob"]),
@@ -137,17 +135,8 @@ async def test_labels(seeded, client):
     body = (await client.get("/api/labels")).json()
     rows = {r["name"]: r for r in body["labels"]}
     assert (rows["ember"]["documents"], rows["ember"]["records"]) == (2, 1)
-    assert rows["ember"]["tech_repos"] == ["svc"]
     assert (rows["other"]["documents"], rows["other"]["records"]) == (1, 0)
     assert (rows["unused"]["documents"], rows["unused"]["records"]) == (0, 0)
-
-
-async def test_repos(seeded, client):
-    body = (await client.get("/api/repos")).json()
-    rows = {r["name"]: r for r in body["repos"]}
-    assert rows["kb-all"]["documents"] == 2 and rows["kb-all"]["last_indexed_sha"] == "sha1"
-    assert rows["kb-mgmt"]["documents"] == 1 and rows["kb-mgmt"]["last_indexed_sha"] is None
-    assert rows["svc"]["documents"] == 1 and rows["svc"]["kind"] == "tech"
 
 
 async def test_pipeline_numbers(seeded, client):

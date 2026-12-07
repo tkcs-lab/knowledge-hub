@@ -18,7 +18,7 @@ def world(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(DB), autocommit=True) as conn:
         for name in KH_CONFIG.groups:
             conn.execute("INSERT INTO kh.groups (name, repo) VALUES (%s, %s)",
-                         (name, KH_CONFIG.repo_for_group(name)))
+                         (name, f"kb-{name}"))
     return fresh_db
 
 
