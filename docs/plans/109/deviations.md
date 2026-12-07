@@ -164,7 +164,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p19-remove-forgejo-admin
 
-- pending
+- scope: Edits outside touches accepted: test_archive_tools.py, test_similar_items.py, test_wiring.py, test_admin_cli.py, test_panel_ops.py (they used the removed Forgejo client or fakes).
 
 ## p20-remove-forgejo-config-panel
 
