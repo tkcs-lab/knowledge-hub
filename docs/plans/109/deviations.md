@@ -148,7 +148,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p16-admin-governance
 
-- pending
+- gate: Owner-of-run decision: p16 may edit tests/unit/test_revision_text.py and tests/unit/test_cli_rebuild.py (outside touches), and delete propose_render.py and its unit test, because removing the module and the new purge step break them.
 
 ## p17-approvers-sync-panel-api
 
