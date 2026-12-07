@@ -9,6 +9,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - gate: Owner decision (ask a-17f3c6f4bb4149d0): migration phases may update the four schema inventory tests to list what they add; test_chunk_owner_check gives the ownerless chunk an explicit authority instead of a column default
 - retry: First attempt stopped blocked on 8 existing tests as its brief required; the same worker finished after the owner decision
 - review: An UPDATE of kh.records.authority does not propagate to its chunks (no record-side propagate trigger exists, as before); later phases that change record authority must update chunks themselves
+- scope: tests/integration/test_migrate_runner.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_migration_0002.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_rls_policies.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_schema_tables.py: inventory test updated under the owner decision; also touched by p21-drop-git
 
 ## p2-policy-config
 
