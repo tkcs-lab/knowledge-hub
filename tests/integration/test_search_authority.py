@@ -73,13 +73,17 @@ async def test_default_search_ranks_by_authority_weight(mcp_client, db):
     out = await hits(mcp_client, query="marsupial mole")
     assert [h["id"] for h in out] == [f"doc:{top}", f"doc:{mid}", f"rec:{low}"]
     assert out[0]["score"] > out[1]["score"] > out[2]["score"]
-    weights = dict(
-        db.execute("SELECT name, weight FROM kh.authority").fetchall()
-    )
-    # equal text and vector give equal fusion, so the score ratio is the weight ratio
-    top_weight = weights["authoritative"]
-    assert out[1]["score"] / out[0]["score"] == pytest.approx(weights["reference"] / top_weight)
-    assert out[2]["score"] / out[0]["score"] == pytest.approx(weights["unverified"] / top_weight)
+
+
+async def test_score_follows_the_authority_weight_row(mcp_client, db):
+    doc = add_chunked_doc(db, "numbat stripes")
+    db.commit()
+    (before,) = await hits(mcp_client, query="numbat stripes")
+    db.execute("UPDATE kh.authority SET weight = weight / 2 WHERE name = 'authoritative'")
+    db.commit()
+    (after,) = await hits(mcp_client, query="numbat stripes")
+    assert after["id"] == f"doc:{doc}"
+    assert after["score"] == pytest.approx(before["score"] / 2)
 
 
 async def test_only_lower_authority_items_match(mcp_client, db):
@@ -116,12 +120,11 @@ async def test_hit_carries_authority(mcp_client, db):
 
 
 async def test_overdue_document_demoted(mcp_client, db, app_settings, as_of):
+    doc = add_chunked_doc(db, "quoll spots", review_by=AS_OF - timedelta(days=360))
+    db.commit()
+    (flat,) = await hits(mcp_client, query="quoll spots")
     app_settings.review_overdue_half_life_days = 180
     app_settings.review_overdue_floor = 0.2
-    fresh = add_chunked_doc(db, "quoll spots", review_by=AS_OF + timedelta(days=30))
-    late = add_chunked_doc(db, "quoll spots", review_by=AS_OF - timedelta(days=360))
-    db.commit()
-    out = {h["id"]: h for h in await hits(mcp_client, query="quoll spots")}
-    assert out[f"doc:{late}"]["score"] < out[f"doc:{fresh}"]["score"]
-    expected = 0.2 + 0.8 * 0.5**2
-    assert out[f"doc:{late}"]["score"] / out[f"doc:{fresh}"]["score"] == pytest.approx(expected)
+    (graded,) = await hits(mcp_client, query="quoll spots")
+    assert graded["id"] == f"doc:{doc}"
+    assert graded["score"] / flat["score"] == pytest.approx(0.2 + 0.8 * 0.5**2)
