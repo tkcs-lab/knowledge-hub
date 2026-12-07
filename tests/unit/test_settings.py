@@ -119,6 +119,17 @@ def test_dsn_socket_directory(monkeypatch, tmp_path):
     assert Settings().dsn("app").endswith("user=kh_app password=s3cret")
 
 
+def test_review_password_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("KH_DB_HOST", "/var/run/postgresql")
+    assert Settings().db_review_password_file is None
+    assert Settings().dsn("review") == "host=/var/run/postgresql port=5432 dbname=kh user=kh_review"
+    pw = tmp_path / "pw"
+    pw.write_text("r3view\n")
+    monkeypatch.setenv("KH_DB_REVIEW_PASSWORD_FILE", str(pw))
+    assert Settings().db_review_password_file == pw
+    assert Settings().dsn("review").endswith("user=kh_review password=r3view")
+
+
 def test_cli_serve_exits_2_on_settings_error(monkeypatch, capsys):
     monkeypatch.setenv("KH_ENV", "prod")
     monkeypatch.setenv("KH_DEV_IDENTITY", IDENT)

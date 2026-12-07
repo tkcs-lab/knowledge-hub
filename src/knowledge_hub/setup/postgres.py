@@ -14,7 +14,7 @@ from knowledge_hub.db.migrate import migrate, pending
 from knowledge_hub.settings import Settings
 from knowledge_hub.setup.steps import Change
 
-ROLES = ("migrator", "app", "indexer")
+ROLES = ("migrator", "app", "indexer", "review")
 EXTENSION = "vector"
 BI_ROLE = "kh_bi"
 

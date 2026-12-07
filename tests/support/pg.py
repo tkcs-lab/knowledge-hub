@@ -14,7 +14,7 @@ PG_BIN = Path("/usr/lib/postgresql/16/bin")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FRESH_DB = "kh_fresh"
 TEMPLATE_DB = "kh_template"
-LOGIN_ROLES = ("kh_migrator", "kh_app", "kh_indexer")
+LOGIN_ROLES = ("kh_migrator", "kh_app", "kh_indexer", "kh_review")
 
 
 class Cluster:
