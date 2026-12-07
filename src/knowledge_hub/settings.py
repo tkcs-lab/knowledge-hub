@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     db_migrator_password_file: Path | None = None
     db_app_password_file: Path | None = None
     db_indexer_password_file: Path | None = None
+    db_review_password_file: Path | None = None
 
     config_file: Path | None = None
     forgejo_url: str | None = None
@@ -177,12 +178,13 @@ class Settings(BaseSettings):
     def redirect_allowlist_tuple(self) -> tuple[str, ...]:
         return _csv(self.oauth_redirect_allowlist)
 
-    def dsn(self, role: Literal["migrator", "app", "indexer"]) -> str:
+    def dsn(self, role: Literal["migrator", "app", "indexer", "review"]) -> str:
         """Build a libpq key/value DSN for ``kh_<role>``."""
         password_file = {
             "migrator": self.db_migrator_password_file,
             "app": self.db_app_password_file,
             "indexer": self.db_indexer_password_file,
+            "review": self.db_review_password_file,
         }[role]
         parts = {
             "host": self.db_host,

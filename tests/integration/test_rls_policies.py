@@ -37,6 +37,7 @@ GRANTS = {
         "audit_events": {"SELECT"}, "document_revisions": ALL,
     },
     "kh_bi": {"datasets": {"SELECT"}, "columns": {"SELECT"}},
+    "kh_review": {"authority": {"SELECT"}, "policies": {"SELECT"}, "approvers": {"SELECT"}},
 }
 DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdated",
             "move_record", "record_moved",
@@ -47,8 +48,10 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "oauth_consent_put", "directory_snapshot_get", "directory_snapshot_put", "oauth_purge",
             "bi_group", "dataset_mirror_row", "dataset_row_sync",
             "delete_records", "restore_records", "records_purge_claim", "records_purge_delete",
-            "audit_put", "approvers_put")
-HELPERS = ("caller_audiences", "caller_sub", "caller_type", "can_read")
+            "audit_put", "approvers_put",
+            "submit_revision", "withdraw_source_documents", "revision_view", "published_revision",
+            "retire_pending")
+HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 
 def uid() -> str:
@@ -156,7 +159,7 @@ def test_policy_texts(fresh_db):
 
 def test_grant_matrix(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(DB)) as conn:
-        for role in ("kh_app", "kh_indexer", "kh_bi"):
+        for role in ("kh_app", "kh_indexer", "kh_bi", "kh_review"):
             for table in TABLES:
                 for priv in sorted(ALL):
                     got = conn.execute(
@@ -170,14 +173,15 @@ def test_grant_matrix(fresh_db):
                         role, table, priv)
 
 
-def test_roles_are_plain_and_there_are_exactly_four(fresh_db):
+def test_roles_are_plain_and_there_are_exactly_five(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(DB)) as conn:
         rows = conn.execute(
             "SELECT rolname, rolsuper, rolbypassrls, rolcanlogin FROM pg_roles"
             " WHERE rolname LIKE 'kh\\_%' ORDER BY 1"
         ).fetchall()
     assert rows == [("kh_app", False, False, True), ("kh_bi", False, False, False),
-                    ("kh_indexer", False, False, True), ("kh_migrator", False, False, True)]
+                    ("kh_indexer", False, False, True), ("kh_migrator", False, False, True),
+                    ("kh_review", False, False, True)]
 
 
 def test_definers_are_owned_by_migrator_with_a_pinned_search_path(fresh_db):

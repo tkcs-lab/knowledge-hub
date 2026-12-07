@@ -82,7 +82,7 @@ def test_existing_documents_stay_visible(migrated_db):
     with psycopg.connect(migrated_db.admin_dsn("kh_upgrade_0011"), autocommit=True) as conn:
         conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all')")
         doc = add_doc(conn)
-    assert migrate(dsn) == ["0011_revisions.sql"]
+    assert migrate(dsn, stop_after="0011_revisions.sql") == ["0011_revisions.sql"]
     with psycopg.connect(dsn) as conn:
         assert conn.execute(
             "SELECT source, source_ref, state FROM kh.documents WHERE id = %s", (doc,)

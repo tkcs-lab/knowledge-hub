@@ -11,7 +11,7 @@ from tests.support.pg import Cluster
 from tests.support.seed import add_doc, add_record
 
 DB = "kh_setup"
-ROLES = ("kh_migrator", "kh_app", "kh_indexer")
+ROLES = ("kh_migrator", "kh_app", "kh_indexer", "kh_review")
 
 
 @pytest.fixture(scope="module")
@@ -41,7 +41,7 @@ def empty(cluster):
 @pytest.fixture
 def settings(cluster, tmp_path):
     files = {}
-    for role in ("migrator", "app", "indexer"):
+    for role in ("migrator", "app", "indexer", "review"):
         f = tmp_path / role
         f.write_text(f"pw-{role}\n")
         files[f"db_{role}_password_file"] = f
@@ -76,7 +76,8 @@ def mig(cluster):
 async def test_plan_apply_converge(empty, settings, capsys):
     s = step(empty, settings)
     planned = lines(await s.plan())
-    for expected in ("+ role kh_migrator", "+ role kh_app", "+ role kh_indexer", "+ role kh_bi",
+    for expected in ("+ role kh_migrator", "+ role kh_app", "+ role kh_indexer", "+ role kh_review",
+                     "+ role kh_bi",
                      f"+ database {DB}", "+ extension vector", "+ migration 0001_baseline.sql",
                      "+ migration 0002_usage_events.sql", "+ migration 0003_supersede.sql",
                      "+ migration 0005_move_record.sql", "+ migration 0006_identity.sql",
@@ -93,12 +94,14 @@ async def test_plan_apply_converge(empty, settings, capsys):
             "SELECT rolcanlogin, rolsuper, rolbypassrls, rolpassword IS NOT NULL OR true FROM pg_roles "
             "WHERE rolname = ANY(%s)", (list(ROLES),)
         ).fetchall()
-        assert len(rows) == 3 and all(r[0] and not r[1] and not r[2] for r in rows)
+        assert len(rows) == 4 and all(r[0] and not r[1] and not r[2] for r in rows)
         assert conn.execute(
             "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=%s", (DB,)
         ).fetchone() == ("kh_migrator",)
         # passwords are re-set on every apply
         before = conn.execute("SELECT rolpassword FROM pg_authid WHERE rolname='kh_app'").fetchone()
+        review = conn.execute("SELECT rolpassword FROM pg_authid WHERE rolname='kh_review'").fetchone()
+        assert review is not None and review[0] is not None  # set from db_review_password_file
     settings.db_app_password_file.write_text("changed")
     await step(empty, settings).apply(False)
     with psycopg.connect(empty.admin_dsn()) as conn:
@@ -371,3 +374,24 @@ async def test_bi_roles_in_plan(empty, settings):
         with psycopg.connect(empty.admin_dsn(), autocommit=True) as conn:
             for role in (mapped, stray):
                 conn.execute(f"DROP ROLE IF EXISTS {role}")
+
+
+async def test_review_role_is_created(empty, settings):
+    s = step(empty, settings)
+    assert "+ role kh_review" in lines(await s.plan())
+    await s.apply(False)
+    assert prefixes(await s.plan()) == []
+    with psycopg.connect(empty.admin_dsn()) as conn:
+        assert conn.execute(
+            "SELECT rolcanlogin, rolsuper, rolbypassrls, rolpassword IS NOT NULL FROM pg_authid"
+            " WHERE rolname = 'kh_review'"
+        ).fetchone() == (True, False, False, True)
+    # the role logs in with the password of KH_DB_REVIEW_PASSWORD_FILE (trust auth here) and reads policies
+    with psycopg.connect(empty.dsn("kh_review", DB)) as conn:
+        assert conn.execute("SELECT count(*) FROM kh.policies").fetchone() == (0,)
+    # a role whose attributes drifted is repaired by apply
+    with psycopg.connect(empty.admin_dsn(), autocommit=True) as conn:
+        conn.execute("ALTER ROLE kh_review BYPASSRLS")
+    assert prefixes(await s.plan()) == ["~ role kh_review: attributes"]
+    await s.apply(False)
+    assert prefixes(await s.plan()) == []
