@@ -6,7 +6,7 @@ package HubRuntime {
         doc /* Builds the web application and its lifespan, wires pools and clients into one dependency object, and hosts the command line entry point. */
     }
     part def McpTools {
-        doc /* The MCP server and its guarded tool implementations: search, documents, proposals, source sync, records, datasets and usage reporting. */
+        doc /* The MCP server and its guarded tool implementations: search, documents, source sync, records, datasets and usage reporting. */
     }
     part def AuthOAuth {
         doc /* Verifies caller credentials and runs the built-in OAuth authorization server, including rate limits and the upstream login flow. */

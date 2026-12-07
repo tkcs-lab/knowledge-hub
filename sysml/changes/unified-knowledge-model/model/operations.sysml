@@ -5,7 +5,7 @@ package Operations {
         doc /* The administration web interface and its API, served as a separate process, for labels, groups, authority categories, policies, datasets and pipeline operations. */
     }
     part def AdminSetup {
-        doc /* Command line tools that edit the configuration file, provision the database, the governance tables, the blob store and the embedding service, migrate the knowledge from the forge and administer authority and audit. */
+        doc /* Command line tools that edit the configuration file, provision the database, the governance tables, the blob store and the embedding service, and administer authority, keys, reindexing and the audit trail. */
     }
 
     dependency from AdminPanel to Ingestion::Indexer;
