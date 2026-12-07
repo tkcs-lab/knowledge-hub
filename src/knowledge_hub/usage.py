@@ -28,7 +28,7 @@ WRITE_TIMEOUT = 0.25  # seconds to get a pooled connection
 
 _INSERT = (
     "INSERT INTO kh.usage_events"
-    " (id, kind, who, audiences, query, min_tier, t0_fts_hits, t3_fts_hits, owner_keys)"
+    " (id, kind, who, audiences, query, min_authority, top_fts_hits, record_fts_hits, owner_keys)"
     " VALUES (%s, %s, %s, kh.caller_audiences(), %s, %s, %s, %s, %s)"
 )
 
@@ -38,26 +38,26 @@ class UsageEvent:
     kind: str
     owner_keys: tuple[str, ...]
     query: str | None = None
-    min_tier: str | None = None
-    t0_fts_hits: int = 0
-    t3_fts_hits: int = 0
+    min_authority: str | None = None
+    top_fts_hits: int = 0
+    record_fts_hits: int = 0
 
     @classmethod
     def searched(
         cls,
         query: str,
-        min_tier: str,
-        t0_fts_hits: int,
-        t3_fts_hits: int,
+        min_authority: str,
+        top_fts_hits: int,
+        record_fts_hits: int,
         owner_keys: Sequence[str],
     ) -> UsageEvent:
         return cls(
             kind="search",
             owner_keys=tuple(owner_keys),
             query=query.replace("\x00", "")[:500],
-            min_tier=min_tier,
-            t0_fts_hits=t0_fts_hits,
-            t3_fts_hits=t3_fts_hits,
+            min_authority=min_authority,
+            top_fts_hits=top_fts_hits,
+            record_fts_hits=record_fts_hits,
         )
 
     @classmethod
@@ -83,7 +83,7 @@ async def write_events(deps: Deps, caller: Caller, events: Sequence[UsageEvent])
         key = Path(deps.settings.cursor_key_file).read_bytes().strip()
         who = searcher_hash(key, caller.sub)
         rows = [
-            (uuid.uuid4(), e.kind, who, e.query, e.min_tier, e.t0_fts_hits, e.t3_fts_hits,
+            (uuid.uuid4(), e.kind, who, e.query, e.min_authority, e.top_fts_hits, e.record_fts_hits,
              list(e.owner_keys))
             for e in events
         ]  # fmt: skip

@@ -48,16 +48,16 @@ def test_searcher_hash_differs_by_sub_and_by_key():
 
 
 def test_searched_removes_nul_and_truncates():
-    ev = UsageEvent.searched("a\x00b", "T3", 1, 2, ["doc:1"])
+    ev = UsageEvent.searched("a\x00b", "unverified", 1, 2, ["doc:1"])
     assert ev.query == "ab"
-    assert (ev.kind, ev.min_tier, ev.t0_fts_hits, ev.t3_fts_hits, ev.owner_keys) == (
-        "search", "T3", 1, 2, ("doc:1",))
-    assert len(UsageEvent.searched("x" * 600, "T0", 0, 0, []).query) == 500
+    assert (ev.kind, ev.min_authority, ev.top_fts_hits, ev.record_fts_hits, ev.owner_keys) == (
+        "search", "unverified", 1, 2, ("doc:1",))
+    assert len(UsageEvent.searched("x" * 600, "authoritative", 0, 0, []).query) == 500
 
 
 def test_opened_shape():
     ev = UsageEvent.opened("rec:x")
-    assert (ev.kind, ev.query, ev.min_tier, ev.owner_keys) == ("open", None, None, ("rec:x",))
+    assert (ev.kind, ev.query, ev.min_authority, ev.owner_keys) == ("open", None, None, ("rec:x",))
 
 
 EVENT = UsageEvent.opened("rec:x")

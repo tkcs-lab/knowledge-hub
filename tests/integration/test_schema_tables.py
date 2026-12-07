@@ -7,8 +7,8 @@ from tests.support.seed import add_chunk, add_doc, add_record
 
 EXPECTED = {
     "record_moves": ["audience", "source", "source_ref", "moved_at"],
-    "usage_events": ["id", "at", "kind", "who", "audiences", "query", "query_norm", "min_tier",
-                     "t0_fts_hits", "t3_fts_hits", "owner_keys"],
+    "usage_events": ["id", "at", "kind", "who", "audiences", "query", "query_norm", "min_authority",
+                     "top_fts_hits", "record_fts_hits", "owner_keys"],
     "schema_migrations": ["name", "sha256", "applied_at"],
     "api_keys": ["id", "secret_sha256", "name", "audience", "tools", "created_by", "created_at",
                  "expires_at", "revoked_at", "last_used_at"],

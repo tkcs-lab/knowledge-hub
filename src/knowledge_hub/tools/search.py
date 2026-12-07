@@ -44,10 +44,6 @@ def _cursor_scope(
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
 
-# Until migration 0014 renames usage_events.min_tier (CHECK: T0, T0a, T3), the event keeps the old values.
-_LEGACY_USAGE_TIER = {"authoritative": "T0", "reference": "T0a"}
-
-
 def _hit(row: dict[str, Any], config: KhConfig) -> dict[str, Any]:
     is_doc = row["doc_title"] is not None
     pre = "doc_" if is_doc else "rec_"
@@ -78,8 +74,9 @@ def _hit(row: dict[str, Any], config: KhConfig) -> dict[str, Any]:
 
 async def _authority_sets(
     call: ToolCall, min_authority: str, authority: list[str]
-) -> tuple[list[str], list[str]]:
-    """``(searched, below)`` names: at or above the minimum (and in ``authority`` if given), and the rest."""
+) -> tuple[list[str], list[str], str]:
+    """``(searched, below, minimum)``: names at or above the minimum (and in ``authority`` if given), the
+    rest, and the effective minimum category (the lowest-ranked one when none was asked for)."""
     async with call.conn.cursor() as cur:
         await cur.execute("SELECT name, rank FROM kh.authority")
         ranks = dict(await cur.fetchall())
@@ -87,10 +84,11 @@ async def _authority_sets(
         raise kh_error("bad_arg", errors.BAD_ARG, name="min_authority")
     if set(authority) - set(ranks):
         raise kh_error("bad_arg", errors.BAD_ARG, name="authority")
-    floor = ranks[min_authority] if min_authority else min(ranks.values())
+    minimum = min_authority or min(ranks, key=ranks.__getitem__)
+    floor = ranks[minimum]
     searched = [n for n, r in ranks.items() if r >= floor and (not authority or n in authority)]
     below = [n for n, r in ranks.items() if r < floor]
-    return searched, below
+    return searched, below, minimum
 
 
 async def search(
@@ -122,7 +120,7 @@ async def search(
     covered = ({audience} & call.caller.audiences) if audience else call.caller.audiences
     embed = bool(covered) and all(deps.embedder.may_embed(g) for g in covered)
     vector = (await deps.embedder.embed([query]))[0] if embed else None
-    searched, below = await _authority_sets(call, min_authority, authority)
+    searched, below, minimum = await _authority_sets(call, min_authority, authority)
     filters = SearchFilters(
         query=query,
         query_vector=vector,
@@ -152,7 +150,7 @@ async def search(
         call.events.append(
             UsageEvent.searched(
                 query,
-                _LEGACY_USAGE_TIER.get(min_authority, "T3"),
+                minimum,
                 meta["top_fts_hits"],
                 meta["record_fts_hits"],
                 [h["id"] for h in hits],

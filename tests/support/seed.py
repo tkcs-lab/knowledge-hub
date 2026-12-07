@@ -58,8 +58,8 @@ def add_record(conn: psycopg.Connection, **fields) -> str:
 def add_usage(conn: psycopg.Connection, **fields) -> str:
     """Insert a usage event (defaults make a search) and return its id."""
     row = dict(
-        id=str(uuid.uuid4()), kind="search", who="a" * 32, audiences=["all"], query="q", min_tier="T3",
-        t0_fts_hits=0, t3_fts_hits=0, owner_keys=[],
+        id=str(uuid.uuid4()), kind="search", who="a" * 32, audiences=["all"], query="q",
+        min_authority="unverified", top_fts_hits=0, record_fts_hits=0, owner_keys=[],
     )
     row.update(fields)
     return _insert(conn, "usage_events", row)

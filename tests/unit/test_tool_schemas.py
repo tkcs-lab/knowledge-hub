@@ -79,3 +79,18 @@ async def test_propose_doc_review_by_is_optional():
     assert tool.input_schema["properties"]["review_by"]["default"] == ""
     assert "review_by" not in tool.input_schema.get("required", [])
     assert "review_by is YYYY-MM-DD and optional" in tool.description
+
+
+async def test_list_repos_is_gone_and_list_authority_is_registered():
+    deps = Deps(settings=Settings(env="test"), config=KhConfig(), app_pool=None, indexer_pool=None)
+    names = {t.name for t in await build_mcp(deps).list_tools()}
+    assert "list_repos" not in names
+    assert "list_authority" in names
+
+
+async def test_usage_fields_are_named_by_authority():
+    deps = Deps(settings=Settings(env="test"), config=KhConfig(), app_pool=None, indexer_pool=None)
+    tool = next(t for t in await build_mcp(deps).list_tools() if t.name == "usage")
+    for old in ("outranked_t0", "asked_for_t0", "t3_matches", "T0", "T3"):
+        assert old not in tool.description
+    assert "outranked_authoritative" in tool.description and "record_matches" in tool.description
