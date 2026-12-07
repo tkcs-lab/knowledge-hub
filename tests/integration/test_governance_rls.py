@@ -1,4 +1,4 @@
-"""Grants of kh_app and kh_review on the governance objects of 0009-0012 (plan 109, 3.6 and 3.14)."""
+"""Grants of kh_app and kh_review on the governance objects of 0009-0013 (plan 109, 3.6 and 3.14)."""
 
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ GOVERNANCE_TABLES = ("authority", "policies", "governance_state", "approvers", "
 WRITES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE")
 REVIEW_EXECUTES = ("caller_audiences()", "caller_sub()", "caller_type()", "caller_policy()", "can_read(text)",
                    "audit_put(text, text, text, jsonb)", "revision_view(uuid)")
+REVIEW_ONLY = ("publish_revision(uuid, text, text)", "decide_revision(uuid, text, text, text)",
+               "pending_for_reviewer()")
 APP_ONLY = ("submit_revision(jsonb, jsonb)", "withdraw_source_documents(text, text[])",
             "published_revision(uuid)")
 
@@ -70,7 +72,7 @@ def test_review_role_reads_governance_and_writes_nothing(admin):
 
 def test_review_role_executes_only_its_functions(admin):
     q = "SELECT has_function_privilege(%s, %s, 'EXECUTE')"
-    for fn in REVIEW_EXECUTES:
+    for fn in (*REVIEW_EXECUTES, *REVIEW_ONLY):
         assert admin.execute(q, ("kh_review", f"kh.{fn}")).fetchone() == (True,), fn
     others = ("retire_pending(text)", "approvers_put(jsonb)",
               "mark_record_outdated(uuid, boolean, text, text)")
@@ -83,10 +85,10 @@ def test_application_role_definers(admin):
     for fn in APP_ONLY:
         assert admin.execute(q, ("kh_app", f"kh.{fn}")).fetchone() == (True,), fn
         assert admin.execute(q, ("kh_indexer", f"kh.{fn}")).fetchone() == (False,), fn
-    for fn in ("revision_view(uuid)", "retire_pending(text)"):
+    for fn in ("revision_view(uuid)", "retire_pending(text)", *REVIEW_ONLY):
         assert admin.execute(q, ("kh_app", f"kh.{fn}")).fetchone() == (False,), fn
     assert admin.execute(q, ("kh_migrator", "kh.retire_pending(text)")).fetchone() == (True,)
-    for fn in (*APP_ONLY, "revision_view(uuid)", "retire_pending(text)", "caller_policy()"):
+    for fn in (*APP_ONLY, *REVIEW_ONLY, "revision_view(uuid)", "retire_pending(text)", "caller_policy()"):
         assert admin.execute(
             "SELECT count(*) FROM pg_proc p, aclexplode(p.proacl) a WHERE p.oid = %s::regprocedure"
             " AND a.grantee = 0", (f"kh.{fn}",)).fetchone() == (0,), fn
@@ -147,3 +149,28 @@ def test_revision_view_only_for_approvers_of_the_policy(admin, fresh_db):
             assert review.execute("SELECT kh.revision_view(%s)", (rev,)).fetchone() == (None,), sub
     with _conn(fresh_db, "kh_review", sub="u:boss@example.test", ptype="reviewer") as review:
         assert review.execute("SELECT kh.revision_view(%s)", (str(uuid.uuid4()),)).fetchone() == (None,)
+
+
+def test_application_role_cannot_publish(admin, fresh_db):
+    got = _pending(fresh_db)
+    rev = got["revision_id"]
+    digest = admin.execute("SELECT digest FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone()[0]
+    q = "SELECT has_function_privilege(%s, %s, 'EXECUTE')"
+    for role in ("kh_app", "kh_indexer", "kh_bi", "kh_migrator"):
+        for fn in REVIEW_ONLY:
+            want = role == "kh_migrator"   # the owner; no grant to anyone but kh_review
+            assert admin.execute(q, (role, f"kh.{fn}")).fetchone() == (want,), (role, fn)
+    # even as the approver's own subject, kh_app is refused by the database, and nothing changes
+    for sub, ptype in (("u:boss@example.test", "person"), ("u:boss@example.test", "reviewer"),
+                       ("n8n-token:k", "n8n_workflow")):
+        with _conn(fresh_db, "kh_app", audiences="all,mgmt", sub=sub, ptype=ptype, policy="docs") as app:
+            for stmt, args in (("SELECT kh.publish_revision(%s, %s, '')", (rev, digest)),
+                               ("SELECT kh.decide_revision(%s, %s, 'rejected', '')", (rev, digest)),
+                               ("SELECT * FROM kh.pending_for_reviewer()", ())):
+                with pytest.raises(errors.InsufficientPrivilege):
+                    app.execute(stmt, args)
+    assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone() == (
+        "pending",)
+    assert admin.execute("SELECT state, published_revision FROM kh.documents WHERE id = %s",
+                         (got["document_id"],)).fetchone() == ("draft", None)
+    assert admin.execute("SELECT count(*) FROM kh.audit_events WHERE action = 'published'").fetchone() == (0,)

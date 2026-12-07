@@ -50,7 +50,7 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "delete_records", "restore_records", "records_purge_claim", "records_purge_delete",
             "audit_put", "approvers_put",
             "submit_revision", "withdraw_source_documents", "revision_view", "published_revision",
-            "retire_pending")
+            "retire_pending", "publish_revision", "decide_revision", "pending_for_reviewer")
 HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 
