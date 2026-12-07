@@ -46,7 +46,7 @@ The system SHALL send every revision whose content type is neither text/markdown
 - **THEN** the rendition is failed with its reason and the earlier revision's chunks stay unchanged
 
 ### Requirement: Reprocessing creates renditions, not revisions
-The system SHALL provide `kh reprocess` for one document, for a content type or for every processed document, which queues a conversion with the current configuration only when no rendition with that configuration exists for the published content, and SHALL activate a passed rendition of the published revision in one transaction that swaps the chunks and writes a `rendition_activated` audit event, without creating a revision or changing the approval.
+The system SHALL provide `kh reprocess`, which queues a conversion with the current configuration only when no rendition with that configuration exists for the published content, and SHALL activate a passed rendition of the published revision in one transaction that sets the document's active rendition and writes a `rendition_activated` audit event, without creating a revision or changing the approval, and SHALL then replace the document's chunks with that rendition's chunks.
 
 #### Scenario: Reprocess with a new configuration activates a passed rendition
 - **WHEN** the processing configuration changed and `kh reprocess --doc doc:<uuid>` runs and the conversion passes
