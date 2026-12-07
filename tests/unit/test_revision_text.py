@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from knowledge_hub.propose_render import check_text as reexported
 from knowledge_hub.revisions.text import check_text, decode_text
 
 pytestmark = pytest.mark.unit
@@ -45,6 +44,3 @@ def test_decode_text_is_utf8_only():
     assert decode_text("héllo".encode("latin-1")) is None
     assert decode_text(b"a\x00b") is None
 
-
-def test_propose_render_keeps_the_name():
-    assert reexported is check_text

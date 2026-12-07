@@ -18,7 +18,12 @@ def stubs(monkeypatch):
     for k in [k for k in __import__("os").environ if k.startswith("KH_")]:
         monkeypatch.delenv(k)
     state = SimpleNamespace(closed=0, calls=[])
-    settings = SimpleNamespace(usage_retention_days=180, dataset_history_days=730, record_purge_days=30)
+    settings = SimpleNamespace(
+        usage_retention_days=180,
+        dataset_history_days=730,
+        record_purge_days=30,
+        document_purge_days=90,
+    )
     deps = SimpleNamespace(indexer_pool="pool", settings=settings, blobs=None)
 
     async def build_deps(settings, config):
@@ -114,6 +119,12 @@ def test_daily_and_requeue(monkeypatch, capsys, stubs):
         return 3, 0
 
     monkeypatch.setattr(daily_mod, "purge_records", purge_records)
+
+    async def purge_documents(pool, blobs, days):
+        assert pool == "pool" and blobs is stubs.deps.blobs and days == 90
+        return 0, 0
+
+    monkeypatch.setattr(daily_mod, "purge_documents", purge_documents)
     assert cli.main(["daily"]) == 0
     assert capsys.readouterr().out.splitlines()[0].endswith("; records purged: 3")
 
