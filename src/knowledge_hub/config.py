@@ -5,6 +5,8 @@ Every error text starts with ``config:``.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -13,6 +15,16 @@ from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from knowledge_hub.policy.model import (
+    AUTHORITY_NAME_RE,
+    MAX_AUTHORITY_CATEGORIES,
+    POLICY_NAME_RE,
+    SOURCE_RE,
+    AuthorityCategory,
+    PolicyConfig,
+    default_authority,
+)
 
 
 class ConfigError(ValueError):
@@ -181,6 +193,8 @@ class KhConfig(BaseModel):
     tech_org: str | None = None
     tech_repos: dict[str, TechRepoConfig] = Field(default_factory=dict)
     directory: DirectoryConfig = Field(default_factory=DirectoryConfig)
+    authority: dict[str, AuthorityCategory] = Field(default_factory=default_authority)
+    policies: dict[str, PolicyConfig] = {}
 
     @field_validator("forgejo_web_url")
     @classmethod
@@ -322,7 +336,98 @@ class KhConfig(BaseModel):
                     if directory in seen_dirs:
                         raise ValueError(f"tech repo {repo_name} lists dir {directory!r} twice")
                     seen_dirs.add(directory)
+        self._validate_authority()
+        self._validate_policies()
         return self
+
+    def _validate_authority(self) -> None:
+        if not self.authority:
+            raise ValueError("authority needs at least one category")
+        if len(self.authority) > MAX_AUTHORITY_CATEGORIES:
+            raise ValueError(f"authority has more than {MAX_AUTHORITY_CATEGORIES} categories")
+        ranks: set[int] = set()
+        for name, category in self.authority.items():
+            if not AUTHORITY_NAME_RE.fullmatch(name):
+                raise ValueError(f"authority name {name!r} is not valid")
+            if category.rank in ranks:
+                raise ValueError(f"authority rank {category.rank} is used twice")
+            ranks.add(category.rank)
+
+    @property
+    def authority_ranks(self) -> dict[str, int]:
+        return {name: category.rank for name, category in self.authority.items()}
+
+    @property
+    def top_authority(self) -> str:
+        return max(self.authority, key=lambda name: self.authority[name].rank)
+
+    @property
+    def lowest_authority(self) -> str:
+        return min(self.authority, key=lambda name: self.authority[name].rank)
+
+    def _validate_policies(self) -> None:
+        ranks = self.authority_ranks
+        top = ranks[self.top_authority]
+        seen_pairs: dict[tuple[str, str], str] = {}
+        for name, policy in self.policies.items():
+            where = f"policy {name}"
+            if not POLICY_NAME_RE.fullmatch(name):
+                raise ValueError(f"policy name {name!r} is not valid")
+            if not self.is_active(policy.group):
+                raise ValueError(f"{where} group {policy.group!r} is not an active group")
+            if not policy.sources:
+                raise ValueError(f"{where} needs a source")
+            for source in policy.sources:
+                if not SOURCE_RE.fullmatch(source):
+                    raise ValueError(f"{where} source {source!r} is not valid")
+            for key in policy.sources:
+                other = seen_pairs.get((policy.group, key))
+                if other is not None and other != name:
+                    raise ValueError(f"{where} shares group and source with {other}")
+                seen_pairs[(policy.group, key)] = name
+            if not policy.operations:
+                raise ValueError(f"{where} needs at least one operation")
+            for label in policy.labels:
+                if label not in self.labels:
+                    raise ValueError(f"{where} label {label!r} is not in labels")
+
+            authority = policy.authority or self.lowest_authority
+            max_authority = policy.max_authority or authority
+            for category in (authority, max_authority, policy.reduced_authority):
+                if category is not None and category not in ranks:
+                    raise ValueError(f"{where} authority {category!r} is not a category")
+            if ranks[authority] > ranks[max_authority]:
+                raise ValueError(f"{where} authority is above max_authority")
+            if policy.reduced_authority is None and policy.on_update == "publish_reduced":
+                raise ValueError(f"{where} on_update publish_reduced needs reduced_authority")
+            if policy.reduced_authority is not None and policy.on_update != "publish_reduced":
+                raise ValueError(f"{where} reduced_authority needs on_update publish_reduced")
+
+            reaches_top = ranks[max_authority] >= top
+            if policy.kind == "record":
+                if policy.publish != "auto":
+                    raise ValueError(f"{where} record policies need publish auto")
+                if policy.on_update is not None:
+                    raise ValueError(f"{where} record policies cannot set on_update")
+                if reaches_top:
+                    raise ValueError(f"{where} record policies cannot reach the top authority")
+            elif reaches_top and (
+                policy.publish == "auto" or policy.on_update in ("publish", "publish_reduced")
+            ):
+                raise ValueError(f"{where} publishes automatically at the top authority")
+
+            approvers = policy.approvers or policy.group
+            group = self.groups.get(approvers)
+            if group is None or group.archived:
+                raise ValueError(f"{where} approvers {approvers!r} is not an active group")
+            if not group.approvers and not any(d.approvers for d in group.directory.values()):
+                raise ValueError(f"{where} approvers {approvers!r} has no approver")
+
+            policy.authority = authority
+            policy.max_authority = max_authority
+            policy.approvers = approvers
+            if policy.kind == "document" and policy.on_update is None:
+                policy.on_update = "approval"
 
     def is_tech_repo(self, repo: str) -> bool:
         return repo in self.tech_repos
@@ -382,6 +487,16 @@ class KhConfig(BaseModel):
             for name, group in self.groups.items()
             if not group.archived and logins & {m.casefold() for m in group.members}
         )
+
+
+def governance_digest(cfg: KhConfig) -> str:
+    """SHA-256 of the canonical JSON of the ``authority`` and ``policies`` sections (plan 109, 3.3)."""
+    payload = {
+        "authority": {k: v.model_dump(mode="json") for k, v in cfg.authority.items()},
+        "policies": {k: v.model_dump(mode="json") for k, v in cfg.policies.items()},
+    }
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _wrap(exc: ValidationError) -> ConfigError:
