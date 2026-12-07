@@ -213,9 +213,9 @@ def test_steps_get_wraps_builder_value_error():
     def boom():
         raise ValueError("malformed")
 
-    steps._builders = {"forgejo": boom}
+    steps._builders = {"labels": boom}
     with pytest.raises(apply.StepBuildError, match="malformed"):
-        steps.forgejo()
+        steps.labels()
 
 
 def test_not_set_writes_nothing(tmp_path, capsys):

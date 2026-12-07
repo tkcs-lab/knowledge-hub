@@ -46,26 +46,13 @@ class FakeLabels:
         return Change("-", f"label {name}")
 
 
-class FakeForgejo:
-    def __init__(self, calls):
-        self.calls = calls
-
-    async def sync_group(self, name, *, write):
-        self.calls.append(("sync_group", name, write))
-        return [Change("i", f"group {name}")]
-
-
 class FakeSteps:
     def __init__(self):
         self.calls = []
         self._labels = FakeLabels(self.calls)
-        self._forgejo = FakeForgejo(self.calls)
 
     def labels(self):
         return self._labels
-
-    def forgejo(self):
-        return self._forgejo
 
 
 @pytest.fixture
@@ -167,11 +154,11 @@ def test_person_remove_needs_from_groups_when_member(cfg, capsys):
     assert cfg.read_text() == TEXT
 
 
-def test_person_remove_from_groups_syncs_each_group(cfg, steps, capsys):
+def test_person_remove_from_groups_edits_the_file_only(cfg, steps, capsys):
     path = cfg
     path.write_text(TEXT.replace("members: [alice]", "members: [alice, bob]"))
     assert main("person", "remove", "bob", "--from-groups", "--config", str(path)) == 0
-    assert steps.calls == [("sync_group", "all", True), ("sync_group", "dev", True)]
+    assert steps.calls == []
     assert "bob" not in path.read_text()
 
 

@@ -32,6 +32,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Removed
 
+- The `forgejo` package, the `forgejo` and `tech` steps of `kh setup` (steps are now `postgres`, `labels`, `governance`, `ollama`, `s3`) and `kh repo`. `kh group add` creates no Forgejo repository or team and no longer checks for a Forgejo account; `kh group list` has no repo column; `kh group` and `kh person` edits no longer sync Forgejo teams.
 - The Forgejo webhook `POST /webhooks/forgejo`, Git sync and tech indexing, the `git_push` job kind (a queued one now fails as an unknown kind), the commands `kh rebuild`, `kh check` and `kh lint`, the panel operation `repo.rebuild` and the metric `kh_webhook_events_total`; `kh setup apply` no longer queues jobs after a label change.
 - The settings `KH_PROPOSE_MAX_BYTES` and `KH_PROPOSE_MAX_OPEN`, and the Forgejo pull-request path of `kh move` for documents.
 - The tool `list_repos`.

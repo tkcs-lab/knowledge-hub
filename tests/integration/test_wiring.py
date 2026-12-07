@@ -16,7 +16,6 @@ from knowledge_hub.cli import main
 from knowledge_hub.config import KhConfig
 from knowledge_hub.deps import build_deps, close_deps
 from knowledge_hub.embed.base import FakeEmbedder
-from knowledge_hub.forgejo import ForgejoReader
 from knowledge_hub.indexer.worker import Worker
 from knowledge_hub.mcp.server import Deps
 from tests.support.principals import KH_CONFIG
@@ -32,15 +31,6 @@ def wiring_settings(db_settings):
     )
 
 
-@pytest.fixture
-def forgejo_settings(wiring_settings, tmp_path):
-    token = tmp_path / "indexer"
-    token.write_text("indexer-token-for-test\n")
-    return wiring_settings.model_copy(
-        update={"forgejo_url": "https://forgejo.test.example", "forgejo_indexer_token_file": token}
-    )
-
-
 async def test_build_deps_returns_working_dependencies(wiring_settings, caplog):
     with caplog.at_level(logging.INFO, logger="knowledge_hub.deps"):
         deps = await build_deps(wiring_settings, KhConfig())
@@ -51,7 +41,7 @@ async def test_build_deps_returns_working_dependencies(wiring_settings, caplog):
                 assert (await cur.fetchone())[0] == 1
         assert isinstance(deps.embedder, FakeEmbedder)
         assert deps.blobs is None
-        assert deps.reader is None and deps.worker is not None  # the worker needs no Forgejo
+        assert deps.worker is not None
         assert isinstance(deps.bearer, BearerResolver)
         assert deps.oauth is None
         assert deps.membership is not None
@@ -61,26 +51,6 @@ async def test_build_deps_returns_working_dependencies(wiring_settings, caplog):
         )
     finally:
         await close_deps(deps)
-
-
-async def test_build_deps_builds_reader_and_worker_when_forgejo_url_is_set(forgejo_settings):
-    deps = await build_deps(forgejo_settings, KhConfig(org="acme"))
-    try:
-        assert isinstance(deps.reader, ForgejoReader)
-        assert deps.reader._http.headers["Authorization"] == "token indexer-token-for-test"
-        assert isinstance(deps.worker, Worker)
-        assert deps.worker.reader is deps.reader and deps.worker.pool is deps.indexer_pool
-        assert deps.worker.chunker_version == forgejo_settings.chunker_version
-        http = deps.reader._http
-    finally:
-        await close_deps(deps)
-    assert http.is_closed
-
-
-async def test_build_deps_needs_the_indexer_token_file_with_forgejo_url(forgejo_settings):
-    settings = forgejo_settings.model_copy(update={"forgejo_indexer_token_file": None})
-    with pytest.raises(ValueError, match="KH_FORGEJO_INDEXER_TOKEN_FILE"):
-        await build_deps(settings, KhConfig())
 
 
 async def test_app_from_build_deps_answers_healthz(wiring_settings):

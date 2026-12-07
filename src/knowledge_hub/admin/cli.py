@@ -19,7 +19,6 @@ COMMAND_MODULES = (
     "labels_cmd",
     "persons_cmd",
     "groups_cmd",
-    "repos_cmd",
     "move_cmd",
     "records_cmd",
     "authority_cmd",

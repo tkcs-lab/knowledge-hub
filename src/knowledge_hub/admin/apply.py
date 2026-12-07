@@ -15,10 +15,8 @@ from knowledge_hub.setup.cli import NotSet, build_steps
 from knowledge_hub.setup.steps import Change, _message
 
 if TYPE_CHECKING:
-    from knowledge_hub.setup.forgejo import ForgejoStep
     from knowledge_hub.setup.labels import LabelsStep
     from knowledge_hub.setup.postgres import PostgresStep
-    from knowledge_hub.setup.tech import TechStep
 
 Edit = Callable[[Doc], bool]
 Check = Callable[["Steps", KhConfig], Awaitable[str | None]]
@@ -55,12 +53,6 @@ class Steps:
 
     def postgres(self) -> PostgresStep:
         return cast("PostgresStep", self._get("postgres"))
-
-    def forgejo(self) -> ForgejoStep:
-        return cast("ForgejoStep", self._get("forgejo"))
-
-    def tech(self) -> TechStep:
-        return cast("TechStep", self._get("tech"))
 
 
 StepsFactory = Callable[[KhConfig], Steps]
