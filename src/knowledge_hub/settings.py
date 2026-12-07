@@ -35,11 +35,6 @@ class Settings(BaseSettings):
     db_review_password_file: Path | None = None
 
     config_file: Path | None = None
-    forgejo_url: str | None = None
-    forgejo_bot_token_file: Path | None = None
-    forgejo_indexer_token_file: Path | None = None
-    tech_poll_minutes: int = Field(60, ge=0, le=10080)
-    webhook_hmac_file: Path | None = None
     config_watch_seconds: int = Field(10, ge=0, le=3600)
 
     embed_provider: Literal["ollama", "http", "fake"] = "ollama"
@@ -109,8 +104,6 @@ class Settings(BaseSettings):
     directory_keycloak_subgroups: bool = False
 
     setup_pg_admin_dsn_file: Path | None = None
-    setup_forgejo_admin_token_file: Path | None = None
-    setup_slack_webhooks_file: Path | None = None
 
     @field_validator("dev_identity", mode="before")
     @classmethod

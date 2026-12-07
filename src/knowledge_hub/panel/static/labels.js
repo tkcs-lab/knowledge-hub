@@ -22,7 +22,7 @@ async function load(root) {
       h(
         "thead",
         {},
-        h("tr", {}, ["Name", "Description", "State", "Documents", "Records", "Tech repos", "Actions"].map((t) => h("th", {}, t)))
+        h("tr", {}, ["Name", "Description", "State", "Documents", "Records", "Actions"].map((t) => h("th", {}, t)))
       ),
       h("tbody", {}, rows)
     )
@@ -42,7 +42,7 @@ async function load(root) {
 }
 
 function row(label, reload) {
-  const usage = label.documents + label.records + label.tech_repos.length;
+  const usage = label.documents + label.records;
   const slot = h("div", { class: "inline-form" });
   const describe = h("button", { type: "button" }, "Describe");
   describe.addEventListener("click", () => {
@@ -72,7 +72,7 @@ function row(label, reload) {
     );
   });
   const reason = usage
-    ? `In use: ${fmt(label.documents)} documents, ${fmt(label.records)} records, ${label.tech_repos.length} tech repos`
+    ? `In use: ${fmt(label.documents)} documents, ${fmt(label.records)} records`
     : "";
   const remove = confirmButton(
     "Remove",
@@ -96,7 +96,6 @@ function row(label, reload) {
     h("td", { class: label.archived ? "muted" : "ok" }, label.archived ? "archived" : "active"),
     h("td", {}, fmt(label.documents)),
     h("td", {}, fmt(label.records)),
-    h("td", {}, label.tech_repos.join(", ")),
     h("td", { class: "row-actions" }, h("div", { class: "actions" }, describe, toggle, remove), slot)
   );
 }

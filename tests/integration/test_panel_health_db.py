@@ -30,7 +30,7 @@ def ctx(fresh_db, indexer_pool, tmp_path):
     cfg_file = tmp_path / "kh.yaml"
     cfg_file.write_text("")
     with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all')")
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('all')")
         conn.execute("DELETE FROM kh.index_jobs")
     return PanelContext(
         settings=PanelSettings(env="dev", config_file=cfg_file, dev_admin="admin@example.test"),
@@ -61,13 +61,9 @@ def _job(conn, state, attempts=0, age="0 minutes"):
 
 
 async def test_clean_database(ctx, fresh_db):
-    with _admin(fresh_db) as conn:
-        conn.execute("INSERT INTO kh.repo_state (repo, last_indexed_sha) VALUES ('kb-all', 'abc')")
     got = await _checks(ctx)
     assert got["database"]["status"] == "ok"
     assert got["queue"]["status"] == "ok"
-    assert got["alerts"]["status"] == "ok"
-    assert got["indexed"]["status"] == "ok"
     assert got["migrations"]["status"] == "n/a"
 
 
@@ -83,12 +79,3 @@ async def test_stuck_running_job_warns_queue(ctx, fresh_db):
     assert (await _checks(ctx))["queue"]["status"] == "warn"
 
 
-async def test_alert_warns(ctx, fresh_db):
-    with _admin(fresh_db) as conn:
-        conn.execute("INSERT INTO kh.index_alerts (repo, path, message) VALUES ('kb-all', 'a.md', 'bad')")
-    assert (await _checks(ctx))["alerts"]["status"] == "warn"
-
-
-async def test_repo_without_state_warns_indexed(ctx):
-    got = (await _checks(ctx))["indexed"]
-    assert got["status"] == "warn" and "kb-all" in got["detail"]

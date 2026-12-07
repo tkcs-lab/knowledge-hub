@@ -1,4 +1,4 @@
-"""Read API of the panel: ``/api/me``, labels, groups, repos, datasets and pipeline."""
+"""Read API of the panel: ``/api/me``, labels, groups, datasets and pipeline."""
 
 from __future__ import annotations
 
@@ -91,7 +91,6 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
                     "archived": name in archived,
                     "documents": usage.get(name, {}).get("documents", 0),
                     "records": usage.get(name, {}).get("records", 0),
-                    "tech_repos": [r for r in config.tech_repo_names if name in config.tech_labels(r)],
                 }
                 for name, description in config.labels.items()
             ],
@@ -104,9 +103,7 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
             "groups": [
                 {
                     "name": name,
-                    "repo": group.repo,
                     "archived": group.archived,
-                    "slack_channel": group.slack_channel,
                     "members": list(group.members),
                     "approvers": list(group.approvers),
                     "directory": {
@@ -120,32 +117,6 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
             "people": [{"login": login, "email": email} for login, email in config.people.items()],
             "config_sha256": _config_sha256(ctx),
         }
-
-    async def repos(request: Request, config: KhConfig) -> dict[str, Any]:
-        state = await stats.repo_state(ctx.pool)
-        counts = await stats.document_counts_by_repo(ctx.pool)
-
-        def row(name: str, **extra: Any) -> dict[str, Any]:
-            sha, at = state.get(name, (None, None))
-            return {
-                "name": name,
-                **extra,
-                "documents": counts.get(name, 0),
-                "last_indexed_sha": sha,
-                "indexed_at": at,
-            }
-
-        rows = [
-            row(config.repo_for_group(g), kind="group", group=g, dirs=None, labels=None,
-                archived=config.groups[g].archived)
-            for g in config.groups
-        ]
-        rows += [
-            row(r, kind="tech", group=config.tech_audience(r), dirs=config.tech_dirs(r),
-                labels=config.tech_labels(r), archived=False)
-            for r in config.tech_repo_names
-        ]
-        return {"tech_org": config.tech_org, "repos": rows, "config_sha256": _config_sha256(ctx)}
 
     async def authority(request: Request) -> Response:
         return JSONResponse({"authority": await load_authority(ctx.pool)})
@@ -171,7 +142,6 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
         Route("/api/me", me, methods=["GET"]),
         Route("/api/labels", with_config(labels), methods=["GET"]),
         Route("/api/groups", with_config(groups), methods=["GET"]),
-        Route("/api/repos", with_config(repos), methods=["GET"]),
         Route("/api/authority", authority, methods=["GET"]),
         Route("/api/policies", with_config(policies), methods=["GET"]),
         Route("/api/datasets", datasets, methods=["GET"]),

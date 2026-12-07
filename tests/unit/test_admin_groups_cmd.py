@@ -21,13 +21,9 @@ groups:
     members: [alice, bob]
     approvers: [alice]
   dev:
-    repo: kb-dev
     members: [alice, bob]
     approvers: [alice]
-    slack_channel: "#dev"
 """
-
-TECH = TEXT + "tech_org: kh-tech\ntech_repos:\n  core: {}\n"
 
 
 class FakePostgres:
@@ -88,42 +84,6 @@ def test_group_add_edits_and_syncs(cfg, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "a token creator must be a member of the group in kh.yaml" in out
     assert "kh.yaml updated" in out
-
-
-def test_group_add_with_slack_channel(cfg, monkeypatch, capsys):
-    use(monkeypatch)
-    args = ["group", "add", "ops", "--members", "alice", "--approvers", "alice"]
-    assert main(*args, "--slack-channel", "#ops", "--config", str(cfg)) == 0
-    assert cfg.read_text().endswith(
-        "  ops:\n    members: [alice]\n    approvers: [alice]\n    slack_channel: '#ops'\n"
-    )
-    assert (
-        main(
-            "group",
-            "add",
-            "x",
-            "--members",
-            "alice",
-            "--approvers",
-            "alice",
-            "--slack-channel",
-            "bad",
-            "--config",
-            str(cfg),
-        )
-        == 2
-    )
-    assert "config:" in capsys.readouterr().out
-
-
-def test_group_remove_of_all_with_tech_repos_is_refused_by_validation(cfg, monkeypatch, capsys):
-    cfg.write_text(TECH)
-    steps = use(monkeypatch)
-    before = cfg.read_text()
-    assert main("group", "remove", "all", "--yes", "--config", str(cfg)) == 2
-    assert "config: tech repo core audience 'all' is not a group" in capsys.readouterr().out
-    assert cfg.read_text() == before
-    assert steps.calls == []
 
 
 def test_group_remove_needs_yes_and_shows_counts(cfg, monkeypatch, capsys):
@@ -221,9 +181,9 @@ def test_approver_remove_last_approver(cfg, monkeypatch, capsys):
 def test_group_list_output_and_json(cfg, capsys):
     assert main("group", "list", "--config", str(cfg)) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "NAME  STATE  MEMBERS  APPROVERS  SLACK",
-        "all  active  alice,bob  alice  -",
-        "dev  active  alice,bob  alice  #dev",
+        "NAME  STATE  MEMBERS  APPROVERS",
+        "all  active  alice,bob  alice",
+        "dev  active  alice,bob  alice",
     ]
     assert main("group", "list", "--json", "--config", str(cfg)) == 0
     rows = json.loads(capsys.readouterr().out)
@@ -232,7 +192,6 @@ def test_group_list_output_and_json(cfg, capsys):
         "archived": False,
         "members": ["alice", "bob"],
         "approvers": ["alice"],
-        "slack_channel": "#dev",
     }
 
 

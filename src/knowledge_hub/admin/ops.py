@@ -11,7 +11,6 @@ from typing import Any
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from knowledge_hub.admin.yamledit import Doc
-from knowledge_hub.config import TECH_AUDIENCE
 
 
 class OpError(ValueError):
@@ -102,9 +101,6 @@ def label_describe(doc: Doc, name: str, description: str) -> bool:
 
 def label_remove(doc: Doc, name: str) -> bool:
     _check_label(doc, name)
-    for repo, tech in (doc.data.get("tech_repos") or {}).items():
-        if name in ((tech or {}).get("labels") or []):
-            raise OpError(f"label {name} is used by tech repo {repo}; remove it from tech_repos first")
     del doc.data["labels"][name]
     archived = doc.data.get("archived_labels")
     if archived is not None and name in archived:
@@ -138,19 +134,13 @@ def group_add(
     name: str,
     members: list[str],
     approvers: list[str],
-    repo: str | None,
-    slack_channel: str | None,
 ) -> bool:
     groups = _map(doc, "groups")
     if name in groups:
         raise OpError(f"group {name} already exists")
     group = CommentedMap()
-    if repo is not None:
-        group["repo"] = repo
     group["members"] = _flow([_stored(doc, m) or m for m in members])
     group["approvers"] = _flow([_stored(doc, a) or a for a in approvers])
-    if slack_channel is not None:
-        group["slack_channel"] = slack_channel
     groups[name] = group
     return True
 
@@ -266,93 +256,4 @@ def person_remove(doc: Doc, login: str, from_groups: bool) -> bool:
             if i is not None:
                 del items[i]
     del doc.data["people"][stored]
-    return True
-
-
-# tech repos
-
-
-def _tech_repos(doc: Doc) -> Any:
-    return doc.data.get("tech_repos") or {}
-
-
-def repo_add(
-    doc: Doc,
-    name: str,
-    dirs: list[str] | None,
-    labels: list[str] | None,
-    audience: str | None = None,
-    origin_url: str | None = None,
-) -> bool:
-    if not doc.data.get("tech_org"):
-        raise OpError("tech_org is not set; add it to kh.yaml first")
-    if name in _tech_repos(doc):
-        raise OpError(f"tech repo {name} already exists")
-    for label in labels or []:
-        _check_label(doc, label)
-    if audience is not None:
-        _group(doc, audience)
-    entry = CommentedMap()
-    if labels is not None:
-        entry["labels"] = _flow(labels)
-    if dirs is not None:
-        entry["dirs"] = _flow(dirs)
-    if audience is not None:
-        entry["audience"] = audience
-    if origin_url:
-        entry["origin_url"] = origin_url
-    _map(doc, "tech_repos")[name] = entry
-    return True
-
-
-def repo_set(
-    doc: Doc,
-    name: str,
-    dirs: list[str] | None,
-    labels: list[str] | None,
-    audience: str | None = None,
-    origin_url: str | None = None,
-) -> bool:
-    repos = _tech_repos(doc)
-    if name not in repos:
-        raise OpError(f"unknown tech repo {name}")
-    for label in labels or []:
-        _check_label(doc, label)
-    if audience is not None:
-        _group(doc, audience)
-    entry = repos[name]
-    if entry is None:
-        entry = CommentedMap()
-        repos[name] = entry
-    changed = False
-    for key, value, current in (
-        ("dirs", dirs, list(entry.get("dirs", ["docs"]))),
-        ("labels", labels, list(entry.get("labels", []))),
-        ("audience", audience, entry.get("audience", TECH_AUDIENCE)),
-    ):
-        if value is None or value == current:
-            continue
-        if entry.fa.flow_style():
-            entry.fa.set_block_style()
-        entry[key] = value if key == "audience" else _flow(value)
-        changed = True
-    if origin_url is not None:
-        if origin_url == "":
-            if "origin_url" in entry:
-                if entry.fa.flow_style():
-                    entry.fa.set_block_style()
-                del entry["origin_url"]
-                changed = True
-        elif entry.get("origin_url") != origin_url:
-            if entry.fa.flow_style():
-                entry.fa.set_block_style()
-            entry["origin_url"] = origin_url
-            changed = True
-    return changed
-
-
-def repo_remove(doc: Doc, name: str) -> bool:
-    if name not in _tech_repos(doc):
-        raise OpError(f"unknown tech repo {name}")
-    del doc.data["tech_repos"][name]
     return True

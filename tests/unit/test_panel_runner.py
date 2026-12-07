@@ -284,30 +284,30 @@ async def test_inproc_op_never_spawns():
 
     async def inproc(name, args, ctx):
         calls.append((name, args, ctx))
-        return "queued rebuild of team-a"
+        return "reclaimed 2 jobs"
 
     spawn = FakeSpawn()
     ctx = make_ctx()
     r = Runner(ctx, inproc=inproc, env={}, spawn=spawn)
-    valid = validate("repo.rebuild", {"repo": "team-a"}, False, None)
+    valid = validate("jobs.reclaim", {}, False, None)
     job = await run_one(r, valid)
     assert spawn.calls == []
-    assert calls == [("repo.rebuild", {"repo": "team-a"}, ctx)]
+    assert calls == [("jobs.reclaim", {}, ctx)]
     assert job["ok"] is True and job["exit_code"] == 0
-    assert job["output"] == "queued rebuild of team-a"
+    assert job["output"] == "reclaimed 2 jobs"
     assert job["restart_expected"] is False
 
 
 async def test_inproc_op_error_is_not_ok():
     async def inproc(name, args, ctx):
-        raise OpError("repo team-z is not configured")
+        raise OpError("no database connection")
 
     spawn = FakeSpawn()
     r = Runner(make_ctx(), inproc=inproc, env={}, spawn=spawn)
-    job = await run_one(r, validate("repo.rebuild", {"repo": "team-z"}, False, None))
+    job = await run_one(r, validate("jobs.reclaim", {}, False, None))
     assert spawn.calls == []
     assert job["ok"] is False
-    assert job["output"] == "repo team-z is not configured"
+    assert job["output"] == "no database connection"
 
 
 async def test_unexpected_error_frees_the_lock():

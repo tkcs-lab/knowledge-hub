@@ -140,13 +140,13 @@ def seed_rows(admin_dsn: str) -> dict[str, dict[str, str]]:
     with psycopg.connect(admin_dsn) as conn:
         for name in KH_CONFIG.groups:
             conn.execute("INSERT INTO kh.groups (name, repo) VALUES (%s, %s)",
-                         (name, KH_CONFIG.repo_for_group(name)))
+                         (name, f"kb-{name}"))
         for name, desc in SEED_LABELS.items():
             conn.execute("INSERT INTO kh.labels (name, description) VALUES (%s, %s)", (name, desc))
         for name in KH_CONFIG.groups:
             add_policy(conn, f"wf-{name}", name)
         for group, caller in SEED_WRITERS.items():
-            repo = KH_CONFIG.repo_for_group(group)
+            repo = f"kb-{group}"
             doc = add_doc(conn, repo=repo, doc_key=f"doc-{group}", path=f"{group}.md", audience=group,
                           title=f"Doc {group}", body=f"Body {group}", blob_sha=f"blob-{group}")
             rec = add_record(conn, audience=group, source="seed", source_ref=f"ref-{group}",

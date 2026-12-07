@@ -4,7 +4,7 @@
 # Dumps kh.records, the dataset catalog (kh.datasets, kh.columns, kh.saved_queries, kh.dataset_syncs,
 # kh.bi_roles) and every table of schema kh_data (rows and history). Groups and labels come from kh.yaml
 # (`kh setup apply`). pg_dump ignores -n when -t is given, so the kh_data tables are selected with -t 'kh_data.*'.
-# Documents and chunks are rebuilt from Forgejo with `kh rebuild`. The blob bucket is mirrored.
+# Documents and chunks are not in this dump. The blob bucket is mirrored.
 #
 # Restore (as the Postgres superuser, after `kh migrate` on an empty database), in this order:
 #   pg_restore --no-owner -d kh kh-t2t3-<date>.dump     (INSERT format, so RLS does not block it)

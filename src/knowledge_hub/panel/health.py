@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import datetime
 from typing import Any
 
 import httpx
@@ -17,7 +16,6 @@ from knowledge_hub.panel.context import PanelContext
 
 HTTP_TIMEOUT = 3.0
 QUEUE_AGE_WARN_S = 600
-ALERT_WINDOW_S = 24 * 3600
 MESSAGE_CHARS = 200
 
 Check = dict[str, str]
@@ -111,27 +109,6 @@ async def run_checks(
             return _check("queue", "warn", f"oldest queued job is {age} s old")
         return _check("queue", "ok")
 
-    async def alerts() -> Check:
-        data = await pipeline.get()
-        cutoff = ctx.now() - ALERT_WINDOW_S
-        recent = [
-            a
-            for a in data["alerts"]
-            if a["created_at"] and datetime.fromisoformat(a["created_at"]).timestamp() >= cutoff
-        ]
-        if recent:
-            return _check("alerts", "warn", f"{len(recent)} alerts in the last 24 h")
-        return _check("alerts", "ok")
-
-    async def indexed() -> Check:
-        cfg = ctx.load_config()
-        state = await stats.repo_state(ctx.pool)
-        wanted = [cfg.repo_for_group(g) for g in cfg.active_groups] + cfg.tech_repo_names
-        missing = [r for r in wanted if r not in state]
-        if missing:
-            return _check("indexed", "warn", "not indexed yet: " + ", ".join(missing))
-        return _check("indexed", "ok")
-
     async def embeddings() -> Check:
         n = (await pipeline.get())["records_without_chunks"]
         if n > 0:
@@ -159,8 +136,6 @@ async def run_checks(
         ("migrations", migrations),
         ("hub", hub),
         ("queue", queue),
-        ("alerts", alerts),
-        ("indexed", indexed),
         ("embeddings", embeddings),
         ("directory", directory),
     ]

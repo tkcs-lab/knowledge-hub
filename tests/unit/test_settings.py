@@ -198,16 +198,6 @@ def test_tier_weights_setting_is_gone():
     assert "tier_weights" not in Settings.model_fields
 
 
-def test_tech_poll_minutes_defaults_to_60(monkeypatch):
-    assert Settings().tech_poll_minutes == 60
-    monkeypatch.setenv("KH_TECH_POLL_MINUTES", "0")
-    assert Settings().tech_poll_minutes == 0
-    for bad in ("-1", "10081"):
-        monkeypatch.setenv("KH_TECH_POLL_MINUTES", bad)
-        with pytest.raises(ValidationError):
-            Settings()
-
-
 OAUTH = {
     "KH_PUBLIC_URL": "https://kh.example.com",
     "KH_OIDC_ISSUER": "https://sso.example.com",
@@ -356,3 +346,16 @@ def test_review_page_partly_configured(monkeypatch, tmp_path):
     assert Settings().review_enabled is False
     _oauth(monkeypatch, KH_REVIEW_KEY_FILE=str(f))
     assert Settings().review_enabled is True
+
+
+def test_defaults_without_forgejo(monkeypatch):
+    removed = (
+        "forgejo_url", "forgejo_bot_token_file", "forgejo_indexer_token_file", "webhook_hmac_file",
+        "tech_poll_minutes", "setup_forgejo_admin_token_file", "setup_slack_webhooks_file",
+    )
+    assert not [name for name in removed if name in Settings.model_fields]
+    assert not [name for name in Settings.model_fields if "forgejo" in name or "webhook" in name]
+    monkeypatch.setenv("KH_FORGEJO_URL", "http://forgejo:3000")
+    monkeypatch.setenv("KH_WEBHOOK_HMAC_FILE", "/run/secrets/x")
+    got = Settings()
+    assert not hasattr(got, "forgejo_url") and not hasattr(got, "webhook_hmac_file")

@@ -75,7 +75,7 @@ def env(tmp_path: Path, monkeypatch):
     cfg_file = tmp_path / "kh.yaml"
     cfg_file.write_text("admins: [a@example.test]\n")
     box = SimpleNamespace(
-        config=_config(), pipeline=_pipeline(), state={"kb-all": ("sha", None)}, snapshot=None
+        config=_config(), pipeline=_pipeline(), snapshot=None
     )
 
     def load():
@@ -88,14 +88,10 @@ def env(tmp_path: Path, monkeypatch):
             raise box.pipeline
         return box.pipeline
 
-    async def fake_state(pool):
-        return box.state
-
     async def fake_snapshot(conn):
         return box.snapshot
 
     monkeypatch.setattr(stats, "pipeline", fake_pipeline)
-    monkeypatch.setattr(stats, "repo_state", fake_state)
     monkeypatch.setattr(health.store, "load_snapshot", fake_snapshot)
     box.ctx = PanelContext(
         settings=PanelSettings(env="dev", config_file=cfg_file, dev_admin="a@example.test"),
@@ -121,12 +117,12 @@ async def _run(env, handler=_ok_hub, pending=lambda dsn: []):
         return {c["id"]: c for c in await health.run_checks(env.ctx, http=http, pending=pending)}
 
 
-async def test_nine_checks_in_order(env):
+async def test_seven_checks_in_order(env):
     got = await health.run_checks(env.ctx, http=env.http(_ok_hub), pending=lambda d: [])
     assert [c["id"] for c in got] == [
-        "config", "database", "migrations", "hub", "queue", "alerts", "indexed", "embeddings", "directory",
+        "config", "database", "migrations", "hub", "queue", "embeddings", "directory",
     ]
-    assert [c["status"] for c in got] == ["ok"] * 8 + ["n/a"]
+    assert [c["status"] for c in got] == ["ok"] * 6 + ["n/a"]
     assert all(set(c) == {"id", "status", "detail"} for c in got)
 
 
@@ -189,23 +185,6 @@ async def test_queue(env):
     assert (await _run(env))["queue"]["status"] == "ok"
 
 
-async def test_alerts(env):
-    recent = {"id": 1, "created_at": datetime(2026, 6, 1, 6, tzinfo=UTC).isoformat()}
-    old = {"id": 2, "created_at": datetime(2026, 5, 30, tzinfo=UTC).isoformat()}
-    env.pipeline = _pipeline(alerts=[recent, old])
-    got = (await _run(env))["alerts"]
-    assert got["status"] == "warn" and "1 alerts" in got["detail"]
-    env.pipeline = _pipeline(alerts=[old])
-    assert (await _run(env))["alerts"]["status"] == "ok"
-
-
-async def test_indexed(env):
-    assert (await _run(env))["indexed"]["status"] == "ok"
-    env.state = {}
-    got = (await _run(env))["indexed"]
-    assert got["status"] == "warn" and "kb-all" in got["detail"]
-
-
 async def test_embeddings(env):
     env.pipeline = _pipeline(records_without_chunks=3)
     assert (await _run(env))["embeddings"]["status"] == "warn"
@@ -233,9 +212,9 @@ async def test_one_failure_does_not_stop_the_others(env):
     env.ctx.pool.db_error = True
     got = await _run(env)
     assert got["queue"]["status"] == "fail" and len(got["queue"]["detail"]) <= len("RuntimeError: ") + 200
-    assert got["alerts"]["status"] == "fail" and got["embeddings"]["status"] == "fail"
+    assert got["embeddings"]["status"] == "fail"
     assert got["database"]["status"] == "fail"
-    assert got["hub"]["status"] == "ok" and got["indexed"]["status"] == "ok"
+    assert got["hub"]["status"] == "ok"
 
 
 def test_route(env, monkeypatch):

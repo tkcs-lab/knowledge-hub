@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from knowledge_hub.config import DIR_RE, GROUP_RE, LABEL_RE, LOGIN_RE, REPO_RE
+from knowledge_hub.config import GROUP_RE, LABEL_RE, LOGIN_RE
 from knowledge_hub.datasets.model import COLUMN_RE, COLUMN_TYPES, DATASET_RE, MAX_TEXT
 
 MAX_LIST = 50
@@ -191,9 +191,6 @@ _column = _pattern("column name", COLUMN_RE)
 _item_id = _pattern("item id", ITEM_ID_RE)
 _label = _pattern("label name", LABEL_RE)
 _login = _pattern("login", LOGIN_RE)
-_repo = _pattern("repo name", REPO_RE)
-_dirs = _list_of(_pattern("directory", DIR_RE), "dirs")
-_labels = _list_of(_pattern("label name", LABEL_RE), "labels")
 _logins = _list_of(_login, "logins")
 
 RULES: dict[str, Callable[[Any], Any]] = {
@@ -206,9 +203,6 @@ RULES: dict[str, Callable[[Any], Any]] = {
     "confirm": _bool,
     "group": _group_name,
     "with_approver": _bool,
-    "dirs": _dirs,
-    "labels": _labels,
-    "repo": _repo,
     "ids": _ids,
     "id": _item_id,
     "from_group": _group_name,
@@ -232,8 +226,8 @@ RULES: dict[str, Callable[[Any], Any]] = {
     "history": _bool,
 }
 
-# ``name`` means a label, a group or a repo depending on the op.
-_NAME_RULES: dict[str, Callable[[Any], str]] = {"label": _label, "group": _group_name, "repo": _repo}
+# ``name`` means a label or a group depending on the op.
+_NAME_RULES: dict[str, Callable[[Any], str]] = {"label": _label, "group": _group_name}
 
 
 # ---- argv builders (the part after ``kh``; ``cfg`` options are added by ``argv``) ----
@@ -264,15 +258,6 @@ def _name_only(words: list[str]) -> Callable[[dict[str, Any]], list[str]]:
 
 def _flag(args: dict[str, Any], key: str, option: str) -> list[str]:
     return [option] if args.get(key) else []
-
-
-def _repo_options(args: dict[str, Any]) -> list[str]:
-    out = []
-    if args.get("dirs") is not None:
-        out.append(f"--dirs={_csv(args['dirs'])}")
-    if args.get("labels") is not None:
-        out.append(f"--labels={_csv(args['labels'])}")
-    return out
 
 
 COLUMN_FLAGS = ("filterable", "embed", "sensitive", "indexed")
@@ -431,23 +416,6 @@ def _build_ops() -> dict[str, Op]:
             ("group", "login"),
             _cmd(["group", "approver", "remove"], _no_options, lambda a: [a["group"], a["login"]]),
         ),
-        _cli(
-            "repo.add",
-            ("name",),
-            _cmd(["repo", "add"], _repo_options, lambda a: [a["name"]]),
-            optional=("dirs", "labels"),
-        ),
-        _cli(
-            "repo.set",
-            ("name",),
-            _cmd(["repo", "set"], _repo_options, lambda a: [a["name"]]),
-            optional=("dirs", "labels"),
-        ),
-        _cli(
-            "repo.remove",
-            ("name", "confirm"),
-            _cmd(["repo", "remove"], lambda a: _flag(a, "confirm", "--yes"), lambda a: [a["name"]]),
-        ),
         _cli("health.setup_plan", (), _setup_plan, config_op=False),
         _cli("health.index_check", (), _plain(["check"]), config_op=False),
         _cli(
@@ -521,7 +489,7 @@ def _build_ops() -> dict[str, Op]:
             config_op=False,
             needs_by=True,
         ),
-        Op("repo.rebuild", "inproc", ("repo",), (), _inproc),
+        _cli("documents.reindex", (), _plain(["reindex"]), config_op=False),
         _in("jobs.retry", optional=("ids",)),
         _in("jobs.reclaim"),
         _in("embeddings.requeue"),
@@ -542,9 +510,6 @@ _NAME_KIND = {
     "group.archive": "group",
     "group.unarchive": "group",
     "group.remove": "group",
-    "repo.add": "repo",
-    "repo.set": "repo",
-    "repo.remove": "repo",
 }
 
 
@@ -565,8 +530,6 @@ def validate(op: str, args: object, dry_run: object, config_sha256: object) -> V
     for key, value in args.items():
         rule = _NAME_RULES[_NAME_KIND[op]] if key == "name" else RULES[key]
         clean[key] = rule(value)
-    if op == "repo.set" and not ({"dirs", "labels"} & clean.keys()):
-        raise OpError("repo.set needs dirs or labels")
     if not isinstance(dry_run, bool):
         raise OpError("dry_run must be true or false")
     if dry_run and not spec.is_config_op:

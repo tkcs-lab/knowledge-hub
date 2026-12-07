@@ -15,13 +15,10 @@ CONFIG = parse_config(
         "people": {"alice": "alice@example.com", "Bob": "bob@example.com", "carol": "carol@example.com"},
         "labels": {"ember": "Ember", "old": "Retired"},
         "archived_labels": ["old"],
-        "tech_org": "kh-tech",
         "groups": {
             "zeta": {
-                "repo": "kb-zeta",
                 "members": ["alice"],
                 "approvers": ["alice"],
-                "slack_channel": "#zeta",
                 "directory": {
                     "keycloak": {"approvers": ["z-leads"]},
                     "google": {"approvers": ["b@x.com", "a@x.com"]},
@@ -29,10 +26,6 @@ CONFIG = parse_config(
             },
             "all": {"members": ["alice", "Bob"], "approvers": ["alice"]},
             "gone": {"members": ["carol"], "approvers": ["carol"], "archived": True},
-        },
-        "tech_repos": {
-            "zzz": {"labels": ["ember", "old"], "dirs": ["docs", "adr"]},
-            "aaa": {"audience": "zeta"},
         },
     }
 )

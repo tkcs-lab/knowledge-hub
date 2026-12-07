@@ -8,7 +8,7 @@ import psycopg
 import pytest
 
 from tests.support.pg import FRESH_DB
-from tests.support.principals import KH_CONFIG, alice_all, multi, wf_token
+from tests.support.principals import alice_all, multi, wf_token
 from tests.support.seed import add_doc, add_record, add_usage
 
 pytestmark = pytest.mark.integration
@@ -91,7 +91,7 @@ async def test_related_docs_lists_only_t0_documents(mcp_client, db):
 async def test_related_docs_and_sample_queries_are_capped_and_sorted(mcp_client, db):
     rec = add_record(db)
     docs = sorted(add_doc(db, path=f"d{i}.md") for i in range(4))
-    hidden = add_doc(db, audience="hr", repo=KH_CONFIG.repo_for_group("hr"), path="hr2.md")
+    hidden = add_doc(db, audience="hr", repo="kb-hr", path="hr2.md")
     for n in (1, 2):
         for q in ("Delta", "alpha", "charlie", "bravo"):
             add_usage(

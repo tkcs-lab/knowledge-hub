@@ -148,17 +148,6 @@ async def test_prune_refused_with_records(empty, settings):
         assert conn.execute("SELECT count(*) FROM kh.groups").fetchone() == (2,)
 
 
-async def test_changed_repo_is_refused(empty, settings, capsys):
-    await step(empty, settings).apply(False)
-    config = cfg()
-    config.groups["all"].repo = "other-repo"
-    s = step(empty, settings, config)
-    out = prefixes(await s.plan())
-    assert len(out) == 1 and out[0].startswith("! group all:")
-    assert await run([s], "apply", False) == 2
-    assert await run([s], "plan", False) == 1
-
-
 async def test_without_admin_dsn(empty, settings):
     s = step(empty, settings, admin=False)
     out = lines(await s.plan())

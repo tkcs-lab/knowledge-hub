@@ -92,9 +92,7 @@ function card(group, data, ctx, notice) {
       "header",
       { class: "card-head" },
       h("h3", {}, group.name),
-      h("span", { class: "muted" }, group.repo),
-      h("span", { class: group.archived ? "muted" : "ok" }, group.archived ? "archived" : "active"),
-      h("span", { class: "muted" }, group.slack_channel ? `Slack ${group.slack_channel}` : "no Slack channel")
+      h("span", { class: group.archived ? "muted" : "ok" }, group.archived ? "archived" : "active")
     ),
     figures(group.stats),
     h("h4", {}, "Members"),

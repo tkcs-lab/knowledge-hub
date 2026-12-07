@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 def _config() -> KhConfig:
     return KhConfig(
         people={"alice": "alice@example.test"},
-        groups={"all": GroupConfig(members=["alice"], approvers=["alice"], repo="kb-all")},
+        groups={"all": GroupConfig(members=["alice"], approvers=["alice"])},
     )
 
 

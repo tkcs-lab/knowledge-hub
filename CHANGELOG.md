@@ -38,6 +38,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 - The tool `list_repos`.
 - The tools `propose_doc` and `propose_doc_deletion`: documents enter only through `sync_document`. Browser sign-in tokens (`kh:read`, `kh:write`) now only read, mark records outdated and save queries.
 - The setting `KH_TIER_WEIGHTS`; weights live in the `authority` section of `kh.yaml`.
+- `kh.yaml` keys `forgejo_web_url`, `bot_login`, `indexer_login`, `tech_org` and `tech_repos`, and the group keys `repo` and `slack_channel`, are refused (the service logins are fixed); settings `KH_FORGEJO_*`, `KH_WEBHOOK_HMAC_FILE`, `KH_TECH_POLL_MINUTES`, `KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE` and `KH_SETUP_SLACK_WEBHOOKS_FILE` are gone. `kh setup` keeps groups by name only. The deploy examples drop the Forgejo variables and secrets and list `KH_DB_REVIEW_PASSWORD_FILE` and `KH_REVIEW_KEY_FILE` as commented secrets.
+- Admin panel: the Repos tab and the operations `repo.add`, `repo.set`, `repo.remove` and `repo.rebuild`, the `/api/repos` endpoint, the repo and Slack channel of a group, the tech repos of a label, and the health checks `alerts` and `indexed`. New operation `documents.reindex` (runs `kh reindex`), offered on the Pipeline tab.
 
 ## [0.10.1] - 2026-12-01
 

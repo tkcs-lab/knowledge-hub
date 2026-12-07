@@ -13,7 +13,6 @@ from knowledge_hub.config import (
     GroupConfig,
     GroupDirectoryConfig,
     KhConfig,
-    TechRepoConfig,
     governance_digest,
 )
 from knowledge_hub.panel import api_read, stats
@@ -31,10 +30,8 @@ def _config() -> KhConfig:
         people={"alice": "alice@example.test"},
         labels={"ember": "Ember", "old": "Old"},
         archived_labels=["old"],
-        tech_org="tech",
-        tech_repos={"svc": TechRepoConfig(labels=["ember"], dirs=["docs"], audience="ops")},
         groups={
-            "all": GroupConfig(members=["alice"], approvers=["alice"], slack_channel="#all"),
+            "all": GroupConfig(members=["alice"], approvers=["alice"]),
             "ops": GroupConfig(members=["alice"], approvers=["alice"]),
             "dir": GroupConfig(
                 archived=True,
@@ -69,19 +66,11 @@ def setup(tmp_path: Path, monkeypatch):
     async def label_usage(pool):
         return {"ember": {"documents": 2, "records": 1}}
 
-    async def repo_state(pool):
-        return {"kb-all": ("abc", "2026-01-01T00:00:00+00:00")}
-
-    async def counts(pool):
-        return {"kb-all": 4, "svc": 1}
-
     async def pipeline(pool):
         return {"jobs": {"queued": 1}}
 
     monkeypatch.setattr(stats, "group_stats", group_stats)
     monkeypatch.setattr(stats, "label_usage", label_usage)
-    monkeypatch.setattr(stats, "repo_state", repo_state)
-    monkeypatch.setattr(stats, "document_counts_by_repo", counts)
     monkeypatch.setattr(stats, "pipeline", pipeline)
 
     async def dataset_catalog(pool):
@@ -105,10 +94,8 @@ def test_labels(setup):
     client, _, _ = setup
     body = client.get("/api/labels").json()
     assert body["labels"] == [
-        {"name": "ember", "description": "Ember", "archived": False, "documents": 2, "records": 1,
-         "tech_repos": ["svc"]},
-        {"name": "old", "description": "Old", "archived": True, "documents": 0, "records": 0,
-         "tech_repos": []},
+        {"name": "ember", "description": "Ember", "archived": False, "documents": 2, "records": 1},
+        {"name": "old", "description": "Old", "archived": True, "documents": 0, "records": 0},
     ]
     assert len(body["config_sha256"]) == 64
 
@@ -118,29 +105,13 @@ def test_groups_with_directory_and_zero_stats(setup):
     body = client.get("/api/groups").json()
     by_name = {g["name"]: g for g in body["groups"]}
     assert by_name["all"]["stats"]["records"] == 3
-    assert by_name["all"]["slack_channel"] == "#all"
+    assert "repo" not in by_name["all"] and "slack_channel" not in by_name["all"]
     assert by_name["all"]["members"] == ["alice"]
     assert by_name["dir"]["archived"] is True
     assert by_name["dir"]["directory"] == {"keycloak": {"members": ["eng"], "approvers": ["leads"]}}
     assert by_name["dir"]["stats"] == stats.empty_group_stats()
     assert by_name["dir"]["stats"]["documents"] == {"T0": 0, "T0a": 0}
     assert body["people"] == [{"login": "alice", "email": "alice@example.test"}]
-
-
-def test_repos(setup):
-    client, _, _ = setup
-    body = client.get("/api/repos").json()
-    assert body["tech_org"] == "tech"
-    rows = {r["name"]: r for r in body["repos"]}
-    assert rows["kb-all"] == {
-        "name": "kb-all", "kind": "group", "group": "all", "dirs": None, "labels": None,
-        "archived": False, "documents": 4, "last_indexed_sha": "abc",
-        "indexed_at": "2026-01-01T00:00:00+00:00",
-    }
-    assert rows["svc"]["kind"] == "tech" and rows["svc"]["group"] == "ops"
-    assert rows["svc"]["dirs"] == ["docs"] and rows["svc"]["labels"] == ["ember"]
-    assert rows["svc"]["last_indexed_sha"] is None
-    assert rows["kb-dir"]["archived"] is True
 
 
 def test_datasets(setup):
@@ -156,7 +127,7 @@ def test_pipeline(setup):
     assert client.get("/api/pipeline").json() == {"jobs": {"queued": 1}}
 
 
-@pytest.mark.parametrize("path", ["/api/labels", "/api/groups", "/api/repos"])
+@pytest.mark.parametrize("path", ["/api/labels", "/api/groups"])
 def test_invalid_config_is_503(setup, path):
     client, state, _ = setup
 
