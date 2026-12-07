@@ -102,6 +102,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - review: Open: the key's blob_key is built from document, revision and sha (blob_key in revisions/store.py), but kh.submit_revision does not check it; chunks are inserted with tier T0 until p21
 - scope: src/knowledge_hub/blobs/__init__.py: exports BlobExistsError
 - scope: tests/integration/test_wiring.py: expects a worker without Forgejo; also named by p18-remove-git-indexing and p21-drop-git
+- review: CHANGELOG.md conflicted with p8 (both added entries); resolved by keeping both
 
 ## p11-source-sync-tools
 
