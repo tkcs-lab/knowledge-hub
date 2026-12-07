@@ -120,6 +120,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p12-review-foundation
 
 - gate: Plan 3.9 'partly set fails start' conflicts with kh setup, which sets only KH_DB_REVIEW_PASSWORD_FILE; the worker stopped. Orchestrator decision: the rule is one-way (KH_REVIEW_KEY_FILE without KH_DB_REVIEW_PASSWORD_FILE fails with the plan's error text; the password file alone is allowed and leaves the page off). Flagged for the pull request
+- worker: The kh_review pool is built by make_review_pool in db/pool.py (None while review_enabled is false); it is not wired into deps.py (outside touches): p13 must open and close it
+- worker: review_enabled needs oauth_enabled, KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE; the Signer moved unchanged to websession.py and panel/session.py re-exports it
+- review: Checked by diff: Signer is moved verbatim; the start-up validator is the one-way rule decided above
 
 ## p13-review-page-read
 
