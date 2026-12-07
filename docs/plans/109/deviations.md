@@ -133,6 +133,12 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p14-review-page-actions
 
 - gate: Orchestrator addition: pyproject.toml package-data lacks review/static/* (found in p13); p14 may add that one line
+- worker: Plan 3.9 gives no status codes after the POST gate: P0K12 409, P0K13 or outside the approver groups 404, P0K10 400, unknown decision or note over 2000 characters 400, database or pool failure 503, success 200; malformed form, repeated or unknown field, missing csrf, body over 16 KiB: 403 empty; the logout csrf is the decision formula with 'logout' and an empty digest (actions.logout_token)
+- worker: Orchestrator additions beyond touches (see gate entry): pyproject.toml package-data gains review/static/*; review/render.py renders a sign-out form on every signed-in page (optional logout_csrf argument), app.py and actions.py pass it
+- review: Checked by diff: every POST needs Origin equal to the public origin, Sec-Fetch-Site same-origin when sent, form content type, a valid session and a constant-time csrf bound to session iat, email, revision and digest; a revision outside the person's approver groups answers 404; the decision goes through kh.publish_revision or kh.decide_revision as the person
+- review: Open (earlier phases): kh.publish_revision raises P0K12 inside its transaction, so a stale proposal is refused but not marked stale until another revision is published
+- scope: pyproject.toml: package-data gains review/static/* (orchestrator addition)
+- scope: src/knowledge_hub/review/render.py: sign-out form (orchestrator addition); also named by p13-review-page-read, already merged
 
 ## p15-remove-propose
 
