@@ -122,6 +122,18 @@ async def test_key_lists_only_own_source_documents(mcp_client, admin):
     assert same_source_other_policy.data == {"items": [], "cursor": ""}
 
 
+async def test_update_blob_key_uses_the_document_id(mcp_client, admin, blobs):
+    first = await _sync(mcp_client, auto, body="old text")
+    second = await _sync(mcp_client, auto, body="new text")
+    doc_id = first["id"].removeprefix("doc:")
+    assert second["id"] == first["id"]
+    keys = [r[0] for r in admin.execute(
+        "SELECT blob_key FROM kh.document_revisions WHERE document_id = %s ORDER BY number", (doc_id,)
+    ).fetchall()]
+    assert len(keys) == 2 and all(k.startswith(f"docs/{doc_id}/") for k in keys)
+    assert second["revision"] in keys[1]
+
+
 async def test_update_published_automatically(mcp_client, admin):
     first = await _sync(mcp_client, auto, body="old text")
     second = await _sync(mcp_client, auto, body="new text")

@@ -32,7 +32,7 @@ KEEPS_DOCUMENTS = "this policy keeps documents whose source was deleted"
 
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
-_EXISTS_SQL = "SELECT 1 FROM kh.documents WHERE audience = %s AND source = %s AND source_ref = %s"
+_EXISTS_SQL = "SELECT id FROM kh.documents WHERE audience = %s AND source = %s AND source_ref = %s"
 _LIVE_REFS_SQL = (
     "SELECT source_ref FROM kh.documents WHERE audience = %s AND source = %s AND policy = %s"
     " AND source_ref = ANY(%s)"
@@ -154,7 +154,8 @@ async def sync_document(
     policy = await _document_policy(call, "sync_document")
     async with call.conn.cursor() as cur:
         await cur.execute(_EXISTS_SQL, (policy.audience, source, source_ref))
-        exists = await cur.fetchone() is not None
+        found = await cur.fetchone()
+    exists = found is not None
     decision = evaluate(
         policy,
         WriteRequest("update" if exists else "create", source, source_ref, content_type,
@@ -168,7 +169,7 @@ async def sync_document(
     try:
         result = await submit(
             call,
-            {"source": source, "source_ref": source_ref},
+            {"source": source, "source_ref": source_ref, **({"id": str(found[0])} if found else {})},
             {"policy": policy.name, "content_type": content_type, "title": title, "labels": wanted,
              "review_by": review_by, "supersedes": supersedes, "derived_from": derived_from,
              "authority": authority, "source_revision": source_revision, "source_url": source_url,
