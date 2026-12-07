@@ -22,7 +22,7 @@ READ_TOOLS = frozenset(
         "query",
     }
 )
-WRITE_TOOLS = frozenset({"mark_record_outdated", "propose_doc", "propose_doc_deletion", "save_query"})
+WRITE_TOOLS = frozenset({"mark_record_outdated", "save_query"})
 KEY_ONLY_TOOLS = frozenset(
     {
         "ingest_record",
