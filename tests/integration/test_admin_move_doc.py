@@ -47,7 +47,9 @@ def db(seeded_db, fresh_db):
 
 def make_doc(db, ref="guide", authority="reference", state="published", **extra) -> tuple[str, str | None]:
     """A document of the group ``all`` with one published revision and one chunk; ``(id, revision id)``."""
-    doc = add_doc(db, source="drive", source_ref=ref, policy="slow", authority=authority, state=state, **extra)
+    doc = add_doc(
+        db, source="drive", source_ref=ref, policy="slow", authority=authority, state=state, **extra
+    )
     if state == "draft":
         db.commit()
         return doc, None
@@ -84,8 +86,10 @@ async def test_document_move_keeps_its_id(deps, db):
         "SELECT audience, published_revision::text, state FROM kh.documents WHERE id = %s", (doc,)
     ).fetchone() == ("mgmt", rev, "published")
     db.commit()
-    assert db.execute("SELECT audience FROM kh.chunks WHERE document_id = %s", (doc,)).fetchall() == [("mgmt",)]
-    assert db.execute("SELECT count(*) FROM kh.document_revisions WHERE document_id = %s", (doc,)).fetchone() == (1,)
+    q = "SELECT audience FROM kh.chunks WHERE document_id = %s"
+    assert db.execute(q, (doc,)).fetchall() == [("mgmt",)]
+    q = "SELECT count(*) FROM kh.document_revisions WHERE document_id = %s"
+    assert db.execute(q, (doc,)).fetchone() == (1,)
     assert db.execute(
         "SELECT actor_sub, actor_type, action, target, detail FROM kh.audit_events WHERE action = 'moved'"
     ).fetchall() == [(f"admin:{ADMIN}", "admin", "moved", f"doc:{doc}", {"from": "all", "to": "mgmt"})]

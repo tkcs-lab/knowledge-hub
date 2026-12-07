@@ -125,8 +125,9 @@ async def test_withdrawn_document_purged_by_daily(world, indexer_pool):
         recent = add_doc(conn, source="drive", source_ref="recent", policy="p", state="withdrawn",
                          withdrawn_at=now - timedelta(days=5))
         live = add_doc(conn, source="drive", source_ref="live", policy="p")
-        named = add_record(conn, outdated=True, outdated_at=now, outdated_by="alice", replaced_by=f"doc:{old}")
-        keep = add_record(conn, outdated=True, outdated_at=now, outdated_by="alice", replaced_by=f"doc:{live}")
+        out = dict(outdated=True, outdated_at=now, outdated_by="alice")
+        named = add_record(conn, replaced_by=f"doc:{old}", **out)
+        keep = add_record(conn, replaced_by=f"doc:{live}", **out)
         for doc, n in ((old, 1), (old, 2), (recent, 1), (live, 1)):
             key = f"docs/{doc}/{n}/sha"
             await blobs.put(key, b"text", "text/markdown")

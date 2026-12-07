@@ -54,7 +54,8 @@ async def test_document_authority_reaches_its_chunks_and_revision(db, db_setting
     ).fetchone()[0]
     db.execute("UPDATE kh.documents SET published_revision = %s WHERE id = %s", (rev, doc))
     await do_set_authority(db_settings, ADMIN, f"doc:{doc}", "authoritative")
-    assert db.execute("SELECT authority FROM kh.documents WHERE id = %s", (doc,)).fetchone() == ("authoritative",)
+    row = db.execute("SELECT authority FROM kh.documents WHERE id = %s", (doc,)).fetchone()
+    assert row == ("authoritative",)
     assert db.execute("SELECT authority FROM kh.chunks WHERE document_id = %s", (doc,)).fetchall() == [
         ("authoritative",)
     ]
