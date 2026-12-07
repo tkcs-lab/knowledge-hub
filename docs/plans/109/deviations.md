@@ -174,6 +174,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - gate: Orchestrator added src/knowledge_hub/indexer/index_document.py to p21 touches: its chunk insert wrote tier 'T0' (placeholder since p10), which 0017 drops.
 - gate: Orchestrator added tools/docs.py (list_stale drops repo and path), search/similar.py (exclude_repo clause removed, unused) and panel/static/groups.js (stats by authority) to p21 touches; 0017 clears replaced_by to '' (column is NOT NULL), adds UNIQUE(audience, doc_key) and always writes the reset-0017 audit row.
+- scope: Also outside touches (accepted): CHANGELOG.md, tests/support/legacy_seed.py (old-schema add_doc for migration tests), index_document.py, tools/docs.py, search/similar.py, panel/static/groups.js. 0017 also deletes documents with source IS NULL (Git rows written after 0011); test_migration_0002 upgrade test stops at 0016. get_doc now answers not found without a published revision.
 
 ## p22-docs
 
