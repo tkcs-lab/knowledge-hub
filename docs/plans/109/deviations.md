@@ -23,7 +23,14 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-governance-tables
 
-- pending
+- worker: The step list lives in setup/cli.py, not setup/steps.py: governance registered there after tech (so after labels) and before forgejo
+- worker: kh.audit_events has a kh_migrator_all policy (required by the RLS inventory test); append-only is enforced by revoking UPDATE, DELETE and TRUNCATE from the owner and by refusing triggers
+- worker: Until p17, governance apply replaces kh.approvers with the kh.yaml approvers only (no directory approvers are written yet)
+- scope: src/knowledge_hub/setup/cli.py: step registration; also touched by p19-remove-forgejo-admin
+- scope: tests/integration/test_migrate_runner.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_migration_0002.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_rls_policies.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_schema_tables.py: inventory test updated under the owner decision; also touched by p21-drop-git
 
 ## p4-revisions-schema
 
