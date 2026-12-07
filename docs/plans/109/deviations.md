@@ -9,7 +9,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-policy-config
 
-- pending
+- worker: evaluate never returns reason submitter: WriteRequest has no submitter field, so the caller decides membership; submitter is only listed in engine.REASONS
+- worker: Error texts the plan leaves open were worded by the worker (record policies need publish auto, cannot set on_update, authority above max_authority, unknown category, publish_reduced and reduced_authority pairing)
+- worker: evaluate maps withdraw to publish now (plan gives no mapping) and denies an unknown requested category as authority_above_max (fail closed)
+- review: Worker container had neither tld nor Postgres; the orchestrator ran roles (none required), the scope check and the full unit and integration suites after the merge
 
 ## p3-governance-tables
 
