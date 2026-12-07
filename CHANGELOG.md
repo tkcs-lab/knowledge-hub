@@ -21,6 +21,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Changed
 
+- Index jobs carry a lease (`claimed_at`, `lease_until`, migration 0018) that the worker extends while it runs: a job whose worker died is claimed again without admin action, and `reclaim_stuck` uses the lease. A worker can be limited to job kinds or exclude some, and the new `process_revision` kind has its own lane (the main lane skips it).
 - `search` ranks by authority: `min_authority` (empty means all categories) replaces `min_tier`, a new `authority` list narrows the searched categories, the score weight is the category's `weight`, and the overdue decay applies to every document. Hits carry `authority`, `source`, `source_url`, `revision` and `dataset_row`. When only lower-ranked items match, the error reads `only items below <min_authority> match; repeat with a lower min_authority to see them`.
 - `get_doc` of a document answers `authority`, `state`, `revision`, `revision_id`, `source`, `source_ref`, `source_url`, `policy`, `submitted_by_type`, `approved_by`, `published_at` and `derived_from` (filtered by the caller's access); records and dataset rows answer `authority` instead of `tier`. `list_stale` no longer answers `repo` and `path`; `list_groups` no longer returns `repo` and `slack_channel`.
 - `usage` names its fields by authority: `outranked_t0`, `asked_for_t0`, `t3_matches` become `outranked_authoritative`, `asked_for_authoritative`, `record_matches`; `usage_events.min_tier` becomes `min_authority`.

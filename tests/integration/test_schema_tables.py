@@ -33,7 +33,7 @@ EXPECTED = {
                "heading_path", "text", "content_sha", "embedding", "embedding_model", "tsv",
                "audience", "labels", "stale", "authority", "revision_id"],
     "index_jobs": ["id", "kind", "payload", "state", "attempts", "last_error", "created_at",
-                   "run_after"],
+                   "run_after", "claimed_at", "lease_until"],
     "datasets": ["name", "title", "description", "audiences", "title_column", "history",
                  "max_outdated_percent", "created_at", "updated_at"],
     "columns": ["dataset", "name", "ordinal", "type", "label", "choices", "ref_dataset", "source_name",
@@ -160,7 +160,8 @@ def test_chunks_cascade_on_owner_delete(conn):
 
 def test_index_job_kinds(conn):
     conn.execute(
-        "INSERT INTO kh.index_jobs (kind) VALUES ('embed_record'), ('dataset_refresh'), ('index_document')"
+        "INSERT INTO kh.index_jobs (kind) VALUES ('embed_record'), ('dataset_refresh'), ('index_document'),"
+        " ('process_revision')"
     )
     for kind in ("embed_raw", "pr_event", "git_push"):
         with pytest.raises(psycopg.errors.CheckViolation):
