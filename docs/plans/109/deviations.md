@@ -126,7 +126,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p13-review-page-read
 
-- pending
+- worker: The review routes are mounted only when OAuth and the review page are on; PUBLIC_PATHS in app.py gains /review (exact) next to the /review/ prefix in hostguard.py; deps.py opens and closes the kh_review pool and builds the ReviewContext (second UpstreamClient with redirect /review/callback)
+- review: Checked by diff: session cookie __Host-kh_review holds only email and iat and every request re-resolves approver groups from the effective membership; list and detail check the database groups again; a revision outside the groups answers 404; all text goes through esc() with control and format characters shown as U+XXXX; CSP has no inline script or style; the csrf token binds session iat, email, revision and digest
+- review: Manual step ma1-review-redirect (register <KH_PUBLIC_URL>/review/callback at the identity provider) is required before sign-in works
 
 ## p14-review-page-actions
 
