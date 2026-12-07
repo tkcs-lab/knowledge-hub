@@ -47,7 +47,7 @@ The system SHALL refuse a policy whose default authority ranks above its maximum
 - **THEN** the call fails with "authority above the policy maximum"
 
 ### Requirement: Revisions are immutable and verified
-The system SHALL store each revision's content as an S3 object written only if absent under `docs/<document uuid>/<revision uuid>/<sha256>`, SHALL keep its SHA-256 and every metadata field in an immutable database row, and SHALL verify the SHA-256 of every content read (review page, indexing, get_doc) and fail closed on a mismatch.
+The system SHALL store each revision's content as an S3 object written only if absent under `docs/<document uuid>/<revision uuid>/<sha256>` for a published document; a revision of a never-published draft may carry a different uuid in its key, SHALL keep its SHA-256 and every metadata field in an immutable database row, and SHALL verify the SHA-256 of every content read (review page, indexing, get_doc) and fail closed on a mismatch.
 
 #### Scenario: Revision content cannot change
 - **WHEN** any role updates the title, labels, sha256 or blob key of a stored revision
