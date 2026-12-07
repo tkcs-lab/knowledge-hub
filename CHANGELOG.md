@@ -12,6 +12,14 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 - Database role `kh_review` (created by `kh setup` like `kh_app` and `kh_indexer`; password file `KH_DB_REVIEW_PASSWORD_FILE`). Migration 0012 grants it SELECT on `kh.authority`, `kh.policies`, `kh.approvers` and no table write, and adds the definers `kh.submit_revision` and `kh.withdraw_source_documents` (hub keys, own policy only), `kh.published_revision` (`kh_app`), `kh.revision_view` (approvers, through `kh_review`) and `kh.retire_pending` (`kh_migrator`); `kh.documents.review_by` may be NULL. Run `kh setup apply`, not `kh migrate` alone: 0012 needs the `kh_review` role.
 - Migration 0013: the definers `kh.publish_revision` (an approver of the policy's approver group publishes a pending revision bound to its digest and an unchanged base, at an authority up to the policy's maximum), `kh.decide_revision` (reject or request changes) and `kh.pending_for_reviewer`, executable by `kh_review` only, each decision audited with submitter and approver; job kind `index_document`, queued for every publication (approved or automatic).
 
+### Changed
+
+- `search` ranks by authority: the argument `min_tier` becomes `min_authority` (empty means all categories) and a new `authority` list narrows the searched categories; the score weight is the `weight` of the category in `kh.authority`, and the overdue decay applies to every document. Hits carry `authority`, `source`, `source_url`, `revision` (NULL until revisions are indexed), `dataset_row` instead of `tier`, `repo`, `path`, `blob_sha`, `row`. When only lower-ranked items match, the error reads `only items below <min_authority> match; repeat with a lower min_authority to see them`. The similar items of `ingest_record` carry `authority` instead of `tier`.
+
+### Removed
+
+- The setting `KH_TIER_WEIGHTS`; weights live in the `authority` section of `kh.yaml`.
+
 ## [0.10.1] - 2026-12-01
 
 ### Added

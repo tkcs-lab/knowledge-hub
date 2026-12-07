@@ -172,11 +172,12 @@ async def test_search_returns_the_row_hit(world, mcp_client, indexer_pool):
     worker = make_worker(indexer_pool)
     while await worker.run_once():
         pass
-    res = await mcp_client.call(alice_all, "search", {"query": "Quokka renewal", "min_tier": "T3"})
+    res = await mcp_client.call(alice_all, "search", {"query": "Quokka renewal", "min_authority": ""})
     assert not res.is_error, res.text
-    hit = next(h for h in res.data["hits"] if h["row"])
-    assert hit["row"] == f"row:deals:{rid}" and hit["tier"] == "T3" and hit["title"] == "Quokka renewal"
-    assert all(h["row"] == "" for h in res.data["hits"] if h is not hit)
+    hit = next(h for h in res.data["hits"] if h["dataset_row"])
+    assert hit["dataset_row"] == f"row:deals:{rid}" and hit["authority"] == "unverified"
+    assert hit["title"] == "Quokka renewal"
+    assert all(h["dataset_row"] == "" for h in res.data["hits"] if h is not hit)
 
 
 def test_bulk_insert_stays_fast(world):

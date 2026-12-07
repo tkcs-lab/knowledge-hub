@@ -9,7 +9,6 @@ import pytest
 from psycopg.rows import dict_row
 
 from knowledge_hub.embed.base import FakeEmbedder
-from knowledge_hub.mcp.errors import NORMATIVE
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.metrics import METRICS
 from tests.support.bearer import TestBearerResolver
@@ -123,8 +122,8 @@ async def test_get_doc_of_hidden_or_unknown_writes_nothing(mcp_client, seeded_db
 async def test_normative_failure_is_still_logged(mcp_client, db, fresh_db):
     add_chunked_record(db, "platypus ledger")
     db.commit()
-    res = await mcp_client.call(alice_all, "search", {"query": "platypus", "min_tier": "T0"})
-    assert res.is_error and res.text.endswith(NORMATIVE)
+    res = await mcp_client.call(alice_all, "search", {"query": "platypus", "min_authority": "authoritative"})
+    assert res.is_error and "only items below authoritative match" in res.text
     rows = events(fresh_db)
     assert len(rows) == 1
     assert (rows[0]["min_tier"], rows[0]["owner_keys"]) == ("T0", [])

@@ -44,8 +44,8 @@ async def test_registered_tools_have_no_forbidden_arguments():
 async def test_search_defaults_to_all_tiers():
     deps = Deps(settings=Settings(env="test"), config=KhConfig(), app_pool=None, indexer_pool=None)
     tool = next(t for t in await build_mcp(deps).list_tools() if t.name == "search")
-    assert tool.input_schema["properties"]["min_tier"]["default"] == "T3"
-    assert "exactly three tiers" in tool.description
+    assert tool.input_schema["properties"]["min_authority"]["default"] == ""
+    assert "authority category" in tool.description
     assert "all are searched" in tool.description
 
 
@@ -59,7 +59,7 @@ async def test_search_has_include_outdated_defaulting_to_false():
 async def test_search_description_mentions_row():
     deps = Deps(settings=Settings(env="test"), config=KhConfig(), app_pool=None, indexer_pool=None)
     tool = next(t for t in await build_mcp(deps).list_tools() if t.name == "search")
-    assert "carries its row id in row" in tool.description
+    assert "carries its row id in dataset_row" in tool.description
 
 
 async def test_get_doc_description_warns_about_t0a():
