@@ -32,6 +32,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Removed
 
+- The Forgejo webhook `POST /webhooks/forgejo`, Git sync and tech indexing, the `git_push` job kind (a queued one now fails as an unknown kind), the commands `kh rebuild`, `kh check` and `kh lint`, the panel operation `repo.rebuild` and the metric `kh_webhook_events_total`; `kh setup apply` no longer queues jobs after a label change.
 - The settings `KH_PROPOSE_MAX_BYTES` and `KH_PROPOSE_MAX_OPEN`, and the Forgejo pull-request path of `kh move` for documents.
 - The tool `list_repos`.
 - The tools `propose_doc` and `propose_doc_deletion`: documents enter only through `sync_document`. Browser sign-in tokens (`kh:read`, `kh:write`) now only read, mark records outdated and save queries.

@@ -8,6 +8,7 @@ import logging
 import httpx
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from knowledge_hub.app import build_app
 from knowledge_hub.auth.bearer import BearerResolver
@@ -18,7 +19,6 @@ from knowledge_hub.embed.base import FakeEmbedder
 from knowledge_hub.forgejo import ForgejoReader
 from knowledge_hub.indexer.worker import Worker
 from knowledge_hub.mcp.server import Deps
-from tests.support.forgejo_fake import FakeForgejo, md
 from tests.support.principals import KH_CONFIG
 
 
@@ -97,52 +97,39 @@ async def test_app_from_build_deps_answers_healthz(wiring_settings):
         await close_deps(deps)
 
 
-async def test_webhook_route_is_post_only(wiring_settings):
+async def test_webhook_route_is_gone(wiring_settings):
     deps = await build_deps(wiring_settings, KhConfig())
     app = build_app(wiring_settings, deps)
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
-            assert (await http.get("/webhooks/forgejo")).status_code == 405
-            assert (await http.post("/webhooks/forgejo", content=b"{}")).status_code == 401
+            assert (await http.post("/webhooks/forgejo", content=b"{}")).status_code == 404
     finally:
         await close_deps(deps)
 
 
 async def test_lifespan_runs_the_worker_and_stops_it(wiring_settings, fresh_db, app_pool, indexer_pool):
     with psycopg.connect(fresh_db.admin_dsn("kh_fresh"), autocommit=True) as conn:
-        for name in KH_CONFIG.groups:
-            conn.execute(
-                "INSERT INTO kh.groups (name, repo) VALUES (%s, %s)", (name, KH_CONFIG.repo_for_group(name))
-            )
         conn.execute(
-            "INSERT INTO kh.index_jobs (kind, repo) VALUES ('git_push', 'kb-all') RETURNING id"
+            "INSERT INTO kh.index_jobs (kind, payload) VALUES ('embed_record', %s)",
+            (Jsonb({"id": "00000000-0000-0000-0000-000000000000"}),),  # no such record: the job is done
         )
-    fake = FakeForgejo()
-    fake.add_repo("kb-all")
-    fake.commit("kb-all", {"a.md": md("a", "A")})
-    reader = ForgejoReader("https://forgejo.test", "tok", "kh", transport=fake.transport)
     worker = Worker(
-        indexer_pool, reader, FakeEmbedder(1024), KH_CONFIG, None, chunker_version=1, poll_seconds=0.05
+        indexer_pool, None, FakeEmbedder(1024), KH_CONFIG, None, chunker_version=1, poll_seconds=0.05
     )
     deps = Deps(
         settings=wiring_settings, config=KH_CONFIG, app_pool=app_pool, indexer_pool=indexer_pool,
-        reader=reader, worker=worker,
+        worker=worker,
     )
     app = build_app(wiring_settings, deps)
-    try:
-        async with app.router.lifespan_context(app):
-            for _ in range(100):
-                with psycopg.connect(fresh_db.admin_dsn("kh_fresh"), autocommit=True) as conn:
-                    state = conn.execute("SELECT state FROM kh.index_jobs").fetchone()[0]
-                if state == "done":
-                    break
-                await asyncio.sleep(0.05)
-            assert state == "done"
-        assert worker._stop.is_set()  # the lifespan asked the worker to stop
-        with psycopg.connect(fresh_db.admin_dsn("kh_fresh"), autocommit=True) as conn:
-            assert conn.execute("SELECT count(*) FROM kh.documents").fetchone()[0] == 1
-    finally:
-        await reader.aclose()
+    async with app.router.lifespan_context(app):
+        for _ in range(100):
+            with psycopg.connect(fresh_db.admin_dsn("kh_fresh"), autocommit=True) as conn:
+                state = conn.execute("SELECT state FROM kh.index_jobs").fetchone()[0]
+            if state == "done":
+                break
+            await asyncio.sleep(0.05)
+        assert state == "done"
+    assert worker._stop.is_set()  # the lifespan asked the worker to stop
 
 
 def test_serve_with_invalid_setting_exits_2(monkeypatch, capsys):

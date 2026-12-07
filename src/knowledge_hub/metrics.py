@@ -15,8 +15,7 @@ REJECTION_CODES = frozenset(
         "too_large", "disconnected",
     }
 )  # fmt: skip
-WEBHOOK_RESULTS = frozenset({"queued", "ignored", "bad_signature", "bad_request", "too_large"})
-WRITE_FAILURE_REASONS = frozenset({"refused", "forgejo_error"})
+WRITE_FAILURE_REASONS = frozenset({"refused"})
 JOB_STATES = ("queued", "running", "done", "failed")
 
 
@@ -33,7 +32,6 @@ class Metrics:
         with self._lock:
             self._calls: dict[tuple[str, str], int] = {}
             self._rejections: dict[str, int] = {}
-            self._webhooks: dict[str, int] = {}
             self._write_failures: dict[tuple[str, str], int] = {}
             self._usage_dropped = 0
             self._directory_age: float | None = None
@@ -52,13 +50,8 @@ class Metrics:
         with self._lock:
             self._rejections[code] = self._rejections.get(code, 0) + 1
 
-    def webhook_event(self, result: str) -> None:
-        result = result if result in WEBHOOK_RESULTS else "other"
-        with self._lock:
-            self._webhooks[result] = self._webhooks.get(result, 0) + 1
-
     def agent_write_failure(self, tool: str, reason: str) -> None:
-        reason = reason if reason in WRITE_FAILURE_REASONS else "forgejo_error"
+        reason = reason if reason in WRITE_FAILURE_REASONS else "other"
         with self._lock:
             self._write_failures[(tool, reason)] = self._write_failures.get((tool, reason), 0) + 1
 
@@ -81,7 +74,6 @@ class Metrics:
         with self._lock:
             calls = sorted(self._calls.items())
             rejections = sorted(self._rejections.items())
-            webhooks = sorted(self._webhooks.items())
             seconds = sorted(self._seconds.items())
             failures = sorted(self._write_failures.items())
             dropped = self._usage_dropped
@@ -97,12 +89,6 @@ class Metrics:
             "counter",
             "Refused requests by reason.",
             [(f'kh_auth_rejections_total{{code="{c}"}}', n) for c, n in rejections],
-        )
-        block(
-            "kh_webhook_events_total",
-            "counter",
-            "Forgejo webhook deliveries by result.",
-            [(f'kh_webhook_events_total{{result="{r}"}}', n) for r, n in webhooks],
         )
         block(
             "kh_agent_write_failures_total",

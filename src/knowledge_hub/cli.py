@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import contextlib
 import sys
-from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
@@ -16,7 +15,7 @@ from knowledge_hub.config_watch import EXIT_RESTART, watch
 from knowledge_hub.settings import Settings, load_settings
 
 COMMANDS = ("serve", "migrate")
-JOB_COMMANDS = ("rebuild", "check", "daily", "requeue-embeddings")
+JOB_COMMANDS = ("daily", "requeue-embeddings")
 
 
 async def _serve(settings: Settings, config: KhConfig, port: int) -> int:
@@ -75,38 +74,6 @@ async def _with_deps(settings: Settings, config: KhConfig, run: Any) -> int:
         await close_deps(deps)
 
 
-async def _rebuild(deps: Any, repo: str | None, queue: bool = False) -> int:
-    from knowledge_hub.indexer.rebuild import configured_repos, configured_tech_repos, rebuild
-
-    if queue:
-        if repo is None:
-            print("kh rebuild --queue needs --repo")
-            return 2
-        if repo not in configured_repos(deps.config) + configured_tech_repos(deps.config):
-            if deps.config.group_for_repo(repo) is not None:
-                raise ValueError(f"repo {repo} is archived")
-            raise ValueError(f"repo {repo} is in no group")
-        from knowledge_hub.jobs.rebuild_queue import queue_rebuild
-
-        if await queue_rebuild(deps.indexer_pool, repo):
-            print(f"queued rebuild of {repo}")
-        else:
-            print(f"rebuild of {repo} is already queued")
-        return 0
-    for name, plan in (await rebuild(deps, repo)).items():
-        print(f"rebuilt {name} at {plan.head_sha}")
-    return 0
-
-
-async def _check(deps: Any) -> int:
-    from knowledge_hub.indexer.rebuild import check
-
-    lines = await check(deps)
-    for line in lines:
-        print(line)
-    return 1 if lines else 0
-
-
 async def _daily(deps: Any) -> int:
     from knowledge_hub.jobs.daily import (
         purge_dataset_history,
@@ -155,25 +122,6 @@ async def _requeue(deps: Any) -> int:
     return 0
 
 
-def _lint(files: list[str]) -> int:
-    """Offline frontmatter check of each file; needs no settings and no config."""
-    from knowledge_hub.indexer.frontmatter import Rejected, parse_document
-
-    problems = 0
-    for name in files:
-        try:
-            text = Path(name).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            print(f"{name}: cannot read file ({type(exc).__name__})")
-            problems += 1
-            continue
-        result = parse_document(text, name)
-        if isinstance(result, Rejected):
-            print(f"{name}: {result.reason}")
-            problems += 1
-    return 1 if problems else 0
-
-
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
@@ -212,18 +160,12 @@ def main(argv: list[str] | None = None) -> int:
         if name == "serve":
             p.add_argument("--port", type=int, default=8080)
     for name in JOB_COMMANDS:
-        p = sub.add_parser(name)
-        if name == "rebuild":
-            p.add_argument("--repo")
-            p.add_argument("--queue", action="store_true")
+        sub.add_parser(name)
     sub.add_parser("setup", help="plan or apply the deployment setup (kh setup --help)")
     sub.add_parser("panel", help="run the admin panel (kh panel serve)")
     sub.add_parser("audit", help="list audit events (kh audit list --help)")
     sub.add_parser("dataset", help="define datasets and their columns (kh dataset --help)")
-    sub.add_parser("lint").add_argument("files", nargs="+", metavar="FILE")
     args = parser.parse_args(argv)
-    if args.command == "lint":
-        return _lint(args.files)
     try:
         settings = load_settings()
         config = load_config(settings.config_file)
@@ -233,8 +175,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "migrate":
         return _migrate(settings)
     jobs = {
-        "rebuild": lambda deps: _rebuild(deps, getattr(args, "repo", None), getattr(args, "queue", False)),
-        "check": _check,
         "daily": _daily,
         "requeue-embeddings": _requeue,
     }

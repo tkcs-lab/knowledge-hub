@@ -6,20 +6,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from knowledge_hub.config import ConfigError
 from knowledge_hub.panel.ops import OpError
 from knowledge_hub.panel.pipeline_ops import run_inproc
 
 pytestmark = pytest.mark.unit
 
 
-async def test_rebuild_with_a_broken_config_is_an_op_error():
-    def load():
-        raise ConfigError("kh.yaml: bad")
-
-    ctx = SimpleNamespace(pool=object(), load_config=load)
-    with pytest.raises(OpError, match="kh.yaml: bad"):
-        await run_inproc("repo.rebuild", {"repo": "kb-all"}, ctx)
+async def test_rebuild_is_no_longer_an_operation():
+    with pytest.raises(OpError, match="unknown operation"):
+        await run_inproc("repo.rebuild", {"repo": "kb-all"}, SimpleNamespace(pool=object()))
 
 
 @pytest.mark.parametrize(("n", "text"), [(0, "0 jobs"), (1, "1 jobs"), (3, "3 jobs")])
