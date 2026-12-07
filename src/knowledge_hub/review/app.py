@@ -1,8 +1,9 @@
-"""Routes of the review page (plan 109, 3.9): sign-in, the pending list and one proposal (read only).
+"""Routes of the review page (plan 109, 3.9): sign-in, the pending list, one proposal and its decision.
 
 Every answer carries the security headers of ``auth.SECURITY_HEADERS``. A person who is not signed in is
 sent to ``/review/login`` (no ``next`` parameter). A revision outside the person's approver groups, or one
-the database does not show them, answers 404 like a missing one. The decision POST arrives in p14.
+the database does not show them, answers 404 like a missing one. The decision POST and the sign-out are
+in ``actions.py``.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
 from knowledge_hub.review import render
+from knowledge_hub.review.actions import build_action_routes, logout_token
 from knowledge_hub.review.auth import (
     ReviewContext,
     Reviewer,
@@ -95,7 +97,7 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
                 rows = [r for (r,) in await cur.fetchall()]
             # The database lists the groups kh.approvers names; the page also needs today's membership.
             items = [r for r in rows if isinstance(r, dict) and r.get("approver_group") in who.groups]
-        return _html(render.list_page(who.email, groups, items))
+        return _html(render.list_page(who.email, groups, items, logout_csrf=logout_token(ctx, who)))
 
     async def detail(request: Request) -> Response:
         who = current_reviewer(request, ctx)
@@ -112,7 +114,8 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
             base = await _view(conn, str(base_id)) if base_id else None
             authorities = await _authorities(conn, str(view.get("max_authority") or ""))
         if ctx.blobs is None:
-            return _html(render.message_page("Unavailable", UNAVAILABLE, who=who.email), 503)
+            return _html(render.message_page("Unavailable", UNAVAILABLE, who=who.email,
+                                             logout_csrf=logout_token(ctx, who)), 503)
         try:
             new_text = _text(await read_verified(ctx.blobs, view["blob_key"], view["sha256"]))
             old_text = (
@@ -120,16 +123,19 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
             )
         except BlobIntegrityError as exc:
             log.error("review: blob integrity check failed for %s", exc)
-            return _html(render.message_page("Integrity check failed", INTEGRITY, who=who.email), 500)
+            return _html(render.message_page("Integrity check failed", INTEGRITY, who=who.email,
+                                             logout_csrf=logout_token(ctx, who)), 500)
         csrf = csrf_token(ctx.key, who.iat, who.email, rev, str(view.get("digest") or ""))
         return _html(
             render.detail_page(
-                who.email, view, base, old_text, new_text, authorities=authorities, csrf=csrf
+                who.email, view, base, old_text, new_text, authorities=authorities, csrf=csrf,
+                logout_csrf=logout_token(ctx, who),
             )
         )
 
     def _not_found(who: Reviewer) -> Response:
-        return _html(render.message_page("Not found", NOT_FOUND, who=who.email), 404)
+        token = logout_token(ctx, who)
+        return _html(render.message_page("Not found", NOT_FOUND, who=who.email, logout_csrf=token), 404)
 
     async def bare(request: Request) -> Response:
         return empty(404)
@@ -138,6 +144,7 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
         Route("/review", pending, methods=["GET"]),
         Route("/review/static/review.css", stylesheet, methods=["GET"]),
         *build_auth_routes(ctx),
+        *build_action_routes(ctx),
         Route("/review/static/{rest:path}", bare, methods=["GET"]),
         Route("/review/{rev}", detail, methods=["GET"]),
     ]
