@@ -4,6 +4,10 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- Migration 0009: table `kh.authority` (authoritative, reference, unverified) and an `authority` column on documents, records and chunks, kept in step with `tier` on documents; `kh.groups.repo` may be NULL.
+
 ## [0.10.1] - 2026-12-01
 
 ### Added
