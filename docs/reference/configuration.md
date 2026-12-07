@@ -60,27 +60,32 @@ Read by `kh serve` (the view) and by `kh directory` and `kh setup`. The sync is 
 | `KH_DB_NAME` | `kh` | Database name. |
 | `KH_DB_MIGRATOR_PASSWORD_FILE` | none | Password file for `kh_migrator` (`kh migrate`, `kh setup`, the admin commands, `kh key`, `kh directory plan|people|show`, the panel's `migrations` health check and `deploy/backup-kh.sh`). No file means no password. |
 | `KH_DB_APP_PASSWORD_FILE` | none | Password file for `kh_app` (the request path). |
-| `KH_DB_INDEXER_PASSWORD_FILE` | none | Password file for `kh_indexer` (worker, rebuild, check, daily, requeue, `kh directory sync` and the panel). |
+| `KH_DB_INDEXER_PASSWORD_FILE` | none | Password file for `kh_indexer` (worker, reindex, daily, requeue, `kh audit list`, `kh directory sync` and the panel). |
+| `KH_DB_REVIEW_PASSWORD_FILE` | none | Password file for `kh_review`, the only role that may publish or decide a revision (the review page's pool, at most 4 connections). `kh setup` creates the role from it. Alone it leaves the review page off; see "Review page". |
 
-### Config file, Forgejo and webhook
+### Config file
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KH_CONFIG_FILE` | none | Path of `kh.yaml`. Without it the built-in defaults apply (no people, no groups). |
+| `KH_CONFIG_FILE` | none | Path of `kh.yaml`. Without it the built-in defaults apply (no people, no groups, the three default authority categories, no policies). |
 | `KH_CONFIG_WATCH_SECONDS` | `10` | Seconds between two checks of `kh.yaml` by `kh serve` (0 to 3600; 0 switches the watch off). `kh serve` exits with code 75 after a valid change that is still the same at the next check, and the container's restart policy brings it back. For `kh directory sync --every` the value only switches the watch on (above 0): the sync checks once per interval and restarts one to two intervals after the change. |
-| `KH_FORGEJO_URL` | none | Forgejo base URL. The worker exists only when it is set. The Forgejo organisation is `org` in `kh.yaml`. |
-| `KH_FORGEJO_BOT_TOKEN_FILE` | none | Token of the `bot_login` account, used only to open `propose_doc` pull requests. |
-| `KH_FORGEJO_INDEXER_TOKEN_FILE` | none | Read-only token of the `indexer_login` account. Required when `KH_FORGEJO_URL` is set. |
-| `KH_TECH_POLL_MINUTES` | `60` | Minutes between polls that queue a `git_push` job for every repo in `tech_repos`, 0 to 10080; 0 switches the poll off. Needs `KH_FORGEJO_URL`. |
-| `KH_WEBHOOK_HMAC_FILE` | none | Secret for `X-Forgejo-Signature`. A missing or empty secret makes `/webhooks/forgejo` answer 401. `kh setup` also writes it into the org webhook. |
+
+### Review page
+
+The page at `<KH_PUBLIC_URL>/review` where approvers decide revisions (see the [governance guide](../guides/governance.md)). It exists only when `KH_PUBLIC_URL`, the `KH_OIDC_*` settings, `KH_REVIEW_KEY_FILE` and `KH_DB_REVIEW_PASSWORD_FILE` are all set; the `kh_review` connection pool is created only then.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KH_REVIEW_KEY_FILE` | none | File with the key that signs the page's flow and session cookies and its form tokens; at least 32 bytes. Setting it turns the page on and is checked at start: without `KH_DB_REVIEW_PASSWORD_FILE` `kh serve` exits 2 with `KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together`. The rule is one way: the password file alone is allowed and leaves the page off. |
+| `KH_REVIEW_SESSION_MINUTES` | `60` | 5 to 60: lifetime of the session cookie `__Host-kh_review`. |
+
+The identity provider must register `<KH_PUBLIC_URL>/review/callback` as a redirect URI (a manual step). `sync_document` answers `review_url` only when `KH_PUBLIC_URL` and `KH_DB_REVIEW_PASSWORD_FILE` are set and the revision waits.
 
 ### Setup credentials (`kh setup` only)
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `KH_SETUP_PG_ADMIN_DSN_FILE` | none | File with a Postgres superuser (or role-creating) DSN. Optional: without it the `postgres` step only checks. |
-| `KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE` | none | Token of a Forgejo site administrator. Required by the `forgejo` step. |
-| `KH_SETUP_SLACK_WEBHOOKS_FILE` | none | YAML file mapping group name to its Slack incoming-webhook URL (`https://`). Needed only for groups with `slack_channel`. |
 
 The `kh serve` service never mounts these files. The hub never holds admin credentials; `kh setup` does. The directory sync is a separate process with its own secret files (see "Directory").
 
@@ -121,12 +126,12 @@ The subprocesses of the panel get every `KH_*` variable except `KH_PANEL_*`, so 
 | Variable | Default | Meaning |
 |---|---|---|
 | `KH_S3_ENDPOINT` | none | Endpoint URL, path-style addressing. |
-| `KH_S3_BUCKET` | none | Bucket for record bodies (`records/<uuid>`). |
+| `KH_S3_BUCKET` | none | Bucket for record bodies (`records/<uuid>`) and document revisions (`docs/<document uuid>/<revision uuid>/<sha256>`, written once and checked against the SHA-256 on every read). |
 | `KH_S3_ACCESS_KEY_FILE` | none | File with the access key. |
 | `KH_S3_SECRET_KEY_FILE` | none | File with the secret key. |
 | `KH_S3_REGION` | `garage` | Region used when signing requests. |
 
-A partial S3 setting is a startup error. With no S3 setting `ingest_record` and `get_doc` of a record are unavailable.
+A partial S3 setting is a startup error. With no S3 setting `ingest_record`, `sync_document` and `get_doc` of a record or document are unavailable.
 
 ### Search, limits and tools
 
@@ -137,22 +142,19 @@ A partial S3 setting is a startup error. With no S3 setting `ingest_record` and 
 | `KH_RRF_K` | `60` | Reciprocal-rank-fusion constant. |
 | `KH_SEARCH_POOL` | `50` | Candidates per list (vector and full text) before fusion. |
 | `KH_SEARCH_MIN_SIMILARITY` | `0` | Smallest cosine similarity (0 to 1) between the query and a chunk for the chunk to enter `search`'s vector list; `0` switches the floor off. A full-text match is kept whatever its similarity. Calibrate it as the runbook says ("Calibrating the search similarity floor"). |
-| `KH_TIER_WEIGHTS` | `T0:1.0,T0a:0.7,T3:0.4` | Score multiplier per tier. `T0` and `T3` are required, `T0a` is optional (missing, it is the midpoint of T0 and T3, so `T0:1.0,T3:0.4` still starts); no other name; every weight positive and `T0 >= T0a >= T3`. |
 | `KH_STALE_WEIGHT` | `0.5` | Multiplier for a stale hit (while `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` is 0) or an included outdated or superseded hit. |
-| `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` | `0` | 0 to 36500. Above 0, a T0 search hit past its `review_by` is weighted `floor + (1 - floor) * 0.5^(days overdue / half-life)` instead of `KH_STALE_WEIGHT`; 0 switches this off. T0a and T3 are not weighted by age; superseded and outdated hits keep `KH_STALE_WEIGHT`. Start with `180`. |
-| `KH_REVIEW_OVERDUE_FLOOR` | `0.5` | 0 to 1: the weight a T0 hit approaches as it gets further overdue. `0.5` keeps every overdue document at or above today's stale weight and above an equal T3 match. |
-| `KH_SIMILAR_LIMIT` | `3` | Most `similar` items `ingest_record` and `propose_doc` return, 0 to 10; 0 switches the lookup off. |
+| `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` | `0` | 0 to 36500. Above 0, a search hit on a document past its `review_by` is weighted `floor + (1 - floor) * 0.5^(days overdue / half-life)` instead of `KH_STALE_WEIGHT`; 0 switches this off. Records are not weighted by age; superseded and outdated hits keep `KH_STALE_WEIGHT`. Start with `180`. |
+| `KH_REVIEW_OVERDUE_FLOOR` | `0.5` | 0 to 1: the weight an overdue document approaches as it gets further overdue. `0.5` keeps every overdue document at or above today's stale weight. |
+| `KH_SIMILAR_LIMIT` | `3` | Most `similar` items `ingest_record` returns, 0 to 10; 0 switches the lookup off. |
 | `KH_SIMILAR_MIN_SCORE` | `0.5` | Smallest `similarity` (0 to 1) an item needs to be listed as similar. |
 | `KH_SEARCH_MAX_OFFSET` | `100` | Largest offset a `search` cursor may carry; above it `CURSOR_FOREIGN`. |
-| `KH_MAX_RECORD_BYTES` | `1048576` | Largest `ingest_record` body (was `KH_MAX_RAW_BYTES`). |
-| `KH_PROPOSE_MAX_BYTES` | `131072` | Largest `propose_doc` body and `propose_doc_deletion` summary. |
-| `KH_PROPOSE_MAX_OPEN` | `20` | Open bot pull requests per repo; above it `propose_doc` and `propose_doc_deletion` are refused. |
-| `KH_DEFAULT_REVIEW_DAYS` | `365` | 1 to 3650: days after the proposal date that `propose_doc` writes as `review_by` when the caller leaves it empty. |
+| `KH_MAX_RECORD_BYTES` | `1048576` | Largest `ingest_record` body and `sync_document` text (was `KH_MAX_RAW_BYTES`). |
 | `KH_RATE_LIMIT_PER_MIN` | `120` | Tool calls per minute per caller `sub`. The bucket is in memory, so the limit is per process. |
 | `KH_QUERY_TIMEOUT_MS` | `3000` | 100 to 5000: `statement_timeout` of one `query` call; above it the answer is `query took too long; narrow it with where or limit`. |
 | `KH_QUERY_MAX_ROWS` | `1000` | 1 to 5000: the largest `limit` of `query`; more rows set `truncated`. |
 | `KH_DATASET_HISTORY_DAYS` | `730` | 1 to 36500: days `kh daily` keeps closed row versions of datasets that have `history` on. |
 | `KH_RECORD_PURGE_DAYS` | `30` | 1 to 3650: days `kh daily` keeps records that `delete_records` hid before it deletes the row, the chunks and the S3 body. |
+| `KH_DOCUMENT_PURGE_DAYS` | `90` | 1 to 3650: days `kh daily` keeps a withdrawn document before it deletes the row, its revisions, its chunks and its S3 blobs. |
 | `KH_BI_ENABLED` | `false` | `true` allows `kh dataset bi-role` (read-only per-group database logins for BI tools; see the runbook, "BI access"). The command also needs `KH_SETUP_PG_ADMIN_DSN_FILE`. |
 | `KH_METRICS_TOKEN_FILE` | none | Bearer token for `/metrics`. Without it the route does not exist. The file is read on every request, so the token can be rotated. |
 
@@ -165,83 +167,103 @@ A partial S3 setting is a startup error. With no S3 setting `ingest_record` and 
 
 `KH_CURSOR_KEY_FILE` is also the source of the searcher hash stored with each event, so rotating it resets the distinct-people counts of the usage log.
 
-Removed settings: `KH_FORGEJO_ORG` (now `org:` in `kh.yaml`), `KH_MAX_RAW_BYTES` (renamed), `KH_FORGEJO_NOTES_TOKEN_FILE`, every `KH_AGENT_*`, `KH_CI_STATUS_LOGINS`, `KH_PROMOTION_DAILY_LIMIT`, `KH_SUPERSEDED_WEIGHT`, `KH_DISPUTED_WEIGHT` and `KH_GRIST_*`.
+Removed settings (a leftover one is ignored like any unknown `KH_*` variable): every setting of the Git server (URL, tokens, organisation), the push webhook secret, the technical-repo poll, the setup credentials for the Git server and for Slack hooks, `KH_TIER_WEIGHTS` (the weights are the `weight` of each category in `kh.yaml`), `KH_PROPOSE_MAX_BYTES`, `KH_PROPOSE_MAX_OPEN`, `KH_DEFAULT_REVIEW_DAYS` (still read, nothing uses it), `KH_MAX_RAW_BYTES` (renamed), every `KH_AGENT_*`, `KH_CI_STATUS_LOGINS`, `KH_PROMOTION_DAILY_LIMIT`, `KH_SUPERSEDED_WEIGHT`, `KH_DISPUTED_WEIGHT` and `KH_GRIST_*`. The exact names are listed in the [runbook](../guides/runbook.md), "Cut-over to the unified model".
+
+New settings: `KH_DB_REVIEW_PASSWORD_FILE`, `KH_REVIEW_KEY_FILE`, `KH_REVIEW_SESSION_MINUTES` and `KH_DOCUMENT_PURGE_DAYS`.
 
 ## Commands
 
 | Command | Use |
 |---|---|
 | `kh serve [--port 8080]` | Run the HTTP app and the job worker. Exits with code 75 after finishing running requests and jobs (up to 60 s) when `kh.yaml` changes validly and `KH_CONFIG_WATCH_SECONDS` is above 0; the restart policy of the container starts it again. `/healthz` answers `ok` with the header `X-KH-Config-Digest`. |
-| `kh panel serve [--port 8081]` | Run the admin panel: sign-in, the six tabs and the write path through the admin commands. One process; see "Admin panel" in the runbook. Exit 2 on a settings error. |
+| `kh panel serve [--port 8081]` | Run the admin panel: sign-in, the five tabs and the write path through the admin commands. One process; see "Admin panel" in the runbook. Exit 2 on a settings error. |
 | `kh migrate` | Apply the pending migrations as `kh_migrator`. Refuses a database that predates the baseline. |
 | `kh setup plan\|apply --config kh.yaml` | Check or build the environment; see below. |
 | `kh label add\|rename\|archive\|unarchive\|remove\|list` | Edit the labels of `kh.yaml` and apply the change; see `kh admin commands`. |
 | `kh group add\|remove\|archive\|unarchive\|member\|approver\|list` | Edit the groups of `kh.yaml` and apply the change. |
-| `kh repo list\|add\|set\|remove` | Edit `tech_repos` of `kh.yaml` (the technical repos, T0a) and apply the change; see `kh admin commands`. |
 | `kh person add\|remove\|list` | Edit `people` (and with `--from-groups` the group lists) and apply the change. |
-| `kh key create --group G [--tools t1,t2] --name N [--expires-days D] [--out FILE]` | Create a hub key (`khk_<id>.<secret>`) for one active group. Default tools `search,ingest_record`; `ingest_record` is for hub keys only (a Claude connector cannot call it); `--tools move_item` gives `key: unknown tool move_item`, because moves are `kh move`. The key is shown once (or written to FILE, mode 0600). With `--out FILE` the file holds the line `key: khk_<id>.<secret>`; the bearer value is the part after `key: `. Errors, exit 1: `key: group <G> is not an active group`, `key: unknown tool <t>`, `key: tool <t> cannot be given to a key`, `key: name <N> is not valid`. |
-| `kh key list [--json]` | Tab-separated `id name group tools expires last_used status` (`active`, `expired` or `revoked`); never a secret. |
-| `kh key revoke ID` | Revoke a key; `key: <id> not found` exits 1. |
+| `kh key create --group G [--tools t1,t2] --name N [--policy P] [--expires-days D] [--out FILE]` | Create a hub key (`khk_<id>.<secret>`) for one active group. Default tools `search,ingest_record`; the write tools (`ingest_record`, `sync_document`, ...) are for hub keys only (a Claude connector cannot call them); `--tools move_item` gives `key: unknown tool move_item`, because moves are `kh move`. `--policy P` binds the key to an ingestion policy of its group (`key: policy <p> does not exist (run kh setup apply)`, `key: policy <p> belongs to group <g>, not <k>`); without a policy no document or record write works. The key is shown once (or written to FILE, mode 0600). With `--out FILE` the file holds the line `key: khk_<id>.<secret>`; the bearer value is the part after `key: `. Errors, exit 1: `key: group <G> is not an active group`, `key: unknown tool <t>`, `key: tool <t> cannot be given to a key`, `key: name <N> is not valid`. |
+| `kh key list [--json]` | Tab-separated `id name group policy tools expires last_used status` (`active`, `expired` or `revoked`); never a secret. |
+| `kh key set-policy ID POLICY` | Bind an existing key to a policy of its group (the same checks as `--policy`). |
+| `kh key revoke ID` | Revoke a key and retire its pending revisions; `key: <id> not found` exits 1. |
 | `kh directory sync [--once \| --every N] [--accept-change]` | Fetch the groups of the provider and store the snapshot. Exit 0, 1 (`directory: <provider>: <reason>`) or 3 (refused change: rerun with `--accept-change`). `--every` loops and logs errors; the previous snapshot stays; it also reads `kh.yaml` after each sleep and exits with code 75 on a valid change (see `KH_CONFIG_WATCH_SECONDS`). Run it as a separate service with its own secret files. |
 | `kh directory plan` | Print group, person and skip counts and one `skip <group> <role> <who>: <reason>` line per skip; exit 1 when the snapshot is missing or stale. |
 | `kh directory people [--json]` | The effective people with `login`, `email`, `source` (`static` or `directory`), `groups` and `approver_of`. |
 | `kh directory show` | The provider and the snapshot's age and size, or `snapshot: none`. |
 | `kh dataset create\|add-column\|rename-column\|drop-column\|set-flags\|set-choices\|set\|import\|list\|show\|bi-role` | Define and change datasets and their columns, load a CSV file, and manage BI logins; administrators only (`--by` must be in `admins`; `list`, `show` and `bi-role list` need no `--by`). `--config` defaults to `KH_CONFIG_FILE`. Prints `dataset: <done>` or `dataset: <reason>`; exit 0 done, 1 refused, 2 bad arguments (a `drop-column` or history removal without `--yes`, `--finish` without `--sync-id`, a malformed `--sync-id`). Details are in the runbook, "Datasets" and "BI access", and in [feeds](../guides/feeds.md). |
-| `kh move ID --from G --to H --by EMAIL [--config FILE]` | Move a record (`rec:<uuid>`) at once, or a document (`doc:<uuid>`) with two pull requests, from group G to group H. `--by` must be in `admins` of `kh.yaml` and is attribution only; the administrator need not hold either group. Prints one JSON line. Exit 0 moved; 1 refused (`move: <email> is not an administrator` or the refusal text); 2 bad arguments or config; 3 the removal pull request of a document could not be opened (run it again). |
-| `kh rebuild [--repo R] [--queue]` | Forget the indexed head and sync again. Idempotent. With `--repo R --queue` (without `--repo` it exits 2) it only deletes the head and queues one `git_push` job, which the hub's own worker runs; it prints `queued rebuild of R`, or `rebuild of R is already queued` when a queued job, or a running one younger than an hour, exists. `--queue` needs no answering Ollama or Forgejo server, but `KH_OLLAMA_URL` must be set when `KH_EMBED_PROVIDER` is `ollama` (and `KH_FORGEJO_INDEXER_TOKEN_FILE` when `KH_FORGEJO_URL` is set), as for `kh serve`. |
-| `kh check` | Compare the index with Forgejo; exit 1 on drift (`head of <repo> is <a>, indexed <b>`, `document <path> in <repo> has no chunks`, `record <id> has no chunks`, `document <path> in <repo> has audience <a>, config says <b>; run kh rebuild --repo <repo>`). |
+| `kh move ID --from G --to H --by EMAIL [--config FILE]` | Move a record (`rec:<uuid>`) or a document (`doc:<uuid>`) from group G to group H at once; both keep their id, a document keeps its revisions. `--by` must be in `admins` of `kh.yaml` and is attribution only; the administrator need not hold either group. Prints one JSON line. Exit 0 moved; 1 refused (`move: <email> is not an administrator` or the refusal text); 2 bad arguments or config. Audited as `moved`. |
+| `kh authority set ID CATEGORY --by EMAIL [--config FILE]` | Set the authority of `doc:<uuid>` or `rec:<uuid>` to a category of `kh.yaml`. `--by` must be in `admins`. Prints `{"authority": ..., "id": ...}`; exit 0 done, 1 refused (`authority: not found`, `authority: <email> is not an administrator`, a dataset mirror record), 2 bad arguments or config. Audited as `authority_changed`. |
+| `kh audit list [--since YYYY-MM-DD] [--action A] [--target ID] [--limit N]` | Print audit events as JSON lines, newest first (default `--limit` 1000), as `kh_indexer`. Actions: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`. Exit 2 on an error. |
+| `kh reindex [--doc doc:<uuid>] [--check]` | Queue one `index_document` job per published document (or one document), which the hub's worker runs; prints `queued N`. `--check` queues nothing and lists published documents without chunks of their published revision (`doc:<id>: no chunks of its published revision`); exit 1 when it lists any. Replaces `kh rebuild` and `kh check`. |
 | `kh records restore --audience G --source S [--prefix P] [--since ISO] --by EMAIL [--config FILE]` | Undo a wrong removal: make the records that `delete_records` hid in group G and source S live again (only those hidden by `delete_records`, never one that the purge has claimed). `--prefix` limits it to `source_ref` values that start with P, `--since` (ISO 8601 with a time zone) to records hidden at or after that time. `--by` must be in `admins` of `kh.yaml`. Prints `{"restored": N}`. Exit 0 done; 1 refused; 2 bad arguments or config. |
-| `kh daily` | Recompute the `stale` flags, purge expired OAuth rows and delete usage events past `KH_USAGE_RETENTION_DAYS` and dataset history versions past `KH_DATASET_HISTORY_DAYS`, and delete the records that `delete_records` hid more than `KH_RECORD_PURGE_DAYS` ago (row, chunks and S3 body); it prints `stale flags changed: N; identity rows purged: N; usage events purged: N; dataset history rows purged: N; records purged: N`. The line ends with `; records purged: skipped (no blob store)` when no S3 store is configured, and gains `; record blobs failed: M` when M is above 0 (those records stay hidden and are tried again at the next run). |
+| `kh daily` | Recompute the `stale` flags, purge expired OAuth rows, delete usage events past `KH_USAGE_RETENTION_DAYS` and dataset history versions past `KH_DATASET_HISTORY_DAYS`, delete the records that `delete_records` hid more than `KH_RECORD_PURGE_DAYS` ago (row, chunks and S3 body) and the documents withdrawn more than `KH_DOCUMENT_PURGE_DAYS` ago (rows, revisions, blobs). It prints `stale flags changed: N; identity rows purged: N; usage events purged: N; dataset history rows purged: N; records purged: N` (ending `; records purged: skipped (no blob store)` without an S3 store, and gaining `; record blobs failed: M` when M is above 0) and a second line `documents purged: N` (with `; document blobs failed: M` likewise). |
 | `kh requeue-embeddings` | Queue an `embed_record` job for every record without chunks. |
-| `kh lint FILE...` | Offline frontmatter check, no settings or config needed; exit 1 on a problem. |
 
 Exit 2 means a settings or config error. Exit 75 of `kh serve` and `kh directory sync --every` is not an error: `kh.yaml` changed validly and the process leaves so that the container restarts it with the new file. The comparison ignores comments, formatting and `admins`, and a change must be seen on two polls in a row. Without a restart policy (`restart: unless-stopped` in the compose example) the process stays down.
 
 ## kh.yaml
 
-One file for the hub and for `kh setup`. Unknown keys are refused and every error text starts with `config:`. `KhConfig()` with no file is valid: no people, no groups, no labels.
+One file for the hub and for `kh setup`. Unknown keys are refused and every error text starts with `config:`. `KhConfig()` with no file is valid: no people, no groups, no labels, the three default authority categories and no policies.
 
 | Key | Default | Validation and meaning |
 |---|---|---|
-| `org` | `kh` | Forgejo organisation that holds the repos. A webhook from another owner is ignored. |
-| `bot_login` | `kh-bot` | Account that opens every T0 pull request and is stamped as `written_by` on every T3 record. |
-| `indexer_login` | `kh-indexer` | Owner of the read-only token. Must differ from `bot_login`; neither may appear in `people` or a member list. |
-| `forgejo_web_url` | null | Null or an `https://` URL; the base of `source_link` (empty links when null). |
-| `hub_url` | null | Null or an http(s) URL without a path: how Forgejo reaches the hub. Only `kh setup` needs it (webhook target). |
-| `people` | `{}` | Map of Forgejo login to the email the sign-in verifies for that person. Logins match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$` and are unique case-folded; an email has exactly one `@`, at most 254 characters, is stored lower-case and is unique (`config: email <e> belongs to two people`). |
-| `groups` | `{}` | Map of group name to `{repo, members, approvers, archived, slack_channel}`. |
+| `org` | `kh` | Accepted for old files; nothing reads it. |
+| `hub_url` | null | Null or an http(s) URL without a path. Accepted for old files; nothing reads it. |
+| `people` | `{}` | Map of login to the email the sign-in verifies for that person. Logins match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$` and are unique case-folded; `kh-bot` and `kh-indexer` are refused; an email has exactly one `@`, at most 254 characters, is stored lower-case and is unique (`config: email <e> belongs to two people`). |
+| `groups` | `{}` | Map of group name to `{members, approvers, directory, archived}`. |
 | `groups.<g>.directory` | `{}` | Map of provider name (`^[a-z][a-z0-9_]{0,30}$`, else `config: directory provider name <x> is not valid`) to `{members, approvers}`: group references of that provider (Google group addresses; Keycloak group names or `/paths`). Entries are non-empty strings of at most 254 characters, unique in a list (`config: directory reference <x> is not valid`, `config: directory reference <x> is listed twice`). Both providers' references can sit side by side; `directory.provider` picks the one in use. Only the shape is checked here. |
 | `directory` | see below | Directory sync policy. |
 | `directory.provider` | `none` | `none`, `google` or `keycloak` (`config: directory.provider <x> is not valid` for a malformed name; an unknown name is refused by `kh directory sync` with `directory: unknown provider <x>` and exit 2; `plan`, `people` and `show` print normally, and `kh serve` treats a snapshot of another provider as missing (static membership only)). |
 | `directory.domains` | `[]` | Lower-case email domains a person may have; required when the provider is not `none` (`config: directory.domains is required when directory.provider is set`; `config: directory.domains entry <x> is not valid`; `config: directory.domains lists <x> twice`). |
 | `directory.refresh_seconds` | `300` | 60 to 3600. It does not set the sync interval (the argument of `kh directory sync --every N` does); it bounds `max_stale_seconds` and feeds the panel's `directory` health check. |
-| `directory.max_stale_seconds` | `21600` | At most 604800 and at least twice `refresh_seconds` (`config: directory.max_stale_seconds must be at least twice refresh_seconds`). A snapshot older than this is ignored: directory-derived groups disappear and static entries stay. |
+| `directory.max_stale_seconds` | `21600` | At most 604800 and at least twice `refresh_seconds` (`config: directory.max_stale_seconds must be at least twice refresh_seconds`). A snapshot older than this is ignored: directory-derived groups and approvers disappear and static entries stay. |
 | `directory.shrink_guard_percent` | `50` | 1 to 99: `kh directory sync` refuses a snapshot with fewer than `100 - n` percent of the stored user count, or more than double it (from 10 users), unless `--accept-change`. |
-| `admins` | `[]` | Lower-cased emails of the people who may sign in to the admin panel: each has one `@` and at most 254 characters, no duplicates, at most 50 (`admins has more than 50 entries`, `admins entry '<x>' is not a valid email`, `admins lists <x> twice`). Not editable through the panel or the admin commands: edit the file by hand. Ignored by the restart check, so an edit of `admins` alone never restarts `kh serve`. An image without this key refuses the file, so every kh container needs the same image tag. |
-| `groups.<g>.repo` | `kb-<g>` | Repo name, `^[a-z0-9][a-z0-9._-]{0,99}$`, unique. Immutable once applied. |
-| `groups.<g>.members` | `[]` | Logins; each must be in `people` (`config: group <g> member <login> is not in people`). Members read and write. |
-| `groups.<g>.approvers` | required | Non-empty subset of `members` (`config: group <g> approver <login> is not a member`); may be empty only when some `directory.<p>.approvers` of the group is non-empty (otherwise `config: group <g> needs at least one approver`). With a `directory.<p>.members` list the check is made on the effective membership instead. Approvers merge. |
-| `groups.<g>.archived` | `false` | An archived group is held by nobody: its documents and records are hidden, writes into it are refused (`audience is not held by this caller or not configured`), and nothing is indexed for it. Nothing is deleted. Every other group check still applies. |
-| `groups.<g>.slack_channel` | null | Null or a Slack channel `#name` (lower case, digits, `-`, `_`, at most 80 characters after `#`). `kh setup` keeps one Slack hook on the group's repo for pull request events; its URL comes from `KH_SETUP_SLACK_WEBHOOKS_FILE`. Ignored while the group is archived. |
+| `admins` | `[]` | Lower-cased emails of the people who may sign in to the admin panel and run the administrator commands (`kh move`, `kh authority set`, `kh records restore`, `kh dataset`): each has one `@` and at most 254 characters, no duplicates, at most 50 (`admins has more than 50 entries`, `admins entry '<x>' is not a valid email`, `admins lists <x> twice`). Not editable through the panel or the admin commands: edit the file by hand. Ignored by the restart check, so an edit of `admins` alone never restarts `kh serve`. An image without this key refuses the file, so every kh container needs the same image tag. |
+| `groups.<g>.members` | `[]` | Logins; each must be in `people` (`config: group <g> member <login> is not in people`). Members read. |
+| `groups.<g>.approvers` | required | Non-empty subset of `members` (`config: group <g> approver <login> is not a member`); may be empty only when some `directory.<p>.approvers` of the group is non-empty (otherwise `config: group <g> needs at least one approver`). With a `directory.<p>.members` list the check is made on the effective membership instead. Approvers decide the revisions of the policies that name the group. |
+| `groups.<g>.archived` | `false` | An archived group is held by nobody: its documents and records are hidden and writes into it are refused (`audience is not held by this caller or not configured`). Nothing is deleted. A policy cannot name an archived group. |
 | `labels` | `{}` | Map of label name (`^[a-z0-9][a-z0-9_.:-]{0,62}$`) to a description of at most 200 characters; at most 500 labels. |
-| `archived_labels` | `[]` | Label names, each a key of `labels` (`config: archived_labels entry '<x>' is not in labels`, `config: archived_labels lists '<x>' twice`). An archived label is hidden from `list_labels`, from the `labels` of results (`search`, `get_doc`, `list_stale`, `usage`) and from search filters; `ingest_record` and `propose_doc` using it fail with `unknown label`. The label and its rows stay. |
-| `tech_org` | null | Forgejo organisation that holds the clones or forks of the technical repos; a valid login that differs from `org` (case-insensitive). Required when `tech_repos` is not empty. |
-| `tech_repos` | `{}` | Map of bare repository name in `tech_org` to `{labels, dirs, audience, origin_url}`. Their root `CLAUDE.md` and the `.md` files under their `dirs` are indexed as tier T0a, no approval, readable by the group `audience` (default `all`), which must exist and be active. Changing `audience` moves the indexed documents to that group on the next sync (their ids are kept; chunks and vectors are kept when the embedder treats both groups alike). |
-| `tech_repos.<r>.labels` | `[]` | Labels put on every document of the repo; each must be a key of `labels`, none twice. A label archived later stays on the documents and is hidden. |
-| `tech_repos.<r>.origin_url` | null | Null or the `https` URL of the original repository (no query, no fragment, no user info; a trailing `/` is dropped), for example `https://github.com/acme/ember-core`. Readers have no Forgejo access, so the `source_link` of `get_doc` and the `source_url` of `search` for a T0a document are `<origin_url>/blob/<commit sha>/<path>`; they are empty without it, and never point to Forgejo. Computed at read time: no reindex. Error: `origin_url must be null or an https URL without query or fragment`. |
-| `tech_repos.<r>.dirs` | `[docs]` | Directories of the repo whose `.md` files are indexed, besides the root `CLAUDE.md` (always indexed). Each is a path relative to the repo root (`docs`, `docs/adr`): no leading or trailing `/`, no empty, `.` or dot-prefixed segment, letters, digits, `_`, `.`, `-`; 1 to 20 entries, none twice. A directory matches whole segments (`adr` covers `adr/a.md`, not `adr.md` or `notes/adr/a.md`). A directory removed from `dirs` loses its documents at the next sync. |
+| `archived_labels` | `[]` | Label names, each a key of `labels` (`config: archived_labels entry '<x>' is not in labels`, `config: archived_labels lists '<x>' twice`). An archived label is hidden from `list_labels`, from the `labels` of results and from search filters; writes using it fail with `unknown label`. The label and its rows stay. |
+| `authority` | three defaults | Map of category name (`^[a-z][a-z0-9_-]{0,30}$`) to `{rank, weight, description}`; at most 10; absent means `authoritative {rank 3, weight 1.0}`, `reference {rank 2, weight 0.7}`, `unverified {rank 1, weight 0.4}`. See below. |
+| `policies` | `{}` | Map of policy name (`^[a-z0-9][a-z0-9_-]{0,62}$`) to an ingestion policy. See below. |
 
-Tech repo errors: `config: tech_repos needs tech_org`, `tech_org '<x>' is not a valid login`, `tech_org must differ from org`, `tech repo '<r>' is not a valid repository name`, `tech repo <r> is also the repo of group <g>`, `tech repo <r> audience '<g>' is not a group`, `tech repo <r> audience <g> is archived`, `tech repo <r> label '<x>' is not in labels`, `tech repo <r> lists label '<x>' twice`, `tech repo <r> needs at least one dir`, `tech repo <r> has more than 20 dirs`, `tech repo <r> dir '<x>' is not a valid directory`, `tech repo <r> lists dir '<x>' twice`. A change restarts `kh serve` by itself (see `KH_CONFIG_WATCH_SECONDS`).
+Removed keys, refused with `Extra inputs are not permitted` when a file still has them: the two service logins of the Git server, its web URL, `tech_org`, `tech_repos` and, per group, `repo` and `slack_channel` (exact names in the [runbook](../guides/runbook.md), "Cut-over to the unified model"). A hub that finds them in `kh.yaml` does not start: remove them before the upgrade.
 
-The hub reads `archived` and `archived_labels` when `kh serve` starts; changing either restarts it within `KH_CONFIG_WATCH_SECONDS` plus the debounce (a second poll), when the restart policy allows it.
+### authority
 
-Group names match `^[a-z0-9][a-z0-9_-]{0,62}$`, are not `owners` in any case, and `<name>-approve` may not itself be a group name. Forgejo teams are derived: `<group>` (write on its repo) and `<group>-approve` (read on its repo, in the merge whitelist).
+| Field | Meaning |
+|---|---|
+| `rank` | integer 1 to 100, unique (`config: authority rank <n> is used twice`); the highest rank is the top category |
+| `weight` | above 0, at most 10; multiplies the search score |
+| `description` | at most 200 characters |
+
+An empty section is refused (`config: authority needs at least one category`), as are more than 10 categories and a bad name. A category that items use cannot be removed (`authority <name> is in use` at `kh setup apply`).
+
+### policies
+
+| Field | Default | Meaning |
+|---|---|---|
+| `group` | required | active group; the audience of what the policy writes |
+| `kind` | required | `record` or `document` |
+| `sources` | required | list of source names (`^[a-z0-9][a-z0-9:._-]{0,99}$`); no two policies share `(group, source)` |
+| `scope` | `[]` (any) | allowed `source_ref` prefixes |
+| `content_types` | `[text/plain, text/markdown]` | allowed content types |
+| `authority` | lowest category | default authority |
+| `max_authority` | `authority` | highest authority a caller may request or an approver may grant |
+| `labels` | `[]` | labels added to every item; each must exist |
+| `operations` | `[create, update, withdraw]` | permitted operations |
+| `publish` | `approval` | `auto` or `approval` (new documents; a record policy must be `auto`) |
+| `on_update` | `approval` | `publish`, `publish_reduced` or `approval` (documents only) |
+| `reduced_authority` | none | required with `publish_reduced`, and only then |
+| `on_source_delete` | `withdraw` | `withdraw` or `keep` |
+| `approvers` | the policy's group | an active group with at least one approver |
+
+Errors start `config: policy <name> `: `authority is above max_authority`, `record policies need publish auto`, `record policies cannot set on_update`, `record policies cannot reach the top authority`, `publishes automatically at the top authority`, `needs a source`, `shares group and source with <other>`, `on_update publish_reduced needs reduced_authority`, `reduced_authority needs on_update publish_reduced`, `approvers <g> has no approver`. The hub reads the applied copy of authority and policies from the database at every write, so a change takes effect at `kh setup apply`, not at the restart. Details and examples: [governance guide](../guides/governance.md).
+
+Group names match `^[a-z0-9][a-z0-9_-]{0,62}$`, are not `owners` in any case, and `<name>-approve` may not itself be a group name.
 
 ```yaml
-org: kh
-bot_login: kh-bot
-indexer_login: kh-indexer
-hub_url: http://knowledge-hub:8080
+admins: [alice@example.com]
 people:
   alice: alice@example.com
   bob: bob@example.com
@@ -254,21 +276,34 @@ groups:
     approvers: [alice]
 labels:
   product:ember: Ember product
-tech_org: kh-tech
-tech_repos:
-  ember-core:
-    labels: [product:ember]
-    dirs: [docs, adr]
-    # audience: all
+authority:
+  authoritative: {rank: 3, weight: 1.0}
+  reference: {rank: 2, weight: 0.7}
+  unverified: {rank: 1, weight: 0.4}
+policies:
+  drive-handbook:
+    group: all
+    kind: document
+    sources: [drive:handbook]
+    authority: reference
+    publish: auto
+    on_update: publish
+  policy-repo:
+    group: mgmt
+    kind: document
+    sources: [git:company-policies]
+    authority: authoritative
+    max_authority: authoritative
+    approvers: mgmt
 ```
 
 The hub reads `kh.yaml` when `kh serve` starts, and `kh serve` exits with code 75 within `KH_CONFIG_WATCH_SECONDS` plus the debounce after a valid change to any key except `admins` (comments and formatting restart nothing) so that the container restarts it (set `KH_CONFIG_WATCH_SECONDS=0` to restart by hand instead); directory changes need no restart (the snapshot is re-read every `KH_DIRECTORY_VIEW_SECONDS`). `deploy/kh.example.yaml` is the maintained example.
 
 ## kh setup
 
-`kh setup plan|apply --config kh.yaml [--only postgres|labels|tech|forgejo|ollama|s3] [--prune] [--create-bucket]`. `plan` is strictly read-only. `apply` performs every possible change, prints the same lines and is idempotent. `--create-bucket` matters only for `apply`. `--prune` removes objects the config no longer lists.
+`kh setup plan|apply --config kh.yaml [--only postgres|labels|governance|ollama|s3] [--prune] [--create-bucket]`. `plan` is strictly read-only. `apply` performs every possible change, prints the same lines and is idempotent. `--create-bucket` matters only for `apply`. `--prune` removes objects the config no longer lists.
 
-Steps run in this order: `postgres`, `labels`, `tech`, `forgejo`, `ollama`, `s3`. A step that fails prints `setup: <step>: <message>` and the later steps are skipped.
+Steps run in this order: `postgres`, `labels`, `governance`, `ollama`, `s3`. A step that fails prints `setup: <step>: <message>` and the later steps are skipped.
 
 **Lines.** `<prefix> <object kind> <name>[: <detail>]`:
 
@@ -276,54 +311,49 @@ Steps run in this order: `postgres`, `labels`, `tech`, `forgejo`, `ollama`, `s3`
 |---|---|
 | `+` | create |
 | `~` | update |
-| `-` | remove (with `--prune`, or by `kh label remove`, `kh group remove` and `kh repo remove`) |
-| `!` | refused: a change the script will not make, for example `! group all: changed repo; remove the group and add a new one` |
-| `?` | unmanaged object (`? unmanaged`) |
-| `i` | information (`i webhook secret not verifiable`, `i owners: <logins> can bypass protection`, `i slack hook <repo>: url not verifiable`) |
+| `-` | remove (with `--prune`, or by `kh label remove` and `kh group remove`; the governance step removes categories and policies that left `kh.yaml` without `--prune`) |
+| `!` | refused: a change the script will not make |
+| `?` | unmanaged object |
+| `i` | information |
 
 Drift is any `+`, `~`, `-` or `!` line. `?` and `i` lines never change an exit code.
 
 **Exit codes.** `plan`: 0 no drift, 1 drift, 2 error. `apply`: 0, or 2 when an error occurred or any `!` line remains.
 
-**Credential files.** Never in the YAML: `KH_SETUP_PG_ADMIN_DSN_FILE` (optional), `KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE`, `KH_SETUP_SLACK_WEBHOOKS_FILE` (optional), and the existing `KH_DB_*_PASSWORD_FILE`, `KH_FORGEJO_URL`, `KH_FORGEJO_BOT_TOKEN_FILE`, `KH_FORGEJO_INDEXER_TOKEN_FILE`, `KH_WEBHOOK_HMAC_FILE`, `KH_OLLAMA_URL`, `KH_EMBED_MODEL`, `KH_S3_*`. A missing required file prints `setup: <name> is not set` and exits 2. Setup never creates Forgejo users or tokens: a missing `bot_login` or `indexer_login` account is an error.
+**Credential files.** Never in the YAML: `KH_SETUP_PG_ADMIN_DSN_FILE` (optional), and the existing `KH_DB_*_PASSWORD_FILE`, `KH_OLLAMA_URL`, `KH_EMBED_MODEL`, `KH_S3_*`. A missing required file prints `setup: <name> is not set` and exits 2.
 
 **Steps.**
 
-1. `postgres`. With an admin DSN: create the roles `kh_migrator`, `kh_app` and `kh_indexer` (passwords from the `KH_DB_*_PASSWORD_FILE` files, re-set on every apply because they cannot be read back), the database owned by `kh_migrator`, `CREATE EXTENSION vector`, then run pending migrations. Without an admin DSN it only checks, and pending migrations count as drift. It then syncs `kh.groups`: groups are added; a removed group goes only with `--prune`, is refused when records exist, and its documents are deleted.
-2. `labels`. Inserts new labels and updates descriptions. A removed label is deleted only with `--prune` and only when unused (`! label <x>: in use`). After a label is added, apply queues one `git_push` job per repo so files rejected for an unknown label are retried.
-3. `tech`. Reports `? tech documents of <repo>: repo is not in tech_repos` for each repo that has T0a documents but is no longer in `tech_repos`; `apply --prune` deletes those documents and the repo's indexed head (`- tech documents of <repo>`). A configured repo is never touched.
-4. `forgejo`. Per group: both teams with exactly the configured members and approvers, the private repo with `main`, the bot (write) and indexer (read) collaborators, and branch protection of `main` (no direct push, merge whitelist the approve team, `required_approvals: 0`, `block_on_rejected_reviews`, `apply_to_admins`), read back after writing. One org webhook (push events) to `<hub_url>/webhooks/forgejo`, with its secret rewritten on every apply; a config without `hub_url` prints `! hub_url: not set`. When token files are set it checks that each token belongs to its configured login and has no excess rights, and lists the Owners-team members. Unmanaged teams and repos print `? unmanaged`; `--prune` removes unmanaged teams and unmanaged Slack repo hooks, and repos are never deleted. For each group with `slack_channel`: one Slack repo hook (`pull_request` events) to the group's URL from `KH_SETUP_SLACK_WEBHOOKS_FILE`, with its URL rewritten on every apply; `apply` for a group without a URL prints `! slack hook <repo>: no URL for group <g> in KH_SETUP_SLACK_WEBHOOKS_FILE` (`plan` does not need the file). A Slack hook on the repo of a group without `slack_channel` prints `? unmanaged slack hook <repo>` and is removed with `--prune`. An archived group keeps its teams; members the config no longer lists are removed from them, none are added.
-5. `ollama`. `plan` checks that the model is listed and that one embedding has length `KH_EMBED_DIM`; `apply` pulls it.
-6. `s3`. Checks that the bucket exists and takes a put, get and delete of `kh-setup-probe/<uuid>`. `apply --create-bucket` also creates a missing bucket (Garage often forbids this to ordinary keys).
+1. `postgres`. With an admin DSN: create the roles `kh_migrator`, `kh_app`, `kh_indexer` and `kh_review` (passwords from the `KH_DB_*_PASSWORD_FILE` files, re-set on every apply because they cannot be read back), the database owned by `kh_migrator`, `CREATE EXTENSION vector`, then run pending migrations (migration 0012 grants to `kh_review`, so the role must exist first). Without an admin DSN it only checks, and pending migrations count as drift. It then syncs `kh.groups`: groups are added; a removed group goes only with `--prune`, is refused when records exist, and its documents are deleted.
+2. `labels`. Inserts new labels and updates descriptions. A removed label is deleted only with `--prune` and only when unused (`! label <x>: in use`).
+3. `governance`. Makes the database copy follow `kh.yaml`: the authority categories (`governance: authority <name>`), the policies (`governance: policy <name>`), the digest of both (`governance: digest`) and the effective approvers, static plus the fresh directory snapshot (`governance: approver <group> <email>`). A key whose policy vanished loses it and its pending revisions are retired. A category still in use cannot be removed (`setup: governance: authority <name> is in use`). `plan` reports drift and exits 1.
+4. `ollama`. `plan` checks that the model is listed and that one embedding has length `KH_EMBED_DIM`; `apply` pulls it.
+5. `s3`. Checks that the bucket exists and takes a put, get and delete of `kh-setup-probe/<uuid>`. `apply --create-bucket` also creates a missing bucket (Garage often forbids this to ordinary keys).
 
-**The tech org.** With `tech_repos` set, `forgejo` also reads `tech_org` and never creates anything there; clones and forks are made by hand. Per tech repo it prints `! tech repo <r>: not in org <tech_org>; create the clone or fork there` when it is missing, gives the indexer read access, and prints `i tech repo <r>: collaborators <logins>` (push access is the trust boundary of T0a). Repos of the org that are not configured print `? unmanaged tech repo <name>`. It adds the org webhook of the tech org (`tech webhook <url>`, `tech hub_url: not set`). It sets no teams, branch protection or repo settings, and `--prune` never touches the tech org. After a new label, `labels` also queues a `git_push` job for each tech repo.
+The setup steps for the Git server and for technical repos no longer exist, and the argument parser refuses their names.
 
 ## kh admin commands
 
-`kh label`, `kh group`, `kh person` and `kh repo` edit `kh.yaml` (comments are kept) and then apply the change to the database and Forgejo. A group cannot be renamed: its name is the audience of every document and record.
+`kh label`, `kh group` and `kh person` edit `kh.yaml` (comments are kept) and then apply the change to the database. A group cannot be renamed: its name is the audience of every document and record.
 
 | Command | Edit of `kh.yaml` | Effect applied |
 |---|---|---|
 | `kh label add NAME [-d TEXT]` | `labels[NAME] = TEXT` (default empty); error if it exists | runs the labels step |
 | `kh label rename NAME TEXT` | new description; the key never changes | runs the labels step |
 | `kh label archive NAME` / `unarchive NAME` | add to / remove from `archived_labels` | none (`kh serve` restarts itself) |
-| `kh label remove NAME` | delete from `labels` and `archived_labels`; refused while a tech repo lists the label | runs the labels step, then removes the label |
+| `kh label remove NAME` | delete from `labels` and `archived_labels`; refused while a policy lists the label | runs the labels step, then removes the label |
 | `kh label list [--json]` | none | none |
-| `kh group add NAME --members A,B --approvers A [--repo R] [--slack-channel #C]` | new group | runs the postgres and forgejo steps for that group |
-| `kh group remove NAME --yes` | delete the group | runs the postgres and forgejo steps for that group (refused while records exist; the Forgejo repo is kept). Without `--yes` the command prints the document count and the kept repo, then exits 2; `--yes` is required also with `--no-apply` |
-| `kh group archive NAME` / `unarchive NAME` | set / delete `archived` | runs the forgejo step for that group |
-| `kh group member add\|remove GROUP LOGIN [--with-approver]` | edit `members` | runs the forgejo step for that group |
-| `kh group approver add\|remove GROUP LOGIN` | edit `approvers` | runs the forgejo step for that group |
+| `kh group add NAME --members A,B --approvers A` | new group | runs the postgres step for that group |
+| `kh group remove NAME --yes` | delete the group | runs the postgres step for that group (refused while records exist; its documents are deleted). Without `--yes` the command prints the document count and exits 2; `--yes` is required also with `--no-apply` |
+| `kh group archive NAME` / `unarchive NAME` | set / delete `archived` | none |
+| `kh group member add\|remove GROUP LOGIN [--with-approver]` | edit `members` | none |
+| `kh group approver add\|remove GROUP LOGIN` | edit `approvers` | none (`kh setup apply` updates the stored approvers) |
 | `kh group list [--json]` | none | none |
 | `kh person add LOGIN EMAIL` | `people[LOGIN] = EMAIL` (lower case) | none |
-| `kh person remove LOGIN [--from-groups]` | delete from `people`; with the flag also from every group's `members` and `approvers` | runs the forgejo step for each group the login was in |
+| `kh person remove LOGIN [--from-groups]` | delete from `people`; with the flag also from every group's `members` and `approvers` | none |
 | `kh person list [--json]` | none | none |
-| `kh repo list [--json]` | none | none; prints `NAME  AUDIENCE  DIRS  LABELS  ORIGIN_URL` (`-` when unset; `--json` gives `origin_url` null) |
-| `kh repo add NAME [--dirs D1,D2] [--labels A,B] [--audience GROUP] [--origin-url URL]` | new entry under `tech_repos`; an omitted flag writes no key (default `dirs: [docs]`, `audience: all`); needs `tech_org`; refused when the repo is not in the tech org (`! tech repo NAME: not in org <tech_org>; create the clone or fork there`, file unchanged) | runs the forgejo step for that repo (indexer read access, collaborators, tech webhook); needs `KH_FORGEJO_URL` and `KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE`, or `--no-apply` followed by `kh setup apply` |
-| `kh repo set NAME [--dirs D1,D2] [--labels A,B] [--audience GROUP] [--origin-url URL]` | change `dirs`, `labels`, `audience` and/or `origin_url`; `--labels ""` clears the labels; `--origin-url ""` removes the key; `--audience` moves the indexed documents to that group on the next sync; at least one flag | none: `kh serve` restarts itself (its worker keeps the old config until then), then its first poll applies it, or run `kh rebuild --repo NAME` |
-| `kh repo remove NAME [--yes]` | delete the entry | deletes its T0a documents and indexed head (`- tech documents of NAME`); with documents it needs `--yes` and otherwise exits 2 with the count; `--no-apply` needs no `--yes` (`kh setup apply --prune` deletes later). The Forgejo repo is kept; `kh serve` must restart at once (it does itself when the watch is on) |
 
-The commands do not edit `tech_org` or a group's `slack_channel` after creation: edit the file by hand, then run `kh setup apply`. There is no `group rename` and no email change for a person.
+The commands do not edit `authority`, `policies` or `directory`: edit the file by hand, then run `kh setup apply`. There is no `group rename` and no email change for a person.
 
 **Common flags.** `--config FILE` (default: the environment variable `KH_CONFIG_FILE`; with neither the command exits 2), `--dry-run` (print the diff and the planned lines, write nothing) and `--no-apply` (edit the file only; then run `kh setup apply`) on every mutating command. `list` commands take `--config` and `--json` and read only the file. A command whose edit changes nothing prints `nothing to change` and exits 0.
 
@@ -331,6 +361,6 @@ The commands do not edit `tech_org` or a group's `slack_channel` after creation:
 
 **`--if-sha256 HEX`** (mutating commands; 64 lower-case hex digits, the SHA-256 of the file text). The command refuses with exit 2 and `admin: kh.yaml changed since the preview; preview again` when the file no longer has that hash. Whatever the flag, the file is read again right before the commit, and a command whose file changed in between stops with `admin: kh.yaml changed while the command ran; run it again`. The panel sends the hash it showed with Preview.
 
-**Stage, apply, commit.** A command stages the new text, validates it as `kh.yaml` and prints the diff. It then applies the change to the database and Forgejo while the old file is still in place, so a refusal at apply time (for example a group that still has records) leaves `kh.yaml` unchanged. Only then is the file replaced; if a later step fails, the file is already changed and `kh setup apply` repairs the rest.
+**Stage, apply, commit.** A command stages the new text, validates it as `kh.yaml` and prints the diff. It then applies the change to the database while the old file is still in place, so a refusal at apply time (for example a group that still has records) leaves `kh.yaml` unchanged. Only then is the file replaced; if a later step fails, the file is already changed and `kh setup apply` repairs the rest.
 
-The commands run where `kh setup` runs, with the `KH_SETUP_*` credential files set, and `kh.yaml` must sit in a writable directory (the file is replaced atomically, so the directory must be writable, not only the file). `kh serve` restarts itself within `KH_CONFIG_WATCH_SECONDS` plus the debounce when the restart policy allows it; with the watch off, restart it by hand, because the hub reads `kh.yaml` at start.
+The commands run where `kh setup` runs and `kh.yaml` must sit in a writable directory (the file is replaced atomically, so the directory must be writable, not only the file). `kh serve` restarts itself within `KH_CONFIG_WATCH_SECONDS` plus the debounce when the restart policy allows it; with the watch off, restart it by hand, because the hub reads `kh.yaml` at start.
