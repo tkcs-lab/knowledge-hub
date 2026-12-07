@@ -94,18 +94,18 @@ async def build_deps(
         if tech_reader is not None:
             await tech_reader.aclose()
         raise
-    worker = None
-    if reader is not None:
-        worker = Worker(
-            indexer_pool,
-            reader,
-            embedder,
-            config,
-            blobs,
-            chunker_version=settings.chunker_version,
-            tech_reader=tech_reader,
-            tech_poll_seconds=settings.tech_poll_minutes * 60,
-        )
+    # The worker runs whenever the database is configured; without Forgejo it has no reader and the
+    # Git handlers stay unregistered (their jobs fail with "no Forgejo reader configured").
+    worker = Worker(
+        indexer_pool,
+        reader,
+        embedder,
+        config,
+        blobs,
+        chunker_version=settings.chunker_version,
+        tech_reader=tech_reader,
+        tech_poll_seconds=settings.tech_poll_minutes * 60 if reader is not None else 0.0,
+    )
     membership = MembershipCache(app_pool, config, settings)
     provider = flow = upstream = None
     own_http: httpx.AsyncClient | None = None

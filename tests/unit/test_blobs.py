@@ -3,9 +3,10 @@ from __future__ import annotations
 import io
 
 import pytest
+from botocore.exceptions import ClientError
 from botocore.response import StreamingBody
 
-from knowledge_hub.blobs import BlobNotFound
+from knowledge_hub.blobs import BlobExistsError, BlobNotFound
 from tests.support.blobs import TEST_BUCKET, TEST_ENDPOINT, MemoryBlobStore, make_s3_store_with_stubber
 
 
@@ -76,3 +77,38 @@ async def test_s3_other_errors_propagate() -> None:
     stubber.add_client_error("get_object", service_error_code="AccessDenied", http_status_code=403)
     with pytest.raises(ClientError):
         await store.get("x")
+
+
+async def test_memory_put_new_refuses_an_existing_key_and_tamper_replaces_bytes() -> None:
+    store = MemoryBlobStore()
+    await store.put_new("k", b"one", "text/plain")
+    with pytest.raises(BlobExistsError):
+        await store.put_new("k", b"two", "text/plain")
+    store.tamper("k", b"forged")
+    assert await store.get("k") == b"forged"
+
+
+async def test_s3_put_new_sends_if_none_match() -> None:
+    store, stubber = make_s3_store_with_stubber()
+    stubber.add_response(
+        "put_object",
+        {},
+        {"Bucket": TEST_BUCKET, "Key": "docs/1", "Body": b"data", "ContentType": "text/markdown",
+         "IfNoneMatch": "*"},
+    )
+    await store.put_new("docs/1", b"data", "text/markdown")
+    stubber.assert_no_pending_responses()
+
+
+async def test_s3_put_new_maps_412_to_blob_exists() -> None:
+    store, stubber = make_s3_store_with_stubber()
+    stubber.add_client_error("put_object", service_error_code="PreconditionFailed", http_status_code=412)
+    with pytest.raises(BlobExistsError):
+        await store.put_new("docs/1", b"data", "text/markdown")
+
+
+async def test_s3_put_new_passes_other_errors_through() -> None:
+    store, stubber = make_s3_store_with_stubber()
+    stubber.add_client_error("put_object", service_error_code="AccessDenied", http_status_code=403)
+    with pytest.raises(ClientError):
+        await store.put_new("docs/1", b"data", "text/markdown")

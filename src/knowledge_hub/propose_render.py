@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from collections.abc import Sequence
 
+from knowledge_hub.revisions.text import check_text  # noqa: F401 - re-exported, moved in plan 3.5
+
 _PATH_RE = re.compile(r"[a-z0-9][a-z0-9/_-]*\.md")
-_BIDI = {chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))}
-_TAG_RE = re.compile(r"</?[A-Za-z]")
 
 
 def validate_path(path: str) -> bool:
@@ -19,16 +18,6 @@ def validate_path(path: str) -> bool:
     if ".." in path or "//" in path:
         return False
     return all(seg and not seg.startswith(".") for seg in path.split("/"))
-
-
-def check_text(text: str) -> bool:
-    """True when ``text`` holds no control character (tab and newline apart), bidi control, comment or tag."""
-    for ch in text:
-        if ch in _BIDI:
-            return False
-        if ch not in "\t\n" and unicodedata.category(ch) == "Cc":
-            return False
-    return "<!--" not in text and _TAG_RE.search(text) is None
 
 
 def _q(value: str) -> str:

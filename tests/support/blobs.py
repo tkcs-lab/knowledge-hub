@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from botocore.stub import Stubber
 
-from knowledge_hub.blobs.s3 import BlobNotFound, S3BlobStore
+from knowledge_hub.blobs.s3 import BlobExistsError, BlobNotFound, S3BlobStore
 
 TEST_ENDPOINT = "http://blobs.test.example:9000"
 TEST_BUCKET = "kh-test"
@@ -16,6 +16,15 @@ class MemoryBlobStore:
 
     async def put(self, key: str, data: bytes, content_type: str) -> None:
         self.objects[key] = (data, content_type)
+
+    async def put_new(self, key: str, data: bytes, content_type: str) -> None:
+        if key in self.objects:
+            raise BlobExistsError(key)
+        self.objects[key] = (data, content_type)
+
+    def tamper(self, key: str, data: bytes) -> None:
+        """Replace the bytes of a stored object, keeping its content type."""
+        self.objects[key] = (data, self.objects[key][1])
 
     async def get(self, key: str) -> bytes:
         try:

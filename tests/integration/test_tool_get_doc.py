@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
+from types import SimpleNamespace
 
 import psycopg
 import pytest
 
 from knowledge_hub.mcp.errors import BAD_GET_ID, NOT_FOUND
+from knowledge_hub.revisions.store import submit
 from tests.support.blobs import MemoryBlobStore
 from tests.support.pg import FRESH_DB
 from tests.support.principals import alice_all, bob_mgmt, dave_none, wf_token
-from tests.support.seed import WHEN, add_doc
-from tests.support.tech import TECH_CONFIG
+from tests.support.seed import WHEN, add_doc, add_record
 
 pytestmark = pytest.mark.integration
 
@@ -23,40 +25,24 @@ def blobs() -> MemoryBlobStore:
 
 
 @pytest.fixture
-def deps(deps, blobs, kh_config):
+def deps(deps, blobs):
     deps.blobs = blobs
-    deps.config = kh_config.model_copy(update={"forgejo_web_url": "https://forgejo.test.example/"})
     return deps
 
 
-async def test_get_doc_returns_the_document(mcp_client, seeded_db):
+async def test_get_doc_returns_a_legacy_document(mcp_client, seeded_db):
     key = seeded_db["documents"]["all"]
     res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{key}"})
     assert not res.is_error, res.text
-    assert res.data == {
-        "id": f"doc:{key}",
-        "tier": "T0",
-        "repo": "kb-all",
-        "path": "all.md",
-        "audience": "all",
-        "labels": [],
-        "title": "Doc all",
-        "body": "Body all",
-        "review_by": "2027-01-01",
-        "stale": False,
-        "commit_sha": "c1",
-        "blob_sha": "blob-all",
-        "supersedes": [],
-        "superseded_by": "",
-        "outdated": False,
-        "source_link": "https://forgejo.test.example/kh/kb-all/src/commit/c1/all.md",
-    }
-
-
-async def test_source_link_is_empty_without_a_web_url(mcp_client, deps, seeded_db, kh_config):
-    deps.config = kh_config
-    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{seeded_db['documents']['all']}"})
-    assert res.data["source_link"] == ""
+    got = res.data
+    assert (got["id"], got["authority"], got["state"], got["audience"]) == (
+        f"doc:{key}", "authoritative", "published", "all")
+    assert (got["title"], got["body"], got["review_by"], got["stale"]) == (
+        "Doc all", "Body all", "2027-01-01", False)
+    assert (got["revision"], got["revision_id"]) == (None, None)
+    assert (got["superseded_by"], got["derived_from"]) == ("", [])
+    for gone in ("tier", "repo", "path", "commit_sha", "blob_sha", "source_link", "outdated"):
+        assert gone not in got
 
 
 async def test_get_doc_returns_the_record_body_from_the_blob_store(mcp_client, seeded_db, blobs, fresh_db):
@@ -68,7 +54,7 @@ async def test_get_doc_returns_the_record_body_from_the_blob_store(mcp_client, s
     assert not res.is_error, res.text
     assert res.data == {
         "id": f"rec:{key}",
-        "tier": "T3",
+        "authority": "unverified",
         "audience": "all",
         "labels": [],
         "title": "Rec all",
@@ -128,11 +114,9 @@ async def test_get_doc_shows_the_supersede_marks_of_a_document(mcp_client, seede
         conn.execute("UPDATE kh.documents SET superseded_by = %s WHERE id = %s", (new, old))
         conn.execute("UPDATE kh.documents SET supersedes = %s WHERE id = %s", (["doc-all"], new))
     res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{old}"})
-    assert (res.data["superseded_by"], res.data["outdated"], res.data["supersedes"]) == (
-        f"doc:{new}", True, [])
+    assert (res.data["superseded_by"], res.data["supersedes"]) == (f"doc:{new}", [])
     res = await mcp_client.call(bob_mgmt, "get_doc", {"id": f"doc:{new}"})
-    assert (res.data["superseded_by"], res.data["outdated"], res.data["supersedes"]) == (
-        "", False, ["doc-all"])
+    assert (res.data["superseded_by"], res.data["supersedes"]) == ("", ["doc-all"])
 
 
 async def test_get_doc_shows_the_outdated_marks_of_a_record(mcp_client, seeded_db, fresh_db):
@@ -148,40 +132,98 @@ async def test_get_doc_shows_the_outdated_marks_of_a_record(mcp_client, seeded_d
 
 
 @pytest.fixture
-def t0a_doc(fresh_db, seeded_db):
+def reference_doc(fresh_db, seeded_db):
     with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
-        return add_doc(conn, repo="ember-core", path="docs/a.md", tier="T0a")
+        return add_doc(conn, repo="ember-core", path="docs/a.md", authority="reference")
 
 
-async def test_get_doc_of_a_t0a_document_has_tier_t0a(mcp_client, t0a_doc):
-    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{t0a_doc}"})
+async def test_get_doc_of_a_reference_document_answers_its_authority(mcp_client, reference_doc):
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{reference_doc}"})
     assert not res.is_error, res.text
-    assert res.data["tier"] == "T0a"
+    assert res.data["authority"] == "reference"
 
 
-T0A_LINK = "https://github.com/acme/ember-core/blob/c1/docs/a.md"
+KEY_SUB = "n8n-token:feed"
 
 
-def _with_origin(origin_url):
-    tech = {"ember-core": TECH_CONFIG.tech_repos["ember-core"].model_copy(update={"origin_url": origin_url})}
-    return TECH_CONFIG.model_copy(update={"tech_repos": tech})
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
-async def test_t0a_source_link_points_to_the_original_repo(mcp_client, deps, t0a_doc):
-    deps.config = _with_origin("https://github.com/acme/ember-core")
-    assert deps.config.forgejo_web_url
-    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{t0a_doc}"})
-    assert res.data["source_link"] == T0A_LINK
+def add_policy(conn, name: str, **over) -> None:
+    row = dict(name=name, audience="all", kind="document", sources=["drive"], scope=[],
+               content_types=["text/markdown"], authority="reference", max_authority="authoritative",
+               labels=[], operations=["create", "update", "withdraw"], publish="auto", on_update="publish",
+               reduced_authority=None, on_source_delete="withdraw", approver_group="mgmt")
+    row.update(over)
+    cols = list(row)
+    conn.execute(f"INSERT INTO kh.policies ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",
+                 list(row.values()))
 
 
-async def test_t0a_source_link_is_empty_without_origin_url(mcp_client, deps, t0a_doc):
-    deps.config = _with_origin(None)
-    assert deps.config.forgejo_web_url
-    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{t0a_doc}"})
-    assert res.data["source_link"] == ""
+async def key_call(cluster, blobs, policy: str, settings):
+    """A tool call as a hub key bound to ``policy`` (kh_app, n8n_workflow)."""
+    conn = await psycopg.AsyncConnection.connect(cluster.dsn("kh_app", FRESH_DB), autocommit=True)
+    await conn.execute(
+        "SELECT set_config('kh.audiences', 'all', false),"
+        " set_config('kh.principal_type', 'n8n_workflow', false),"
+        " set_config('kh.sub', %s, false), set_config('kh.policy', %s, false)", (KEY_SUB, policy))
+    return conn, SimpleNamespace(conn=conn, deps=SimpleNamespace(blobs=blobs, settings=settings))
 
 
-async def test_t0_source_link_still_uses_the_org(mcp_client, deps, seeded_db):
-    deps.config = TECH_CONFIG
-    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{seeded_db['documents']['all']}"})
-    assert res.data["source_link"] == f"https://forgejo.test.example/{TECH_CONFIG.org}/kb-all/src/commit/c1/all.md"
+async def submit_doc(
+    cluster, blobs, settings, body: bytes, policy: str = "auto", ref: str = "drive:a", **rev
+):
+    conn, call = await key_call(cluster, blobs, policy, settings)
+    try:
+        fields = dict(policy=policy, content_type="text/markdown", title="Spec", labels=[],
+                      review_by="2027-01-01", supersedes=[], derived_from=[], authority="",
+                      source_revision="r1", source_url="", summary="")
+        fields.update(rev)
+        return await submit(call, {"source": "drive", "source_ref": ref}, fields, body)
+    finally:
+        await conn.close()
+
+
+@pytest.fixture
+def admin(seeded_db, fresh_db):
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
+        add_policy(conn, "auto")
+        add_policy(conn, "slow", publish="approval", on_update="approval")
+        yield conn
+
+
+async def test_get_doc_returns_authority_and_revision(mcp_client, admin, fresh_db, blobs, app_settings):
+    seed, gone = add_record(admin), add_record(admin)
+    res = await submit_doc(fresh_db, blobs, app_settings, b"# Spec\n\nfirst", title="Spec", labels=[],
+                           derived_from=[f"rec:{seed}", f"rec:{gone}"], source_url="https://x.test/a")
+    admin.execute("DELETE FROM kh.records WHERE id = %s", (gone,))
+    got = (await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{res.document_id}"})).data
+    assert got["id"] == f"doc:{res.document_id}"
+    assert (got["authority"], got["state"], got["audience"]) == ("reference", "published", "all")
+    assert (got["title"], got["body"], got["revision"], got["revision_id"]) == (
+        "Spec", "# Spec\n\nfirst", 1, res.revision_id)
+    assert (got["source"], got["source_ref"], got["source_url"], got["policy"]) == (
+        "drive", "drive:a", "https://x.test/a", "auto")
+    assert (got["submitted_by_type"], got["approved_by"], got["superseded_by"]) == ("n8n_workflow", "", "")
+    assert got["published_at"] and got["supersedes"] == []
+    assert got["derived_from"] == [f"rec:{seed}"]  # a target the caller cannot read is not shown
+    second = await submit_doc(fresh_db, blobs, app_settings, b"# Spec\n\nsecond")
+    got = (await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{res.document_id}"})).data
+    assert (got["body"], got["revision"], got["revision_id"]) == ("# Spec\n\nsecond", 2, second.revision_id)
+    for gone in ("tier", "repo", "path", "commit_sha", "blob_sha", "source_link"):
+        assert gone not in got
+
+
+async def test_get_doc_of_a_pending_document_is_not_found(mcp_client, admin, fresh_db, blobs, app_settings):
+    res = await submit_doc(fresh_db, blobs, app_settings, b"# Spec\n\nwaiting", policy="slow")
+    got = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{res.document_id}"})
+    assert got.is_error and got.text.endswith(NOT_FOUND)
+
+
+async def test_get_doc_fails_closed_on_a_tampered_blob(mcp_client, admin, fresh_db, blobs, app_settings):
+    res = await submit_doc(fresh_db, blobs, app_settings, b"# Spec\n\ntrue")
+    [key] = list(blobs.objects)
+    blobs.tamper(key, b"# Spec\n\nforged")
+    got = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{res.document_id}"})
+    assert got.is_error and "forged" not in got.text

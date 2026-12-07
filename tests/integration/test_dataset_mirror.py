@@ -160,10 +160,10 @@ async def test_embed_record_of_a_row_needs_no_blob_store(world, indexer_pool):
             "SELECT id FROM kh.records WHERE dataset_row = %s", (f"row:deals:{rid}",)
         ).fetchone()[0]
         rows = conn.execute(
-            "SELECT tier, audience, embedding IS NOT NULL, text FROM kh.chunks WHERE record_id = %s",
+            "SELECT authority, audience, embedding IS NOT NULL, text FROM kh.chunks WHERE record_id = %s",
             (rec,),
         ).fetchall()
-    assert rows and all(r[:3] == ("T3", "all", True) for r in rows)
+    assert rows and all(r[:3] == ("unverified", "all", True) for r in rows)
     assert "Acme deal" in rows[0][3] and "hunter2" not in rows[0][3]
 
 

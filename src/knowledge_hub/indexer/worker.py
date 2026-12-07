@@ -9,6 +9,7 @@ from typing import Any
 
 from knowledge_hub.config import KhConfig
 from knowledge_hub.indexer.chunker import chunk_markdown
+from knowledge_hub.indexer.index_document import index_document
 from knowledge_hub.indexer.sync import sync_repo
 
 log = logging.getLogger(__name__)
@@ -168,6 +169,8 @@ class Worker:
             await self._git_push(repo)
         elif kind == "embed_record":
             await self._embed_record(payload)
+        elif kind == "index_document":
+            await index_document(self.pool, self.blobs, self.embedder, self.chunker_version, payload)
         elif kind == "dataset_refresh":
             await self._dataset_refresh(payload)
         else:
