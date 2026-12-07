@@ -1,4 +1,4 @@
-"""search: the graduated overdue weight of T0 hits (plan 3.1)."""
+"""search: the graduated overdue weight of documents (plan 3.1)."""
 
 from __future__ import annotations
 
@@ -117,14 +117,22 @@ async def test_not_yet_flagged_document_is_weighted_without_kh_daily(mcp_client,
     assert base["stale"] is False and graded["stale"] is False
 
 
-async def test_t0a_and_t3_scores_are_unchanged(mcp_client, db, app_settings, as_of):
-    tech = add_chunked_doc(db, "wallaby tech", tier="T0a", review_by=ago(400), stale=True)
+async def test_record_scores_are_unchanged(mcp_client, db, app_settings, as_of):
     rec = add_chunked_record(db, "wallaby record")
     db.commit()
-    for key in (f"doc:{tech}", f"rec:{rec}"):
-        base = await score(mcp_client, app_settings, key, 0, query="wallaby")
-        graded = await score(mcp_client, app_settings, key, 180, 0.2, query="wallaby")
-        assert graded["score"] == base["score"]
+    key = f"rec:{rec}"
+    base = await score(mcp_client, app_settings, key, 0, query="wallaby")
+    graded = await score(mcp_client, app_settings, key, 180, 0.2, query="wallaby")
+    assert graded["score"] == base["score"]
+
+
+async def test_every_document_authority_is_graded(mcp_client, db, app_settings, as_of):
+    ref = add_chunked_doc(db, "wallaby tech", authority="reference", review_by=ago(400))
+    db.commit()
+    key = f"doc:{ref}"
+    base = await score(mcp_client, app_settings, key, 0, query="wallaby")
+    graded = await score(mcp_client, app_settings, key, 180, 0.2, query="wallaby")
+    assert graded["score"] / base["score"] == pytest.approx(overdue_weight(400, 180, 0.2), rel=1e-9)
 
 
 async def test_hidden_hits_keep_the_flat_stale_weight(mcp_client, db, app_settings, as_of):
