@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import time
+import uuid
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,8 +35,9 @@ BROWSER = {"origin": PUBLIC_URL, "sec-fetch-site": "same-origin"}
 async def form_of(st: ReviewStack, rev: str) -> dict[str, str]:
     page = await st.hub.get(f"/review/{rev}")
     assert page.status_code == 200, page.text
-    digest = re.search(r'name="digest" value="([0-9a-f]+)"', page.text)
-    csrf = re.search(r'name="csrf" value="([0-9a-f]{64})"', page.text)
+    decision = page.text[page.text.index('<form class="decision"'):]
+    digest = re.search(r'name="digest" value="([0-9a-f]+)"', decision)
+    csrf = re.search(r'name="csrf" value="([0-9a-f]{64})"', decision)
     assert digest and csrf
     return {"digest": digest.group(1), "csrf": csrf.group(1)}
 
@@ -260,7 +262,7 @@ async def test_stale_digest_reloads(stack):  # noqa: F811
     reloaded = await stack.hub.get(f"/review/{older['revision_id']}")
     assert reloaded.status_code == 200
     assert "This proposal is stale; nothing to decide." in reloaded.text
-    assert 'name="csrf"' not in reloaded.text
+    assert 'class="decision"' not in reloaded.text
 
 
 async def test_logout(stack):  # noqa: F811
@@ -279,8 +281,22 @@ async def test_logout(stack):  # noqa: F811
     assert (await stack.hub.get("/review")).status_code == 200
 
     who = Reviewer(ANN, iat, frozenset({"sales"}), frozenset({"sales"}))
-    assert logout_token(SimpleNamespace(key=KEY), who) == token  # what a sign-out form would carry
-    resp = await stack.hub.post("/review/logout", data={"csrf": token}, headers=BROWSER)
+    assert logout_token(SimpleNamespace(key=KEY), who) == token
+    # every signed-in page carries the sign-out form with that token; posting it signs out
+    pending = await stack.submit("sales-docs", "sales", b"body", title="Plan")
+    form = re.compile(
+        r'<form class="logout" method="post" action="/review/logout">'
+        r'<input type="hidden" name="csrf" value="([0-9a-f]{64})">'
+    )
+    pages = [await stack.hub.get("/review"), await stack.hub.get(f"/review/{pending['revision_id']}"),
+             await stack.hub.get(f"/review/{uuid.uuid4()}")]
+    rev_form = await form_of(stack, pending["revision_id"])
+    pages.append(await decide(stack, pending["revision_id"], {**rev_form, "decision": "maybe"}))
+    for page in pages:
+        found = form.search(page.text)
+        assert found and found.group(1) == token, page.request.url
+    resp = await stack.hub.post("/review/logout", data={"csrf": form.search(pages[0].text).group(1)},
+                                headers=BROWSER)
     assert resp.status_code == 200 and "Signed out" in resp.text
     cleared = next(c for c in resp.headers.get_list("set-cookie") if c.startswith(f"{SESSION_COOKIE}="))
     assert "max-age=0" in cleared.lower() and "secure" in cleared.lower() and "path=/" in cleared.lower()
@@ -288,3 +304,4 @@ async def test_logout(stack):  # noqa: F811
         assert resp.headers.get(name) == value
     after = await stack.hub.get("/review")
     assert after.status_code in (302, 303) and after.headers["location"] == "/review/login"
+    assert not form.search(resp.text)  # the signed-out page offers no sign-out

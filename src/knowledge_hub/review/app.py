@@ -18,7 +18,7 @@ from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
 from knowledge_hub.review import render
-from knowledge_hub.review.actions import build_action_routes
+from knowledge_hub.review.actions import build_action_routes, logout_token
 from knowledge_hub.review.auth import (
     ReviewContext,
     Reviewer,
@@ -97,7 +97,7 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
                 rows = [r for (r,) in await cur.fetchall()]
             # The database lists the groups kh.approvers names; the page also needs today's membership.
             items = [r for r in rows if isinstance(r, dict) and r.get("approver_group") in who.groups]
-        return _html(render.list_page(who.email, groups, items))
+        return _html(render.list_page(who.email, groups, items, logout_csrf=logout_token(ctx, who)))
 
     async def detail(request: Request) -> Response:
         who = current_reviewer(request, ctx)
@@ -114,7 +114,8 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
             base = await _view(conn, str(base_id)) if base_id else None
             authorities = await _authorities(conn, str(view.get("max_authority") or ""))
         if ctx.blobs is None:
-            return _html(render.message_page("Unavailable", UNAVAILABLE, who=who.email), 503)
+            return _html(render.message_page("Unavailable", UNAVAILABLE, who=who.email,
+                                             logout_csrf=logout_token(ctx, who)), 503)
         try:
             new_text = _text(await read_verified(ctx.blobs, view["blob_key"], view["sha256"]))
             old_text = (
@@ -122,16 +123,19 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
             )
         except BlobIntegrityError as exc:
             log.error("review: blob integrity check failed for %s", exc)
-            return _html(render.message_page("Integrity check failed", INTEGRITY, who=who.email), 500)
+            return _html(render.message_page("Integrity check failed", INTEGRITY, who=who.email,
+                                             logout_csrf=logout_token(ctx, who)), 500)
         csrf = csrf_token(ctx.key, who.iat, who.email, rev, str(view.get("digest") or ""))
         return _html(
             render.detail_page(
-                who.email, view, base, old_text, new_text, authorities=authorities, csrf=csrf
+                who.email, view, base, old_text, new_text, authorities=authorities, csrf=csrf,
+                logout_csrf=logout_token(ctx, who),
             )
         )
 
     def _not_found(who: Reviewer) -> Response:
-        return _html(render.message_page("Not found", NOT_FOUND, who=who.email), 404)
+        token = logout_token(ctx, who)
+        return _html(render.message_page("Not found", NOT_FOUND, who=who.email, logout_csrf=token), 404)
 
     async def bare(request: Request) -> Response:
         return empty(404)

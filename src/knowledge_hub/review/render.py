@@ -83,9 +83,23 @@ def diff_html(old: str, new: str, limit: int = MAX_DIFF_LINES) -> str:
     return f'<pre class="diff">{rows}</pre>{tail}'
 
 
-def page(title: str, body: str, *, who: str = "") -> str:
-    """A whole document; ``body`` is HTML built by this module, ``title`` and ``who`` are text."""
+def logout_form(csrf: str) -> str:
+    """The sign-out form posted to ``/review/logout``; ``csrf`` is ``actions.logout_token`` of the person."""
+    return (
+        '<form class="logout" method="post" action="/review/logout">'
+        f'<input type="hidden" name="csrf" value="{esc(csrf)}">'
+        '<button type="submit">Sign out</button></form>'
+    )
+
+
+def page(title: str, body: str, *, who: str = "", logout_csrf: str = "") -> str:
+    """A whole document; ``body`` is HTML built by this module, ``title`` and ``who`` are text.
+
+    A page for a signed-in person (``who``) carries the sign-out form when ``logout_csrf`` is given.
+    """
     signed = f'<span class="who">{esc(who)}</span>' if who else ""
+    if who and logout_csrf:
+        signed += logout_form(logout_csrf)
     return (
         "<!doctype html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
@@ -97,17 +111,20 @@ def page(title: str, body: str, *, who: str = "") -> str:
     )
 
 
-def message_page(title: str, text: str, *, who: str = "") -> str:
-    return page(title, f"<h2>{esc(title)}</h2><p>{esc(text)}</p>", who=who)
+def message_page(title: str, text: str, *, who: str = "", logout_csrf: str = "") -> str:
+    return page(title, f"<h2>{esc(title)}</h2><p>{esc(text)}</p>", who=who, logout_csrf=logout_csrf)
 
 
-def list_page(email: str, groups: Sequence[str], items: Sequence[Mapping[str, Any]]) -> str:
+def list_page(
+    email: str, groups: Sequence[str], items: Sequence[Mapping[str, Any]], *, logout_csrf: str = ""
+) -> str:
     if not groups:
         body = "<h2>Pending proposals</h2><p>You approve no group.</p>"
-        return page("Pending proposals", body, who=email)
+        return page("Pending proposals", body, who=email, logout_csrf=logout_csrf)
     head = f'<p class="muted">Groups you approve: {esc(", ".join(groups))}</p>'
     if not items:
-        return page("Pending proposals", f"<h2>Pending proposals</h2>{head}<p>Nothing waits.</p>", who=email)
+        body = f"<h2>Pending proposals</h2>{head}<p>Nothing waits.</p>"
+        return page("Pending proposals", body, who=email, logout_csrf=logout_csrf)
     rows = "".join(
         "<tr>"
         f'<td><a href="/review/{esc(item.get("id"))}">{esc(item.get("title") or "(untitled)")}</a></td>'
@@ -127,7 +144,8 @@ def list_page(email: str, groups: Sequence[str], items: Sequence[Mapping[str, An
         "<th>Policy</th><th>Authority</th><th>Source</th><th>Submitted by</th><th>Submitted</th>"
         f"</tr></thead><tbody>{rows}</tbody></table>"
     )
-    return page("Pending proposals", f"<h2>Pending proposals</h2>{head}{table}", who=email)
+    body = f"<h2>Pending proposals</h2>{head}{table}"
+    return page("Pending proposals", body, who=email, logout_csrf=logout_csrf)
 
 
 META_FIELDS = (
@@ -210,6 +228,7 @@ def detail_page(
     *,
     authorities: Sequence[str],
     csrf: str,
+    logout_csrf: str = "",
 ) -> str:
     title = str(rev.get("title") or "(untitled)")
     against = "the published revision" if base is not None else "nothing (a new document)"
@@ -224,4 +243,4 @@ def detail_page(
         f"<h3>Text</h3><p class=\"muted\">Compared with {esc(against)}.</p>"
         f"{diff_html(old_text, new_text)}{form}"
     )
-    return page(title, body, who=email)
+    return page(title, body, who=email, logout_csrf=logout_csrf)

@@ -133,12 +133,14 @@ def _html(text: str, status: int = 200) -> Response:
     return secured(HTMLResponse(text, status_code=status))
 
 
-def _message(who: Reviewer, title: str, text: str, status: int, rev: str | None = None) -> Response:
+def _message(
+    ctx: ReviewContext, who: Reviewer, title: str, text: str, status: int, rev: str | None = None
+) -> Response:
     back = (
         f'<p><a href="/review/{render.esc(rev)}">Reload the proposal</a></p>' if rev else ""
     ) + '<p><a href="/review">Pending proposals</a></p>'
     body = f"<h2>{render.esc(title)}</h2><p>{render.esc(text)}</p>{back}"
-    return _html(render.page(title, body, who=who.email), status)
+    return _html(render.page(title, body, who=who.email, logout_csrf=logout_token(ctx, who)), status)
 
 
 async def _view(conn: Any, rev: str) -> dict[str, Any] | None:
@@ -174,19 +176,19 @@ def build_action_routes(ctx: ReviewContext) -> list[Route]:
             return empty(403)
         rev = _rev_id(raw)
         if rev is None or not who.groups:
-            return _message(who, "Not found", NOT_FOUND, 404)
+            return _message(ctx, who, "Not found", NOT_FOUND, 404)
         choice = form.get("decision", "")
         if choice not in DECISIONS:
-            return _message(who, "Invalid decision", BAD_DECISION, 400, rev)
+            return _message(ctx, who, "Invalid decision", BAD_DECISION, 400, rev)
         note = form.get("note", "")
         if len(note) > MAX_NOTE:
-            return _message(who, "Note too long", NOTE_TOO_LONG, 400, rev)
+            return _message(ctx, who, "Note too long", NOTE_TOO_LONG, 400, rev)
         authority = form.get("authority", "").strip()
         try:
             async with review_tx(ctx, who) as conn:
                 view = await _view(conn, rev)
                 if view is None or view.get("approver_group") not in who.groups:
-                    return _message(who, "Not found", NOT_FOUND, 404)
+                    return _message(ctx, who, "Not found", NOT_FOUND, 404)
                 if choice == "approve":
                     cur = await conn.execute(
                         "SELECT kh.publish_revision(%s::uuid, %s, %s)", (rev, digest, authority)
@@ -202,16 +204,16 @@ def build_action_routes(ctx: ReviewContext) -> list[Route]:
         except psycopg.Error as exc:
             state = exc.sqlstate
             if state == "P0K12":
-                return _message(who, "Proposal changed", STALE, 409, rev)
+                return _message(ctx, who, "Proposal changed", STALE, 409, rev)
             if state == "P0K13":
-                return _message(who, "Not found", NOT_FOUND, 404)
+                return _message(ctx, who, "Not found", NOT_FOUND, 404)
             if state == "P0K10":
-                return _message(who, "Authority not permitted", AUTHORITY, 400, rev)
+                return _message(ctx, who, "Authority not permitted", AUTHORITY, 400, rev)
             log.error("review: decision on %s failed (%s): %s", rev, state, type(exc).__name__)
-            return _message(who, "Unavailable", UNAVAILABLE, 503)
+            return _message(ctx, who, "Unavailable", UNAVAILABLE, 503)
         except PoolTimeout:
             log.error("review: no kh_review connection for the decision on %s", rev)
-            return _message(who, "Unavailable", UNAVAILABLE, 503)
+            return _message(ctx, who, "Unavailable", UNAVAILABLE, 503)
         log.info("review: %s %s revision %s", who.sub, DECISIONS[choice], rev)
         title, text = DONE[choice]
         filled = text.format(
@@ -219,7 +221,7 @@ def build_action_routes(ctx: ReviewContext) -> list[Route]:
             title=view.get("title") or "(untitled)",
             authority=result.get("authority") or authority or view.get("authority"),
         )
-        return _message(who, title, filled, 200)
+        return _message(ctx, who, title, filled, 200)
 
     async def logout(request: Request) -> Response:
         passed = await gate(request)
