@@ -16,7 +16,8 @@ TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chun
           "index_jobs", "repo_state", "index_alerts", "usage_events", "record_moves",
           "api_keys", "oauth_clients", "oauth_pending", "oauth_codes", "oauth_tokens", "oauth_consents",
           "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles",
-          "authority", "policies", "governance_state", "approvers", "audit_events")
+          "authority", "policies", "governance_state", "approvers", "audit_events",
+          "document_revisions")
 
 # role -> table -> commands granted (a role or table not listed has no grant)
 ALL = {"SELECT", "INSERT", "UPDATE", "DELETE"}
@@ -33,7 +34,7 @@ GRANTS = {
         "chunks": ALL, "index_jobs": ALL, "repo_state": ALL, "index_alerts": ALL,
         "usage_events": {"SELECT", "DELETE"}, "datasets": {"SELECT"}, "columns": {"SELECT"},
         "authority": {"SELECT"}, "policies": {"SELECT"}, "governance_state": {"SELECT"},
-        "audit_events": {"SELECT"},
+        "audit_events": {"SELECT"}, "document_revisions": ALL,
     },
     "kh_bi": {"datasets": {"SELECT"}, "columns": {"SELECT"}},
 }
@@ -131,7 +132,8 @@ def test_policy_texts(fresh_db):
             " WHERE schemaname = 'kh' AND policyname <> 'kh_migrator_all'"
         ).fetchall()
     by = {(t, p): (cmd, q, w) for t, p, cmd, q, w in rows}
-    assert by[("documents", "kh_app_select")] == ("SELECT", "kh.can_read(audience)", None)
+    assert by[("documents", "kh_app_select")] == (
+        "SELECT", "(kh.can_read(audience) AND (state = 'published'::text))", None)
     assert by[("chunks", "kh_app_select")] == ("SELECT", "kh.can_read(audience)", None)
     assert by[("records", "kh_app_select")] == ("SELECT", "kh.can_read(audience)", None)
     cmd, q, check = by[("records", "kh_app_insert")]
