@@ -55,7 +55,7 @@ class Worker:
             return await cur.fetchone()
 
     async def _embed_record(self, payload: Any) -> None:
-        """Chunk and embed one T3 record; the chunk trigger copies audience and labels from the record.
+        """Chunk and embed one record; the chunk trigger copies audience and labels from the record.
 
         Existing chunks are deleted before the new ones are inserted, in one transaction, so a retry is safe.
         """
