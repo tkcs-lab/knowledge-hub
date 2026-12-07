@@ -113,7 +113,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p11-source-sync-tools
 
-- pending
+- worker: review_url is built from KH_PUBLIC_URL and the review password file setting (/review/<revision id>) and is empty otherwise; sync_document passes authority, supersedes, derived_from and source_revision to kh.submit_revision; withdraw_documents answers withdrawn and not_found
+- review: Checked by diff: the three tools refuse a key without a document policy (audited policy_denied); P0K12 is mapped to document_withdrawn in sync_document only; list_source_documents reads the key's own policy and sources and relies on row-level security for published documents
+- scope: src/knowledge_hub/auth/bearer.py: the three tools join KEY_ONLY_TOOLS; also named by p15-remove-propose
 
 ## p12-review-foundation
 
