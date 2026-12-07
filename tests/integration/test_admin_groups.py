@@ -51,7 +51,7 @@ def db(fresh_db):
 
 def groups(fresh_db):
     with db(fresh_db) as conn:
-        return dict(conn.execute("SELECT name, repo FROM kh.groups").fetchall())
+        return {n for (n,) in conn.execute("SELECT name FROM kh.groups").fetchall()}
 
 
 def test_group_add_without_forge_account(cfg, fresh_db):

@@ -30,7 +30,7 @@ def deps(deps, blobs):
     return deps
 
 
-async def test_get_doc_returns_a_legacy_document(mcp_client, seeded_db):
+async def test_get_doc_returns_a_seeded_document(mcp_client, seeded_db):
     key = seeded_db["documents"]["all"]
     res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{key}"})
     assert not res.is_error, res.text
@@ -39,7 +39,7 @@ async def test_get_doc_returns_a_legacy_document(mcp_client, seeded_db):
         f"doc:{key}", "authoritative", "published", "all")
     assert (got["title"], got["body"], got["review_by"], got["stale"]) == (
         "Doc all", "Body all", "2027-01-01", False)
-    assert (got["revision"], got["revision_id"]) == (None, None)
+    assert got["revision"] == 1 and got["revision_id"]
     assert (got["superseded_by"], got["derived_from"]) == ("", [])
     for gone in ("tier", "repo", "path", "commit_sha", "blob_sha", "source_link", "outdated"):
         assert gone not in got

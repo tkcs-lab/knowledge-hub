@@ -1,4 +1,4 @@
-"""Migration 0009: kh.authority, authority columns kept in step with tier (plan 109, 3.2)."""
+"""Migration 0009: kh.authority and the authority columns of documents, records and chunks (plan 109, 3.2)."""
 
 from __future__ import annotations
 
@@ -23,12 +23,8 @@ def _chunk_authority(conn, chunk_id: str) -> str:
     return conn.execute("SELECT authority FROM kh.chunks WHERE id = %s", (chunk_id,)).fetchone()[0]
 
 
-def _doc(conn, doc_id: str) -> tuple[str, str]:
-    return conn.execute("SELECT tier, authority FROM kh.documents WHERE id = %s", (doc_id,)).fetchone()
-
-
 def test_chunk_carries_owner_authority(mig):
-    doc = add_doc(mig, tier="T0a")
+    doc = add_doc(mig, authority="reference")
     rec = add_record(mig, authority="reference")
     assert _chunk_authority(mig, add_chunk(mig, document_id=doc)) == "reference"
     assert _chunk_authority(mig, add_chunk(mig, record_id=rec)) == "reference"
@@ -42,23 +38,6 @@ def test_authority_change_propagates(mig):
     assert _chunk_authority(mig, chunk) == "authoritative"
     mig.execute("UPDATE kh.documents SET authority = 'unverified' WHERE id = %s", (doc,))
     assert _chunk_authority(mig, chunk) == "unverified"
-
-
-def test_tier_and_authority_stay_in_step(mig):
-    doc = add_doc(mig)
-    assert _doc(mig, doc) == ("T0", "authoritative")
-    mig.execute("UPDATE kh.documents SET tier = 'T0a' WHERE id = %s", (doc,))
-    assert _doc(mig, doc) == ("T0a", "reference")
-    mig.execute("UPDATE kh.documents SET authority = 'authoritative' WHERE id = %s", (doc,))
-    assert _doc(mig, doc) == ("T0", "authoritative")
-    # a category without a tier leaves the tier alone
-    mig.execute("UPDATE kh.documents SET authority = 'unverified' WHERE id = %s", (doc,))
-    assert _doc(mig, doc) == ("T0", "unverified")
-
-
-def test_insert_without_authority_gets_it_from_tier(mig):
-    assert _doc(mig, add_doc(mig)) == ("T0", "authoritative")
-    assert _doc(mig, add_doc(mig, tier="T0a")) == ("T0a", "reference")
 
 
 def test_invalid_group_name_rejected(mig):

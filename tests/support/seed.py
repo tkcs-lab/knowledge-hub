@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 import psycopg
 
 from knowledge_hub.embed.base import FakeEmbedder
+from tests.support.blobs import SEEDED_BODIES
 from tests.support.principals import KH_CONFIG, alice_all, bob_mgmt, carol_hr
 
 WHEN = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
@@ -30,10 +31,12 @@ def _insert(conn: psycopg.Connection, table: str, row: dict) -> str:
 def add_doc(conn: psycopg.Connection, **fields) -> str:
     """Insert a document and, unless it is a draft, its published revision 1; returns the document id.
 
-    ``body`` is the revision's text (only its sha256 is stored; the blob itself is the test's business).
+    ``revision=False`` skips the revision (the test makes its own). ``body`` is the revision's text:
+    its sha256 goes into the row and the text is served by every ``MemoryBlobStore``.
     """
     n = uuid.uuid4().hex
     body = fields.pop("body", "Body")
+    with_revision = fields.pop("revision", True)
     row = dict(
         doc_key=n, audience="all", title="Doc", review_by=date(2027, 1, 1), authority="authoritative",
         source="seed", source_ref=n, state="published",
@@ -41,13 +44,16 @@ def add_doc(conn: psycopg.Connection, **fields) -> str:
     row.update(fields)
     row.setdefault("policy", f"wf-{row['audience']}")
     doc = _insert(conn, "documents", row)
-    if row["state"] != "draft":
+    if with_revision and row["state"] != "draft":
         sha = hashlib.sha256(body.encode()).hexdigest()
+        blob_key = f"docs/{doc}/rev1/{sha}"
+        SEEDED_BODIES[blob_key] = body.encode()
         rev = _insert(
             conn, "document_revisions",
             dict(
-                document_id=doc, number=1, blob_key=f"docs/{doc}/rev1/{sha}", sha256=sha, size=len(body),
+                document_id=doc, number=1, blob_key=blob_key, sha256=sha, size=len(body),
                 content_type="text/markdown", title=row["title"], labels=row.get("labels", []),
+                supersedes=[], derived_from=[],
                 authority=row["authority"], policy=row["policy"], digest=sha,
                 state="published" if row["state"] == "published" else "retired",
                 published_authority=row["authority"],

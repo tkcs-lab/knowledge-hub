@@ -93,6 +93,8 @@ async def test_purge_usage_deletes_only_events_older_than_the_window(world, inde
 async def test_daily_prints_the_usage_purge(world, deps, capsys):
     from knowledge_hub.cli import _daily
 
+    deps.blobs = None
+
     with conn_for(world) as conn:
         add_usage(conn, at=datetime.now(UTC) - timedelta(days=200))
     assert await _daily(deps) == 0
@@ -121,10 +123,10 @@ async def test_withdrawn_document_purged_by_daily(world, indexer_pool):
     blobs = MemoryBlobStore()
     with conn_for(world) as conn:
         old = add_doc(conn, source="drive", source_ref="old", policy="p", state="withdrawn",
-                      withdrawn_at=now - timedelta(days=91))
+                      withdrawn_at=now - timedelta(days=91), revision=False)
         recent = add_doc(conn, source="drive", source_ref="recent", policy="p", state="withdrawn",
-                         withdrawn_at=now - timedelta(days=5))
-        live = add_doc(conn, source="drive", source_ref="live", policy="p")
+                         withdrawn_at=now - timedelta(days=5), revision=False)
+        live = add_doc(conn, source="drive", source_ref="live", policy="p", revision=False)
         out = dict(outdated=True, outdated_at=now, outdated_by="alice")
         named = add_record(conn, replaced_by=f"doc:{old}", **out)
         keep = add_record(conn, replaced_by=f"doc:{live}", **out)
@@ -158,7 +160,7 @@ async def test_document_blob_failures_are_counted(world, indexer_pool):
 
     with conn_for(world) as conn:
         doc = add_doc(conn, source="drive", source_ref="old", policy="p", state="withdrawn",
-                      withdrawn_at=datetime.now(UTC) - timedelta(days=100))
+                      withdrawn_at=datetime.now(UTC) - timedelta(days=100), revision=False)
         conn.execute(
             "INSERT INTO kh.document_revisions (document_id, number, blob_key, policy, digest, state)"
             " VALUES (%s, 1, 'k', 'p', 'd', 'retired')",

@@ -29,7 +29,7 @@ from knowledge_hub.usage import UsageEvent
 MAX_LIST_LIMIT = 50
 
 _DOC_SQL = """
-SELECT id, authority, state, audience, labels, title, body, review_by, stale, source, source_ref, source_url,
+SELECT id, authority, state, audience, labels, title, review_by, stale, source, source_ref, source_url,
        policy, supersedes, superseded_by, published_revision
   FROM kh.documents WHERE id = %s
 """
@@ -174,20 +174,19 @@ async def _visible_links(call: ToolCall, targets: Iterable[str]) -> list[str]:
 async def _get_document(call: ToolCall, key: uuid.UUID) -> dict[str, Any]:
     row = await _one(call, _DOC_SQL, key)
     call.events.append(UsageEvent.opened(f"doc:{row['id']}"))
-    rev: dict[str, Any] | None = None
-    body = row["body"]  # legacy rows keep their body until the reset (p21)
-    if row["published_revision"] is not None:
-        async with call.conn.cursor() as cur:
-            await cur.execute("SELECT kh.published_revision(%s)", (row["id"],))
-            got = await cur.fetchone()
-        rev = got[0] if got is not None else None
-        if rev is None:
-            raise kh_error("not_found", errors.NOT_FOUND)
-        blobs = call.deps.blobs
-        if blobs is None:
-            raise RuntimeError("no blob store configured")
-        body = (await read_verified(blobs, rev["blob_key"], rev["sha256"])).decode("utf-8", errors="replace")
-    derived = await _visible_links(call, rev["derived_from"]) if rev is not None else []
+    if row["published_revision"] is None:
+        raise kh_error("not_found", errors.NOT_FOUND)
+    async with call.conn.cursor() as cur:
+        await cur.execute("SELECT kh.published_revision(%s)", (row["id"],))
+        got = await cur.fetchone()
+    rev = got[0] if got is not None else None
+    if rev is None:
+        raise kh_error("not_found", errors.NOT_FOUND)
+    blobs = call.deps.blobs
+    if blobs is None:
+        raise RuntimeError("no blob store configured")
+    body = (await read_verified(blobs, rev["blob_key"], rev["sha256"])).decode("utf-8", errors="replace")
+    derived = await _visible_links(call, rev["derived_from"])
     return {
         "id": f"doc:{row['id']}",
         "authority": row["authority"],
@@ -196,17 +195,17 @@ async def _get_document(call: ToolCall, key: uuid.UUID) -> dict[str, Any]:
         "labels": call.deps.config.visible_labels(row["labels"] or []),
         "title": row["title"],
         "body": body,
-        "revision": rev["number"] if rev is not None else None,
-        "revision_id": rev["id"] if rev is not None else None,
+        "revision": rev["number"],
+        "revision_id": rev["id"],
         "review_by": _iso(row["review_by"]),
         "stale": bool(row["stale"]),
         "source": row["source"] or "",
         "source_ref": row["source_ref"] or "",
         "source_url": row["source_url"] or "",
         "policy": row["policy"] or "",
-        "submitted_by_type": rev["submitted_by_type"] if rev is not None else "",
-        "approved_by": rev["approved_by"] if rev is not None else "",
-        "published_at": rev["published_at"] if rev is not None else "",
+        "submitted_by_type": rev["submitted_by_type"],
+        "approved_by": rev["approved_by"],
+        "published_at": rev["published_at"],
         "supersedes": list(row["supersedes"] or []),
         "superseded_by": f"doc:{row['superseded_by']}" if row["superseded_by"] is not None else "",
         "derived_from": derived,
@@ -295,7 +294,7 @@ def decode_keyset(
 
 
 _STALE_SQL = """
-SELECT id, repo, path, audience, labels, title, review_by, stale
+SELECT id, audience, labels, title, review_by, stale
   FROM kh.documents
  WHERE stale
    AND superseded_by IS NULL
@@ -340,8 +339,6 @@ async def list_stale(call: ToolCall, audience: str = "", limit: int = 50, cursor
                 "title": r["title"],
                 "audience": r["audience"],
                 "labels": call.deps.config.visible_labels(r["labels"] or []),
-                "repo": r["repo"],
-                "path": r["path"],
                 "review_by": _iso(r["review_by"]),
                 "stale": bool(r["stale"]),
             }

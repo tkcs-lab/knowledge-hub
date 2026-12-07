@@ -62,7 +62,7 @@ def _insert(fresh_db, **fields) -> str:
     with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
         doc = add_chunked_doc(
             conn, "archive probe text", embed=False, labels=["ember", "other"], audience="all",
-            repo="kb-all", **fields,
+            **fields,
         )
         conn.commit()
     return doc

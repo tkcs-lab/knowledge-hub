@@ -46,7 +46,7 @@ async def test_administrator_sets_authority(db, db_settings):
 
 
 async def test_document_authority_reaches_its_chunks_and_revision(db, db_settings):
-    doc = add_chunked_doc(db, "guide text", authority="reference")
+    doc = add_chunked_doc(db, "guide text", authority="reference", revision=False)
     rev = db.execute(
         "INSERT INTO kh.document_revisions (document_id, number, blob_key, policy, digest, state)"
         " VALUES (%s, 1, 'k', 'p', 'd', 'published') RETURNING id",

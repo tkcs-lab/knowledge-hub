@@ -37,18 +37,17 @@ function selectAdd(label, options, onPick) {
 }
 
 function figures(stats) {
+  const byAuthority = (counts) => Object.entries(counts || {}).sort(([a], [b]) => a.localeCompare(b));
+  const chunkTotal = byAuthority(stats.chunks).reduce((sum, [, n]) => sum + n, 0);
   const rows = [
-    ["Documents T0", fmt(stats.documents.T0)],
-    ["Documents T0a", fmt(stats.documents.T0a)],
+    ...byAuthority(stats.documents).map(([name, n]) => [`Documents ${name}`, fmt(n)]),
     ["Stale documents", fmt(stats.stale_documents)],
     ["Records", fmt(stats.records)],
     ["Outdated records", fmt(stats.outdated_records)],
-    ["Chunks T0", fmt(stats.chunks.T0)],
-    ["Chunks T0a", fmt(stats.chunks.T0a)],
-    ["Chunks T3", fmt(stats.chunks.T3)],
+    ...byAuthority(stats.chunks).map(([name, n]) => [`Chunks ${name}`, fmt(n)]),
     [
       "Embedded chunks",
-      `${fmt(stats.embedded_chunks)} of ${fmt(stats.chunks.T0 + stats.chunks.T0a + stats.chunks.T3)}`,
+      `${fmt(stats.embedded_chunks)} of ${fmt(chunkTotal)}`,
     ],
     ["Document characters", fmt(stats.document_chars)],
     ["Last indexed", when(stats.last_indexed_at)],

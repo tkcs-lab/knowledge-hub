@@ -13,7 +13,7 @@ DB = "kh_fresh"
 SUB = "n8n-token:a"
 NOW = datetime.now(UTC)
 TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chunks",
-          "index_jobs", "repo_state", "index_alerts", "usage_events", "record_moves",
+          "index_jobs", "usage_events", "record_moves",
           "api_keys", "oauth_clients", "oauth_pending", "oauth_codes", "oauth_tokens", "oauth_consents",
           "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles",
           "authority", "policies", "governance_state", "approvers", "audit_events",
@@ -31,7 +31,7 @@ GRANTS = {
     },
     "kh_indexer": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": ALL, "records": {"SELECT"},
-        "chunks": ALL, "index_jobs": ALL, "repo_state": ALL, "index_alerts": ALL,
+        "chunks": ALL, "index_jobs": ALL,
         "usage_events": {"SELECT", "DELETE"}, "datasets": {"SELECT"}, "columns": {"SELECT"},
         "authority": {"SELECT"}, "policies": {"SELECT"}, "governance_state": {"SELECT"},
         "audit_events": {"SELECT"}, "document_revisions": ALL,
@@ -88,7 +88,7 @@ def attempt(conn, query, params=()):
 def record_row(audience="all", sub=SUB, **over):
     row = dict(id=uid(), audience=audience, source="meet", source_ref=uid(), title="t",
                blob_key="records/x", excerpt="e", content_type="text/plain", occurred_at=NOW,
-               written_by="kh-bot", created_by_sub=sub, created_by_type="n8n_workflow")
+               written_by="kh-bot", created_by_sub=sub, created_by_type="n8n_workflow", policy="wf")
     row.update(over)
     return row
 
@@ -146,7 +146,7 @@ def test_policy_texts(fresh_db):
         assert by[(t, "kh_app_select")][1] == "true"
         assert by[(t, "kh_indexer_select")][1] == "true"
     assert by[("records", "kh_indexer_select")][1] == "true"
-    for t in ("documents", "chunks", "index_jobs", "repo_state", "index_alerts"):
+    for t in ("documents", "chunks", "index_jobs"):
         assert by[(t, "kh_indexer_all")][0] == "ALL"
     select_qual = by[("usage_events", "kh_app_select")][1]
     assert "cardinality(audiences) > 0" in select_qual and "<@ kh.caller_audiences()" in select_qual
@@ -222,7 +222,7 @@ def test_indexer_writes_documents_and_chunks(seeded_db, fresh_db):
         assert attempt(conn, "UPDATE kh.documents SET title = 'x' WHERE id = %s", [doc]) == 1
         assert attempt(conn, "DELETE FROM kh.chunks") == 6
         assert attempt(conn, "DELETE FROM kh.documents") == 3
-        assert attempt(conn, "INSERT INTO kh.index_jobs (kind) VALUES ('git_push')") == 1
+        assert attempt(conn, "INSERT INTO kh.index_jobs (kind) VALUES ('dataset_refresh')") == 1
 
 
 def test_indexer_cannot_write_records_or_groups(seeded_db, fresh_db):
@@ -230,11 +230,11 @@ def test_indexer_cannot_write_records_or_groups(seeded_db, fresh_db):
         assert attempt(conn, *insert_sql("records", record_row())) is errors.InsufficientPrivilege
         assert attempt(conn, "UPDATE kh.records SET title = 'x'") is errors.InsufficientPrivilege
         assert attempt(conn, "DELETE FROM kh.labels") is errors.InsufficientPrivilege
-        assert attempt(conn, "INSERT INTO kh.groups (name, repo) VALUES ('z', 'kb-z')") \
+        assert attempt(conn, "INSERT INTO kh.groups (name) VALUES ('z')") \
             is errors.InsufficientPrivilege
 
 
-@pytest.mark.parametrize("table", ["index_jobs", "repo_state", "index_alerts",
+@pytest.mark.parametrize("table", ["index_jobs",
                                    "schema_migrations", "record_moves",
                                    "api_keys", "oauth_clients", "oauth_pending", "oauth_codes",
                                    "oauth_tokens", "oauth_consents", "directory_snapshot"])
@@ -248,7 +248,7 @@ def test_app_cannot_update_or_delete(seeded_db, fresh_db, table):
     with role_conn(fresh_db, "kh_app", "all,mgmt,hr") as conn:
         for stmt in (f"UPDATE kh.{table} SET description = description" if table == "labels"
                      else f"UPDATE kh.{table} SET audience = audience" if table != "groups"
-                     else "UPDATE kh.groups SET repo = repo", f"DELETE FROM kh.{table}"):
+                     else "UPDATE kh.groups SET name = name", f"DELETE FROM kh.{table}"):
             assert attempt(conn, stmt) is errors.InsufficientPrivilege, stmt
 
 

@@ -50,7 +50,7 @@ async def test_oldest_review_by_first_then_id(mcp_client, stale_docs):
     assert [d["review_by"] for d in docs] == [f"2025-01-0{n}" for n in (1, 2, 3, 3, 5)]
     assert {d["id"] for d in docs} == {f"doc:{i}" for i in stale_docs["all"]}
     assert res.data["next_cursor"] == ""
-    assert set(docs[0]) == {"id", "title", "audience", "labels", "repo", "path", "review_by", "stale"}
+    assert set(docs[0]) == {"id", "title", "audience", "labels", "review_by", "stale"}
 
 
 async def test_paging_covers_every_row_once(mcp_client, stale_docs):

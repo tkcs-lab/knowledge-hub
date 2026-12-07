@@ -32,17 +32,17 @@ def _record(conn, audience="all", source_ref=None) -> str:
     rid = uid()
     conn.execute(
         "INSERT INTO kh.records (id, audience, source, source_ref, title, blob_key, excerpt, content_type,"
-        " occurred_at, written_by, created_by_sub, created_by_type)"
+        " occurred_at, written_by, created_by_sub, created_by_type, policy)"
         " VALUES (%s, %s, 'meet', %s, 't', 'records/x', 'e', 'text/plain', %s, 'kh-bot', %s,"
-        " 'claude_client')",
+        " 'claude_client', 'wf')",
         (rid, audience, source_ref or uid(), NOW, SUB))
     return rid
 
 
 def _chunk(conn, rid, audience="all"):
     conn.execute(
-        "INSERT INTO kh.chunks (record_id, ordinal, heading_path, text, content_sha, tier)"
-        " VALUES (%s, 0, '', 'hello', 'sha', 'T3')", (rid,))
+        "INSERT INTO kh.chunks (record_id, ordinal, heading_path, text, content_sha)"
+        " VALUES (%s, 0, '', 'hello', 'sha')", (rid,))
 
 
 def move(conn, rid, from_aud, to_aud):
@@ -52,8 +52,8 @@ def move(conn, rid, from_aud, to_aud):
 @pytest.fixture
 def admin(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(DB), autocommit=True) as conn:
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all'), ('mgmt', 'kb-mgmt'),"
-                     " ('hr', 'kb-hr')")
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('all'), ('mgmt'),"
+                     " ('hr')")
         yield conn
 
 

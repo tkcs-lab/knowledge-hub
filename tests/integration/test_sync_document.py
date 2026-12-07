@@ -240,7 +240,7 @@ async def test_sync_source_outside_scope_refused(mcp_client, admin):
     assert rows == [("docs-auto", "source", "sync_document"), ("docs-auto", "content_type", "sync_document"),
                     ("docs-auto", "authority_above_max", "sync_document"),
                     (None, "no_policy", "sync_document"), ("wf-all", "no_policy", "sync_document")]
-    assert _one(admin, "SELECT count(*) FROM kh.document_revisions") == (0,)
+    assert _one(admin, "SELECT count(*) FROM kh.document_revisions WHERE policy NOT LIKE 'wf-%%'") == (0,)
 
 
 async def test_synced_document_with_control_characters_refused(mcp_client, admin, blobs):
@@ -255,7 +255,7 @@ async def test_synced_document_with_control_characters_refused(mcp_client, admin
     nul = await mcp_client.call(auto, "sync_document", _args(body="a\x00b"))
     assert nul.is_error and nul.text.endswith(BAD_ARG.format(name="body"))
     assert _one(admin, "SELECT count(*) FROM kh.documents WHERE source = %s", SOURCE) == (0,)
-    assert _one(admin, "SELECT count(*) FROM kh.document_revisions") == (0,)
+    assert _one(admin, "SELECT count(*) FROM kh.document_revisions WHERE policy NOT LIKE 'wf-%%'") == (0,)
     assert blobs.objects == {}
     ok = await mcp_client.call(auto, "sync_document", _args(body="tab\there\nand a newline"))
     assert not ok.is_error, ok.text
@@ -279,5 +279,5 @@ async def test_sync_links_are_checked(mcp_client, admin):
     res = await mcp_client.call(auto, "sync_document",
                                 _args(derived_from=["rec:00000000-0000-0000-0000-000000000000"]))
     assert res.is_error and res.text.endswith("derived_from or supersedes is invalid")
-    assert _one(admin, "SELECT count(*) FROM kh.document_revisions") == (0,)
+    assert _one(admin, "SELECT count(*) FROM kh.document_revisions WHERE policy NOT LIKE 'wf-%%'") == (0,)
 

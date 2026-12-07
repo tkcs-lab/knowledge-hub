@@ -10,6 +10,10 @@ TEST_ENDPOINT = "http://blobs.test.example:9000"
 TEST_BUCKET = "kh-test"
 
 
+# Bodies of the documents tests.support.seed.add_doc creates, by blob key; every MemoryBlobStore serves them.
+SEEDED_BODIES: dict[str, bytes] = {}
+
+
 class MemoryBlobStore:
     def __init__(self) -> None:
         self.objects: dict[str, tuple[bytes, str]] = {}
@@ -30,6 +34,8 @@ class MemoryBlobStore:
         try:
             return self.objects[key][0]
         except KeyError:
+            if key in SEEDED_BODIES:
+                return SEEDED_BODIES[key]
             raise BlobNotFound(key) from None
 
     async def delete(self, key: str) -> None:

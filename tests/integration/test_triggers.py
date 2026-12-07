@@ -33,7 +33,7 @@ def app_conn(cluster, audiences="all", sub=SUB):
 
 def chunk_row(admin, chunk_id):
     return admin.execute(
-        "SELECT owner_key, tier, audience, labels, stale FROM kh.chunks WHERE id = %s", [chunk_id]
+        "SELECT owner_key, authority, audience, labels, stale FROM kh.chunks WHERE id = %s", [chunk_id]
     ).fetchone()
 
 
@@ -113,9 +113,9 @@ def test_label_guard_sees_rows_the_caller_cannot(admin):
 
 
 def test_chunk_of_a_document_copies_its_owner(admin):
-    d = add_doc(admin, audience="mgmt", repo="kb-mgmt", labels=["ember"], stale=True)
-    c = add_chunk(admin, document_id=d, tier="T3", audience="all", labels=[], stale=False)
-    assert chunk_row(admin, c) == (f"doc:{d}", "T0", "mgmt", ["ember"], True)
+    d = add_doc(admin, audience="mgmt", labels=["ember"], stale=True)
+    c = add_chunk(admin, document_id=d, authority="unverified", audience="all", labels=[], stale=False)
+    assert chunk_row(admin, c) == (f"doc:{d}", "authoritative", "mgmt", ["ember"], True)
     created = admin.execute(
         "SELECT c.owner_created_at = d.indexed_at FROM kh.chunks c"
         " JOIN kh.documents d ON d.id = c.document_id WHERE c.id = %s", [c]).fetchone()
@@ -124,21 +124,21 @@ def test_chunk_of_a_document_copies_its_owner(admin):
 
 def test_chunk_of_a_record_copies_its_owner(admin):
     r = add_record(admin, audience="hr", labels=["other"])
-    c = add_chunk(admin, record_id=r, tier="T0", audience="all", stale=True)
-    assert chunk_row(admin, c) == (f"rec:{r}", "T3", "hr", ["other"], False)
+    c = add_chunk(admin, record_id=r, authority="authoritative", audience="all", stale=True)
+    assert chunk_row(admin, c) == (f"rec:{r}", "unverified", "hr", ["other"], False)
     assert admin.execute(
         "SELECT c.owner_created_at = r.ingested_at FROM kh.chunks c"
         " JOIN kh.records r ON r.id = c.record_id WHERE c.id = %s", [c]).fetchone() == (True,)
 
 
 def test_indexer_inserts_chunks_through_the_trigger(seeded_db, fresh_db, admin):
-    d = add_doc(admin, audience="mgmt", repo="kb-mgmt", labels=["ember"])
+    d = add_doc(admin, audience="mgmt", labels=["ember"])
     with psycopg.connect(fresh_db.dsn("kh_indexer", DB), autocommit=True) as conn:
         cid = str(uuid.uuid4())
         conn.execute(
             "INSERT INTO kh.chunks (id, document_id, owner_key, owner_created_at, ordinal, text, content_sha,"
-            " tier, audience) VALUES (%s, %s, '', now(), 0, 't', 's', 'T3', 'all')", [cid, d])
-    assert chunk_row(admin, cid) == (f"doc:{d}", "T0", "mgmt", ["ember"], False)
+            " authority, audience) VALUES (%s, %s, '', now(), 0, 't', 's', 'unverified', 'all')", [cid, d])
+    assert chunk_row(admin, cid) == (f"doc:{d}", "authoritative", "mgmt", ["ember"], False)
 
 
 def test_document_update_propagates_to_chunks(admin):
@@ -185,8 +185,9 @@ def test_kh_app_insert_queues_an_embed_record_job(seeded_db, fresh_db, admin):
     conn = app_conn(fresh_db, "all")
     conn.execute(
         "INSERT INTO kh.records (id, audience, source, source_ref, title, blob_key, excerpt, content_type,"
-        " occurred_at, written_by, created_by_sub, created_by_type)"
-        " VALUES (%s, 'all', 's', 'r', 't', 'k', 'e', 'text/plain', now(), 'kh-bot', %s, 'n8n_workflow')",
+        " occurred_at, written_by, created_by_sub, created_by_type, policy)"
+        " VALUES (%s, 'all', 's', 'r', 't', 'k', 'e', 'text/plain', now(), 'kh-bot', %s, 'n8n_workflow',"
+        " 'wf')",
         (rid, SUB),
     )
     assert jobs(admin) == [("embed_record", {"id": rid})]
