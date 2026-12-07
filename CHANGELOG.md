@@ -20,6 +20,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 - Revision store: `S3BlobStore.put_new` (`If-None-Match: *`, `BlobExistsError` on 412), `knowledge_hub.revisions` with `submit` (blob first, removed again when the database refuses) and `read_verified` (`BlobIntegrityError` when the SHA-256 differs), and the `index_document` job, which replaces a document's chunks by those of its published revision (`chunks.revision_id`). Pending revisions have no chunks, so they are not searchable.
 - New key tools `sync_document` (creates a document or a revision under the key's document policy: unchanged content creates nothing, the policy publishes at once, publishes with a reduced authority or holds the revision for approval; the answer carries `review_url` when the review page is on), `withdraw_documents` (at most 500 source refs, own policy only, honours `on_source_delete`) and `list_source_documents` (own policy's published documents of a source, paged). Text rules: one-line title, no control or bidirectional characters, no HTML comment or tag.
+- Migration 0016: the admin definers `kh.set_authority` and `kh.move_document` (for `kh_migrator`; each audited) and `kh.documents_purge` (for `kh_indexer`). `kh authority set ID CATEGORY --by EMAIL` sets the authority of any document or record (a dataset mirror record keeps its category), `kh move` moves a document in the database with its revisions and chunks and keeps its `doc:` id (refusing linked, withdrawn and equal-group moves; the answer carries `authority` instead of `tier`), and `kh reindex [--doc ID] [--check]` queues `index_document` jobs for the published documents (printing `queued <n>`) or, with `--check`, lists the documents without chunks and exits 1. A bad settings file or `kh.yaml` prints the error and exits 2.
+- `kh daily` deletes documents withdrawn more than `KH_DOCUMENT_PURGE_DAYS` days ago (default 90, 1 to 3650) with their revisions, chunks and S3 objects, clears the `replaced_by` of records that named them and audits `purged`; it prints a second line `documents purged: <n>`. `kh move` of a record is now audited too.
 
 ### Changed
 
@@ -30,6 +32,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Removed
 
+- The settings `KH_PROPOSE_MAX_BYTES` and `KH_PROPOSE_MAX_OPEN`, and the Forgejo pull-request path of `kh move` for documents.
 - The tool `list_repos`.
 - The tools `propose_doc` and `propose_doc_deletion`: documents enter only through `sync_document`. Browser sign-in tokens (`kh:read`, `kh:write`) now only read, mark records outdated and save queries.
 - The setting `KH_TIER_WEIGHTS`; weights live in the `authority` section of `kh.yaml`.

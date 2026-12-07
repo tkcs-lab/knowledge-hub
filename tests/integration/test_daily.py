@@ -7,9 +7,10 @@ from datetime import UTC, date, datetime, timedelta
 import psycopg
 import pytest
 
-from knowledge_hub.jobs.daily import purge_identity, run_daily
+from knowledge_hub.jobs.daily import purge_documents, purge_identity, run_daily
 from knowledge_hub.jobs.requeue import requeue_embeddings
 from knowledge_hub.jobs.usage import purge_usage
+from tests.support.blobs import MemoryBlobStore
 from tests.support.seed import add_chunk, add_doc, add_record, add_usage
 
 DB = "kh_fresh"
@@ -95,9 +96,11 @@ async def test_daily_prints_the_usage_purge(world, deps, capsys):
     with conn_for(world) as conn:
         add_usage(conn, at=datetime.now(UTC) - timedelta(days=200))
     assert await _daily(deps) == 0
-    assert capsys.readouterr().out.strip().endswith(
+    first, second = capsys.readouterr().out.strip().splitlines()
+    assert first.endswith(
         "usage events purged: 1; dataset history rows purged: 0; records purged: skipped (no blob store)"
     )
+    assert second == "documents purged: skipped (no blob store)"
 
 
 async def test_purge_identity_removes_expired_oauth_state(world, indexer_pool):
@@ -111,3 +114,54 @@ async def test_purge_identity_removes_expired_oauth_state(world, indexer_pool):
     with conn_for(world) as conn:
         assert conn.execute("SELECT count(*) FROM kh.oauth_codes").fetchone() == (1,)
     assert await purge_identity(indexer_pool) == 0
+
+
+async def test_withdrawn_document_purged_by_daily(world, indexer_pool):
+    now = datetime.now(UTC)
+    blobs = MemoryBlobStore()
+    with conn_for(world) as conn:
+        old = add_doc(conn, source="drive", source_ref="old", policy="p", state="withdrawn",
+                      withdrawn_at=now - timedelta(days=91))
+        recent = add_doc(conn, source="drive", source_ref="recent", policy="p", state="withdrawn",
+                         withdrawn_at=now - timedelta(days=5))
+        live = add_doc(conn, source="drive", source_ref="live", policy="p")
+        out = dict(outdated=True, outdated_at=now, outdated_by="alice")
+        named = add_record(conn, replaced_by=f"doc:{old}", **out)
+        keep = add_record(conn, replaced_by=f"doc:{live}", **out)
+        for doc, n in ((old, 1), (old, 2), (recent, 1), (live, 1)):
+            key = f"docs/{doc}/{n}/sha"
+            await blobs.put(key, b"text", "text/markdown")
+            conn.execute(
+                "INSERT INTO kh.document_revisions (document_id, number, blob_key, policy, digest, state)"
+                " VALUES (%s, %s, %s, 'p', 'd', 'retired')",
+                (doc, n, key),
+            )
+    assert await purge_documents(indexer_pool, blobs, 90) == (1, 0)
+    assert sorted(blobs.objects) == sorted(f"docs/{d}/1/sha" for d in (recent, live))
+    with conn_for(world) as conn:
+        assert {r[0] for r in conn.execute("SELECT id::text FROM kh.documents").fetchall()} >= {recent, live}
+        assert old not in {r[0] for r in conn.execute("SELECT id::text FROM kh.documents").fetchall()}
+        assert conn.execute("SELECT count(*) FROM kh.document_revisions").fetchone() == (2,)
+        assert conn.execute(
+            "SELECT id::text, replaced_by FROM kh.records ORDER BY replaced_by"
+        ).fetchall() == [(named, ""), (keep, f"doc:{live}")]
+        assert conn.execute(
+            "SELECT action, target, actor_sub FROM kh.audit_events WHERE action = 'purged'"
+        ).fetchall() == [("purged", f"doc:{old}", None)]
+    assert await purge_documents(indexer_pool, blobs, 90) == (0, 0)
+
+
+async def test_document_blob_failures_are_counted(world, indexer_pool):
+    class Failing(MemoryBlobStore):
+        async def delete(self, key):
+            raise OSError("down")
+
+    with conn_for(world) as conn:
+        doc = add_doc(conn, source="drive", source_ref="old", policy="p", state="withdrawn",
+                      withdrawn_at=datetime.now(UTC) - timedelta(days=100))
+        conn.execute(
+            "INSERT INTO kh.document_revisions (document_id, number, blob_key, policy, digest, state)"
+            " VALUES (%s, 1, 'k', 'p', 'd', 'retired')",
+            (doc,),
+        )
+    assert await purge_documents(indexer_pool, Failing(), 90) == (1, 1)

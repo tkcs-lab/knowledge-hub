@@ -101,7 +101,7 @@ def test_upgrade_from_baseline_adds_columns_and_resets_blob_sha(migrated_db):
     rest = [SUPERSEDE, TECH_TIER, MOVE, IDENTITY, "0007_datasets.sql", "0008_record_delete.sql",
             "0009_authority.sql", "0010_governance.sql", "0011_revisions.sql",
             "0012_submit_definers.sql", "0013_publish_definers.sql",
-            "0014_usage_authority.sql", "0015_key_policy.sql"]
+            "0014_usage_authority.sql", "0015_key_policy.sql", "0016_admin_definers.sql"]
     assert migrate(dsn) == rest
     with psycopg.connect(migrated_db.admin_dsn("kh_upgrade")) as conn:
         assert conn.execute("SELECT supersedes, superseded_by, blob_sha FROM kh.documents WHERE id = %s",
