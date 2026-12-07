@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     oauth_register_per_min: int = Field(30, ge=1, le=1000)
     oauth_authorize_per_min: int = Field(600, ge=1, le=100000)
 
+    review_key_file: Path | None = None
+    review_session_minutes: int = Field(60, ge=5, le=60)
+
     directory_view_seconds: int = Field(30, ge=5, le=600)
     directory_google_credentials_file: Path | None = None
     directory_google_subject: str | None = None
@@ -141,10 +144,20 @@ class Settings(BaseSettings):
                 raise ValueError("KH_OIDC_HOSTED_DOMAINS is required for a Google issuer")
             if self.dev_identity is not None:
                 raise ValueError("KH_DEV_IDENTITY must not be set while OAuth is on")
+        if self.review_key_file is not None and self.db_review_password_file is None:
+            raise ValueError("KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together")
         return self
 
     def _check_public_url(self, url: str) -> None:
         check_public_url(url, self.env, "KH_PUBLIC_URL")
+
+    @property
+    def review_enabled(self) -> bool:
+        return (
+            self.oauth_enabled
+            and self.review_key_file is not None
+            and self.db_review_password_file is not None
+        )
 
     @property
     def oauth_enabled(self) -> bool:
