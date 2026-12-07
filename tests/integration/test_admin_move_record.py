@@ -68,7 +68,7 @@ async def test_move_changes_group_and_keeps_id(deps, db):
     db.commit()
     res = await move(deps, f"rec:{rec}")
     assert res == {
-        "tier": "T3", "id": f"rec:{rec}", "from_group": "all", "to_group": "mgmt", "moved": True
+        "authority": "unverified", "id": f"rec:{rec}", "from_group": "all", "to_group": "mgmt", "moved": True
     }
     assert db.execute("SELECT audience FROM kh.records WHERE id = %s", (rec,)).fetchone() == ("mgmt",)
     db.commit()
@@ -142,3 +142,14 @@ async def test_log_line(deps, db, caplog):
     with caplog.at_level(logging.INFO, logger="knowledge_hub.tools"):
         await move(deps, f"rec:{rec}")
     assert f"move_item sub=admin:{ADMIN} id=rec:{rec} from=all to=mgmt" in caplog.text
+
+
+async def test_move_is_audited(deps, db):
+    rec = add_record(db, authority="reference")
+    db.commit()
+    res = await move(deps, f"rec:{rec}")
+    assert res["authority"] == "reference"
+    assert db.execute(
+        "SELECT actor_sub, action, target, detail FROM kh.audit_events WHERE action = 'moved'"
+    ).fetchall() == [(f"admin:{ADMIN}", "moved", f"rec:{rec}", {"from": "all", "to": "mgmt"})]
+    db.commit()

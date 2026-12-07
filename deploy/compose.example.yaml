@@ -27,11 +27,10 @@ services:
       KH_DB_MIGRATOR_PASSWORD_FILE: /run/secrets/pg_kh_migrator
       KH_DB_APP_PASSWORD_FILE: /run/secrets/pg_kh_app
       KH_DB_INDEXER_PASSWORD_FILE: /run/secrets/pg_kh_indexer
+      # The review page (plan 109): the kh_review role password and the key that signs its sessions.
+      # KH_DB_REVIEW_PASSWORD_FILE: /run/secrets/pg_kh_review
+      # KH_REVIEW_KEY_FILE: /run/secrets/kh_review_key
       KH_CONFIG_FILE: /etc/kh/kh.yaml
-      KH_FORGEJO_URL: "http://forgejo:3000"
-      KH_FORGEJO_BOT_TOKEN_FILE: /run/secrets/kh_hub_bot_token
-      KH_FORGEJO_INDEXER_TOKEN_FILE: /run/secrets/kh_indexer_token
-      KH_WEBHOOK_HMAC_FILE: /run/secrets/kh_webhook_hmac
       KH_EMBED_PROVIDER: ollama
       KH_OLLAMA_URL: "http://ollama:11434"
       KH_S3_ENDPOINT: "http://garage:3900"
@@ -50,9 +49,8 @@ services:
       - pg_kh_migrator
       - pg_kh_app
       - pg_kh_indexer
-      - kh_hub_bot_token
-      - kh_indexer_token
-      - kh_webhook_hmac
+      # - pg_kh_review
+      # - kh_review_key
       - kh_s3_access_key
       - kh_s3_secret_key
       - kh_cursor_key
@@ -111,8 +109,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       KH_ENV: prod
-      # The variables `kh check` and `kh setup plan` need (run by the panel as subprocesses):
-      # KH_DB_*, KH_CONFIG_FILE, KH_FORGEJO_*, KH_WEBHOOK_HMAC_FILE, KH_EMBED_PROVIDER, KH_OLLAMA_URL,
+      # The variables `kh reindex` and `kh setup plan` need (run by the panel as subprocesses):
+      # KH_DB_*, KH_CONFIG_FILE, KH_EMBED_PROVIDER, KH_OLLAMA_URL,
       # KH_S3_*, KH_CURSOR_KEY_FILE and KH_SETUP_*.
       KH_DB_HOST: postgres
       KH_DB_NAME: kh
@@ -120,10 +118,6 @@ services:
       KH_DB_APP_PASSWORD_FILE: /run/secrets/pg_kh_app
       KH_DB_INDEXER_PASSWORD_FILE: /run/secrets/pg_kh_indexer
       KH_CONFIG_FILE: /etc/kh/kh.yaml
-      KH_FORGEJO_URL: "http://forgejo:3000"
-      KH_FORGEJO_BOT_TOKEN_FILE: /run/secrets/kh_hub_bot_token
-      KH_FORGEJO_INDEXER_TOKEN_FILE: /run/secrets/kh_indexer_token
-      KH_WEBHOOK_HMAC_FILE: /run/secrets/kh_webhook_hmac
       KH_EMBED_PROVIDER: ollama
       KH_OLLAMA_URL: "http://ollama:11434"
       KH_S3_ENDPOINT: "http://garage:3900"
@@ -131,9 +125,7 @@ services:
       KH_S3_ACCESS_KEY_FILE: /run/secrets/kh_s3_access_key
       KH_S3_SECRET_KEY_FILE: /run/secrets/kh_s3_secret_key
       KH_CURSOR_KEY_FILE: /run/secrets/kh_cursor_key
-      # Set KH_SETUP_SLACK_WEBHOOKS_FILE and mount it here too when a group has slack_channel; without it a panel change on such a group ends with a ! slack hook line and exit 2.
       KH_SETUP_PG_ADMIN_DSN_FILE: /run/secrets/kh_setup_pg_admin_dsn
-      KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE: /run/secrets/kh_setup_forgejo_admin_token
       # The panel's own sign-in (not KH_PUBLIC_URL or KH_OIDC_*, which belong to the hub).
       KH_PANEL_PUBLIC_URL: "https://kh-admin.example.com"
       KH_PANEL_OIDC_ISSUER: "https://accounts.google.com"
@@ -147,14 +139,10 @@ services:
       - pg_kh_migrator
       - pg_kh_app
       - pg_kh_indexer
-      - kh_hub_bot_token
-      - kh_indexer_token
-      - kh_webhook_hmac
       - kh_s3_access_key
       - kh_s3_secret_key
       - kh_cursor_key
       - kh_setup_pg_admin_dsn
-      - kh_setup_forgejo_admin_token
       - kh_panel_oidc_client_secret
       - kh_panel_session_key
     volumes:
@@ -196,9 +184,8 @@ secrets:
   pg_kh_migrator: {file: /etc/stack-secrets/pg_kh_migrator}
   pg_kh_app: {file: /etc/stack-secrets/pg_kh_app}
   pg_kh_indexer: {file: /etc/stack-secrets/pg_kh_indexer}
-  kh_hub_bot_token: {file: /etc/stack-secrets/kh_hub_bot_token}
-  kh_indexer_token: {file: /etc/stack-secrets/kh_indexer_token}
-  kh_webhook_hmac: {file: /etc/stack-secrets/kh_webhook_hmac}
+  # pg_kh_review: {file: /etc/stack-secrets/pg_kh_review}
+  # kh_review_key: {file: /etc/stack-secrets/kh_review_key}
   kh_s3_access_key: {file: /etc/stack-secrets/kh_s3_access_key}
   kh_s3_secret_key: {file: /etc/stack-secrets/kh_s3_secret_key}
   kh_cursor_key: {file: /etc/stack-secrets/kh_cursor_key}
@@ -207,6 +194,5 @@ secrets:
   kh_directory_google_key: {file: /etc/stack-secrets/kh_directory_google_key}
   kh_directory_keycloak_secret: {file: /etc/stack-secrets/kh_directory_keycloak_secret}
   kh_setup_pg_admin_dsn: {file: /etc/stack-secrets/kh_setup_pg_admin_dsn}
-  kh_setup_forgejo_admin_token: {file: /etc/stack-secrets/kh_setup_forgejo_admin_token}
   kh_panel_oidc_client_secret: {file: /etc/stack-secrets/kh_panel_oidc_client_secret}
   kh_panel_session_key: {file: /etc/stack-secrets/kh_panel_session_key}

@@ -11,7 +11,7 @@ from tests.support.pg import Cluster
 from tests.support.seed import add_doc, add_record
 
 DB = "kh_setup"
-ROLES = ("kh_migrator", "kh_app", "kh_indexer")
+ROLES = ("kh_migrator", "kh_app", "kh_indexer", "kh_review")
 
 
 @pytest.fixture(scope="module")
@@ -41,7 +41,7 @@ def empty(cluster):
 @pytest.fixture
 def settings(cluster, tmp_path):
     files = {}
-    for role in ("migrator", "app", "indexer"):
+    for role in ("migrator", "app", "indexer", "review"):
         f = tmp_path / role
         f.write_text(f"pw-{role}\n")
         files[f"db_{role}_password_file"] = f
@@ -76,7 +76,8 @@ def mig(cluster):
 async def test_plan_apply_converge(empty, settings, capsys):
     s = step(empty, settings)
     planned = lines(await s.plan())
-    for expected in ("+ role kh_migrator", "+ role kh_app", "+ role kh_indexer", "+ role kh_bi",
+    for expected in ("+ role kh_migrator", "+ role kh_app", "+ role kh_indexer", "+ role kh_review",
+                     "+ role kh_bi",
                      f"+ database {DB}", "+ extension vector", "+ migration 0001_baseline.sql",
                      "+ migration 0002_usage_events.sql", "+ migration 0003_supersede.sql",
                      "+ migration 0005_move_record.sql", "+ migration 0006_identity.sql",
@@ -93,12 +94,14 @@ async def test_plan_apply_converge(empty, settings, capsys):
             "SELECT rolcanlogin, rolsuper, rolbypassrls, rolpassword IS NOT NULL OR true FROM pg_roles "
             "WHERE rolname = ANY(%s)", (list(ROLES),)
         ).fetchall()
-        assert len(rows) == 3 and all(r[0] and not r[1] and not r[2] for r in rows)
+        assert len(rows) == 4 and all(r[0] and not r[1] and not r[2] for r in rows)
         assert conn.execute(
             "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=%s", (DB,)
         ).fetchone() == ("kh_migrator",)
         # passwords are re-set on every apply
         before = conn.execute("SELECT rolpassword FROM pg_authid WHERE rolname='kh_app'").fetchone()
+        review = conn.execute("SELECT rolpassword FROM pg_authid WHERE rolname='kh_review'").fetchone()
+        assert review is not None and review[0] is not None  # set from db_review_password_file
     settings.db_app_password_file.write_text("changed")
     await step(empty, settings).apply(False)
     with psycopg.connect(empty.admin_dsn()) as conn:
@@ -118,7 +121,7 @@ async def test_add_group_and_prune(empty, settings):
     assert lines(await small.plan()) == ["? unmanaged group extra"]
     assert lines(await small.apply(False)) == ["? unmanaged group extra"]
     with psycopg.connect(mig(empty), autocommit=True) as conn:
-        add_doc(conn, repo="kb-extra", audience="extra")
+        add_doc(conn, audience="extra")
     assert lines(await small.apply(True)) == ["- group extra"]
     with psycopg.connect(mig(empty)) as conn:
         assert conn.execute("SELECT count(*) FROM kh.documents").fetchone() == (0,)
@@ -143,17 +146,6 @@ async def test_prune_refused_with_records(empty, settings):
     assert out == ["! group extra: still has 1 records"]
     with psycopg.connect(mig(empty)) as conn:
         assert conn.execute("SELECT count(*) FROM kh.groups").fetchone() == (2,)
-
-
-async def test_changed_repo_is_refused(empty, settings, capsys):
-    await step(empty, settings).apply(False)
-    config = cfg()
-    config.groups["all"].repo = "other-repo"
-    s = step(empty, settings, config)
-    out = prefixes(await s.plan())
-    assert len(out) == 1 and out[0].startswith("! group all:")
-    assert await run([s], "apply", False) == 2
-    assert await run([s], "plan", False) == 1
 
 
 async def test_without_admin_dsn(empty, settings):
@@ -186,14 +178,11 @@ async def test_labels(empty, settings):
     s = LabelsStep(config, mig(empty))
     assert lines(await s.plan()) == ["+ label a", "+ label b"]
     out = lines(await s.apply(False))
-    assert out[:2] == ["+ label a", "+ label b"]
-    assert sorted(out[2:]) == ["+ job git_push: kb-all", "+ job git_push: kb-hr"]
+    assert out == ["+ label a", "+ label b"]
     with psycopg.connect(mig(empty)) as conn:
-        assert conn.execute(
-            "SELECT repo FROM kh.index_jobs WHERE kind='git_push' ORDER BY repo"
-        ).fetchall() == [("kb-all",), ("kb-hr",)]
+        assert conn.execute("SELECT count(*) FROM kh.index_jobs").fetchone() == (0,)
     assert await s.plan() == []
-    # description update: no new jobs
+    # description update: still no jobs
     config.labels["a"] = "changed"
     assert lines(await s.plan()) == ["~ label a"]
     assert lines(await s.apply(False)) == ["~ label a"]
@@ -228,15 +217,13 @@ async def test_archived_group_is_kept_by_prune(empty, settings):
         assert conn.execute("SELECT name FROM kh.groups ORDER BY name").fetchall() == [("all",), ("hr",)]
 
 
-async def test_labels_jobs_skip_archived_groups(empty, settings):
+async def test_labels_queue_no_jobs_with_archived_groups(empty, settings):
     await step(empty, settings, cfg(("all", "hr"))).apply(False)
     config = cfg_archived(labels={"a": "first"})
     out = lines(await LabelsStep(config, mig(empty)).apply(False))
-    assert out == ["+ label a", "+ job git_push: kb-all"]
+    assert out == ["+ label a"]
     with psycopg.connect(mig(empty)) as conn:
-        assert conn.execute(
-            "SELECT repo FROM kh.index_jobs WHERE kind='git_push'"
-        ).fetchall() == [("kb-all",)]
+        assert conn.execute("SELECT count(*) FROM kh.index_jobs").fetchone() == (0,)
 
 
 async def test_remove_label_deletes_unused_label_and_refuses_used(empty, settings):
@@ -290,7 +277,7 @@ async def test_remove_group_refuses_records(empty, settings):
 async def test_remove_group_deletes_documents_and_record_moves(empty, settings):
     await step(empty, settings, cfg(("all", "extra"))).apply(False)
     with psycopg.connect(mig(empty), autocommit=True) as conn:
-        add_doc(conn, repo="kb-extra", audience="extra")
+        add_doc(conn, audience="extra")
         conn.execute("INSERT INTO kh.record_moves (audience, source, source_ref) VALUES ('extra', 's', 'r')")
     s = step(empty, settings)
     assert lines([await s.remove_group("extra", write=False)]) == ["- group extra"]
@@ -339,8 +326,8 @@ async def test_group_usage_counts(empty, settings):
     s = step(empty, settings)
     assert await s.group_usage("extra") == (0, 0)
     with psycopg.connect(mig(empty), autocommit=True) as conn:
-        add_doc(conn, repo="kb-extra", audience="extra")
-        add_doc(conn, repo="kb-extra", audience="extra")
+        add_doc(conn, audience="extra")
+        add_doc(conn, audience="extra")
         add_record(conn, audience="extra")
         add_record(conn, audience="all")
     assert await s.group_usage("extra") == (2, 1)
@@ -371,3 +358,24 @@ async def test_bi_roles_in_plan(empty, settings):
         with psycopg.connect(empty.admin_dsn(), autocommit=True) as conn:
             for role in (mapped, stray):
                 conn.execute(f"DROP ROLE IF EXISTS {role}")
+
+
+async def test_review_role_is_created(empty, settings):
+    s = step(empty, settings)
+    assert "+ role kh_review" in lines(await s.plan())
+    await s.apply(False)
+    assert prefixes(await s.plan()) == []
+    with psycopg.connect(empty.admin_dsn()) as conn:
+        assert conn.execute(
+            "SELECT rolcanlogin, rolsuper, rolbypassrls, rolpassword IS NOT NULL FROM pg_authid"
+            " WHERE rolname = 'kh_review'"
+        ).fetchone() == (True, False, False, True)
+    # the role logs in with the password of KH_DB_REVIEW_PASSWORD_FILE (trust auth here) and reads policies
+    with psycopg.connect(empty.dsn("kh_review", DB)) as conn:
+        assert conn.execute("SELECT count(*) FROM kh.policies").fetchone() == (0,)
+    # a role whose attributes drifted is repaired by apply
+    with psycopg.connect(empty.admin_dsn(), autocommit=True) as conn:
+        conn.execute("ALTER ROLE kh_review BYPASSRLS")
+    assert prefixes(await s.plan()) == ["~ role kh_review: attributes"]
+    await s.apply(False)
+    assert prefixes(await s.plan()) == []

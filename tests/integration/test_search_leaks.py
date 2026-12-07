@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from knowledge_hub.embed.base import FakeEmbedder
-from knowledge_hub.mcp.errors import NORMATIVE
 from knowledge_hub.mcp.server import Deps
 from tests.support.bearer import TestBearerResolver
 from tests.support.mcp_client import HOST
@@ -20,6 +19,8 @@ from tests.support.principals import (
 )
 
 pytestmark = pytest.mark.integration
+
+TOP = "authoritative"
 
 CALLERS = [alice_all, bob_mgmt, carol_hr, dave_none, multi, wf_token]
 
@@ -52,7 +53,7 @@ def expected(ids, caller):
 @pytest.mark.parametrize("caller", CALLERS, ids=lambda c: c.sub)
 @pytest.mark.parametrize("query", ["chunk", "Doc Rec"])
 async def test_a_caller_sees_only_held_audiences(mcp_client, seeded_db, caller, query):
-    res = await mcp_client.call(caller, "search", {"query": query, "min_tier": "T3", "limit": 50})
+    res = await mcp_client.call(caller, "search", {"query": query, "limit": 50})
     assert not res.is_error, res.text
     got = res.data["hits"]
     assert {h["audience"] for h in got} <= set(caller.audiences)
@@ -62,7 +63,7 @@ async def test_a_caller_sees_only_held_audiences(mcp_client, seeded_db, caller, 
 
 @pytest.mark.parametrize("caller", CALLERS, ids=lambda c: c.sub)
 async def test_documents_only_search_sees_only_held_documents(mcp_client, seeded_db, caller):
-    res = await mcp_client.call(caller, "search", {"query": "chunk", "limit": 50, "min_tier": "T0"})
+    res = await mcp_client.call(caller, "search", {"query": "chunk", "limit": 50, "min_authority": TOP})
     if not caller.audiences:
         assert not res.is_error and res.data["hits"] == []
         return
@@ -74,23 +75,23 @@ async def test_documents_only_search_sees_only_held_documents(mcp_client, seeded
 
 async def test_dave_none_sees_nothing_anywhere(mcp_client, seeded_db):
     assert dave_none.audiences == frozenset()
-    for tier in ("T0", "T3"):
+    for minimum in ("authoritative", ""):
         for query in ("chunk", "doc", "rec", "Doc all", "hr"):
-            res = await mcp_client.call(dave_none, "search", {"query": query, "min_tier": tier})
-            assert not res.is_error, res.text  # not even NORMATIVE: records are invisible too
+            res = await mcp_client.call(dave_none, "search", {"query": query, "min_authority": minimum})
+            assert not res.is_error, res.text  # not even the below-minimum error: records are invisible too
             assert res.data["hits"] == []
 
 
 async def test_naming_a_foreign_audience_reveals_nothing(mcp_client, seeded_db):
     for foreign in ("hr", "mgmt", "nonexistent"):
-        args = {"query": "chunk", "min_tier": "T3", "audience": foreign}
+        args = {"query": "chunk", "audience": foreign}
         res = await mcp_client.call(alice_all, "search", args)
         assert not res.is_error and res.data["hits"] == []
 
 
-async def test_a_foreign_record_does_not_trigger_normative(mcp_client, seeded_db):
-    # bob's mgmt record matches, but alice cannot see it: she gets an empty result, not NORMATIVE
-    res = await mcp_client.call(alice_all, "search", {"query": "chunk of record mgmt", "min_tier": "T0"})
+async def test_a_foreign_record_does_not_trigger_the_below_minimum_error(mcp_client, seeded_db):
+    # bob's mgmt record matches, but alice cannot see it: she gets an empty result, no error
+    res = await mcp_client.call(alice_all, "search", {"query": "chunk of record mgmt", "min_authority": TOP})
     assert not res.is_error, res.text
-    assert not res.text.endswith(NORMATIVE)
+    assert "only items below" not in res.text
     assert all(h["audience"] == "all" for h in res.data["hits"])

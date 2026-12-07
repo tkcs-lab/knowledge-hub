@@ -16,17 +16,6 @@ The system SHALL resolve, for every request, the set of groups the caller holds:
 - **WHEN** a person signs in with an e-mail that is not in the people mapping
 - **THEN** the caller holds no group and reads nothing
 
-### Requirement: Group names are restricted
-The system SHALL accept a group name only when it starts with a lowercase letter or digit, continues with lowercase letters, digits, underscore or hyphen and is at most 63 characters, SHALL allow each group exactly one repository, and SHALL refuse a caller identity whose audience names do not match that pattern before any query runs.
-
-#### Scenario: Invalid group name in the database
-- **WHEN** a group row with an uppercase name is inserted
-- **THEN** the database rejects it
-
-#### Scenario: Repo shared by two groups
-- **WHEN** two groups are given the same repository
-- **THEN** the database rejects the second
-
 ### Requirement: Row-level security filters by held audience
 The system SHALL enforce, in the database and for every table, forced row-level security under which a caller reads a document, record or chunk only when the row's audience is one of the caller's held groups, so that a caller holding no group, or a group name that does not exist, sees nothing, and a row without an audience is never readable.
 
@@ -67,43 +56,6 @@ The system SHALL answer "not found" for an identifier whose document, record or 
 - **WHEN** a search names an audience the caller does not hold
 - **THEN** the audience is refused or yields no hits and reveals nothing about that group
 
-### Requirement: Tiers set trust and visibility of results
-The system SHALL keep three tiers, T0 (approved documents from group repositories), T0a (technical documents indexed without review, carrying the audience of their repository, default "all") and T3 (records), SHALL store the tier on documents and chunks with chunks inheriting the owner's tier, audience, labels and stale flag, and SHALL propagate later changes of a document's audience, labels, stale flag or tier to its chunks.
-
-#### Scenario: Tier of a technical document
-- **WHEN** a document of tier T0a gets a chunk
-- **THEN** the chunk carries tier T0a
-
-#### Scenario: Audience change propagates
-- **WHEN** a document's audience changes
-- **THEN** its chunks carry the new audience
-
-### Requirement: Search tier filter respects tiers
-The system SHALL search T0, T0a and T3 by default, SHALL restrict to T0 and T0a with min_tier T0a and to T0 only with min_tier T0, SHALL rank T0 above T0a above T3, and SHALL, when min_tier excludes the tier that matched, fail with a message naming the tiers to repeat with ("only T3 records match; repeat with min_tier T3 to see them" or "only T0a documents or T3 records match; repeat with min_tier T0a or T3 to see them").
-
-#### Scenario: Default ranking
-- **WHEN** a T0 document, a T0a document and a T3 record match equally
-- **THEN** they are returned in the order T0, T0a, T3
-
-#### Scenario: Only T3 matches with min_tier T0a
-- **WHEN** only records match a search with min_tier T0a
-- **THEN** it fails with "only T3 records match; repeat with min_tier T3 to see them"
-
-### Requirement: Archived groups act as removed
-The system SHALL treat a group marked archived in the configuration as held by nobody, so that its documents and records are hidden from every caller, no repository of it is indexed, webhook pushes for it are ignored, and writing into it (ingest_record, propose_doc, row writes) is refused, while the stored data stays unchanged in the database.
-
-#### Scenario: Ingest into archived group
-- **WHEN** a record is ingested into an archived group
-- **THEN** the call is refused
-
-#### Scenario: Reads of an archived group
-- **WHEN** a member of an archived group searches
-- **THEN** content of the archived group is not returned
-
-#### Scenario: Tech repo with archived audience
-- **WHEN** a technical repository is configured with an archived group as its audience
-- **THEN** the configuration is refused with "tech repo <repo> audience <group> is archived"
-
 ### Requirement: Archived labels vanish
 The system SHALL hide a label listed as archived from list_labels, from the labels shown in search, get_doc, list_stale and usage results and from search filters (a filter on it finds nothing), and SHALL refuse writes that use it with "unknown label", while the label and the documents that name it stay in the database.
 
@@ -140,3 +92,28 @@ The system SHALL let a caller see a dataset and its columns only when the datase
 #### Scenario: Changing a row's audience
 - **WHEN** an update tries to change a dataset row's audience or key
 - **THEN** the database refuses it
+
+### Requirement: Group names follow the group pattern
+The system SHALL accept a group name only when it starts with a lowercase letter or digit, continues with lowercase letters, digits, underscore or hyphen and is at most 63 characters, and SHALL refuse a caller identity whose audience names do not match before any query runs.
+
+#### Scenario: Invalid group name in the database
+- **WHEN** a group row with an uppercase name is inserted
+- **THEN** the database rejects it
+
+### Requirement: Authority is inherited by chunks
+The system SHALL store on every chunk the authority, audience, labels and stale flag of its owner and SHALL propagate later changes of a document's or record's authority, audience, labels or stale flag to its chunks.
+
+#### Scenario: Chunk carries the owner's authority
+- **WHEN** a chunk is inserted for a reference document
+- **THEN** the chunk carries authority reference
+
+#### Scenario: Authority change propagates
+- **WHEN** a document's authority changes from unverified to authoritative
+- **THEN** its chunks carry authoritative
+
+### Requirement: Archived groups hide all their items
+The system SHALL treat a group marked archived as held by nobody, so that its documents, revisions and records are hidden from every caller and every write into it is refused, without changing the database.
+
+#### Scenario: Archived group's documents are hidden
+- **WHEN** a group is archived
+- **THEN** search and get_doc return none of its documents and sync_document into it is refused

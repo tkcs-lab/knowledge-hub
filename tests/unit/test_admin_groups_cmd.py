@@ -21,13 +21,9 @@ groups:
     members: [alice, bob]
     approvers: [alice]
   dev:
-    repo: kb-dev
     members: [alice, bob]
     approvers: [alice]
-    slack_channel: "#dev"
 """
-
-TECH = TEXT + "tech_org: kh-tech\ntech_repos:\n  core: {}\n"
 
 
 class FakePostgres:
@@ -49,42 +45,13 @@ class FakePostgres:
         return self.usage
 
 
-class FakeForgejo:
-    def __init__(self, calls, missing=(), slack_missing=False):
-        self.calls, self.missing, self.slack_missing = calls, set(missing), slack_missing
-        self.teams = {"dev", "dev-approve"}
-
-    async def sync_group(self, name, *, write):
-        self.calls.append(("sync_group", name, write))
-        out = [Change("i", f"group {name}")]
-        if self.slack_missing:
-            out.append(Change("!", f"slack hook kb-{name}: no URL for group {name}"))
-        return out
-
-    async def remove_group(self, name, *, repo, write):
-        self.calls.append(("fj.remove_group", name, repo, write))
-        if write:
-            self.teams -= {name, f"{name}-approve"}
-        return [Change("-", f"team {name}"), Change("i", f"repo {repo}: kept")]
-
-    async def missing_accounts(self, logins):
-        self.calls.append(("missing_accounts", list(logins)))
-        return [x for x in logins if x in self.missing]
-
-
 class FakeSteps:
     def __init__(self, **kw):
         self.calls = []
         self._pg = FakePostgres(self.calls, **{k: v for k, v in kw.items() if k in ("usage", "refuse")})
-        self._fj = FakeForgejo(
-            self.calls, **{k: v for k, v in kw.items() if k in ("missing", "slack_missing")}
-        )
 
     def postgres(self):
         return self._pg
-
-    def forgejo(self):
-        return self._fj
 
 
 @pytest.fixture
@@ -113,68 +80,10 @@ def test_group_add_edits_and_syncs(cfg, monkeypatch, capsys):
     )
     text = cfg.read_text()
     assert "  ops:\n    members: [alice, bob]\n    approvers: [alice]\n" in text
-    assert steps.calls == [
-        ("missing_accounts", ["alice", "bob"]),
-        ("sync_groups", True),
-        ("sync_group", "ops", True),
-    ]
+    assert steps.calls == [("sync_groups", True)]
     out = capsys.readouterr().out
     assert "a token creator must be a member of the group in kh.yaml" in out
     assert "kh.yaml updated" in out
-
-
-def test_group_add_with_slack_channel(cfg, monkeypatch, capsys):
-    use(monkeypatch)
-    args = ["group", "add", "ops", "--members", "alice", "--approvers", "alice", "--repo", "kb-ops"]
-    assert main(*args, "--slack-channel", "#ops", "--config", str(cfg)) == 0
-    assert cfg.read_text().endswith(
-        "  ops:\n    repo: kb-ops\n    members: [alice]\n    approvers: [alice]\n    slack_channel: '#ops'\n"
-    )
-    assert (
-        main(
-            "group",
-            "add",
-            "x",
-            "--members",
-            "alice",
-            "--approvers",
-            "alice",
-            "--slack-channel",
-            "bad",
-            "--config",
-            str(cfg),
-        )
-        == 2
-    )
-    assert "config:" in capsys.readouterr().out
-
-
-def test_member_add_on_slack_group_without_url_exits_two_but_commits(cfg, monkeypatch, capsys):
-    use(monkeypatch, slack_missing=True)
-    assert main("group", "member", "add", "dev", "carol", "--config", str(cfg)) == 2
-    out = capsys.readouterr().out
-    assert "! slack hook kb-dev: no URL for group dev" in out
-    assert "kh.yaml changed; 1 lines need your attention" in out
-    assert "carol" in cfg.read_text().split("dev:")[1]
-
-
-def test_group_remove_of_all_with_tech_repos_is_refused_by_validation(cfg, monkeypatch, capsys):
-    cfg.write_text(TECH)
-    steps = use(monkeypatch)
-    before = cfg.read_text()
-    assert main("group", "remove", "all", "--yes", "--config", str(cfg)) == 2
-    assert "config: tech repo core audience 'all' is not a group" in capsys.readouterr().out
-    assert cfg.read_text() == before
-    assert steps.calls == []
-
-
-def test_group_add_refuses_missing_account(cfg, monkeypatch, capsys):
-    steps = use(monkeypatch, missing={"carol"})
-    args = ["group", "add", "ops", "--members", "alice,carol", "--approvers", "alice", "--config", str(cfg)]
-    assert main(*args) == 2
-    assert "admin: account carol does not exist in Forgejo; create it first" in capsys.readouterr().out
-    assert cfg.read_text() == TEXT
-    assert ("sync_groups", True) not in steps.calls
 
 
 def test_group_remove_needs_yes_and_shows_counts(cfg, monkeypatch, capsys):
@@ -182,8 +91,7 @@ def test_group_remove_needs_yes_and_shows_counts(cfg, monkeypatch, capsys):
     assert main("group", "remove", "dev", "--config", str(cfg)) == 2
     out = capsys.readouterr().out
     assert (
-        "admin: group dev: removing it deletes 4 documents from the index and keeps the Forgejo repo "
-        "kb-dev; pass --yes to continue" in out
+        "admin: group dev: removing it deletes 4 documents from the index; pass --yes to continue" in out
     )
     assert cfg.read_text() == TEXT
     assert steps.calls == [("group_usage", "dev")]
@@ -206,21 +114,18 @@ def test_group_remove_no_apply_needs_yes(cfg, monkeypatch, capsys):
     assert steps.calls == []
 
 
-def test_group_remove_with_yes_removes_postgres_then_teams(cfg, monkeypatch, capsys):
+def test_group_remove_with_yes_removes_postgres_only(cfg, monkeypatch, capsys):
     steps = use(monkeypatch)
     assert main("group", "remove", "dev", "--yes", "--config", str(cfg)) == 0
-    assert steps.calls == [("pg.remove_group", "dev", True), ("fj.remove_group", "dev", "kb-dev", True)]
+    assert steps.calls == [("pg.remove_group", "dev", True)]
     assert "dev:" not in cfg.read_text()
-    assert (
-        "the Forgejo repo kb-dev is kept; delete it in Forgejo if you want it gone" in capsys.readouterr().out
-    )
+    assert "Forgejo" not in capsys.readouterr().out
 
 
-def test_group_remove_refused_keeps_the_file_and_the_teams(cfg, monkeypatch, capsys):
+def test_group_remove_refused_keeps_the_file(cfg, monkeypatch, capsys):
     steps = use(monkeypatch, refuse=True)
     assert main("group", "remove", "dev", "--yes", "--config", str(cfg)) == 2
     assert cfg.read_text() == TEXT
-    assert steps._fj.teams == {"dev", "dev-approve"}
     assert steps.calls == [("pg.remove_group", "dev", True)]
     assert "kh.yaml unchanged" in capsys.readouterr().out
 
@@ -232,15 +137,7 @@ def test_group_archive_and_unarchive_toggle_the_key(cfg, monkeypatch):
     assert main("group", "archive", "dev", "--config", str(cfg)) == 0  # nothing to change
     assert main("group", "unarchive", "dev", "--config", str(cfg)) == 0
     assert cfg.read_text() == TEXT
-    assert steps.calls == [("sync_group", "dev", True), ("sync_group", "dev", True)]
-
-
-def test_unarchive_prints_rebuild_note(cfg, monkeypatch, capsys):
-    use(monkeypatch)
-    assert main("group", "archive", "dev", "--no-apply", "--config", str(cfg)) == 0
-    capsys.readouterr()
-    assert main("group", "unarchive", "dev", "--config", str(cfg)) == 0
-    assert "run kh rebuild --repo kb-dev" in capsys.readouterr().out
+    assert steps.calls == []
 
 
 def test_member_add_unknown_person(cfg, monkeypatch, capsys):
@@ -251,17 +148,13 @@ def test_member_add_unknown_person(cfg, monkeypatch, capsys):
     assert "admin: unknown group nope" in capsys.readouterr().out
 
 
-def test_member_add_and_remove_sync_the_group(cfg, monkeypatch):
+def test_member_add_and_remove_edit_the_file_only(cfg, monkeypatch):
     steps = use(monkeypatch)
     assert main("group", "member", "add", "dev", "carol", "--config", str(cfg)) == 0
     assert "members: [alice, bob, carol]" in cfg.read_text()
     assert main("group", "member", "remove", "dev", "carol", "--config", str(cfg)) == 0
     assert cfg.read_text() == TEXT
-    assert steps.calls == [
-        ("missing_accounts", ["carol"]),
-        ("sync_group", "dev", True),
-        ("sync_group", "dev", True),
-    ]
+    assert steps.calls == []
 
 
 def test_member_remove_of_approver_needs_flag(cfg, monkeypatch, capsys):
@@ -272,7 +165,7 @@ def test_member_remove_of_approver_needs_flag(cfg, monkeypatch, capsys):
     assert "pass --with-approver" in capsys.readouterr().out
     assert cfg.read_text() == before
     assert main("group", "member", "remove", "dev", "bob", "--with-approver", "--config", str(cfg)) == 0
-    assert steps.calls == [("sync_group", "dev", True)]
+    assert steps.calls == []
     assert "bob" not in cfg.read_text().split("dev:")[1]
 
 
@@ -288,19 +181,17 @@ def test_approver_remove_last_approver(cfg, monkeypatch, capsys):
 def test_group_list_output_and_json(cfg, capsys):
     assert main("group", "list", "--config", str(cfg)) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "NAME  REPO  STATE  MEMBERS  APPROVERS  SLACK",
-        "all  kb-all  active  alice,bob  alice  -",
-        "dev  kb-dev  active  alice,bob  alice  #dev",
+        "NAME  STATE  MEMBERS  APPROVERS",
+        "all  active  alice,bob  alice",
+        "dev  active  alice,bob  alice",
     ]
     assert main("group", "list", "--json", "--config", str(cfg)) == 0
     rows = json.loads(capsys.readouterr().out)
     assert rows[1] == {
         "name": "dev",
-        "repo": "kb-dev",
         "archived": False,
         "members": ["alice", "bob"],
         "approvers": ["alice"],
-        "slack_channel": "#dev",
     }
 
 

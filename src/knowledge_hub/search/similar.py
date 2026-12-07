@@ -13,7 +13,7 @@ log = logging.getLogger("knowledge_hub.tools")
 EMBED_TIMEOUT_S = 5
 
 _SIMILAR_SQL = """
-SELECT c.owner_key, c.tier, 1 - (c.embedding <=> %(qvec)s::vector) AS similarity,
+SELECT c.owner_key, c.authority, 1 - (c.embedding <=> %(qvec)s::vector) AS similarity,
        coalesce(d.title, r.title) AS title
 FROM kh.chunks c
 LEFT JOIN kh.documents d ON d.id = c.document_id
@@ -21,15 +21,12 @@ LEFT JOIN kh.records r ON r.id = c.record_id
 WHERE c.embedding IS NOT NULL AND c.embedding_model = %(model)s AND c.audience = %(audience)s
   AND (d.id IS NULL OR d.superseded_by IS NULL)
   AND (r.id IS NULL OR NOT r.outdated)
-  AND NOT coalesce(d.repo = %(xrepo)s AND d.doc_key = %(xkey)s, false)
 ORDER BY c.embedding <=> %(qvec)s::vector
 LIMIT 50
 """
 
 
-async def similar_items(
-    call: ToolCall, text: str, audience: str, *, exclude_repo: str = "", exclude_key: str = ""
-) -> list[dict[str, Any]]:
+async def similar_items(call: ToolCall, text: str, audience: str) -> list[dict[str, Any]]:
     """Up to ``similar_limit`` items of ``audience`` close to ``text``; any failure gives ``[]``."""
     deps = call.deps
     limit, min_score = deps.settings.similar_limit, deps.settings.similar_min_score
@@ -42,8 +39,6 @@ async def similar_items(
             "qvec": "[" + ",".join(repr(float(x)) for x in vector) + "]",
             "model": embedder.model,
             "audience": audience,
-            "xrepo": exclude_repo,
-            "xkey": exclude_key,
         }
         async with call.conn.transaction():  # a savepoint: a failed lookup must not abort the caller
             async with call.conn.cursor() as cur:
@@ -53,12 +48,12 @@ async def similar_items(
         log.warning("similar items failed: %s", type(exc).__name__)
         return []
     best: dict[str, tuple[str, float, str]] = {}
-    for owner_key, tier, similarity, title in rows:
+    for owner_key, authority, similarity, title in rows:
         if owner_key not in best:  # rows come ordered by distance, so the first is the best
-            best[owner_key] = (tier, float(similarity), title)
+            best[owner_key] = (authority, float(similarity), title)
     out = [
-        {"id": key, "tier": tier, "title": title, "similarity": round(sim, 3)}
-        for key, (tier, sim, title) in best.items()
+        {"id": key, "authority": authority, "title": title, "similarity": round(sim, 3)}
+        for key, (authority, sim, title) in best.items()
         if sim >= min_score
     ]
     return out[:limit]

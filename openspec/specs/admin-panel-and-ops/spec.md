@@ -115,25 +115,6 @@ The system SHALL refuse with 403 and error "csrf" any POST, PUT, PATCH or DELETE
 - **WHEN** a POST to /api/ops has a content type other than application/json
 - **THEN** the response is 403 with error "csrf"
 
-### Requirement: Read API
-The system SHALL serve to signed-in administrators GET /api/me (email and the SHA-256 of kh.yaml), /api/labels, /api/groups, /api/repos, /api/datasets and /api/pipeline, and SHALL answer 503 with error "config_invalid" when kh.yaml is invalid for the endpoints that read it.
-
-#### Scenario: Me
-- **WHEN** a signed-in administrator requests /api/me
-- **THEN** the response holds their email and config_sha256
-
-#### Scenario: Groups and people
-- **WHEN** /api/groups is requested
-- **THEN** each group lists repo, archived state, slack channel, members, approvers, directory references and stats, and the response lists people by login and email
-
-#### Scenario: Repos
-- **WHEN** /api/repos is requested
-- **THEN** group repos and technical repos are listed with document counts, last indexed head and indexed time
-
-#### Scenario: Invalid config
-- **WHEN** kh.yaml is invalid and /api/labels is requested
-- **THEN** the response is 503 with error "config_invalid"
-
 ### Requirement: Operation allowlist
 The system SHALL accept POST /api/ops only with a JSON object holding op and args and optionally dry_run and config_sha256, SHALL validate every argument against strict patterns, and SHALL answer 400 with error "bad_args" for an unknown operation, a missing or unexpected argument, or an invalid value.
 
@@ -191,21 +172,6 @@ The system SHALL run command operations as kh subprocesses with a minimal enviro
 - **WHEN** the output contains "admin: cannot lock"
 - **THEN** the job is not ok even if the exit code was 0
 
-### Requirement: Pipeline operations in the panel process
-The system SHALL offer operations that run inside the panel process: repo.rebuild (queue a rebuild of a configured repo), jobs.retry (requeue dead jobs, optionally by ids), jobs.reclaim (requeue jobs stuck running for over an hour) and embeddings.requeue.
-
-#### Scenario: Rebuild queued
-- **WHEN** repo.rebuild names a configured repo with no pending job
-- **THEN** the output is "queued rebuild of <repo>"
-
-#### Scenario: Rebuild of unknown repo
-- **WHEN** repo.rebuild names a repo that is not configured
-- **THEN** the job fails with "repo <repo> is not configured"
-
-#### Scenario: Retry and reclaim
-- **WHEN** jobs.retry or jobs.reclaim runs
-- **THEN** the output is "retried N jobs" or "reclaimed N jobs"
-
 ### Requirement: Health checks
 The system SHALL serve GET /api/health with a generated_at time and nine independent checks (config, database, migrations, hub, queue, alerts, indexed, embeddings, directory), each with an id, a status of ok, warn, fail or n/a, and a detail, where one failing check does not stop the others.
 
@@ -225,56 +191,30 @@ The system SHALL serve GET /api/health with a generated_at time and nine indepen
 - **WHEN** directory.provider is none
 - **THEN** the directory check is n/a
 
-### Requirement: Usage event logging
-The system SHALL record one usage event for each first-page search and each document or record opened by a person (a Claude client caller with at least one group), after the tool call, only when KH_USAGE_LOG is true and KH_CURSOR_KEY_FILE is set, storing a keyed hash of the caller instead of their identity and never failing the tool call when the write fails.
+### Requirement: Read API without repositories
+The system SHALL serve to signed-in administrators GET /api/me, /api/labels, /api/groups (archived state, members, approvers, directory references and document and record counts per authority), /api/authority, /api/policies (the database copy and whether it matches kh.yaml), /api/pipeline and /api/health.
 
-#### Scenario: Search logged
-- **WHEN** a person runs search with offset 0
-- **THEN** one event is stored with the query, the minimum tier and the counts of full-text hits per tier
+#### Scenario: Policies API reports drift
+- **WHEN** /api/policies is requested while kh.yaml differs from the database copy
+- **THEN** the response has in_sync false
 
-#### Scenario: Later page
-- **WHEN** a search continues with a cursor for a later page
-- **THEN** no new event is written
+### Requirement: Pipeline operations without repository rebuild
+The system SHALL offer the in-process operations jobs.retry, jobs.reclaim and documents.reindex (queue index_document jobs for every published document), and SHALL no longer offer repo.rebuild.
 
-#### Scenario: Other callers
-- **WHEN** a workflow caller or a caller with no group calls a tool, or logging is off, or no cursor key file is set
-- **THEN** no event is written
+#### Scenario: repo.rebuild is unknown
+- **WHEN** an operation repo.rebuild is posted
+- **THEN** it is answered 400 with "unknown operation"
 
-#### Scenario: Write failure
-- **WHEN** the event write fails
-- **THEN** the tool result is unchanged and the dropped events are counted
+### Requirement: Usage event logging by authority
+The system SHALL log for people only, at offset 0, each search with its query, its min_authority and the counts of full-text matches among top-ranked documents and among records, and each successful get_doc, after the tool's transaction, never failing the tool.
 
-#### Scenario: Normative failure
-- **WHEN** a search fails with a normative-tier error
-- **THEN** its event is still logged
+#### Scenario: Search event stores minimum authority
+- **WHEN** a person searches with min_authority reference
+- **THEN** one event is stored with that min_authority and the two counts
 
-#### Scenario: Retention
-- **WHEN** kh daily runs
-- **THEN** usage events older than KH_USAGE_RETENTION_DAYS are deleted
+### Requirement: Usage tool by authority
+The system SHALL provide the usage tool with view records (records ranked by distinct people, with outranked_authoritative) and view queries (queries with asked_for_authoritative and t3_matches renamed record_matches), listing only what at least two people did.
 
-### Requirement: Usage tool
-The system SHALL provide the usage tool with view records (ranks records the caller may see by distinct people who found or opened them) or queries (searches that no T0 document matched), parameters days, audience, min_people and limit, and SHALL show only activity by people whose groups the caller also holds and only what at least two distinct people did.
-
-#### Scenario: Records ranked
-- **WHEN** usage is called with view records
-- **THEN** items carry id, audience, title, labels, people, opens, searches, outranked_t0, last_seen, sample queries and related T0 documents, ordered by people then opens
-
-#### Scenario: Single person hidden
-- **WHEN** only one person used a record
-- **THEN** it does not appear, and a min_people below 2 is raised to 2
-
-#### Scenario: Clamps
-- **WHEN** days exceeds KH_USAGE_RETENTION_DAYS or limit exceeds 50
-- **THEN** days is set to the retention, limit to 50, and the response reports the values used
-
-#### Scenario: Queries view
-- **WHEN** usage is called with view queries
-- **THEN** items carry query, searches, people, t3_matches, asked_for_t0 and last_seen, and no item exposes who searched or their groups
-
-#### Scenario: Archived labels
-- **WHEN** a record carries an archived label
-- **THEN** that label is left out of the item's labels
-
-#### Scenario: Usage is not logged
-- **WHEN** the usage tool is called
-- **THEN** it writes no usage event
+#### Scenario: Record outranking authoritative documents
+- **WHEN** two people's searches ranked a record above every authoritative hit
+- **THEN** the record's outranked_authoritative is 2

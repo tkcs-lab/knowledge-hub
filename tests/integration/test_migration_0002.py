@@ -10,6 +10,7 @@ import pytest
 from psycopg import errors
 
 from knowledge_hub.db.migrate import migrate
+from tests.support.seed import add_doc
 
 BASELINE = "0001_baseline.sql"
 USAGE = "0002_usage_events.sql"
@@ -54,17 +55,21 @@ def attempt(conn, query, params=()):
         return type(exc)
 
 
-def _record(conn, audience="all") -> str:
+def _record(conn, audience="all", legacy=False) -> str:
+    """A record; ``legacy`` for a schema before 0015, which has no policy column."""
     rid = uid()
+    policy_col, policy_val = ("", "") if legacy else (", policy", ", 'wf'")
     conn.execute(
         "INSERT INTO kh.records (id, audience, source, source_ref, title, blob_key, excerpt, content_type,"
-        " occurred_at, written_by, created_by_sub, created_by_type)"
-        " VALUES (%s, %s, 'meet', %s, 't', 'records/x', 'e', 'text/plain', %s, 'kh-bot', %s, 'n8n_workflow')",
+        f" occurred_at, written_by, created_by_sub, created_by_type{policy_col})"
+        f" VALUES (%s, %s, 'meet', %s, 't', 'records/x', 'e', 'text/plain', %s, 'kh-bot', %s, 'n8n_workflow'"
+        f"{policy_val})",
         (rid, audience, uid(), NOW, SUB))
     return rid
 
 
-def _document(conn, audience="all", blob_sha="b") -> str:
+def _legacy_document(conn, audience="all", blob_sha="b") -> str:
+    """A document as the schema before 0017 stores it (only for the upgrade test)."""
     did = uid()
     conn.execute(
         "INSERT INTO kh.documents (id, repo, path, doc_key, audience, title, body, review_by, commit_sha,"
@@ -73,10 +78,14 @@ def _document(conn, audience="all", blob_sha="b") -> str:
     return did
 
 
+def _document(conn, audience="all") -> str:
+    return add_doc(conn, audience=audience, revision=False)
+
+
 @pytest.fixture
 def admin(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(DB), autocommit=True) as conn:
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all'), ('mgmt', 'kb-mgmt')")
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('all'), ('mgmt')")
         yield conn
 
 
@@ -96,10 +105,13 @@ def test_upgrade_from_baseline_adds_columns_and_resets_blob_sha(migrated_db):
     assert migrate(dsn, stop_after=USAGE) == [BASELINE, USAGE]
     with psycopg.connect(migrated_db.admin_dsn("kh_upgrade"), autocommit=True) as conn:
         conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all')")
-        did = _document(conn, blob_sha="b1")
-        rid = _record(conn)
-    rest = [SUPERSEDE, TECH_TIER, MOVE, IDENTITY, "0007_datasets.sql", "0008_record_delete.sql"]
-    assert migrate(dsn) == rest
+        did = _legacy_document(conn, blob_sha="b1")
+        rid = _record(conn, legacy=True)
+    rest = [SUPERSEDE, TECH_TIER, MOVE, IDENTITY, "0007_datasets.sql", "0008_record_delete.sql",
+            "0009_authority.sql", "0010_governance.sql", "0011_revisions.sql",
+            "0012_submit_definers.sql", "0013_publish_definers.sql",
+            "0014_usage_authority.sql", "0015_key_policy.sql", "0016_admin_definers.sql"]
+    assert migrate(dsn, stop_after="0016_admin_definers.sql") == rest  # 0017 deletes pilot documents
     with psycopg.connect(migrated_db.admin_dsn("kh_upgrade")) as conn:
         assert conn.execute("SELECT supersedes, superseded_by, blob_sha FROM kh.documents WHERE id = %s",
                             (did,)).fetchone() == ([], None, "")

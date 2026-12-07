@@ -22,19 +22,20 @@ KEY_TOOLS = (
     "finish_sync",
     "get_doc",
     "ingest_record",
+    "list_authority",
     "list_datasets",
     "list_groups",
     "list_labels",
-    "list_repos",
+    "list_source_documents",
     "list_stale",
     "mark_record_outdated",
-    "propose_doc",
-    "propose_doc_deletion",
     "query",
     "save_query",
     "search",
+    "sync_document",
     "upsert_rows",
     "usage",
+    "withdraw_documents",
 )
 
 
@@ -59,14 +60,15 @@ async def create_key(
     name: str,
     created_by: str,
     expires_days: int | None = None,
+    policy: str | None = None,
 ) -> str:
     """Insert a key row and return the full key (shown once). ``conn`` is an async connection."""
     key_id, full, digest = new_key()
     await conn.execute(
-        "INSERT INTO kh.api_keys (id, secret_sha256, name, audience, tools, created_by, expires_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s,"
+        "INSERT INTO kh.api_keys (id, secret_sha256, name, audience, tools, created_by, policy, expires_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s,"
         " CASE WHEN %s::int IS NULL THEN NULL ELSE now() + make_interval(days => %s::int) END)",
-        (key_id, digest, name, group, list(tools), created_by, expires_days, expires_days),
+        (key_id, digest, name, group, list(tools), created_by, policy, expires_days, expires_days),
     )
     return full
 
@@ -77,11 +79,13 @@ async def verify_key(pool: Any, config: Any, text: str) -> Caller | None:
         return None
     key_id, secret = parsed
     async with pool.connection() as conn:
-        cur = await conn.execute("SELECT secret_sha256, audience, tools FROM kh.api_key_get(%s)", (key_id,))
+        cur = await conn.execute(
+            "SELECT secret_sha256, audience, tools, policy FROM kh.api_key_get(%s)", (key_id,)
+        )
         row = await cur.fetchone()
         if row is None:
             return None
-        stored, audience, tools = row
+        stored, audience, tools, policy = row
         given = hashlib.sha256(secret.encode("ascii")).digest()
         if not hmac.compare_digest(bytes(stored), given):
             return None
@@ -95,4 +99,5 @@ async def verify_key(pool: Any, config: Any, text: str) -> Caller | None:
         audiences=frozenset({audience}),
         token_id=key_id,
         tools=frozenset(tools),
+        policy=policy,
     )

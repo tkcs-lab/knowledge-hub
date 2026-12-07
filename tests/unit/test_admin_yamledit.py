@@ -141,8 +141,7 @@ def test_golden_remove_label_keeps_other_comments(tmp_path):
     removed, added = _changed(yamledit.unified_diff(doc.text, new))
     assert removed == ["  product:ember: Ember product"]
     assert added == []
-    assert "# Technical repos (tier T0a" in new
-    assert "#   ember-core:" in new
+    assert "#     directory:" in new
     assert "# archived_labels:" in new
 
 

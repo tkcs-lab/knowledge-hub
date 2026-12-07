@@ -64,17 +64,6 @@ The system SHALL accept access tokens that start with kha_ when OAuth is on, req
 - **WHEN** a user loses group membership between two calls with the same token
 - **THEN** the second call sees the reduced audiences
 
-### Requirement: Scope-based tool allowlists
-The system SHALL give an OAuth caller the read tools for the kh:read scope and the write tools (mark_record_outdated, propose_doc, propose_doc_deletion, save_query) for the kh:write scope, never the ingest, row-write, delete_records or finish_sync tools, and no tools when no scope is held.
-
-#### Scenario: Read scope only
-- **WHEN** a token with only kh:read calls propose_doc
-- **THEN** the tool answers "this credential may not call this tool"
-
-#### Scenario: Ingest tools
-- **WHEN** a token with kh:read and kh:write calls ingest_record or upsert_rows
-- **THEN** the call is refused with "this credential may not call this tool"
-
 ### Requirement: Key tool allowlist enforced before execution
 The system SHALL refuse a tool outside a hub key's allowlist with "this credential may not call this tool" without running the tool, and SHALL refuse any call whose dispatched tool name or arguments differ from the request body that was authenticated, with the text "internal error (ref <id>)".
 
@@ -115,17 +104,16 @@ The system SHALL return tool failures only as fixed texts from its catalogue (fo
 - **WHEN** a tool raises an unexpected error
 - **THEN** the caller sees only "internal error (ref <id>)" and the id is logged
 
-### Requirement: kh key command
-The system SHALL provide `kh key create`, `kh key list` and `kh key revoke`; create requires an active group, a name of letters, digits, spaces, dot, underscore or hyphen, and known tool names, prints the key once or writes it with owner-only permissions to the --out file; list shows id, name, group, tools, expiry, last use and status (active, expired or revoked), with --json available; revoke marks a key revoked.
+### Requirement: Scope-based tool allowlists for governed tools
+The system SHALL give an OAuth caller the read tools for kh:read and the write tools mark_record_outdated and save_query for kh:write, and SHALL keep ingest_record, delete_records, sync_document, withdraw_documents, list_source_documents and the dataset write tools for hub keys only.
 
-#### Scenario: Unknown tool
-- **WHEN** `kh key create` is given a tool that does not exist
-- **THEN** it prints "key: unknown tool <name>" and exits with 1
+#### Scenario: Read-only token cannot write
+- **WHEN** a token with only kh:read calls mark_record_outdated
+- **THEN** the call is refused with "this credential may not call this tool"
 
-#### Scenario: Inactive group
-- **WHEN** `kh key create --group x` names a group that is not active
-- **THEN** it prints "key: group x is not an active group" and exits with 1
+### Requirement: kh key command with policies
+The system SHALL provide kh key create (an active group, a name, a tool list, an optional expiry and a policy of that group), kh key set-policy KEY POLICY, kh key list (showing the policy) and kh key revoke; revoking a key or removing its policy retires the key's pending revisions.
 
-#### Scenario: Revoke unknown key
-- **WHEN** `kh key revoke` is given an id that does not exist
-- **THEN** it prints "key: <id> not found" and exits with 1
+#### Scenario: Key created with a policy
+- **WHEN** kh key create names a key policy of its group
+- **THEN** the key is stored with that policy and kh key list shows it

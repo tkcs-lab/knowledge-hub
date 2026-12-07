@@ -71,3 +71,29 @@ async def purge_records(indexer_pool: Any, blobs: Any, days: int) -> tuple[int, 
                 row = await cur.fetchone()
                 purged += int(row[0])
     return purged, len(failed)
+
+
+async def purge_documents(indexer_pool: Any, blobs: Any, days: int) -> tuple[int, int]:
+    """Purge documents withdrawn more than ``days`` days ago; return ``(purged, blob_failures)``.
+
+    ``kh.documents_purge`` deletes the rows (revisions and chunks with them) and returns the blob keys in
+    its own transaction; the blobs go after the commit, one by one. A failed delete is logged with its key
+    and counted: the row is gone by then, so the key is the only trace of the orphan.
+    """
+    async with indexer_pool.connection() as conn, conn.transaction():
+        cur = await conn.execute(
+            "SELECT count(*) FROM kh.documents"
+            " WHERE state = 'withdrawn' AND withdrawn_at < now() - make_interval(days => %s::int)",
+            (days,),
+        )
+        purged = int((await cur.fetchone())[0])
+        cur = await conn.execute("SELECT * FROM kh.documents_purge(%s::int)", (days,))
+        keys = [row[0] for row in await cur.fetchall()]
+    failed = 0
+    for key in keys:
+        try:
+            await blobs.delete(key)
+        except Exception:
+            log.warning("document blob delete failed for %s", key)
+            failed += 1
+    return purged, failed

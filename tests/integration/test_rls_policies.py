@@ -13,9 +13,11 @@ DB = "kh_fresh"
 SUB = "n8n-token:a"
 NOW = datetime.now(UTC)
 TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chunks",
-          "index_jobs", "repo_state", "index_alerts", "usage_events", "record_moves",
+          "index_jobs", "usage_events", "record_moves",
           "api_keys", "oauth_clients", "oauth_pending", "oauth_codes", "oauth_tokens", "oauth_consents",
-          "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles")
+          "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles",
+          "authority", "policies", "governance_state", "approvers", "audit_events",
+          "document_revisions")
 
 # role -> table -> commands granted (a role or table not listed has no grant)
 ALL = {"SELECT", "INSERT", "UPDATE", "DELETE"}
@@ -23,15 +25,19 @@ GRANTS = {
     "kh_app": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": {"SELECT"},
         "records": {"SELECT", "INSERT"}, "chunks": {"SELECT"}, "usage_events": {"SELECT", "INSERT"},
-        "datasets": {"SELECT"}, "columns": {"SELECT"},
+        "datasets": {"SELECT"}, "columns": {"SELECT"}, "authority": {"SELECT"},
+        "policies": {"SELECT"}, "governance_state": {"SELECT"},
         "saved_queries": {"SELECT", "INSERT", "UPDATE"}, "dataset_syncs": {"SELECT", "INSERT", "UPDATE"},
     },
     "kh_indexer": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": ALL, "records": {"SELECT"},
-        "chunks": ALL, "index_jobs": ALL, "repo_state": ALL, "index_alerts": ALL,
+        "chunks": ALL, "index_jobs": ALL,
         "usage_events": {"SELECT", "DELETE"}, "datasets": {"SELECT"}, "columns": {"SELECT"},
+        "authority": {"SELECT"}, "policies": {"SELECT"}, "governance_state": {"SELECT"},
+        "audit_events": {"SELECT"}, "document_revisions": ALL,
     },
     "kh_bi": {"datasets": {"SELECT"}, "columns": {"SELECT"}},
+    "kh_review": {"authority": {"SELECT"}, "policies": {"SELECT"}, "approvers": {"SELECT"}},
 }
 DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdated",
             "move_record", "record_moved",
@@ -41,8 +47,11 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "oauth_refresh_use", "oauth_token_revoke", "oauth_family_revoke", "oauth_consent_has",
             "oauth_consent_put", "directory_snapshot_get", "directory_snapshot_put", "oauth_purge",
             "bi_group", "dataset_mirror_row", "dataset_row_sync",
-            "delete_records", "restore_records", "records_purge_claim", "records_purge_delete")
-HELPERS = ("caller_audiences", "caller_sub", "caller_type", "can_read")
+            "delete_records", "restore_records", "records_purge_claim", "records_purge_delete",
+            "audit_put", "approvers_put",
+            "submit_revision", "withdraw_source_documents", "revision_view", "published_revision",
+            "retire_pending", "publish_revision", "decide_revision", "pending_for_reviewer")
+HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 
 def uid() -> str:
@@ -79,7 +88,7 @@ def attempt(conn, query, params=()):
 def record_row(audience="all", sub=SUB, **over):
     row = dict(id=uid(), audience=audience, source="meet", source_ref=uid(), title="t",
                blob_key="records/x", excerpt="e", content_type="text/plain", occurred_at=NOW,
-               written_by="kh-bot", created_by_sub=sub, created_by_type="n8n_workflow")
+               written_by="kh-bot", created_by_sub=sub, created_by_type="n8n_workflow", policy="wf")
     row.update(over)
     return row
 
@@ -126,7 +135,8 @@ def test_policy_texts(fresh_db):
             " WHERE schemaname = 'kh' AND policyname <> 'kh_migrator_all'"
         ).fetchall()
     by = {(t, p): (cmd, q, w) for t, p, cmd, q, w in rows}
-    assert by[("documents", "kh_app_select")] == ("SELECT", "kh.can_read(audience)", None)
+    assert by[("documents", "kh_app_select")] == (
+        "SELECT", "(kh.can_read(audience) AND (state = 'published'::text))", None)
     assert by[("chunks", "kh_app_select")] == ("SELECT", "kh.can_read(audience)", None)
     assert by[("records", "kh_app_select")] == ("SELECT", "kh.can_read(audience)", None)
     cmd, q, check = by[("records", "kh_app_insert")]
@@ -136,7 +146,7 @@ def test_policy_texts(fresh_db):
         assert by[(t, "kh_app_select")][1] == "true"
         assert by[(t, "kh_indexer_select")][1] == "true"
     assert by[("records", "kh_indexer_select")][1] == "true"
-    for t in ("documents", "chunks", "index_jobs", "repo_state", "index_alerts"):
+    for t in ("documents", "chunks", "index_jobs"):
         assert by[(t, "kh_indexer_all")][0] == "ALL"
     select_qual = by[("usage_events", "kh_app_select")][1]
     assert "cardinality(audiences) > 0" in select_qual and "<@ kh.caller_audiences()" in select_qual
@@ -149,7 +159,7 @@ def test_policy_texts(fresh_db):
 
 def test_grant_matrix(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(DB)) as conn:
-        for role in ("kh_app", "kh_indexer", "kh_bi"):
+        for role in ("kh_app", "kh_indexer", "kh_bi", "kh_review"):
             for table in TABLES:
                 for priv in sorted(ALL):
                     got = conn.execute(
@@ -163,14 +173,15 @@ def test_grant_matrix(fresh_db):
                         role, table, priv)
 
 
-def test_roles_are_plain_and_there_are_exactly_four(fresh_db):
+def test_roles_are_plain_and_there_are_exactly_five(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(DB)) as conn:
         rows = conn.execute(
             "SELECT rolname, rolsuper, rolbypassrls, rolcanlogin FROM pg_roles"
             " WHERE rolname LIKE 'kh\\_%' ORDER BY 1"
         ).fetchall()
     assert rows == [("kh_app", False, False, True), ("kh_bi", False, False, False),
-                    ("kh_indexer", False, False, True), ("kh_migrator", False, False, True)]
+                    ("kh_indexer", False, False, True), ("kh_migrator", False, False, True),
+                    ("kh_review", False, False, True)]
 
 
 def test_definers_are_owned_by_migrator_with_a_pinned_search_path(fresh_db):
@@ -211,7 +222,7 @@ def test_indexer_writes_documents_and_chunks(seeded_db, fresh_db):
         assert attempt(conn, "UPDATE kh.documents SET title = 'x' WHERE id = %s", [doc]) == 1
         assert attempt(conn, "DELETE FROM kh.chunks") == 6
         assert attempt(conn, "DELETE FROM kh.documents") == 3
-        assert attempt(conn, "INSERT INTO kh.index_jobs (kind) VALUES ('git_push')") == 1
+        assert attempt(conn, "INSERT INTO kh.index_jobs (kind) VALUES ('dataset_refresh')") == 1
 
 
 def test_indexer_cannot_write_records_or_groups(seeded_db, fresh_db):
@@ -219,11 +230,11 @@ def test_indexer_cannot_write_records_or_groups(seeded_db, fresh_db):
         assert attempt(conn, *insert_sql("records", record_row())) is errors.InsufficientPrivilege
         assert attempt(conn, "UPDATE kh.records SET title = 'x'") is errors.InsufficientPrivilege
         assert attempt(conn, "DELETE FROM kh.labels") is errors.InsufficientPrivilege
-        assert attempt(conn, "INSERT INTO kh.groups (name, repo) VALUES ('z', 'kb-z')") \
+        assert attempt(conn, "INSERT INTO kh.groups (name) VALUES ('z')") \
             is errors.InsufficientPrivilege
 
 
-@pytest.mark.parametrize("table", ["index_jobs", "repo_state", "index_alerts",
+@pytest.mark.parametrize("table", ["index_jobs",
                                    "schema_migrations", "record_moves",
                                    "api_keys", "oauth_clients", "oauth_pending", "oauth_codes",
                                    "oauth_tokens", "oauth_consents", "directory_snapshot"])
@@ -237,7 +248,7 @@ def test_app_cannot_update_or_delete(seeded_db, fresh_db, table):
     with role_conn(fresh_db, "kh_app", "all,mgmt,hr") as conn:
         for stmt in (f"UPDATE kh.{table} SET description = description" if table == "labels"
                      else f"UPDATE kh.{table} SET audience = audience" if table != "groups"
-                     else "UPDATE kh.groups SET repo = repo", f"DELETE FROM kh.{table}"):
+                     else "UPDATE kh.groups SET name = name", f"DELETE FROM kh.{table}"):
             assert attempt(conn, stmt) is errors.InsufficientPrivilege, stmt
 
 

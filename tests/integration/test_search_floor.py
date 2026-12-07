@@ -6,7 +6,6 @@ import psycopg
 import pytest
 
 from knowledge_hub.embed.base import FakeEmbedder
-from knowledge_hub.mcp.errors import NORMATIVE
 from knowledge_hub.mcp.server import Deps
 from tests.support.bearer import TestBearerResolver
 from tests.support.pg import FRESH_DB
@@ -14,6 +13,8 @@ from tests.support.principals import alice_all
 from tests.support.seed import add_chunked_doc, add_chunked_record
 
 pytestmark = pytest.mark.integration
+
+TOP = "authoritative"
 
 FLOOR = 0.4
 
@@ -70,7 +71,7 @@ async def test_nothing_matches_returns_no_hits(mcp_client, db, app_settings):
     add_chunked_record(db, "harbour cranes")
     db.commit()
     app_settings.search_min_similarity = FLOOR
-    for args in ({}, {"min_tier": "T0"}):
+    for args in ({}, {"min_authority": TOP}):
         res = await mcp_client.call(alice_all, "search", {"query": "quokka", **args})
         assert not res.is_error, res.text
         assert res.data["hits"] == []
@@ -86,17 +87,17 @@ async def test_full_text_only_hit_survives_the_floor(mcp_client, db, app_setting
     assert out[0]["similarity"] < FLOOR
 
 
-@pytest.mark.parametrize("tier", ["T0", "T0a"])
-async def test_floor_lets_the_normative_rule_fire(tier, mcp_client, db, app_settings):
+@pytest.mark.parametrize("minimum", ["authoritative", "reference"])
+async def test_floor_lets_the_below_minimum_rule_fire(minimum, mcp_client, db, app_settings):
     family = add_chunked_doc(db, "family tree")
     add_chunked_record(db, "platypus ledger")
     db.commit()
-    args = {"query": "platypus ledger", "min_tier": tier}
+    args = {"query": "platypus ledger", "min_authority": minimum}
     out = await hits(mcp_client, alice_all, **args)
     assert [h["id"] for h in out] == [f"doc:{family}"]
     app_settings.search_min_similarity = FLOOR
     res = await mcp_client.call(alice_all, "search", args)
-    assert res.is_error and res.text.endswith(NORMATIVE)
+    assert res.is_error and f"only items below {minimum} match" in res.text
 
 
 async def test_hits_carry_the_vector_similarity(mcp_client, db):

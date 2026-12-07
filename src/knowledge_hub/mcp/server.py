@@ -24,10 +24,7 @@ class Deps:
     membership: Any = None
     oauth: Any = None
     ratelimiter: Any = None
-    reader: Any = None
     worker: Any = None
-    forgejo_bot: Any = None
-    tech_reader: Any = None
 
 
 def register_tools(server: MCPServer, deps: Deps) -> None:
@@ -38,12 +35,11 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
         docs,
         labels,
         outdated,
-        propose,
-        propose_deletion,
         record_delete,
         records,
         rows,
         search,
+        sync,
         usage,
     )
 
@@ -54,11 +50,10 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
     records.register(server, deps)
     record_delete.register(server, deps)
     outdated.register(server, deps)
-    propose.register(server, deps)
-    propose_deletion.register(server, deps)
     usage.register(server, deps)
     rows.register(server, deps)
     datasets.register(server, deps)
+    sync.register(server, deps)
 
 
 def build_mcp(deps: Deps) -> MCPServer:

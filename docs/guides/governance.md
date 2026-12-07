@@ -1,0 +1,169 @@
+# Governance: authority, policies and review
+
+How trust is set in the hub. An administrator defines authority categories and ingestion policies in `kh.yaml`, binds every hub key to one policy, and approvers review what a policy does not publish by itself. Names of keys and variables are in [configuration](../reference/configuration.md); the reasons are in [design](../architecture/design.md), "Authority and policies". The tools a workflow calls are in [feeds](feeds.md).
+
+## The model in one page
+
+- **Everything enters through n8n.** A workflow holds a hub key, and the key is bound to one **policy**. Records enter with `ingest_record`, documents with `sync_document`. Nothing is written by Claude, and the hub has no Git code.
+- **Authority** says how far an item can be trusted. It is a category such as `authoritative`, `reference` or `unverified`, set by the policy (and by approvers), never by the format or the path the item took. Search weights by it and filters by it.
+- **A policy** says which group a key may write to, which sources and content types it may use, up to which authority, and whether new or changed content is published at once or waits for an approver.
+- **Revisions.** A document is a list of immutable revisions. Approval binds to one exact revision (content, metadata and requested authority); a changed revision is a new one.
+- **Deny by default.** A key with no policy, or a write the policy does not list, is refused with `no ingestion policy permits this write` and recorded in the audit log.
+
+## Authority categories
+
+`kh.yaml` has an `authority:` mapping of name to `rank` (1 to 100, unique), `weight` (above 0, at most 10) and an optional `description`:
+
+```yaml
+authority:
+  authoritative: {rank: 3, weight: 1.0, description: Approved company knowledge}
+  reference:     {rank: 2, weight: 0.7, description: Indexed without review, but from a trusted source}
+  unverified:    {rank: 1, weight: 0.4, description: Raw material}
+```
+
+Without the section these three are the defaults. The category with the highest rank is the **top** category. Names match `^[a-z][a-z0-9_-]{0,30}$`, and at most 10 categories exist. `kh setup apply` writes them to the database; a category that items still use cannot be removed (`authority <name> is in use`).
+
+Agents read them with `list_authority`, search with `min_authority` (the lowest rank to search; empty means all) and `authority` (an explicit list), and every hit carries its `authority`. The weight multiplies the score, so a lower category ranks below an equal match of a higher one. An administrator can change one item with `kh authority set` (see "Audit and corrections").
+
+## Policies
+
+`kh.yaml` has a `policies:` mapping. Each policy names one group and one kind:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `group` | required | the audience of what the policy writes; an active group |
+| `kind` | required | `record` or `document` |
+| `sources` | required | allowed `source` names (`^[a-z0-9][a-z0-9:._-]{0,99}$`) |
+| `scope` | any | allowed `source_ref` prefixes |
+| `content_types` | `text/plain`, `text/markdown` | allowed content types |
+| `authority` | lowest category | authority given when the caller asks for none |
+| `max_authority` | same as `authority` | highest authority a caller may ask for or an approver may grant |
+| `labels` | none | labels added to every item |
+| `operations` | `create, update, withdraw` | permitted operations |
+| `publish` | `approval` | new documents: `auto` or `approval` |
+| `on_update` | `approval` | a changed published document: `publish`, `publish_reduced` or `approval` |
+| `reduced_authority` | none | with `publish_reduced`: the authority while the update waits |
+| `on_source_delete` | `withdraw` | what `withdraw_documents` does: `withdraw` or `keep` |
+| `approvers` | the policy's `group` | the group whose approvers review |
+
+Rules that `kh.yaml` enforces when it loads (the error starts `config: policy <name> `):
+
+- A record policy must publish `auto`, cannot set `on_update`, and its `max_authority` must be below the top category: records never reach the top.
+- A document policy that publishes automatically (`publish: auto`, or `on_update` of `publish` or `publish_reduced`) must have a `max_authority` below the top category. **Nothing reaches the top authority without an approver.**
+- A policy needs at least one source, and two policies cannot share a `(group, source)` pair.
+- Labels and categories must exist, and the approver group must be active and have an approver.
+
+Two keys of one group with different policies cannot touch each other's documents: a document belongs to the policy that created it.
+
+### Example 1: automatic records from n8n
+
+A feed of raw captures (Slack threads, tickets). Nothing is reviewed; the records are searchable at once as `unverified`.
+
+```yaml
+policies:
+  support-tickets:
+    group: support
+    kind: record
+    sources: [zendesk]
+    authority: unverified
+    labels: [topic:support]
+```
+
+```bash
+kh setup apply --config kh.yaml
+kh key create --group support --tools ingest_record,delete_records --name zendesk-feed --policy support-tickets --out zendesk.key
+```
+
+### Example 2: a trusted Drive folder
+
+Documents from a folder the company controls are indexed without review, but only as `reference`: useful, not normative. An approver can raise one to `authoritative` later with `kh authority set`.
+
+```yaml
+policies:
+  drive-handbook:
+    group: all
+    kind: document
+    sources: [drive:handbook]
+    authority: reference
+    max_authority: reference
+    publish: auto
+    on_update: publish
+    on_source_delete: withdraw
+```
+
+A new file is published as `reference` in the same call, and so is a changed one. A file removed from the folder is withdrawn by `withdraw_documents`.
+
+### Example 3: documents that wait for approval
+
+Policy documents that Claude may quote as `authoritative`, so an approver must read each version first. `max_authority` is the top category, which is only allowed because nothing publishes automatically at that level.
+
+```yaml
+policies:
+  policy-repo:
+    group: mgmt
+    kind: document
+    sources: [git:company-policies]
+    authority: authoritative
+    max_authority: authoritative
+    publish: approval
+    on_update: approval
+    approvers: mgmt
+```
+
+`sync_document` answers `state: pending` and a `review_url`. Until an approver publishes, search and `get_doc` keep showing the previous published revision (or nothing, for a new document). A middle way is `on_update: publish_reduced` with `reduced_authority: reference`: a changed document is published at once at the reduced authority, and a second revision that restores the requested authority waits for review. `max_authority` must then stay below the top category.
+
+### Checking a policy
+
+`kh setup plan` reports `+`, `~` or `-` lines named `governance: authority <name>`, `governance: policy <name>` and `governance: approver <group> <email>` when `kh.yaml` differs from the database copy, and the panel's `/api/policies` shows `in_sync`. The hub reads policies from the database at every write, never from the loaded file, so a change takes effect at `kh setup apply`, not at the restart. A policy that disappears from `kh.yaml` marks the pending revisions of its keys retired and the keys stop writing.
+
+## Keys and policies
+
+```bash
+kh key create --group mgmt --tools sync_document,withdraw_documents,list_source_documents,search --name policy-repo-feed --policy policy-repo
+kh key set-policy KEY_ID policy-repo
+kh key list
+```
+
+A key holds one group, and `--policy` must name a policy of that group (`key: policy <p> belongs to group <g>, not <k>` otherwise). `kh key list` shows the policy column; an empty one means the key cannot write. After the upgrade every existing key has no policy until `kh key set-policy` is run for it.
+
+## The review page
+
+When a policy requires approval, the revision waits as `pending`. Approvers review it on the hub itself, at `<KH_PUBLIC_URL>/review`.
+
+**Turning it on.** All of these are needed: the sign-in settings (`KH_PUBLIC_URL`, `KH_OIDC_*`), `KH_DB_REVIEW_PASSWORD_FILE` (the password of the database role `kh_review`) and `KH_REVIEW_KEY_FILE` (a file of at least 32 bytes that signs the page's cookies and form tokens). Setting `KH_REVIEW_KEY_FILE` without the password file stops `kh serve` at start. The password file alone leaves the page off, which is the state after `kh setup`. Without the page, `sync_document` answers an empty `review_url` and pending revisions can only be decided once it is on. The cookie lives `KH_REVIEW_SESSION_MINUTES` (5 to 60, default 60).
+
+**One manual step.** Register the redirect URI `<KH_PUBLIC_URL>/review/callback` at the identity provider (Google: the OAuth client's Authorized redirect URIs; Keycloak: the hub client's Valid redirect URIs). Sign-in on the page fails until it is there. This is in addition to `/oauth/callback`.
+
+**What an approver sees.** After signing in, `/review` lists the pending revisions of the groups whose approvers include the person (from `kh.yaml` and the directory, see the [identity runbook](runbook-identity.md)). A revision opens with its metadata, the requested authority, the submitter's key and policy, a line diff against the published revision (control and format characters are shown as `⟨U+XXXX⟩`; long diffs stop at 2000 lines) and a digest. The approver chooses:
+
+- **Approve**, with an authority up to the policy's `max_authority`. The revision is published, the previous one retired, and the document is indexed within seconds.
+- **Reject** or **Ask for changes**, with a note. Nothing is published; the workflow sends a new revision when the source changes.
+
+**Rules worth knowing.**
+
+- Approval is bound to the digest the approver saw. If another revision was published in the meantime the page says `Proposal changed` (409) and nothing is published; open the newer revision.
+- A person outside the approver groups gets "not found" for every revision, as for a missing one.
+- Only people approve. Keys and Claude cannot, and the database role `kh_review` is the only one that may publish.
+- Every request re-checks the person's approver membership. Removing an approver takes effect at the next request; a signed cookie is not revoked before it expires (at most `KH_REVIEW_SESSION_MINUTES`).
+- Every POST needs the page's own origin and a form token bound to the session and the revision; a failure answers 403 with an empty body and changes nothing. The page serves no script.
+
+## Audit and corrections
+
+Every decision is a row in an append-only log: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`. A row names the actor (a key or a person), the target, the policy and a `detail` object that never holds content.
+
+```bash
+kh audit list --since 2026-12-01 --action policy_denied --limit 50
+kh audit list --target doc:<uuid>
+```
+
+`kh audit list [--since YYYY-MM-DD] [--action A] [--target ID] [--limit N]` prints JSON lines, newest first (default limit 1000), as `kh_indexer`. A burst of `policy_denied` with a `reason` in `detail` usually means a workflow that is misconfigured or a key without a policy.
+
+`kh authority set doc:<uuid> reference --by admin@example.com` changes the authority of one document or record as an administrator (`--by` must be in `admins`). It is audited as `authority_changed`; a record that mirrors a dataset row cannot be changed.
+
+Withdrawn documents leave search at once and are deleted, with their revisions and blobs, after `KH_DOCUMENT_PURGE_DAYS` (90) by `kh daily`. A withdrawn document cannot be synced again; use a new `source_ref`.
+
+## What the model does not do
+
+- Approval is not four-eyes: submitters are keys, approvers are people, so they are never the same actor, but the policy does not demand a second approver.
+- A compromised `kh serve` process holds the passwords of all database roles and can publish; the `kh_review` role protects against defects in the MCP path, not against a stolen process. Keep the host trusted.
+- Old chunks of a document stay searchable for a few seconds after a publication until the indexing job swaps them.

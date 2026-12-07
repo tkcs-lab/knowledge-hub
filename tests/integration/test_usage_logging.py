@@ -9,10 +9,10 @@ import pytest
 from psycopg.rows import dict_row
 
 from knowledge_hub.embed.base import FakeEmbedder
-from knowledge_hub.mcp.errors import NORMATIVE
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.metrics import METRICS
 from tests.support.bearer import TestBearerResolver
+from tests.support.blobs import MemoryBlobStore
 from tests.support.pg import FRESH_DB
 from tests.support.principals import alice_all, dave_none, wf_token
 from tests.support.seed import add_chunked_doc, add_chunked_record
@@ -40,7 +40,7 @@ def app_settings(db_settings, tmp_path):
 def deps(app_settings, kh_config, app_pool, indexer_pool) -> Deps:
     return Deps(
         settings=app_settings, config=kh_config, app_pool=app_pool, indexer_pool=indexer_pool,
-        embedder=FakeEmbedder(), bearer=TestBearerResolver(kh_config),
+        embedder=FakeEmbedder(), bearer=TestBearerResolver(kh_config), blobs=MemoryBlobStore(),
     )
 
 
@@ -65,7 +65,7 @@ async def test_search_writes_one_event(mcp_client, db, fresh_db):
     rows = events(fresh_db)
     assert len(rows) == 1
     row = rows[0]
-    assert (row["kind"], row["query"], row["min_tier"]) == ("search", "wombat", "T3")
+    assert (row["kind"], row["query"], row["min_authority"]) == ("search", "wombat", "unverified")
     assert row["audiences"] == ["all"]
     assert row["owner_keys"] == [h["id"] for h in res.data["hits"]]
     assert set(row["owner_keys"]) == {f"doc:{doc}", f"rec:{rec}"}
@@ -123,11 +123,11 @@ async def test_get_doc_of_hidden_or_unknown_writes_nothing(mcp_client, seeded_db
 async def test_normative_failure_is_still_logged(mcp_client, db, fresh_db):
     add_chunked_record(db, "platypus ledger")
     db.commit()
-    res = await mcp_client.call(alice_all, "search", {"query": "platypus", "min_tier": "T0"})
-    assert res.is_error and res.text.endswith(NORMATIVE)
+    res = await mcp_client.call(alice_all, "search", {"query": "platypus", "min_authority": "authoritative"})
+    assert res.is_error and "only items below authoritative match" in res.text
     rows = events(fresh_db)
     assert len(rows) == 1
-    assert (rows[0]["min_tier"], rows[0]["owner_keys"]) == ("T0", [])
+    assert (rows[0]["min_authority"], rows[0]["owner_keys"]) == ("authoritative", [])
 
 
 async def test_fts_signals_split_by_tier(mcp_client, db, fresh_db):
@@ -136,7 +136,7 @@ async def test_fts_signals_split_by_tier(mcp_client, db, fresh_db):
     db.commit()
     for query in ("zebrafinch", "axolotl", "nobodyhasthisword"):
         await mcp_client.call(alice_all, "search", {"query": query})
-    got = {r["query"]: (r["t0_fts_hits"], r["t3_fts_hits"]) for r in events(fresh_db)}
+    got = {r["query"]: (r["top_fts_hits"], r["record_fts_hits"]) for r in events(fresh_db)}
     assert got == {"zebrafinch": (1, 0), "axolotl": (0, 1), "nobodyhasthisword": (0, 0)}
 
 

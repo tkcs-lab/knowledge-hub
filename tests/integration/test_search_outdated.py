@@ -6,7 +6,7 @@ import psycopg
 import pytest
 
 from knowledge_hub.embed.base import FakeEmbedder
-from knowledge_hub.mcp.errors import CURSOR_FOREIGN, NORMATIVE
+from knowledge_hub.mcp.errors import CURSOR_FOREIGN
 from knowledge_hub.mcp.server import Deps
 from tests.support.bearer import TestBearerResolver
 from tests.support.pg import FRESH_DB
@@ -14,6 +14,8 @@ from tests.support.principals import alice_all, bob_mgmt
 from tests.support.seed import WHEN, add_chunked_doc, add_chunked_record
 
 pytestmark = pytest.mark.integration
+
+TOP = "authoritative"
 
 
 @pytest.fixture
@@ -138,10 +140,10 @@ async def test_min_tier_t0_with_only_superseded_t0_matches_answers_the_normative
     superseded_doc(db, "kookaburra")
     add_chunked_record(db, "kookaburra")
     db.commit()
-    res = await mcp_client.call(alice_all, "search", {"query": "kookaburra", "min_tier": "T0"})
-    assert res.is_error and NORMATIVE in res.text
+    res = await mcp_client.call(alice_all, "search", {"query": "kookaburra", "min_authority": TOP})
+    assert res.is_error and "only items below authoritative match" in res.text
     ok = await mcp_client.call(
-        alice_all, "search", {"query": "kookaburra", "min_tier": "T0", "include_outdated": True}
+        alice_all, "search", {"query": "kookaburra", "min_authority": TOP, "include_outdated": True}
     )
     assert not ok.is_error, ok.text
 
@@ -150,8 +152,8 @@ async def test_hidden_rows_of_another_group_do_not_change_results(mcp_client, db
     cur = add_chunked_doc(db, "platypus")
     db.commit()
     base = await search(mcp_client, query="platypus")
-    new = add_chunked_doc(db, "other successor", audience="mgmt", repo="kb-mgmt", embed=False)
-    add_chunked_doc(db, "platypus", audience="mgmt", repo="kb-mgmt", superseded_by=new)
+    new = add_chunked_doc(db, "other successor", audience="mgmt", embed=False)
+    add_chunked_doc(db, "platypus", audience="mgmt", superseded_by=new)
     outdated_record(db, "platypus", audience="mgmt")
     db.commit()
     again = await search(mcp_client, query="platypus")

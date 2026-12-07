@@ -16,13 +16,13 @@ READ_TOOLS = frozenset(
         "list_stale",
         "list_labels",
         "list_groups",
-        "list_repos",
+        "list_authority",
         "usage",
         "list_datasets",
         "query",
     }
 )
-WRITE_TOOLS = frozenset({"mark_record_outdated", "propose_doc", "propose_doc_deletion", "save_query"})
+WRITE_TOOLS = frozenset({"mark_record_outdated", "save_query"})
 KEY_ONLY_TOOLS = frozenset(
     {
         "ingest_record",
@@ -30,6 +30,9 @@ KEY_ONLY_TOOLS = frozenset(
         "delete_rows",
         "delete_records",
         "finish_sync",
+        "sync_document",
+        "withdraw_documents",
+        "list_source_documents",
     }
 )
 

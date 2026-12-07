@@ -82,3 +82,41 @@ async def test_daily_prints_identity_rows_purged(indexer_pool, db_settings, caps
     assert await _daily(deps) == 0
     out = capsys.readouterr().out.strip()
     assert "; identity rows purged: 0; usage events purged: " in out
+
+
+def approvers_of(fresh_db):
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        return set(conn.execute("SELECT audience, email FROM kh.approvers").fetchall())
+
+
+async def test_sync_writes_static_and_directory_approvers(indexer_pool, db_settings, fresh_db):
+    cfg = config()
+    cfg.groups["g"].directory["fake"] = GroupDirectoryConfig(members=["m"], approvers=["a"])
+    boss = DirectoryUser("boss@x.org", True, True, "boss")
+    data = {"g": GroupFetch(members=(boss,), approvers=(boss,))}
+    await sync.sync_once(cfg, db_settings, Provider(data), indexer_pool)
+    assert approvers_of(fresh_db) == {("g", "sam@x.org"), ("g", "boss@x.org")}
+
+    # The directory drops the approver: the next snapshot replaces the rows, static ones stay.
+    data = {"g": GroupFetch(members=(boss,), approvers=())}
+    await sync.sync_once(cfg, db_settings, Provider(data), indexer_pool)
+    assert approvers_of(fresh_db) == {("g", "sam@x.org")}
+
+
+async def test_directory_approver_can_publish(fresh_db, seeded_db, indexer_pool, db_settings):
+    from tests.integration.test_publish_definers import add_policy, digest, publish, review_conn, submit
+
+    cfg = config()
+    cfg.groups["g"].directory["fake"] = GroupDirectoryConfig(members=["m"], approvers=["a"])
+    boss = DirectoryUser("boss@x.org", True, True, "boss")
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as admin:
+        add_policy(admin, "slow", approver_group="g")
+        rev = submit(fresh_db, policy="slow")["revision_id"]
+        dig = digest(admin, rev)
+        with pytest.raises(psycopg.errors.Error) as refused:
+            publish(review_conn(fresh_db, "u:boss@x.org"), rev, dig)
+        assert refused.value.sqlstate == "P0K13"
+
+        data = {"g": GroupFetch(members=(boss,), approvers=(boss,))}
+        await sync.sync_once(cfg, db_settings, Provider(data), indexer_pool)
+        assert publish(review_conn(fresh_db, "u:boss@x.org"), rev, dig)["state"] == "published"

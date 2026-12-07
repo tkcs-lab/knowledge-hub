@@ -160,10 +160,10 @@ async def test_embed_record_of_a_row_needs_no_blob_store(world, indexer_pool):
             "SELECT id FROM kh.records WHERE dataset_row = %s", (f"row:deals:{rid}",)
         ).fetchone()[0]
         rows = conn.execute(
-            "SELECT tier, audience, embedding IS NOT NULL, text FROM kh.chunks WHERE record_id = %s",
+            "SELECT authority, audience, embedding IS NOT NULL, text FROM kh.chunks WHERE record_id = %s",
             (rec,),
         ).fetchall()
-    assert rows and all(r[:3] == ("T3", "all", True) for r in rows)
+    assert rows and all(r[:3] == ("unverified", "all", True) for r in rows)
     assert "Acme deal" in rows[0][3] and "hunter2" not in rows[0][3]
 
 
@@ -172,11 +172,12 @@ async def test_search_returns_the_row_hit(world, mcp_client, indexer_pool):
     worker = make_worker(indexer_pool)
     while await worker.run_once():
         pass
-    res = await mcp_client.call(alice_all, "search", {"query": "Quokka renewal", "min_tier": "T3"})
+    res = await mcp_client.call(alice_all, "search", {"query": "Quokka renewal", "min_authority": ""})
     assert not res.is_error, res.text
-    hit = next(h for h in res.data["hits"] if h["row"])
-    assert hit["row"] == f"row:deals:{rid}" and hit["tier"] == "T3" and hit["title"] == "Quokka renewal"
-    assert all(h["row"] == "" for h in res.data["hits"] if h is not hit)
+    hit = next(h for h in res.data["hits"] if h["dataset_row"])
+    assert hit["dataset_row"] == f"row:deals:{rid}" and hit["authority"] == "unverified"
+    assert hit["title"] == "Quokka renewal"
+    assert all(h["dataset_row"] == "" for h in res.data["hits"] if h is not hit)
 
 
 def test_bulk_insert_stays_fast(world):

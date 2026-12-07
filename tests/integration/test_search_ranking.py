@@ -1,14 +1,12 @@
-"""search: tier weights, stale weight, RRF, labels, audience, cursor and the NORMATIVE rule."""
+"""search: authority weights, stale weight, RRF, labels, audience, cursor and the below-minimum rule."""
 
 from __future__ import annotations
-
-import json
 
 import psycopg
 import pytest
 
 from knowledge_hub.embed.base import FakeEmbedder
-from knowledge_hub.mcp.errors import CURSOR_FOREIGN, NORMATIVE
+from knowledge_hub.mcp.errors import CURSOR_FOREIGN
 from knowledge_hub.mcp.server import Deps
 from tests.support.bearer import TestBearerResolver
 from tests.support.pg import FRESH_DB
@@ -16,6 +14,8 @@ from tests.support.principals import alice_all, bob_mgmt, multi
 from tests.support.seed import add_chunked_doc, add_chunked_record
 
 pytestmark = pytest.mark.integration
+
+TOP = "authoritative"
 
 
 @pytest.fixture
@@ -55,34 +55,34 @@ async def hits(mcp_client, caller, **args):
 
 
 async def test_hit_fields_and_snippet(mcp_client, db):
-    doc = add_chunked_doc(db, "quokka " + "x" * 600, title="Quokka", labels=["ember"], blob_sha="bl1",
-                          path="q.md", repo="kb-all")
+    doc = add_chunked_doc(db, "quokka " + "x" * 600, title="Quokka", labels=["ember"], source_url="https://s/d")
     rec = add_chunked_record(db, "quokka record", title="QR", source_url="https://s/1")
     db.commit()
-    got = {h["id"]: h for h in await hits(mcp_client, alice_all, query="quokka", min_tier="T3")}
+    got = {h["id"]: h for h in await hits(mcp_client, alice_all, query="quokka")}
     d, r = got[f"doc:{doc}"], got[f"rec:{rec}"]
     assert len(d["snippet"]) == 400 and d["snippet"].startswith("quokka")
-    assert (d["tier"], d["title"], d["audience"], d["labels"], d["repo"], d["path"], d["blob_sha"]) == (
-        "T0", "Quokka", "all", ["ember"], "kb-all", "q.md", "bl1")
-    assert (d["source_url"], d["occurred_at"], d["stale"]) == ("", "", False)
-    assert (r["tier"], r["title"], r["source_url"], r["repo"], r["path"], r["blob_sha"]) == (
-        "T3", "QR", "https://s/1", "", "", "")
+    assert (d["authority"], d["title"], d["audience"], d["labels"]) == (
+        "authoritative", "Quokka", "all", ["ember"])
+    assert (d["source_url"], d["occurred_at"], d["stale"], d["revision"]) == ("https://s/d", "", False, None)
+    assert (r["authority"], r["title"], r["source_url"], r["dataset_row"], r["revision"]) == (
+        "unverified", "QR", "https://s/1", "", None)
+    assert not {"tier", "repo", "path", "blob_sha"} & d.keys()
     assert r["occurred_at"].startswith("2026-01-02")
 
 
-async def test_tier_weight_orders_t0_before_t3_and_follows_the_setting(mcp_client, db, app_settings):
+async def test_authority_weight_follows_the_table(mcp_client, db, fresh_db):
     doc = add_chunked_doc(db, "wombat habitat")
     rec = add_chunked_record(db, "wombat habitat")
     db.commit()
-    out = await hits(mcp_client, alice_all, query="wombat habitat", min_tier="T3")
+    out = await hits(mcp_client, alice_all, query="wombat habitat")
     assert [h["id"] for h in out] == [f"doc:{doc}", f"rec:{rec}"]
     assert out[0]["score"] > out[1]["score"]
     doc_score = out[0]["score"]
-    # same fixtures, equal weights (T0 >= T0a >= T3 forbids flipping them): the T0 score follows
-    app_settings.tier_weights = "T0:0.4,T3:0.4"
-    out = await hits(mcp_client, alice_all, query="wombat habitat", min_tier="T3")
-    assert {h["id"] for h in out} == {f"doc:{doc}", f"rec:{rec}"}
-    assert next(h["score"] for h in out if h["id"] == f"doc:{doc}") == pytest.approx(doc_score * 0.4)
+    # the weight is the row of kh.authority: halving authoritative halves the document's score
+    db.execute("UPDATE kh.authority SET weight = 0.5 WHERE name = 'authoritative'")
+    db.commit()
+    out = await hits(mcp_client, alice_all, query="wombat habitat")
+    assert next(h["score"] for h in out if h["id"] == f"doc:{doc}") == pytest.approx(doc_score * 0.5)
 
 
 async def test_stale_weight_demotes_a_better_match(mcp_client, db):
@@ -128,7 +128,7 @@ async def test_labels_are_all_of(mcp_client, db):
 
 async def test_audience_filter(mcp_client, db):
     a = add_chunked_doc(db, "kookaburra", audience="all")
-    m = add_chunked_doc(db, "kookaburra", audience="mgmt", repo="kb-mgmt")
+    m = add_chunked_doc(db, "kookaburra", audience="mgmt")
     db.commit()
     both = {h["id"] for h in await hits(mcp_client, multi, query="kookaburra")}
     assert both == {f"doc:{a}", f"doc:{m}"}
@@ -159,13 +159,14 @@ async def test_cursor_pages_and_is_bound_to_caller_and_query(mcp_client, db):
 async def test_normative_when_only_t3_matches(mcp_client, db):
     rec = add_chunked_record(db, "platypus ledger")
     db.commit()
-    res = await mcp_client.call(alice_all, "search", {"query": "platypus", "min_tier": "T0"})
-    assert res.is_error and res.text.endswith(NORMATIVE)
-    out = await hits(mcp_client, alice_all, query="platypus", min_tier="T3")
+    res = await mcp_client.call(alice_all, "search", {"query": "platypus", "min_authority": TOP})
+    assert res.is_error and "only items below authoritative match" in res.text
+    out = await hits(mcp_client, alice_all, query="platypus")
     assert [h["id"] for h in out] == [f"rec:{rec}"]
     doc = add_chunked_doc(db, "platypus handbook")
     db.commit()
-    out = await hits(mcp_client, alice_all, query="platypus", min_tier="T0")  # T0 hit exists: T3 stays out
+    # an authoritative hit exists: the record stays out
+    out = await hits(mcp_client, alice_all, query="platypus", min_authority=TOP)
     assert [h["id"] for h in out] == [f"doc:{doc}"]
 
 
@@ -175,12 +176,3 @@ async def test_default_searches_both_tiers(mcp_client, db):
     db.commit()
     out = await hits(mcp_client, alice_all, query="capybara")
     assert [h["id"] for h in out] == [f"doc:{doc}", f"rec:{rec}"]
-
-
-def test_tier_weights_setting_is_validated():
-    from knowledge_hub.settings import Settings
-
-    for bad in ("T0:1.0", "T0:1.0,T1:0.5,T3:0.4", "T0:1.0,T3:0", "T0:1.0,T3:-1", "T0:x,T3:1"):
-        with pytest.raises(ValueError):
-            Settings(tier_weights=bad)
-    assert json.dumps(Settings(tier_weights="T0:2,T3:1").tier_weights)

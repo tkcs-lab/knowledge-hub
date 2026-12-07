@@ -1,4 +1,4 @@
-"""ingest_record and propose_doc list similar items of the same group (plan 3.6)."""
+"""ingest_record lists similar items of the same group (plan 3.6)."""
 
 from __future__ import annotations
 
@@ -8,13 +8,11 @@ import psycopg
 import pytest
 
 from knowledge_hub.embed.base import FakeEmbedder
-from knowledge_hub.forgejo import ForgejoBot
 from knowledge_hub.mcp.server import Deps
 from tests.support.bearer import TestBearerResolver
 from tests.support.blobs import MemoryBlobStore
-from tests.support.forgejo_fake import FakeForgejo, blob_sha, md
 from tests.support.pg import FRESH_DB
-from tests.support.principals import alice_all, wf_all
+from tests.support.principals import wf_all
 from tests.support.seed import add_chunked_doc, add_chunked_record
 
 pytestmark = pytest.mark.integration
@@ -39,19 +37,10 @@ class SlowEmbed(FakeEmbedder):
 
 
 @pytest.fixture
-def forgejo() -> FakeForgejo:
-    fake = FakeForgejo()
-    fake.add_repo("kb-all")
-    fake.add_repo("kb-hr")
-    return fake
-
-
-@pytest.fixture
-def deps(app_settings, kh_config, app_pool, indexer_pool, forgejo) -> Deps:
+def deps(app_settings, kh_config, app_pool, indexer_pool) -> Deps:
     return Deps(
         settings=app_settings, config=kh_config, app_pool=app_pool, indexer_pool=indexer_pool,
         embedder=FakeEmbedder(), bearer=TestBearerResolver(kh_config), blobs=MemoryBlobStore(),
-        forgejo_bot=ForgejoBot("https://forgejo.test", "tok", "kh", transport=forgejo.transport),
     )
 
 
@@ -76,7 +65,9 @@ async def test_identical_text_is_returned_with_similarity_one(mcp_client, db):
     rec = seed_rec(db, TITLE, BODY)
     db.commit()
     data = await ingest(mcp_client)
-    assert data["similar"] == [{"id": f"rec:{rec}", "tier": "T3", "title": TITLE, "similarity": 1.0}]
+    assert data["similar"] == [
+        {"id": f"rec:{rec}", "authority": "unverified", "title": TITLE, "similarity": 1.0}
+    ]
 
 
 async def test_unrelated_text_is_not_returned(mcp_client, db):
@@ -147,19 +138,3 @@ async def test_existing_record_returns_no_similar_key(mcp_client, db):
     await ingest(mcp_client)
     again = await ingest(mcp_client)
     assert again["existed"] is True and "similar" not in again
-
-
-async def test_propose_doc_excludes_the_document_being_edited(mcp_client, db, forgejo):
-    title, body = "Guide", "# Heading\n\nSome text.\n"
-    doc = add_chunked_doc(db, body, vector_of=f"{title}\n\n{body}", title=title, repo="kb-all",
-                          doc_key="g-1", path="guides/g.md", blob_sha="b1")
-    other = add_chunked_doc(db, body, vector_of=f"{title}\n\n{body}", title=title)
-    db.commit()
-    old = md("g-1", "Guide")
-    forgejo.commit("kb-all", {"guides/g.md": old})
-    args = {"group": "all", "path": "guides/g.md", "id": "g-1", "title": title,
-            "review_by": "2027-06-30", "body": body, "base_blob": blob_sha(old)}
-    res = await mcp_client.call(alice_all, "propose_doc", args)
-    assert not res.is_error, res.text
-    ids = [s["id"] for s in res.data["similar"]]
-    assert f"doc:{other}" in ids and f"doc:{doc}" not in ids

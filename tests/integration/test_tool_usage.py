@@ -8,7 +8,7 @@ import psycopg
 import pytest
 
 from tests.support.pg import FRESH_DB
-from tests.support.principals import KH_CONFIG, alice_all, multi, wf_token
+from tests.support.principals import alice_all, multi, wf_token
 from tests.support.seed import add_doc, add_record, add_usage
 
 pytestmark = pytest.mark.integration
@@ -62,27 +62,27 @@ async def test_one_person_is_hidden_and_min_people_is_clamped(mcp_client, db):
     assert data["items"][0]["sample_queries"] == ["shared q"]
 
 
-async def test_outranked_t0_needs_no_doc_before_the_record(mcp_client, db):
+async def test_outranked_authoritative_needs_no_doc_before_the_record(mcp_client, db):
     a = add_record(db, title="A")
     d = f"doc:{add_doc(db)}"
     add_usage(db, who=who(1), owner_keys=[f"rec:{a}", d])
     add_usage(db, who=who(2), owner_keys=[d, f"rec:{a}"])
     data = await records(mcp_client)
-    assert data["items"][0]["outranked_t0"] == 1
+    assert data["items"][0]["outranked_authoritative"] == 1
     assert data["items"][0]["searches"] == 2
 
 
-async def test_t0a_document_ranked_first_does_not_stop_outranked_t0(mcp_client, db):
+async def test_t0a_document_ranked_first_does_not_stop_outranked_authoritative(mcp_client, db):
     a = add_record(db, title="A")
-    t0a = f"doc:{add_doc(db, tier='T0a')}"
+    t0a = f"doc:{add_doc(db, authority="reference")}"
     for n in (1, 2):
         add_usage(db, who=who(n), owner_keys=[t0a, f"rec:{a}"])
-    assert (await records(mcp_client))["items"][0]["outranked_t0"] == 2
+    assert (await records(mcp_client))["items"][0]["outranked_authoritative"] == 2
 
 
 async def test_related_docs_lists_only_t0_documents(mcp_client, db):
     rec = add_record(db)
-    t0, t0a = add_doc(db), add_doc(db, tier="T0a")
+    t0, t0a = add_doc(db), add_doc(db, authority="reference")
     for n in (1, 2):
         add_usage(db, who=who(n), owner_keys=[f"rec:{rec}", f"doc:{t0}", f"doc:{t0a}"])
     assert (await records(mcp_client))["items"][0]["related_docs"] == [f"doc:{t0}"]
@@ -90,8 +90,8 @@ async def test_related_docs_lists_only_t0_documents(mcp_client, db):
 
 async def test_related_docs_and_sample_queries_are_capped_and_sorted(mcp_client, db):
     rec = add_record(db)
-    docs = sorted(add_doc(db, path=f"d{i}.md") for i in range(4))
-    hidden = add_doc(db, audience="hr", repo=KH_CONFIG.repo_for_group("hr"), path="hr2.md")
+    docs = sorted(add_doc(db) for i in range(4))
+    hidden = add_doc(db, audience="hr")
     for n in (1, 2):
         for q in ("Delta", "alpha", "charlie", "bravo"):
             add_usage(
@@ -139,9 +139,9 @@ async def test_audience_filter_keeps_records_of_that_audience(mcp_client, db):
 
 
 async def test_queries_view(mcp_client, db):
-    for n, tier, t3 in ((1, "T3", 2), (2, "T0", 5), (3, "T3", 1)):
-        add_usage(db, who=who(n), query="  Gap   Query ", min_tier=tier, t3_fts_hits=t3)
-    add_usage(db, who=who(1), query="answered", t0_fts_hits=1)
+    for n, cat, rec in ((1, "unverified", 2), (2, "authoritative", 5), (3, "unverified", 1)):
+        add_usage(db, who=who(n), query="  Gap   Query ", min_authority=cat, record_fts_hits=rec)
+    add_usage(db, who=who(1), query="answered", top_fts_hits=1)
     add_usage(db, who=who(1), query="one man", audiences=["all"])
     add_usage(db, who=who(1), query="mgmt only", audiences=["all", "mgmt"])
     add_usage(db, who=who(2), query="mgmt only", audiences=["all", "mgmt"])
@@ -149,7 +149,7 @@ async def test_queries_view(mcp_client, db):
     assert not res.is_error, res.text
     [item] = res.data["items"]
     assert (item["query"], item["searches"], item["people"]) == ("gap query", 3, 3)
-    assert (item["t3_matches"], item["asked_for_t0"]) == (5, True)
+    assert (item["record_matches"], item["asked_for_authoritative"]) == (5, True)
     assert item["last_seen"]
     res = await mcp_client.call(alice_all, "usage", {"view": "queries", "min_people": 4})
     assert res.data["items"] == []

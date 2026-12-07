@@ -79,7 +79,7 @@ def reason(db, rec: str) -> str:
 
 async def test_purge_records_deletes_row_chunks_and_blob(db, indexer_pool):
     rec = removed(db, 31, blob_key="records/gone")
-    add_chunk(db, record_id=rec, tier="T3")
+    add_chunk(db, record_id=rec)
     db.commit()
     blobs = MemoryBlobStore()
     await blobs.put("records/gone", b"body", "text/plain")

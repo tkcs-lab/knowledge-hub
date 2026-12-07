@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import UTC, date, datetime
 
 import psycopg
 
 from knowledge_hub.embed.base import FakeEmbedder
+from tests.support.blobs import SEEDED_BODIES
 from tests.support.principals import KH_CONFIG, alice_all, bob_mgmt, carol_hr
 
 WHEN = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
@@ -27,14 +29,56 @@ def _insert(conn: psycopg.Connection, table: str, row: dict) -> str:
 
 
 def add_doc(conn: psycopg.Connection, **fields) -> str:
-    """Insert a document (defaults fill what ``fields`` leaves out) and return its id."""
+    """Insert a document and, unless it is a draft, its published revision 1; returns the document id.
+
+    ``revision=False`` skips the revision (the test makes its own). ``body`` is the revision's text:
+    its sha256 goes into the row and the text is served by every ``MemoryBlobStore``.
+    """
     n = uuid.uuid4().hex
+    body = fields.pop("body", "Body")
+    with_revision = fields.pop("revision", True)
     row = dict(
-        repo="kb-all", path=f"{n}.md", doc_key=n, audience="all", title="Doc", body="Body",
-        review_by=date(2027, 1, 1), commit_sha="c1", blob_sha=f"b-{n}",
+        doc_key=n, audience="all", title="Doc", review_by=date(2027, 1, 1), authority="authoritative",
+        source="seed", source_ref=n, state="published",
     )
     row.update(fields)
-    return _insert(conn, "documents", row)
+    row.setdefault("policy", f"wf-{row['audience']}")
+    doc = _insert(conn, "documents", row)
+    if with_revision and row["state"] != "draft":
+        sha = hashlib.sha256(body.encode()).hexdigest()
+        blob_key = f"docs/{doc}/rev1/{sha}"
+        SEEDED_BODIES[blob_key] = body.encode()
+        rev = _insert(
+            conn, "document_revisions",
+            dict(
+                document_id=doc, number=1, blob_key=blob_key, sha256=sha, size=len(body),
+                content_type="text/markdown", title=row["title"], labels=row.get("labels", []),
+                supersedes=[], derived_from=[],
+                authority=row["authority"], policy=row["policy"], digest=sha,
+                state="published" if row["state"] == "published" else "retired",
+                published_authority=row["authority"],
+            ),
+        )
+        if row["state"] == "published":
+            conn.execute("UPDATE kh.documents SET published_revision = %s WHERE id = %s", (rev, doc))
+    return doc
+
+
+def add_policy(conn: psycopg.Connection, name: str, audience: str, **fields) -> str:
+    """Insert a record policy (defaults fill what ``fields`` leaves out); returns its name."""
+    row = dict(
+        name=name, audience=audience, kind="record", sources=["meet", "seed", "drive"], scope=[],
+        content_types=["text/plain", "text/markdown"], authority="unverified", max_authority="reference",
+        labels=[], operations=["create", "update", "withdraw"], publish="auto", on_source_delete="withdraw",
+        approver_group=audience,
+    )
+    row.update(fields)
+    cols = list(row)
+    conn.execute(
+        f"INSERT INTO kh.policies ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",
+        list(row.values()),
+    )
+    return name
 
 
 def add_record(conn: psycopg.Connection, **fields) -> str:
@@ -46,14 +90,17 @@ def add_record(conn: psycopg.Connection, **fields) -> str:
         created_by_sub=alice_all.sub, created_by_type=alice_all.principal_type,
     )
     row.update(fields)
+    row.setdefault("authority", "unverified")
+    if not row.get("dataset_row"):
+        row.setdefault("policy", f"wf-{row['audience']}")   # only dataset mirror rows have no policy
     return _insert(conn, "records", row)
 
 
 def add_usage(conn: psycopg.Connection, **fields) -> str:
     """Insert a usage event (defaults make a search) and return its id."""
     row = dict(
-        id=str(uuid.uuid4()), kind="search", who="a" * 32, audiences=["all"], query="q", min_tier="T3",
-        t0_fts_hits=0, t3_fts_hits=0, owner_keys=[],
+        id=str(uuid.uuid4()), kind="search", who="a" * 32, audiences=["all"], query="q",
+        min_authority="unverified", top_fts_hits=0, record_fts_hits=0, owner_keys=[],
     )
     row.update(fields)
     return _insert(conn, "usage_events", row)
@@ -64,7 +111,7 @@ def add_chunk(conn: psycopg.Connection, **fields) -> str:
     n = uuid.uuid4().hex
     row = dict(
         owner_key="", owner_created_at=WHEN, ordinal=0, text="hello world", content_sha=f"s-{n}",
-        tier="T0", audience="all",
+        audience="all",
     )
     row.update(fields)
     return _insert(conn, "chunks", row)
@@ -116,21 +163,21 @@ def seed_rows(admin_dsn: str) -> dict[str, dict[str, str]]:
     ids: dict[str, dict[str, str]] = {"documents": {}, "records": {}, "chunks": {}, "record_chunks": {}}
     with psycopg.connect(admin_dsn) as conn:
         for name in KH_CONFIG.groups:
-            conn.execute("INSERT INTO kh.groups (name, repo) VALUES (%s, %s)",
-                         (name, KH_CONFIG.repo_for_group(name)))
+            conn.execute("INSERT INTO kh.groups (name) VALUES (%s)", (name,))
         for name, desc in SEED_LABELS.items():
             conn.execute("INSERT INTO kh.labels (name, description) VALUES (%s, %s)", (name, desc))
+        for name in KH_CONFIG.groups:
+            add_policy(conn, f"wf-{name}", name)
         for group, caller in SEED_WRITERS.items():
-            repo = KH_CONFIG.repo_for_group(group)
-            doc = add_doc(conn, repo=repo, doc_key=f"doc-{group}", path=f"{group}.md", audience=group,
-                          title=f"Doc {group}", body=f"Body {group}", blob_sha=f"blob-{group}")
+            doc = add_doc(conn, doc_key=f"doc-{group}", source_ref=f"{group}.md", audience=group,
+                          title=f"Doc {group}", body=f"Body {group}")
             rec = add_record(conn, audience=group, source="seed", source_ref=f"ref-{group}",
                              title=f"Rec {group}", created_by_sub=caller.sub,
                              created_by_type=caller.principal_type)
             ids["documents"][group] = doc
             ids["records"][group] = rec
             ids["chunks"][group] = add_chunk(conn, document_id=doc, text=f"chunk of doc {group}")
-            ids["record_chunks"][group] = add_chunk(conn, record_id=rec, tier="T3",
+            ids["record_chunks"][group] = add_chunk(conn, record_id=rec,
                                                     text=f"chunk of record {group}")
         conn.commit()
     return ids

@@ -18,12 +18,14 @@ async def _configure(conn: AsyncConnection) -> None:
     await conn.commit()
 
 
-def _make_pool(settings: Settings, role: Literal["app", "indexer"]) -> AsyncConnectionPool:
+def _make_pool(
+    settings: Settings, role: Literal["app", "indexer", "review"], max_size: int = 10
+) -> AsyncConnectionPool:
     """Return a pool that is not open yet: the caller awaits ``pool.open()`` (and ``close()``)."""
     return AsyncConnectionPool(
         settings.dsn(role),
         min_size=1,
-        max_size=10,
+        max_size=max_size,
         open=False,
         configure=_configure,
         name=f"kh_{role}",
@@ -36,3 +38,10 @@ def make_app_pool(settings: Settings) -> AsyncConnectionPool:
 
 def make_indexer_pool(settings: Settings) -> AsyncConnectionPool:
     return _make_pool(settings, "indexer")
+
+
+def make_review_pool(settings: Settings) -> AsyncConnectionPool | None:
+    """The ``kh_review`` pool (max 4), or None while the review page is off."""
+    if not settings.review_enabled:
+        return None
+    return _make_pool(settings, "review", max_size=4)

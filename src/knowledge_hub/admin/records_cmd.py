@@ -1,4 +1,4 @@
-"""``kh records restore``: undo a feed's removal of T3 records, as an administrator (plan 83, 3.6)."""
+"""``kh records restore``: undo a feed's removal of records, as an administrator (plan 83, 3.6)."""
 
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ def _restore(args: argparse.Namespace) -> int:
 
 
 def register(sub: Any) -> None:
-    parser = sub.add_parser("records", help="manage removed T3 records (kh records restore)")
+    parser = sub.add_parser("records", help="manage feed-removed records (kh records restore)")
     actions = parser.add_subparsers(dest="records_action", required=True)
     p = actions.add_parser("restore", help="restore records a feed removed, before they are purged")
     p.add_argument("--audience", required=True, help="the group the records are in")

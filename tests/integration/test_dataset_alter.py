@@ -120,7 +120,7 @@ def test_cli_create_with_admin(deals, dsn, monkeypatch, tmp_path, capsys):
     config = KhConfig(
         admins=["admin@example.test"],
         people={"boss": "boss@example.test"},
-        groups={"all": {"repo": "all", "members": ["boss"], "approvers": ["boss"]}},
+        groups={"all": {"members": ["boss"], "approvers": ["boss"]}},
     )
     monkeypatch.setattr(cli, "load_config", lambda path: config)
 

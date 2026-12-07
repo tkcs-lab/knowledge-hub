@@ -93,14 +93,14 @@ async def test_every_caller_reads_all_groups_and_labels(app_pool, seeded_db, who
 
 @pytest.mark.parametrize("table", ["documents", "records", "chunks", "groups", "labels"])
 async def test_app_cannot_update_or_delete(app_pool, seeded_db, table):
-    col = {"groups": "repo", "labels": "description"}.get(table, "audience")
+    col = {"groups": "name", "labels": "description"}.get(table, "audience")
     for stmt in (f"UPDATE kh.{table} SET {col} = {col}", f"DELETE FROM kh.{table}"):
         with pytest.raises(errors.InsufficientPrivilege):
             async with caller_tx(app_pool, multi) as conn:
                 await conn.execute(stmt)
 
 
-@pytest.mark.parametrize("table", ["index_jobs", "repo_state", "index_alerts"])
+@pytest.mark.parametrize("table", ["index_jobs"])
 async def test_app_cannot_read_internal_tables(app_pool, seeded_db, table):
     with pytest.raises(errors.InsufficientPrivilege):
         async with caller_tx(app_pool, bob_mgmt) as conn:
@@ -124,8 +124,8 @@ async def test_insert_through_caller_tx(app_pool, seeded_db):
     async with caller_tx(app_pool, alice_all) as conn:
         await conn.execute(
             "INSERT INTO kh.records (audience, source, source_ref, title, blob_key, excerpt,"
-            " content_type, occurred_at, written_by, created_by_sub, created_by_type)"
-            " VALUES ('all', 's', 'r', 't', 'k', 'e', 'text/plain', now(), 'kh-bot', %s, %s)",
+            " content_type, occurred_at, written_by, created_by_sub, created_by_type, policy)"
+            " VALUES ('all', 's', 'r', 't', 'k', 'e', 'text/plain', now(), 'kh-bot', %s, %s, 'wf')",
             (alice_all.sub, alice_all.principal_type),
         )
     with pytest.raises(errors.InsufficientPrivilege):

@@ -10,8 +10,6 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from knowledge_hub.search.sql import parse_tier_weights
-
 
 class DevIdentity(BaseModel):
     sub: str
@@ -34,13 +32,9 @@ class Settings(BaseSettings):
     db_migrator_password_file: Path | None = None
     db_app_password_file: Path | None = None
     db_indexer_password_file: Path | None = None
+    db_review_password_file: Path | None = None
 
     config_file: Path | None = None
-    forgejo_url: str | None = None
-    forgejo_bot_token_file: Path | None = None
-    forgejo_indexer_token_file: Path | None = None
-    tech_poll_minutes: int = Field(60, ge=0, le=10080)
-    webhook_hmac_file: Path | None = None
     config_watch_seconds: int = Field(10, ge=0, le=3600)
 
     embed_provider: Literal["ollama", "http", "fake"] = "ollama"
@@ -62,7 +56,6 @@ class Settings(BaseSettings):
     rrf_k: int = 60
     search_pool: int = 50
     search_min_similarity: float = Field(0.0, ge=0.0, le=1.0)
-    tier_weights: str = "T0:1.0,T0a:0.7,T3:0.4"
     stale_weight: float = 0.5
     review_overdue_half_life_days: int = Field(0, ge=0, le=36500)
     review_overdue_floor: float = Field(0.5, ge=0.0, le=1.0)
@@ -70,8 +63,6 @@ class Settings(BaseSettings):
     similar_min_score: float = Field(0.5, ge=0.0, le=1.0)
     search_max_offset: int = 100
     max_record_bytes: int = 1048576
-    propose_max_bytes: int = 131072
-    propose_max_open: int = 20
     default_review_days: int = Field(365, ge=1, le=3650)
     rate_limit_per_min: int = 120
     metrics_token_file: Path | None = None
@@ -81,6 +72,7 @@ class Settings(BaseSettings):
     query_max_rows: int = Field(1000, ge=1, le=5000)
     dataset_history_days: int = Field(730, ge=1, le=36500)
     record_purge_days: int = Field(30, ge=1, le=3650)
+    document_purge_days: int = Field(90, ge=1, le=3650)
     bi_enabled: bool = False
 
     public_url: str | None = None
@@ -99,6 +91,9 @@ class Settings(BaseSettings):
     oauth_register_per_min: int = Field(30, ge=1, le=1000)
     oauth_authorize_per_min: int = Field(600, ge=1, le=100000)
 
+    review_key_file: Path | None = None
+    review_session_minutes: int = Field(60, ge=5, le=60)
+
     directory_view_seconds: int = Field(30, ge=5, le=600)
     directory_google_credentials_file: Path | None = None
     directory_google_subject: str | None = None
@@ -109,8 +104,6 @@ class Settings(BaseSettings):
     directory_keycloak_subgroups: bool = False
 
     setup_pg_admin_dsn_file: Path | None = None
-    setup_forgejo_admin_token_file: Path | None = None
-    setup_slack_webhooks_file: Path | None = None
 
     @field_validator("dev_identity", mode="before")
     @classmethod
@@ -122,12 +115,6 @@ class Settings(BaseSettings):
                 return json.loads(v)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"KH_DEV_IDENTITY is not valid JSON: {exc}") from exc
-        return v
-
-    @field_validator("tier_weights")
-    @classmethod
-    def _check_tier_weights(cls, v: str) -> str:
-        parse_tier_weights(v)
         return v
 
     @model_validator(mode="after")
@@ -149,10 +136,20 @@ class Settings(BaseSettings):
                 raise ValueError("KH_OIDC_HOSTED_DOMAINS is required for a Google issuer")
             if self.dev_identity is not None:
                 raise ValueError("KH_DEV_IDENTITY must not be set while OAuth is on")
+        if self.review_key_file is not None and self.db_review_password_file is None:
+            raise ValueError("KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together")
         return self
 
     def _check_public_url(self, url: str) -> None:
         check_public_url(url, self.env, "KH_PUBLIC_URL")
+
+    @property
+    def review_enabled(self) -> bool:
+        return (
+            self.oauth_enabled
+            and self.review_key_file is not None
+            and self.db_review_password_file is not None
+        )
 
     @property
     def oauth_enabled(self) -> bool:
@@ -177,12 +174,13 @@ class Settings(BaseSettings):
     def redirect_allowlist_tuple(self) -> tuple[str, ...]:
         return _csv(self.oauth_redirect_allowlist)
 
-    def dsn(self, role: Literal["migrator", "app", "indexer"]) -> str:
+    def dsn(self, role: Literal["migrator", "app", "indexer", "review"]) -> str:
         """Build a libpq key/value DSN for ``kh_<role>``."""
         password_file = {
             "migrator": self.db_migrator_password_file,
             "app": self.db_app_password_file,
             "indexer": self.db_indexer_password_file,
+            "review": self.db_review_password_file,
         }[role]
         parts = {
             "host": self.db_host,

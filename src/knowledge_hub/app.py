@@ -1,4 +1,4 @@
-"""The HTTP application: ``/mcp`` behind the caller middleware, ``/healthz``, the webhook, ``/metrics``."""
+"""The HTTP application: ``/mcp`` behind the caller middleware, ``/healthz``, ``/metrics``."""
 
 import asyncio
 import contextlib
@@ -19,10 +19,10 @@ from knowledge_hub.auth.hostguard import PublicHostGuard
 from knowledge_hub.auth.middleware import CallerMiddleware
 from knowledge_hub.config import KhConfig
 from knowledge_hub.config_watch import config_digest
-from knowledge_hub.indexer.webhook import make_webhook_endpoint
 from knowledge_hub.mcp.server import Deps, build_mcp
 from knowledge_hub.metrics import JOB_STATES, METRICS
 from knowledge_hub.oauth.routes import build_oauth_routes
+from knowledge_hub.review.app import build_review_routes
 from knowledge_hub.settings import Settings
 
 log = logging.getLogger("knowledge_hub.app")
@@ -40,6 +40,7 @@ PUBLIC_PATHS = frozenset(
         "/.well-known/oauth-protected-resource/mcp",
         "/oauth/callback",
         "/oauth/consent",
+        "/review",
     }
 )
 
@@ -148,12 +149,14 @@ def build_app(
     routes = [
         Route("/mcp", endpoint=McpRoute()),
         Route("/healthz", make_healthz(deps.config)),
-        Route("/webhooks/forgejo", make_webhook_endpoint(deps), methods=["POST"]),
     ]
     if settings.metrics_token_file is not None:
         routes.append(Route("/metrics", make_metrics_endpoint(settings, deps), methods=["GET"]))
     if settings.oauth_enabled and deps.oauth:
         routes = [*build_oauth_routes(settings, deps.oauth["provider"], deps.oauth["flow"]), *routes]
+    review = deps.oauth.get("review") if settings.review_enabled and deps.oauth else None
+    if review is not None:
+        routes = [*build_review_routes(review), *routes]
     app = Starlette(routes=routes, lifespan=lifespan)
     if settings.public_url:
         return PublicHostGuard(app, urlsplit(settings.public_url).hostname or "", PUBLIC_PATHS)

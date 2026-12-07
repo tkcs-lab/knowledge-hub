@@ -14,7 +14,7 @@ from knowledge_hub.db.migrate import migrate, pending
 from knowledge_hub.settings import Settings
 from knowledge_hub.setup.steps import Change
 
-ROLES = ("migrator", "app", "indexer")
+ROLES = ("migrator", "app", "indexer", "review")
 EXTENSION = "vector"
 BI_ROLE = "kh_bi"
 
@@ -157,31 +157,24 @@ class PostgresStep:
             conn = await self._connect(dsn)
         except psycopg.OperationalError:
             conn = None
-        existing: dict[str, str] = {}
+        existing: set[str] = set()
         if conn is not None:
             async with conn:
                 cur = await conn.execute("SELECT to_regclass('kh.groups') IS NOT NULL")
                 row = await cur.fetchone()
                 if row and row[0]:
-                    cur = await conn.execute("SELECT name, repo FROM kh.groups")
-                    existing = {n: r for n, r in await cur.fetchall()}
+                    cur = await conn.execute("SELECT name FROM kh.groups")
+                    existing = {n for (n,) in await cur.fetchall()}
                 for name in self._config.groups:
-                    repo = self._config.repo_for_group(name)
                     if name not in existing:
                         out.append(Change("+", f"group {name}"))
                         if prune is not None:
-                            await conn.execute(
-                                "INSERT INTO kh.groups (name, repo) VALUES (%s, %s)", (name, repo)
-                            )
-                    elif existing[name] != repo:
-                        out.append(
-                            Change("!", f"group {name}: changed repo; remove the group and add a new one")
-                        )
+                            await conn.execute("INSERT INTO kh.groups (name) VALUES (%s)", (name,))
                 for name in existing:
                     if name in self._config.groups:
                         continue
                     if prune:
-                        out.append(await self._remove_group(conn, name, existing[name]))
+                        out.append(await self._remove_group(conn, name))
                     else:
                         out.append(Change("?", f"unmanaged group {name}"))
         else:
@@ -195,11 +188,11 @@ class PostgresStep:
     async def remove_group(self, name: str, *, write: bool) -> Change:
         """Remove one group; records still using it refuse, ``write`` False only reports."""
         async with await self._connect(self._settings.dsn("migrator")) as conn:
-            cur = await conn.execute("SELECT repo FROM kh.groups WHERE name = %s", (name,))
+            cur = await conn.execute("SELECT 1 FROM kh.groups WHERE name = %s", (name,))
             row = await cur.fetchone()
             if row is None:
                 return Change("i", f"group {name}: not in the database")
-            return await self._remove_group(conn, name, row[0], write=write, moves=True)
+            return await self._remove_group(conn, name, write=write, moves=True)
 
     async def group_usage(self, name: str) -> tuple[int, int]:
         """Documents and records whose audience is the group."""
@@ -238,7 +231,7 @@ class PostgresStep:
         return ", ".join(f"{n} {label}" for label, n in counts if n)
 
     async def _remove_group(
-        self, conn: psycopg.AsyncConnection, name: str, repo: str, *, write: bool = True, moves: bool = False
+        self, conn: psycopg.AsyncConnection, name: str, *, write: bool = True, moves: bool = False
     ) -> Change:
         cur = await conn.execute("SELECT count(*) FROM kh.records WHERE audience = %s", (name,))
         row = await cur.fetchone()
@@ -254,7 +247,6 @@ class PostgresStep:
             await conn.execute("DELETE FROM kh.documents WHERE audience = %s", (name,))
             if moves:  # only ``kh group remove``; ``setup apply --prune`` leaves them alone
                 await conn.execute("DELETE FROM kh.record_moves WHERE audience = %s", (name,))
-            await conn.execute("DELETE FROM kh.repo_state WHERE repo = %s", (repo,))
             await conn.execute("DELETE FROM kh.groups WHERE name = %s", (name,))
         return Change("-", f"group {name}")
 

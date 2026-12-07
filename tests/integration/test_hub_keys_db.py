@@ -186,13 +186,13 @@ def test_list_header_and_status(cli, admin):
     assert cli("revoke", ids[1])[1].strip() == f"revoked {ids[1]}"
     code, out = cli("list")
     lines = out.splitlines()
-    assert lines[0] == "id\tname\tgroup\ttools\texpires\tlast_used\tstatus"
+    assert lines[0] == "id\tname\tgroup\tpolicy\ttools\texpires\tlast_used\tstatus"
     by_id = {line.split("\t")[0]: line.split("\t") for line in lines[1:]}
     assert by_id[ids[0]][-1] == "expired"
     assert by_id[ids[1]][-1] == "revoked"
     rows = json.loads(cli("list", "--json")[1])
     assert {r["id"] for r in rows} == set(ids)
-    assert set(rows[0]) == {"id", "name", "group", "tools", "expires", "last_used", "status"}
+    assert set(rows[0]) == {"id", "name", "group", "policy", "tools", "expires", "last_used", "status"}
 
 
 def test_revoke_unknown_exits_1(cli):
