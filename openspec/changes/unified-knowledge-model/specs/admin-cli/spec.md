@@ -63,7 +63,7 @@ The system SHALL provide kh move ID --from G --to H --by EMAIL for administrator
 - **THEN** the document keeps its doc: id, its audience is the target group and an audit event names the administrator
 
 ### Requirement: Authority and audit commands
-The system SHALL provide `kh authority set ID CATEGORY --by EMAIL` for administrators (any document or record, audited) and `kh audit list [--since DATE] [--action A] [--target ID]` printing audit events as JSON lines.
+The system SHALL provide `kh authority set ID CATEGORY --by EMAIL` for administrators (any document or record, audited) and `kh audit list [--since DATE] [--action A] [--target ID] [--limit N]` printing audit events as JSON lines.
 
 #### Scenario: Administrator sets authority
 - **WHEN** an administrator runs kh authority set on a record with category reference

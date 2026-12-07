@@ -34,7 +34,7 @@ The system SHALL accept a write of knowledge (ingest_record, sync_document, with
 - **THEN** `kh setup plan` reports the difference and exits 1
 
 ### Requirement: Policy limits on authority and publication
-The system SHALL refuse a policy whose default authority ranks above its maximum, a record policy whose maximum is the top category, a document policy that publishes automatically up to the top category, a key policy with source `hub` or `hub:*`, and two policies sharing a group and source; and SHALL refuse, never clamp, a requested authority above the policy maximum.
+The system SHALL refuse a policy whose default authority ranks above its maximum, a record policy that does not publish automatically or whose maximum is the top category, a document policy that publishes automatically up to the top category, and two policies sharing a group and source; and SHALL refuse, never clamp, a requested authority above the policy maximum.
 
 #### Scenario: Automatic publication cannot reach the top authority
 - **WHEN** kh.yaml holds a key document policy with publish auto and max_authority authoritative
@@ -60,7 +60,7 @@ The system SHALL publish a pending revision only through the review database rol
 
 #### Scenario: Approval with a stale base is refused
 - **WHEN** a revision is approved after another revision of the same document was published
-- **THEN** the approval fails with "the document changed since this proposal; ask for a new proposal" and the revision becomes stale
+- **THEN** the approval fails with "the document changed since this proposal; ask for a new proposal" and nothing is published (the revision is marked stale when the other revision is published, not by the refused approval)
 
 #### Scenario: Approval digest mismatch is refused
 - **WHEN** an approval carries a digest that differs from the revision's digest
@@ -126,7 +126,7 @@ The system SHALL accept supersedes and derived_from ids on a revision only when 
 - **THEN** the call fails with "derived_from or supersedes is invalid"
 
 ### Requirement: Security-relevant operations are audited
-The system SHALL append an audit event (time, actor, actor type, action, target, policy, detail without content) for every policy refusal, submitted revision, approval, rejection, request for changes, publication, withdrawal, authority change and purge, written by the database function that performs the operation, and SHALL let no role update or delete an audit event except the retention purge.
+The system SHALL append an audit event (time, actor, actor type, action, target, policy, detail without content) for every policy refusal, submitted revision, approval, rejection, request for changes, publication, withdrawal, authority change and purge, written by the database function that performs the operation, and SHALL let no role update or delete an audit event.
 
 #### Scenario: Policy refusal is audited
 - **WHEN** a write is refused by policy

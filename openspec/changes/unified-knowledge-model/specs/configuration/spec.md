@@ -30,11 +30,11 @@ The system SHALL read its settings from environment variables with the prefix KH
 - **THEN** the environment is prod, the database host is postgres, the config watch interval is 10 seconds, KH_DOCUMENT_PURGE_DAYS is 90 and no Forgejo setting exists
 
 ### Requirement: Blob store credential completeness
-The system SHALL fail at startup when KH_S3_ENDPOINT is set without the bucket and both key files, and when the review page is partly configured (KH_REVIEW_KEY_FILE or KH_REVIEW_PASSWORD_FILE set without both, or without the OAuth settings).
+The system SHALL fail at startup when KH_S3_ENDPOINT is set without the bucket and both key files, and when KH_REVIEW_KEY_FILE is set without KH_DB_REVIEW_PASSWORD_FILE; the review page is on only when the OAuth settings, KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are all set, and KH_DB_REVIEW_PASSWORD_FILE alone (which `kh setup` needs to create the review role) leaves it off.
 
 #### Scenario: Review page partly configured
-- **WHEN** KH_REVIEW_KEY_FILE is set and KH_REVIEW_PASSWORD_FILE is not
-- **THEN** startup fails with "KH_REVIEW_KEY_FILE and KH_REVIEW_PASSWORD_FILE are set together"
+- **WHEN** KH_REVIEW_KEY_FILE is set and KH_DB_REVIEW_PASSWORD_FILE is not
+- **THEN** startup fails with "KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together"
 
 ### Requirement: Group, people and directory rules in kh.yaml
 The system SHALL enforce in kh.yaml that logins and emails are unique, group members are listed people, approvers are members (unless directory-sourced), every group has an approver, the directory provider has domains, and that the removed keys org, bot_login, indexer_login, forgejo_web_url, tech_org, tech_repos, repo and slack_channel are refused as unknown.
