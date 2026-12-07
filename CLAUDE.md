@@ -1,6 +1,6 @@
 # knowledge-hub
 
-The trusted core of the company knowledge layer: one MCP interface over three tiers of knowledge, filtered by the
+The trusted core of the company knowledge layer: one MCP interface over knowledge of different authority categories, filtered by the
 caller's groups inside Postgres. Python package `knowledge_hub`, command line `kh`.
 
 ## Layout
