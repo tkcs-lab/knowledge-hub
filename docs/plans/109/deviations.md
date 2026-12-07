@@ -173,6 +173,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p21-drop-git
 
 - gate: Orchestrator added src/knowledge_hub/indexer/index_document.py to p21 touches: its chunk insert wrote tier 'T0' (placeholder since p10), which 0017 drops.
+- gate: Orchestrator added tools/docs.py (list_stale drops repo and path), search/similar.py (exclude_repo clause removed, unused) and panel/static/groups.js (stats by authority) to p21 touches; 0017 clears replaced_by to '' (column is NOT NULL), adds UNIQUE(audience, doc_key) and always writes the reset-0017 audit row.
 
 ## p22-docs
 
