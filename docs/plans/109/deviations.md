@@ -56,7 +56,14 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p6-publish-definers
 
-- pending
+- worker: A revision on a stale base is refused with P0K12 without being marked stale (a raise rolls back the update); revisions become stale when another revision on the same base is published
+- worker: SQLSTATEs the plan leaves open: P0K12 for a wrong digest or a revision no longer pending, P0K10 for an authority above the policy maximum, 22023 for an invalid decision
+- worker: Internal helper kh.revision_for_decision (no grant) shares the lock, approver, state and digest checks; two extra tests: test_authority_up_to_policy_maximum and test_pending_for_reviewer_lists_own_groups
+- review: Checked by diff: the re-created kh.submit_revision differs from 0012 only by queuing index_document; index_document jobs fail in indexer/worker.py until p10 registers the handler
+- scope: tests/integration/test_migrate_runner.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_migration_0002.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_rls_policies.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_schema_tables.py: inventory test updated under the owner decision; also touched by p21-drop-git
 
 ## p7-search-authority
 
