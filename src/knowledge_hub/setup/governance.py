@@ -142,7 +142,14 @@ class GovernanceStep:
                 f" ON CONFLICT (name) DO UPDATE SET {sets}",
                 (name, *(row[c] for c in POLICY_COLUMNS)),
             )
+        # A key whose policy vanishes loses it (ON DELETE SET NULL) and leaves nothing pending (plan 3.11).
+        cur = await conn.execute(
+            "SELECT id FROM kh.api_keys WHERE policy IS NOT NULL AND policy <> ALL (%s)", (list(want_pol),)
+        )
+        orphaned = [r[0] for r in await cur.fetchall()]
         await conn.execute("DELETE FROM kh.policies WHERE name <> ALL (%s)", (list(want_pol),))
+        for key_id in orphaned:
+            await conn.execute("SELECT kh.retire_pending(%s)", (f"key:{key_id}",))
         cur = await conn.execute("SELECT name FROM kh.authority WHERE name <> ALL (%s)", (list(want_auth),))
         for (name,) in await cur.fetchall():
             try:
