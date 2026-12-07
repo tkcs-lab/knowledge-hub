@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import psycopg
-from psycopg.types.json import Jsonb
 
 from knowledge_hub.config import KhConfig
 from knowledge_hub.setup.steps import Change
@@ -61,20 +60,6 @@ class LabelsStep:
                     out.append(await self._remove(conn, name))
                 else:
                     out.append(change)
-            if added:
-                for group in self._config.active_groups:
-                    repo = self._config.repo_for_group(group)
-                    await conn.execute(
-                        "INSERT INTO kh.index_jobs (kind, repo, payload) VALUES ('git_push', %s, %s)",
-                        (repo, Jsonb({})),
-                    )
-                    out.append(Change("+", f"job git_push: {repo}"))
-                for repo in self._config.tech_repo_names:
-                    await conn.execute(
-                        "INSERT INTO kh.index_jobs (kind, repo, payload) VALUES ('git_push', %s, %s)",
-                        (repo, Jsonb({})),
-                    )
-                    out.append(Change("+", f"job git_push: {repo}"))
         return out
 
     async def remove_label(self, name: str, *, write: bool) -> Change:

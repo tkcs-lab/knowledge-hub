@@ -1,4 +1,4 @@
-"""The HTTP application: ``/mcp`` behind the caller middleware, ``/healthz``, the webhook, ``/metrics``."""
+"""The HTTP application: ``/mcp`` behind the caller middleware, ``/healthz``, ``/metrics``."""
 
 import asyncio
 import contextlib
@@ -19,7 +19,6 @@ from knowledge_hub.auth.hostguard import PublicHostGuard
 from knowledge_hub.auth.middleware import CallerMiddleware
 from knowledge_hub.config import KhConfig
 from knowledge_hub.config_watch import config_digest
-from knowledge_hub.indexer.webhook import make_webhook_endpoint
 from knowledge_hub.mcp.server import Deps, build_mcp
 from knowledge_hub.metrics import JOB_STATES, METRICS
 from knowledge_hub.oauth.routes import build_oauth_routes
@@ -150,7 +149,6 @@ def build_app(
     routes = [
         Route("/mcp", endpoint=McpRoute()),
         Route("/healthz", make_healthz(deps.config)),
-        Route("/webhooks/forgejo", make_webhook_endpoint(deps), methods=["POST"]),
     ]
     if settings.metrics_token_file is not None:
         routes.append(Route("/metrics", make_metrics_endpoint(settings, deps), methods=["GET"]))

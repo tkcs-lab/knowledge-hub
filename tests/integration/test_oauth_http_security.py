@@ -166,7 +166,7 @@ async def test_oauth_metadata_names_the_resource(oauth_stack):
 
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("POST", "/webhooks/forgejo"), ("GET", "/metrics"), ("GET", "/healthz")],
+    [("GET", "/metrics"), ("GET", "/healthz")],
 )
 async def test_oauth_internal_paths_are_404_on_the_public_host(oauth_stack, method, path):
     resp = await oauth_stack.hub.request(method, path, headers={"host": PUBLIC_HOST})

@@ -189,14 +189,11 @@ async def test_labels(empty, settings):
     s = LabelsStep(config, mig(empty))
     assert lines(await s.plan()) == ["+ label a", "+ label b"]
     out = lines(await s.apply(False))
-    assert out[:2] == ["+ label a", "+ label b"]
-    assert sorted(out[2:]) == ["+ job git_push: kb-all", "+ job git_push: kb-hr"]
+    assert out == ["+ label a", "+ label b"]
     with psycopg.connect(mig(empty)) as conn:
-        assert conn.execute(
-            "SELECT repo FROM kh.index_jobs WHERE kind='git_push' ORDER BY repo"
-        ).fetchall() == [("kb-all",), ("kb-hr",)]
+        assert conn.execute("SELECT count(*) FROM kh.index_jobs").fetchone() == (0,)
     assert await s.plan() == []
-    # description update: no new jobs
+    # description update: still no jobs
     config.labels["a"] = "changed"
     assert lines(await s.plan()) == ["~ label a"]
     assert lines(await s.apply(False)) == ["~ label a"]
@@ -231,15 +228,13 @@ async def test_archived_group_is_kept_by_prune(empty, settings):
         assert conn.execute("SELECT name FROM kh.groups ORDER BY name").fetchall() == [("all",), ("hr",)]
 
 
-async def test_labels_jobs_skip_archived_groups(empty, settings):
+async def test_labels_queue_no_jobs_with_archived_groups(empty, settings):
     await step(empty, settings, cfg(("all", "hr"))).apply(False)
     config = cfg_archived(labels={"a": "first"})
     out = lines(await LabelsStep(config, mig(empty)).apply(False))
-    assert out == ["+ label a", "+ job git_push: kb-all"]
+    assert out == ["+ label a"]
     with psycopg.connect(mig(empty)) as conn:
-        assert conn.execute(
-            "SELECT repo FROM kh.index_jobs WHERE kind='git_push'"
-        ).fetchall() == [("kb-all",)]
+        assert conn.execute("SELECT count(*) FROM kh.index_jobs").fetchone() == (0,)
 
 
 async def test_remove_label_deletes_unused_label_and_refuses_used(empty, settings):
