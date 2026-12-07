@@ -1,4 +1,4 @@
-"""Pure rules of ``propose_doc`` (plan 3.8): path, text and the rendered file."""
+"""Pure rules of the document move (plan 3.8): path, text and the rendered file."""
 
 from __future__ import annotations
 

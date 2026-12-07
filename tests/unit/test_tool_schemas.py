@@ -73,12 +73,10 @@ async def test_get_doc_description_warns_about_t0a():
     )
 
 
-async def test_propose_doc_review_by_is_optional():
+async def test_propose_tools_are_gone():
     deps = Deps(settings=Settings(env="test"), config=KhConfig(), app_pool=None, indexer_pool=None)
-    tool = next(t for t in await build_mcp(deps).list_tools() if t.name == "propose_doc")
-    assert tool.input_schema["properties"]["review_by"]["default"] == ""
-    assert "review_by" not in tool.input_schema.get("required", [])
-    assert "review_by is YYYY-MM-DD and optional" in tool.description
+    names = {t.name for t in await build_mcp(deps).list_tools()}
+    assert not {"propose_doc", "propose_doc_deletion"} & names
 
 
 async def test_list_repos_is_gone_and_list_authority_is_registered():

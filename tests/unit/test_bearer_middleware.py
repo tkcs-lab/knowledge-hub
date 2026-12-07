@@ -172,7 +172,7 @@ async def test_audiences_follow_the_membership_at_each_call(parts):
     ("scopes", "allowed", "refused"),
     [
         (["kh:read"], "search", "ingest_record"),
-        (["kh:write"], "propose_doc", "search"),
+        (["kh:write"], "mark_record_outdated", "search"),
     ],
 )
 async def test_scopes_limit_tools(parts, scopes, allowed, refused):
@@ -334,3 +334,13 @@ async def test_lifespan_without_membership_starts():
     app = build_app(deps.settings, deps)
     async with app.router.lifespan_context(app):
         pass
+
+
+async def test_read_only_token_cannot_write(parts):
+    from knowledge_hub.mcp.errors import TOOL_NOT_ALLOWED
+
+    provider, membership = parts
+    provider.tokens["kha_r"] = access(scopes=["kh:read"])
+    caller, _ = await resolver_for(provider, membership).resolve("kha_r")
+    assert "mark_record_outdated" not in caller.tools and "save_query" not in caller.tools
+    assert TOOL_NOT_ALLOWED == "this credential may not call this tool"

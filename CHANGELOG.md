@@ -30,6 +30,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 ### Removed
 
 - The tool `list_repos`.
+- The tools `propose_doc` and `propose_doc_deletion`: documents enter only through `sync_document`. Browser sign-in tokens (`kh:read`, `kh:write`) now only read, mark records outdated and save queries.
 - The setting `KH_TIER_WEIGHTS`; weights live in the `authority` section of `kh.yaml`.
 
 ## [0.10.1] - 2026-12-01

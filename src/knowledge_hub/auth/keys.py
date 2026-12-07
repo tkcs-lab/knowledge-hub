@@ -29,8 +29,6 @@ KEY_TOOLS = (
     "list_source_documents",
     "list_stale",
     "mark_record_outdated",
-    "propose_doc",
-    "propose_doc_deletion",
     "query",
     "save_query",
     "search",
