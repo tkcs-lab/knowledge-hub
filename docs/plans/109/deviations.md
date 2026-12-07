@@ -150,6 +150,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - gate: Owner-of-run decision: p16 may edit tests/unit/test_revision_text.py and tests/unit/test_cli_rebuild.py (outside touches), and delete propose_render.py and its unit test, because removing the module and the new purge step break them.
 - scope: Edits outside touches accepted: test_migrate_runner.py, test_migration_0002.py (list migration 0016), test_cli_rebuild.py and test_revision_text.py (follow propose_render removal and document purge). test_cli_rebuild.py also collides with p18.
+- scope: Out-of-scope paths accepted: tests/integration/test_migrate_runner.py tests/integration/test_migration_0002.py
 
 ## p17-approvers-sync-panel-api
 
@@ -161,20 +162,24 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - gate: Orchestrator allowed p18 to edit tests outside touches that only exercised removed paths: test_metrics.py, test_oauth_http_security.py, test_setup_labels_tech.py, test_setup_postgres.py (and same-kind failures).
 - scope: Edits outside touches accepted: test_metrics.py, test_oauth_http_security.py, test_setup_labels_tech.py, test_setup_postgres.py (tests of removed paths). Acceptance grep still matches settings.py webhook_hmac_file, setup/cli.py and setup/forgejo.py: those belong to p19/p20 (Forgejo setup and config), not p18; p19/p20 must clear them.
+- scope: Out-of-scope paths accepted: tests/integration/test_metrics.py tests/integration/test_oauth_http_security.py tests/integration/test_setup_labels_tech.py tests/integration/test_setup_postgres.py
 
 ## p19-remove-forgejo-admin
 
 - scope: Edits outside touches accepted: test_archive_tools.py, test_similar_items.py, test_wiring.py, test_admin_cli.py, test_panel_ops.py (they used the removed Forgejo client or fakes).
+- scope: Out-of-scope paths accepted: tests/integration/test_archive_tools.py tests/integration/test_similar_items.py tests/integration/test_wiring.py tests/unit/test_admin_cli.py tests/unit/test_panel_ops.py
 
 ## p20-remove-forgejo-config-panel
 
 - scope: Edits outside touches accepted: deploy/backup-kh.sh (comment), admin/groups_cmd.py (drops --repo and --slack-channel), tests/support/seed.py and ten test files that used the removed config keys, repo_for_group or the Repos tab.
+- scope: Out-of-scope paths accepted: src/knowledge_hub/admin/groups_cmd.py tests/integration/test_archive_tools.py tests/integration/test_dataset_alter.py tests/integration/test_move_embed_race.py tests/integration/test_panel_pipeline_ops.py tests/integration/test_panel_stats.py tests/integration/test_setup_labels_tech.py tests/integration/test_tool_usage.py tests/unit/test_admin_groups_cmd.py tests/unit/test_catalog.py
 
 ## p21-drop-git
 
 - gate: Orchestrator added src/knowledge_hub/indexer/index_document.py to p21 touches: its chunk insert wrote tier 'T0' (placeholder since p10), which 0017 drops.
 - gate: Orchestrator added tools/docs.py (list_stale drops repo and path), search/similar.py (exclude_repo clause removed, unused) and panel/static/groups.js (stats by authority) to p21 touches; 0017 clears replaced_by to '' (column is NOT NULL), adds UNIQUE(audience, doc_key) and always writes the reset-0017 audit row.
 - scope: Also outside touches (accepted): CHANGELOG.md, tests/support/legacy_seed.py (old-schema add_doc for migration tests), index_document.py, tools/docs.py, search/similar.py, panel/static/groups.js. 0017 also deletes documents with source IS NULL (Git rows written after 0011); test_migration_0002 upgrade test stops at 0016. get_doc now answers not found without a published revision.
+- scope: Out-of-scope paths accepted: src/knowledge_hub/panel/static/groups.js src/knowledge_hub/search/similar.py src/knowledge_hub/tools/docs.py
 
 ## p22-docs
 
@@ -191,4 +196,6 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: Scope disposition: every recorded out-of-scope path is accepted (still in the final diff); collisions were mostly the four exact-inventory test files and tests that follow the removal of Forgejo, tiers and propose.
+- final: fix round: 4 fixed, 4 declined
+- final: dod: ruff and the full pytest pass (1960 passed, 1 skipped). Reflektor (non-blocking role) reported 14 high-severity safety findings (the append-only audit trigger of 0010 and the column and table drops of 0017, both intended) and built no checked HTML page; the cut-over deletion is the plan's decision, backup first.
