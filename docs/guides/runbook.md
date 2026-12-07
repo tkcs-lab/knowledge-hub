@@ -31,7 +31,7 @@ The admin panel is `kh panel serve`, a separate service of the same image (`know
 | Groups | Per group: members, approvers, directory references and the amount of information (documents by authority, records, chunks, stale and outdated counts, last indexing time). Add, archive, unarchive and remove a group; add and remove members and approvers; add and remove people. |
 | Labels | The labels with their document and record counts. Add, describe, archive, unarchive and remove a label. |
 | Datasets | The datasets with title, groups, column count and estimated rows; per dataset its columns with flags. New dataset, Add column, Edit flags (one toggle per flag), Rename and Drop (asks to confirm). Changes run `kh dataset ...` as the signed-in administrator. |
-| Pipeline | The job counts, failed jobs and alerts. Reindex documents, Retry a failed job or every dead job, reclaim jobs stuck in `running`, requeue missing embeddings, move an item. |
+| Pipeline | The job counts and failed jobs. Reindex documents, Retry a failed job or every dead job, reclaim jobs stuck in `running`, requeue missing embeddings, move an item. |
 | Health | Checks for `config`, `database`, `migrations`, `hub`, `queue`, `embeddings` and `directory`, plus the button `setup plan`. |
 
 The panel also serves read-only `/api/authority` and `/api/policies` (with `in_sync`, whether the database copy matches `kh.yaml`).
