@@ -6,6 +6,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- Settings `KH_REVIEW_KEY_FILE` and `KH_REVIEW_SESSION_MINUTES` (default 60, 5 to 60) for the review page; `KH_REVIEW_KEY_FILE` and `KH_DB_REVIEW_PASSWORD_FILE` must be set together or the hub refuses to start. The panel and the review page share one signer.
 - Migration 0015: `kh.api_keys.policy` (a hub key is bound to an ingestion policy; none means no write works), `kh.api_key_get` returns it, and `kh.records.policy`. `ingest_record` gains `authority`, is decided by the key's policy (refusals answer "no ingestion policy permits this write" and are audited as `policy_denied`) and stores the record's authority and policy. `kh key create --policy`, `kh key set-policy KEY POLICY`; `kh key list` shows the policy; `kh key revoke` and `kh setup apply` retire the pending revisions of a revoked key or a removed policy.
 - Migration 0009: table `kh.authority` (authoritative, reference, unverified) and an `authority` column on documents, records and chunks, kept in step with `tier` on documents; `kh.groups.repo` may be NULL.
 - Migration 0010: tables `kh.policies`, `kh.governance_state`, `kh.approvers` and the append-only `kh.audit_events`, with the definers `kh.audit_put` and `kh.approvers_put`. `kh setup` gains a `governance` step that writes authority categories, policies, their digest and the approvers from `kh.yaml` (plan reports drift as `governance: <what>`), and `kh audit list [--since] [--action] [--target] [--limit]` prints audit events as JSON lines.
