@@ -152,7 +152,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p17-approvers-sync-panel-api
 
-- pending
+- worker: effective_approvers and usable_snapshot live in policy/approvers.py; governance apply reads the stored snapshot only when fresh (max_stale_seconds) and of the configured provider, else static approvers only; tests/unit/test_directory_sync.py updated for the extra kh.approvers_put call
+- review: Checked by diff: directory sync writes the effective approvers in the transaction that stores the snapshot; the panel API reads the database only (kh.authority, kh.policies, kh.governance_state) and in_sync compares the applied digest with governance_digest of the loaded kh.yaml. Closes the open item that governance apply replaced kh.approvers with static approvers only
+- scope: tests/unit/test_directory_sync.py: extra kh.approvers_put expected; also named by p21-drop-git
 
 ## p18-remove-git-indexing
 
