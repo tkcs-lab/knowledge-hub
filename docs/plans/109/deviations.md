@@ -168,7 +168,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p20-remove-forgejo-config-panel
 
-- pending
+- scope: Edits outside touches accepted: deploy/backup-kh.sh (comment), admin/groups_cmd.py (drops --repo and --slack-channel), tests/support/seed.py and ten test files that used the removed config keys, repo_for_group or the Repos tab.
 
 ## p21-drop-git
 
