@@ -88,7 +88,7 @@ async def test_policy_copy_out_of_date_reported(fresh_db, capsys):
 async def test_category_in_use_cannot_be_removed(fresh_db, capsys):
     assert await run([step(fresh_db, cfg(**EXTRA))], "apply") == 0
     with psycopg.connect(fresh_db.admin_dsn(DB), autocommit=True) as conn:
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all')")
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('all')")
         add_record(conn, authority="internal")
     capsys.readouterr()
     s = step(fresh_db, cfg())

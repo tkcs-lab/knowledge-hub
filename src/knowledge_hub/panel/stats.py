@@ -42,11 +42,11 @@ def _later(a: datetime | None, b: datetime | None) -> datetime | None:
 
 def _empty_stats() -> dict[str, Any]:
     return {
-        "documents": {"T0": 0, "T0a": 0},
+        "documents": {},
         "stale_documents": 0,
         "records": 0,
         "outdated_records": 0,
-        "chunks": {"T0": 0, "T0a": 0, "T3": 0},
+        "chunks": {},
         "embedded_chunks": 0,
         "document_chars": 0,
         "last_indexed_at": None,
@@ -64,9 +64,11 @@ async def group_stats(pool: Any) -> dict[str, dict]:
     async with _read(pool) as conn:
         docs = await (
             await conn.execute(
-                "SELECT audience, tier, count(*), count(*) FILTER (WHERE stale),"
-                " coalesce(sum(length(body)), 0), max(indexed_at)"
-                " FROM kh.documents GROUP BY audience, tier"
+                "SELECT d.audience, d.authority, count(*), count(*) FILTER (WHERE d.stale),"
+                " coalesce(sum(r.size), 0), max(d.indexed_at)"
+                " FROM kh.documents d"
+                " LEFT JOIN kh.document_revisions r ON r.id = d.published_revision"
+                " GROUP BY d.audience, d.authority"
             )
         ).fetchall()
         recs = await (
@@ -77,12 +79,13 @@ async def group_stats(pool: Any) -> dict[str, dict]:
         ).fetchall()
         chunks = await (
             await conn.execute(
-                "SELECT audience, tier, count(*), count(embedding) FROM kh.chunks GROUP BY audience, tier"
+                "SELECT audience, authority, count(*), count(embedding)"
+                " FROM kh.chunks GROUP BY audience, authority"
             )
         ).fetchall()
-    for audience, tier, n, stale, chars, last in docs:
+    for audience, authority, n, stale, chars, last in docs:
         e = entry(audience)
-        e["documents"][tier] = n
+        e["documents"][authority] = n
         e["stale_documents"] += stale
         e["document_chars"] += int(chars)
         e["last_indexed_at"] = _later(e["last_indexed_at"], last)
@@ -91,9 +94,9 @@ async def group_stats(pool: Any) -> dict[str, dict]:
         e["records"] = n
         e["outdated_records"] = outdated
         e["last_ingested_at"] = last
-    for audience, tier, n, embedded in chunks:
+    for audience, authority, n, embedded in chunks:
         e = entry(audience)
-        e["chunks"][tier] = n
+        e["chunks"][authority] = n
         e["embedded_chunks"] += embedded
     for e in out.values():
         e["last_indexed_at"] = _iso(e["last_indexed_at"])
@@ -118,21 +121,6 @@ async def label_usage(pool: Any) -> dict[str, dict]:
             for label, n in rows:
                 out.setdefault(label, {"documents": 0, "records": 0})[key] = n
     return out
-
-
-async def repo_state(pool: Any) -> dict[str, tuple]:
-    """``{repo: (last_indexed_sha, indexed_at as ISO text)}``."""
-    async with _read(pool) as conn:
-        rows = await (
-            await conn.execute("SELECT repo, last_indexed_sha, indexed_at FROM kh.repo_state")
-        ).fetchall()
-    return {repo: (sha, _iso(at)) for repo, sha, at in rows}
-
-
-async def document_counts_by_repo(pool: Any) -> dict[str, int]:
-    async with _read(pool) as conn:
-        rows = await (await conn.execute("SELECT repo, count(*) FROM kh.documents GROUP BY repo")).fetchall()
-    return {repo: n for repo, n in rows}
 
 
 async def dataset_catalog(pool: Any) -> list[dict[str, Any]]:
@@ -207,17 +195,10 @@ async def pipeline(pool: Any) -> dict[str, Any]:
         ).fetchone()
         failed = await (
             await conn.execute(
-                "SELECT id, kind, repo, attempts, left(coalesce(last_error, ''), %s), created_at,"
+                "SELECT id, kind, attempts, left(coalesce(last_error, ''), %s), created_at,"
                 " run_after, attempts >= %s FROM kh.index_jobs WHERE state = 'failed'"
                 " ORDER BY id DESC LIMIT %s",
                 (ERROR_CHARS, MAX_ATTEMPTS, LIST_LIMIT),
-            )
-        ).fetchall()
-        alerts = await (
-            await conn.execute(
-                "SELECT id, repo, path, message, created_at FROM kh.index_alerts"
-                " ORDER BY id DESC LIMIT %s",
-                (LIST_LIMIT,),
             )
         ).fetchall()
         no_chunks = (
@@ -230,11 +211,6 @@ async def pipeline(pool: Any) -> dict[str, Any]:
                 )
             ).fetchone()
         )[0]
-        repos = await (
-            await conn.execute(
-                "SELECT repo, last_indexed_sha, indexed_at FROM kh.repo_state ORDER BY repo"
-            )
-        ).fetchall()
     queued, running, done, retrying, dead, age, stuck = jobs
     return {
         "jobs": {
@@ -250,21 +226,13 @@ async def pipeline(pool: Any) -> dict[str, Any]:
             {
                 "id": i,
                 "kind": kind,
-                "repo": repo,
                 "attempts": attempts,
                 "last_error": err,
                 "created_at": _iso(created),
                 "run_after": _iso(run_after),
                 "dead": is_dead,
             }
-            for i, kind, repo, attempts, err, created, run_after, is_dead in failed
-        ],
-        "alerts": [
-            {"id": i, "repo": repo, "path": path, "message": msg, "created_at": _iso(created)}
-            for i, repo, path, msg, created in alerts
+            for i, kind, attempts, err, created, run_after, is_dead in failed
         ],
         "records_without_chunks": no_chunks,
-        "repos": [
-            {"repo": repo, "last_indexed_sha": sha, "indexed_at": _iso(at)} for repo, sha, at in repos
-        ],
     }

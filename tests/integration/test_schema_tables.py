@@ -62,7 +62,7 @@ EXPECTED = {
 @pytest.fixture
 def conn(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn("kh_fresh"), autocommit=True) as c:
-        c.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all'), ('mgmt', 'kb-mgmt')")
+        c.execute("INSERT INTO kh.groups (name) VALUES ('all'), ('mgmt')")
         c.execute("INSERT INTO kh.labels (name) VALUES ('ember')")
         yield c
 
@@ -99,7 +99,7 @@ def test_every_table_is_owned_by_the_migrator(conn):
 @pytest.mark.parametrize("bad", ["", "A", "-a", "a b", "a/b", "a" * 64])
 def test_group_name_check(conn, bad):
     with pytest.raises(psycopg.errors.CheckViolation):
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES (%s, 'r')", [bad])
+        conn.execute("INSERT INTO kh.groups (name) VALUES (%s)", [bad])
 
 
 @pytest.mark.parametrize("name", ["product:ember", "a.b-c_d", "x"])
@@ -111,11 +111,6 @@ def test_label_name_accepts_legal_names(conn, name):
 def test_label_name_check(conn, bad):
     with pytest.raises(psycopg.errors.CheckViolation):
         conn.execute("INSERT INTO kh.labels (name) VALUES (%s)", [bad])
-
-
-def test_group_repo_is_unique(conn):
-    with pytest.raises(psycopg.errors.UniqueViolation):
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('other', 'kb-all')")
 
 
 def test_documents_audience_must_be_a_group(conn):

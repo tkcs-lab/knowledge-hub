@@ -111,7 +111,7 @@ def add_policy(conn: psycopg.Connection, name: str, audience: str, approver_grou
 @pytest.fixture
 async def stack(db_settings, fresh_db, tmp_path):
     with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('sales', 'sales-docs'), ('hr', 'hr-docs')"
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('sales'), ('hr')"
                      " ON CONFLICT DO NOTHING")
         add_policy(conn, "sales-docs", "sales", "sales")
         add_policy(conn, "hr-docs", "hr", "hr")

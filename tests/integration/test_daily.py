@@ -19,7 +19,7 @@ DB = "kh_fresh"
 @pytest.fixture
 def world(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(DB), autocommit=True) as conn:
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all')")
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('all')")
     return fresh_db
 
 
@@ -47,7 +47,7 @@ async def test_requeue_inserts_a_job_per_record_without_chunks(world, indexer_po
     with conn_for(world) as conn:
         bare = add_record(conn)
         covered = add_record(conn)
-        add_chunk(conn, record_id=covered, tier="T3")
+        add_chunk(conn, record_id=covered)
         waiting = add_record(conn)
         conn.execute("DELETE FROM kh.index_jobs")  # the insert trigger queued one per record
         conn.execute(

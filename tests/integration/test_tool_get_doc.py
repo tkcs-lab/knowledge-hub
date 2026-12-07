@@ -134,7 +134,7 @@ async def test_get_doc_shows_the_outdated_marks_of_a_record(mcp_client, seeded_d
 @pytest.fixture
 def reference_doc(fresh_db, seeded_db):
     with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
-        return add_doc(conn, repo="ember-core", path="docs/a.md", authority="reference")
+        return add_doc(conn, authority="reference")
 
 
 async def test_get_doc_of_a_reference_document_answers_its_authority(mcp_client, reference_doc):

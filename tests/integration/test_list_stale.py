@@ -32,8 +32,8 @@ def stale_docs(seeded_db, fresh_db):
         for day in (5, 1, 3, 3, 2):
             out.append(add_doc(conn, stale=True, review_by=date(2025, 1, day), title=f"stale {day}"))
         add_doc(conn, stale=False, review_by=date(2020, 1, 1), title="fresh")
-        mg = add_doc(conn, repo="kb-mgmt", audience="mgmt", stale=True, review_by=date(2025, 2, 1))
-        hr = add_doc(conn, repo="kb-hr", audience="hr", stale=True, review_by=date(2025, 3, 1))
+        mg = add_doc(conn, audience="mgmt", stale=True, review_by=date(2025, 2, 1))
+        hr = add_doc(conn, audience="hr", stale=True, review_by=date(2025, 3, 1))
     return {"all": out, "mgmt": mg, "hr": hr}
 
 

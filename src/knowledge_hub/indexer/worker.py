@@ -24,7 +24,7 @@ WHERE id = (
     FOR UPDATE SKIP LOCKED
     LIMIT 1
 )
-RETURNING id, kind, repo, payload, attempts
+RETURNING id, kind, payload, attempts
 """
 
 
@@ -101,8 +101,8 @@ class Worker:
                 literal = None if vec is None else "[" + ",".join(repr(float(x)) for x in vec) + "]"
                 await conn.execute(
                     "INSERT INTO kh.chunks (record_id, ordinal, heading_path, text, content_sha,"
-                    " embedding, embedding_model, owner_key, owner_created_at, tier, audience)"
-                    " VALUES (%s, %s, %s, %s, %s, %s::vector, %s, '', now(), 'T3', '')",
+                    " embedding, embedding_model, owner_key, owner_created_at, audience)"
+                    " VALUES (%s, %s, %s, %s, %s, %s::vector, %s, '', now(), '')",
                     (record_id, c.ordinal, c.heading_path, c.text, c.content_sha, literal, model),
                 )
 
@@ -120,7 +120,7 @@ class Worker:
             if after is None:
                 return
 
-    async def _run(self, kind: str, repo: str | None, payload: Any = None) -> None:
+    async def _run(self, kind: str, payload: Any = None) -> None:
         if kind == "embed_record":
             await self._embed_record(payload)
         elif kind == "index_document":
@@ -135,9 +135,9 @@ class Worker:
         job = await self._claim()
         if job is None:
             return False
-        job_id, kind, repo, payload, attempts = job
+        job_id, kind, payload, attempts = job
         try:
-            await self._run(kind, repo, payload)
+            await self._run(kind, payload)
         except Exception as exc:
             log.exception("index job %s failed", job_id)
             await self._finish(job_id, attempts, f"{type(exc).__name__}: {exc}")

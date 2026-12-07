@@ -48,15 +48,15 @@ def _job(conn, state, attempts=0, age="0 minutes", error=None, repo="kb-all"):
 def seeded(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
         for name in ("all", "mgmt", "empty"):
-            conn.execute("INSERT INTO kh.groups (name, repo) VALUES (%s, %s)", (name, f"kb-{name}"))
+            conn.execute("INSERT INTO kh.groups (name) VALUES (%s)", (name,))
         for label in ("ember", "other", "unused"):
             conn.execute("INSERT INTO kh.labels (name) VALUES (%s)", (label,))
         # group all: two T0 documents (one stale) and a T0a document of the tech repo
         add_chunked_doc(conn, "alpha", body="aaaa", stale=True, indexed_at=D1, labels=["ember"])
         add_chunked_doc(conn, "beta", embed=False, body="bb", indexed_at=D2, labels=["ember", "other"])
-        add_chunked_doc(conn, "gamma", body="ccc", repo="svc", tier="T0a", indexed_at=D1)
+        add_chunked_doc(conn, "gamma", body="ccc", authority="reference", indexed_at=D1)
         # group mgmt: one document without chunks
-        add_doc(conn, audience="mgmt", repo="kb-mgmt", body="dd", indexed_at=D3)
+        add_doc(conn, audience="mgmt", body="dd", indexed_at=D3)
         # records: two chunked (one outdated), one old without chunks; mgmt: one recent without chunks
         add_chunked_record(conn, "r one", ingested_at=D1, labels=["ember"])
         outdated = add_chunked_record(conn, "r two", ingested_at=D2)

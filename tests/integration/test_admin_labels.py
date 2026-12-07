@@ -69,7 +69,7 @@ def test_label_add_then_rename_then_remove_roundtrip(cfg, fresh_db):
 def test_label_remove_in_use_keeps_the_file(cfg, fresh_db, capsys):
     assert main("label", "add", "ember", "--config", str(cfg)) == 0
     with psycopg.connect(fresh_db.dsn("kh_migrator", DB), autocommit=True) as conn:
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all') ON CONFLICT DO NOTHING")
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('all') ON CONFLICT DO NOTHING")
         add_doc(conn, labels=["ember"])
     before = cfg.read_text()
     assert main("label", "remove", "ember", "--config", str(cfg)) == 2
