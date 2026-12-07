@@ -182,7 +182,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p23-retirement
 
-- pending
+- worker: The worker had no tld: it reconciled the spec and sysml deltas, docs/README.md and CHANGELOG.md; the orchestrator ran tld ops spec archive, validate, sysml archive, check, render and docs-index check (all exit 0). Spec archive needed retire_capabilities: true in the change's .openspec.yaml because the document-proposals capability loses its last requirement; its spec is retired.
 
 ## Final review
 
