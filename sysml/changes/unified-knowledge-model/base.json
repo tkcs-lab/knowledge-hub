@@ -1,0 +1,10 @@
+{
+  "files": {
+    "adapters.sysml": "2c5d7628606ed051c4dd0733433dde863e506c01eaf82ffdbd2a690c8d2298fb",
+    "hubruntime.sysml": "aca225bfa9f499f89e25b59618fe3d5523696541b22178dab950381f69f7ffe4",
+    "ingestion.sysml": "e5c6e6828be9e0ccdfc030a70a57459a5c7ee3b3c8baf1a30e4b0d6d4e78dbb6",
+    "operations.sysml": "9d1a7ebccf9eb04df918bc60fe6c2ebca450977c238eec2c9eb1ba559b987af8"
+  },
+  "removed": {},
+  "schema": 1
+}
