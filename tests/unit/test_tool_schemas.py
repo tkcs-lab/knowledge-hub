@@ -101,3 +101,20 @@ async def test_ingest_record_takes_an_optional_authority():
     (tool,) = [t for t in await build_mcp(deps).list_tools() if t.name == "ingest_record"]
     assert tool.input_schema["properties"]["authority"]["type"] == "string"
     assert "authority" not in tool.input_schema.get("required", [])
+
+
+async def test_source_sync_tools_are_flat_and_keep_their_arguments():
+    deps = Deps(settings=Settings(env="test"), config=KhConfig(), app_pool=None, indexer_pool=None)
+    tools = {t.name: t for t in await build_mcp(deps).list_tools()}
+    sync = tools["sync_document"].input_schema
+    assert set(sync["properties"]) == {
+        "source", "source_ref", "title", "body", "content_type", "labels", "source_revision", "source_url",
+        "review_by", "supersedes", "derived_from", "authority",
+    }
+    assert set(sync["required"]) == {"source", "source_ref", "title", "body"}
+    assert sync["properties"]["content_type"]["default"] == "text/markdown"
+    assert sync["properties"]["authority"]["default"] == ""
+    assert set(tools["withdraw_documents"].input_schema["required"]) == {"source", "source_refs"}
+    listing = tools["list_source_documents"].input_schema
+    assert listing["properties"]["limit"]["default"] == 500
+    assert listing["properties"]["cursor"]["default"] == ""

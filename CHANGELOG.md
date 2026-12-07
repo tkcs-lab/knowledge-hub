@@ -15,6 +15,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 - Migration 0014: `kh.usage_events.min_tier` becomes `min_authority` (the tier CHECK is dropped; T0, T0a, T3 become authoritative, reference, unverified) and `t0_fts_hits`, `t3_fts_hits` become `top_fts_hits`, `record_fts_hits`. New tool `list_authority` (rank, weight, description of each category).
 
 - Revision store: `S3BlobStore.put_new` (`If-None-Match: *`, `BlobExistsError` on 412), `knowledge_hub.revisions` with `submit` (blob first, removed again when the database refuses) and `read_verified` (`BlobIntegrityError` when the SHA-256 differs), and the `index_document` job, which replaces a document's chunks by those of its published revision (`chunks.revision_id`). Pending revisions have no chunks, so they are not searchable.
+- New key tools `sync_document` (creates a document or a revision under the key's document policy: unchanged content creates nothing, the policy publishes at once, publishes with a reduced authority or holds the revision for approval; the answer carries `review_url` when the review page is on), `withdraw_documents` (at most 500 source refs, own policy only, honours `on_source_delete`) and `list_source_documents` (own policy's published documents of a source, paged). Text rules: one-line title, no control or bidirectional characters, no HTML comment or tag.
 
 ### Changed
 
