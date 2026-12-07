@@ -16,7 +16,7 @@ TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chun
           "index_jobs", "repo_state", "index_alerts", "usage_events", "record_moves",
           "api_keys", "oauth_clients", "oauth_pending", "oauth_codes", "oauth_tokens", "oauth_consents",
           "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles",
-          "authority")
+          "authority", "policies", "governance_state", "approvers", "audit_events")
 
 # role -> table -> commands granted (a role or table not listed has no grant)
 ALL = {"SELECT", "INSERT", "UPDATE", "DELETE"}
@@ -25,13 +25,15 @@ GRANTS = {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": {"SELECT"},
         "records": {"SELECT", "INSERT"}, "chunks": {"SELECT"}, "usage_events": {"SELECT", "INSERT"},
         "datasets": {"SELECT"}, "columns": {"SELECT"}, "authority": {"SELECT"},
+        "policies": {"SELECT"}, "governance_state": {"SELECT"},
         "saved_queries": {"SELECT", "INSERT", "UPDATE"}, "dataset_syncs": {"SELECT", "INSERT", "UPDATE"},
     },
     "kh_indexer": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": ALL, "records": {"SELECT"},
         "chunks": ALL, "index_jobs": ALL, "repo_state": ALL, "index_alerts": ALL,
         "usage_events": {"SELECT", "DELETE"}, "datasets": {"SELECT"}, "columns": {"SELECT"},
-        "authority": {"SELECT"},
+        "authority": {"SELECT"}, "policies": {"SELECT"}, "governance_state": {"SELECT"},
+        "audit_events": {"SELECT"},
     },
     "kh_bi": {"datasets": {"SELECT"}, "columns": {"SELECT"}},
 }
@@ -43,7 +45,8 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "oauth_refresh_use", "oauth_token_revoke", "oauth_family_revoke", "oauth_consent_has",
             "oauth_consent_put", "directory_snapshot_get", "directory_snapshot_put", "oauth_purge",
             "bi_group", "dataset_mirror_row", "dataset_row_sync",
-            "delete_records", "restore_records", "records_purge_claim", "records_purge_delete")
+            "delete_records", "restore_records", "records_purge_claim", "records_purge_delete",
+            "audit_put", "approvers_put")
 HELPERS = ("caller_audiences", "caller_sub", "caller_type", "can_read")
 
 

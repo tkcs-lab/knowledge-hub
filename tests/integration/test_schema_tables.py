@@ -44,6 +44,12 @@ EXPECTED = {
                       "outdated", "watermark"],
     "bi_roles": ["role_name", "audience", "created_by", "created_at"],
     "authority": ["name", "rank", "weight", "description"],
+    "policies": ["name", "audience", "kind", "sources", "scope", "content_types", "authority",
+                 "max_authority", "labels", "operations", "publish", "on_update", "reduced_authority",
+                 "on_source_delete", "approver_group"],
+    "governance_state": ["id", "config_digest", "applied_at"],
+    "approvers": ["audience", "email"],
+    "audit_events": ["id", "at", "actor_sub", "actor_type", "action", "target", "policy", "detail"],
 }
 
 

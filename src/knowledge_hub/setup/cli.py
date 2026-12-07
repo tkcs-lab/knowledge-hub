@@ -15,7 +15,7 @@ from knowledge_hub.config import KhConfig, load_config
 from knowledge_hub.settings import Settings, load_settings
 from knowledge_hub.setup.steps import Step, run
 
-STEP_NAMES = ("postgres", "labels", "tech", "forgejo", "ollama", "s3")
+STEP_NAMES = ("postgres", "labels", "tech", "governance", "forgejo", "ollama", "s3")
 
 
 class NotSet(Exception):
@@ -67,6 +67,11 @@ def build_steps(
 
         return LabelsStep(config, settings.dsn("migrator"))
 
+    def governance() -> Step:
+        from knowledge_hub.setup.governance import GovernanceStep
+
+        return GovernanceStep(config, settings.dsn("migrator"))
+
     def tech() -> Step:
         from knowledge_hub.setup.tech import TechStep
 
@@ -115,7 +120,8 @@ def build_steps(
         return S3Step(settings, create_bucket=create_bucket)
 
     return {
-        "postgres": postgres, "labels": labels, "tech": tech, "forgejo": forgejo, "ollama": ollama, "s3": s3,
+        "postgres": postgres, "labels": labels, "tech": tech, "governance": governance, "forgejo": forgejo,
+        "ollama": ollama, "s3": s3,
     }
 
 
