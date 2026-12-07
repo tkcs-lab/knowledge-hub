@@ -54,8 +54,8 @@ async def _checks(ctx) -> dict:
 
 def _job(conn, state, attempts=0, age="0 minutes"):
     conn.execute(
-        "INSERT INTO kh.index_jobs (kind, repo, payload, state, attempts, created_at)"
-        " VALUES ('git_push', 'kb-all', '{}'::jsonb, %s, %s, now() - %s::interval)",
+        "INSERT INTO kh.index_jobs (kind, payload, state, attempts, created_at)"
+        " VALUES ('dataset_refresh', '{}'::jsonb, %s, %s, now() - %s::interval)",
         (state, attempts, age),
     )
 

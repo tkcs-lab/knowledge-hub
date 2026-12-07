@@ -62,7 +62,7 @@ async def index_document(pool: Any, blobs: Any, embedder: Any, chunker_version: 
             literal = None if vec is None else "[" + ",".join(repr(float(x)) for x in vec) + "]"
             await conn.execute(
                 "INSERT INTO kh.chunks (document_id, revision_id, ordinal, heading_path, text, content_sha,"
-                " embedding, embedding_model, owner_key, owner_created_at, tier, audience)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s::vector, %s, '', now(), 'T0', '')",
+                " embedding, embedding_model, owner_key, owner_created_at, audience)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s::vector, %s, '', now(), '')",
                 (doc_id, rev_id, c.ordinal, c.heading_path, c.text, c.content_sha, literal, model),
             )

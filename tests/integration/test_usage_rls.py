@@ -23,7 +23,7 @@ OWN = INSERT.format(aud="kh.caller_audiences()")
 @pytest.fixture
 def world(fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(DB), autocommit=True) as conn:
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all'), ('mgmt', 'kb-mgmt')")
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('all'), ('mgmt')")
     return fresh_db
 
 

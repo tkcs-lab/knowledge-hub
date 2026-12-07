@@ -46,7 +46,7 @@ def _job(world, state, attempts=0, age="0 minutes"):
     with psycopg.connect(world.admin_dsn(FRESH_DB), autocommit=True) as conn:
         return conn.execute(
             "INSERT INTO kh.index_jobs (kind, payload, state, attempts, created_at)"
-            " VALUES ('git_push', '{}'::jsonb, %s, %s, now() - %s::interval) RETURNING id",
+            " VALUES ('dataset_refresh', '{}'::jsonb, %s, %s, now() - %s::interval) RETURNING id",
             (state, attempts, age),
         ).fetchone()[0]
 

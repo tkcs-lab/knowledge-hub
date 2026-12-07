@@ -30,7 +30,7 @@ def deps(deps, blobs):
     return deps
 
 
-async def test_get_doc_returns_a_legacy_document(mcp_client, seeded_db):
+async def test_get_doc_returns_a_seeded_document(mcp_client, seeded_db):
     key = seeded_db["documents"]["all"]
     res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{key}"})
     assert not res.is_error, res.text
@@ -39,7 +39,7 @@ async def test_get_doc_returns_a_legacy_document(mcp_client, seeded_db):
         f"doc:{key}", "authoritative", "published", "all")
     assert (got["title"], got["body"], got["review_by"], got["stale"]) == (
         "Doc all", "Body all", "2027-01-01", False)
-    assert (got["revision"], got["revision_id"]) == (None, None)
+    assert got["revision"] == 1 and got["revision_id"]
     assert (got["superseded_by"], got["derived_from"]) == ("", [])
     for gone in ("tier", "repo", "path", "commit_sha", "blob_sha", "source_link", "outdated"):
         assert gone not in got
@@ -134,7 +134,7 @@ async def test_get_doc_shows_the_outdated_marks_of_a_record(mcp_client, seeded_d
 @pytest.fixture
 def reference_doc(fresh_db, seeded_db):
     with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
-        return add_doc(conn, repo="ember-core", path="docs/a.md", authority="reference")
+        return add_doc(conn, authority="reference")
 
 
 async def test_get_doc_of_a_reference_document_answers_its_authority(mcp_client, reference_doc):

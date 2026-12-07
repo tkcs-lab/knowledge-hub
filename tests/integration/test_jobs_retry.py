@@ -18,7 +18,7 @@ def add_job(world, state, attempts=0, age="0 minutes", error=None):
     with conn_for(world) as conn:
         return conn.execute(
             "INSERT INTO kh.index_jobs (kind, payload, state, attempts, last_error, created_at)"
-            " VALUES ('git_push', '{}'::jsonb, %s, %s, %s, now() - %s::interval) RETURNING id",
+            " VALUES ('dataset_refresh', '{}'::jsonb, %s, %s, %s, now() - %s::interval) RETURNING id",
             (state, attempts, error, age),
         ).fetchone()[0]
 

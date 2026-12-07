@@ -128,7 +128,7 @@ async def test_labels_are_all_of(mcp_client, db):
 
 async def test_audience_filter(mcp_client, db):
     a = add_chunked_doc(db, "kookaburra", audience="all")
-    m = add_chunked_doc(db, "kookaburra", audience="mgmt", repo="kb-mgmt")
+    m = add_chunked_doc(db, "kookaburra", audience="mgmt")
     db.commit()
     both = {h["id"] for h in await hits(mcp_client, multi, query="kookaburra")}
     assert both == {f"doc:{a}", f"doc:{m}"}

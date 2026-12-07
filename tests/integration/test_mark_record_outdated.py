@@ -95,7 +95,7 @@ async def test_replaced_by_other_group_missing_and_malformed_all_answer_bad_arg_
     mcp_client, db
 ):
     rec = add_record(db)
-    other_group = add_doc(db, repo="kb-mgmt", audience="mgmt")
+    other_group = add_doc(db, audience="mgmt")
     db.commit()
     texts = set()
     for successor in (f"doc:{other_group}", f"rec:{uuid.uuid4()}", "doc:nonsense", f"rec:{rec}"):

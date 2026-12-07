@@ -48,7 +48,8 @@ def db(seeded_db, fresh_db):
 def make_doc(db, ref="guide", authority="reference", state="published", **extra) -> tuple[str, str | None]:
     """A document of the group ``all`` with one published revision and one chunk; ``(id, revision id)``."""
     doc = add_doc(
-        db, source="drive", source_ref=ref, policy="slow", authority=authority, state=state, **extra
+        db, source="drive", source_ref=ref, policy="slow", authority=authority, state=state,
+        revision=False, **extra
     )
     if state == "draft":
         db.commit()

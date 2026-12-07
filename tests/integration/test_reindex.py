@@ -16,6 +16,7 @@ pytestmark = pytest.mark.integration
 def db(seeded_db, fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
         conn.execute("DELETE FROM kh.index_jobs")
+        conn.execute("DELETE FROM kh.documents")  # the seeded documents are published too
         yield conn
 
 
@@ -32,7 +33,7 @@ def env(fresh_db, monkeypatch, tmp_path):
 
 def published(db, ref: str, chunks: bool = True, state: str = "published") -> tuple[str, str]:
     """A document with a published revision (and a chunk of it unless ``chunks`` is False)."""
-    doc = add_doc(db, source="drive", source_ref=ref, policy="slow", state=state)
+    doc = add_doc(db, source="drive", source_ref=ref, policy="slow", state=state, revision=False)
     rev = str(
         db.execute(
             "INSERT INTO kh.document_revisions (document_id, number, blob_key, policy, digest, state)"

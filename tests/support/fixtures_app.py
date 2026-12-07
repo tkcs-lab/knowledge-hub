@@ -12,6 +12,7 @@ from knowledge_hub.config import KhConfig
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.settings import Settings
 from tests.support.bearer import TestBearerResolver
+from tests.support.blobs import MemoryBlobStore
 from tests.support.mcp_client import BASE_URL, HOST, McpClient
 from tests.support.principals import KH_CONFIG
 
@@ -34,6 +35,7 @@ def deps(app_settings, kh_config, app_pool, indexer_pool) -> Deps:
         app_pool=app_pool,
         indexer_pool=indexer_pool,
         bearer=TestBearerResolver(kh_config),
+        blobs=MemoryBlobStore(),
     )
 
 

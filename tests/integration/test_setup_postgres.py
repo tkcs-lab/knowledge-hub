@@ -121,7 +121,7 @@ async def test_add_group_and_prune(empty, settings):
     assert lines(await small.plan()) == ["? unmanaged group extra"]
     assert lines(await small.apply(False)) == ["? unmanaged group extra"]
     with psycopg.connect(mig(empty), autocommit=True) as conn:
-        add_doc(conn, repo="kb-extra", audience="extra")
+        add_doc(conn, audience="extra")
     assert lines(await small.apply(True)) == ["- group extra"]
     with psycopg.connect(mig(empty)) as conn:
         assert conn.execute("SELECT count(*) FROM kh.documents").fetchone() == (0,)
@@ -277,7 +277,7 @@ async def test_remove_group_refuses_records(empty, settings):
 async def test_remove_group_deletes_documents_and_record_moves(empty, settings):
     await step(empty, settings, cfg(("all", "extra"))).apply(False)
     with psycopg.connect(mig(empty), autocommit=True) as conn:
-        add_doc(conn, repo="kb-extra", audience="extra")
+        add_doc(conn, audience="extra")
         conn.execute("INSERT INTO kh.record_moves (audience, source, source_ref) VALUES ('extra', 's', 'r')")
     s = step(empty, settings)
     assert lines([await s.remove_group("extra", write=False)]) == ["- group extra"]
@@ -326,8 +326,8 @@ async def test_group_usage_counts(empty, settings):
     s = step(empty, settings)
     assert await s.group_usage("extra") == (0, 0)
     with psycopg.connect(mig(empty), autocommit=True) as conn:
-        add_doc(conn, repo="kb-extra", audience="extra")
-        add_doc(conn, repo="kb-extra", audience="extra")
+        add_doc(conn, audience="extra")
+        add_doc(conn, audience="extra")
         add_record(conn, audience="extra")
         add_record(conn, audience="all")
     assert await s.group_usage("extra") == (2, 1)

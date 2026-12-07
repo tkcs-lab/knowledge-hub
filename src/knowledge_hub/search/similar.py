@@ -21,15 +21,12 @@ LEFT JOIN kh.records r ON r.id = c.record_id
 WHERE c.embedding IS NOT NULL AND c.embedding_model = %(model)s AND c.audience = %(audience)s
   AND (d.id IS NULL OR d.superseded_by IS NULL)
   AND (r.id IS NULL OR NOT r.outdated)
-  AND NOT coalesce(d.repo = %(xrepo)s AND d.doc_key = %(xkey)s, false)
 ORDER BY c.embedding <=> %(qvec)s::vector
 LIMIT 50
 """
 
 
-async def similar_items(
-    call: ToolCall, text: str, audience: str, *, exclude_repo: str = "", exclude_key: str = ""
-) -> list[dict[str, Any]]:
+async def similar_items(call: ToolCall, text: str, audience: str) -> list[dict[str, Any]]:
     """Up to ``similar_limit`` items of ``audience`` close to ``text``; any failure gives ``[]``."""
     deps = call.deps
     limit, min_score = deps.settings.similar_limit, deps.settings.similar_min_score
@@ -42,8 +39,6 @@ async def similar_items(
             "qvec": "[" + ",".join(repr(float(x)) for x in vector) + "]",
             "model": embedder.model,
             "audience": audience,
-            "xrepo": exclude_repo,
-            "xkey": exclude_key,
         }
         async with call.conn.transaction():  # a savepoint: a failed lookup must not abort the caller
             async with call.conn.cursor() as cur:

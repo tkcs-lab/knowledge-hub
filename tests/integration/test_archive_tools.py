@@ -62,7 +62,7 @@ def _insert(fresh_db, **fields) -> str:
     with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
         doc = add_chunked_doc(
             conn, "archive probe text", embed=False, labels=["ember", "other"], audience="all",
-            repo="kb-all", **fields,
+            **fields,
         )
         conn.commit()
     return doc
@@ -118,7 +118,7 @@ async def test_list_stale_hides_archived_label(mcp_client, seeded_db, fresh_db):
 
 async def test_archived_group_documents_hidden(mcp_client, seeded_db, fresh_db):
     with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
-        hr_doc = add_chunked_doc(conn, "archive probe text", embed=False, audience="hr", repo="kb-hr")
+        hr_doc = add_chunked_doc(conn, "archive probe text", embed=False, audience="hr")
         add_policy(
             conn, "docs-hr", "hr", kind="document", sources=["git:docs"], content_types=["text/markdown"],
             on_update="publish",

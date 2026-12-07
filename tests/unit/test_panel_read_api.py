@@ -110,7 +110,7 @@ def test_groups_with_directory_and_zero_stats(setup):
     assert by_name["dir"]["archived"] is True
     assert by_name["dir"]["directory"] == {"keycloak": {"members": ["eng"], "approvers": ["leads"]}}
     assert by_name["dir"]["stats"] == stats.empty_group_stats()
-    assert by_name["dir"]["stats"]["documents"] == {"T0": 0, "T0a": 0}
+    assert by_name["dir"]["stats"]["documents"] == {}
     assert body["people"] == [{"login": "alice", "email": "alice@example.test"}]
 
 

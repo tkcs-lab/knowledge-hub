@@ -74,7 +74,7 @@ async def test_outranked_authoritative_needs_no_doc_before_the_record(mcp_client
 
 async def test_t0a_document_ranked_first_does_not_stop_outranked_authoritative(mcp_client, db):
     a = add_record(db, title="A")
-    t0a = f"doc:{add_doc(db, tier='T0a')}"
+    t0a = f"doc:{add_doc(db, authority="reference")}"
     for n in (1, 2):
         add_usage(db, who=who(n), owner_keys=[t0a, f"rec:{a}"])
     assert (await records(mcp_client))["items"][0]["outranked_authoritative"] == 2
@@ -82,7 +82,7 @@ async def test_t0a_document_ranked_first_does_not_stop_outranked_authoritative(m
 
 async def test_related_docs_lists_only_t0_documents(mcp_client, db):
     rec = add_record(db)
-    t0, t0a = add_doc(db), add_doc(db, tier="T0a")
+    t0, t0a = add_doc(db), add_doc(db, authority="reference")
     for n in (1, 2):
         add_usage(db, who=who(n), owner_keys=[f"rec:{rec}", f"doc:{t0}", f"doc:{t0a}"])
     assert (await records(mcp_client))["items"][0]["related_docs"] == [f"doc:{t0}"]
@@ -90,8 +90,8 @@ async def test_related_docs_lists_only_t0_documents(mcp_client, db):
 
 async def test_related_docs_and_sample_queries_are_capped_and_sorted(mcp_client, db):
     rec = add_record(db)
-    docs = sorted(add_doc(db, path=f"d{i}.md") for i in range(4))
-    hidden = add_doc(db, audience="hr", repo="kb-hr", path="hr2.md")
+    docs = sorted(add_doc(db) for i in range(4))
+    hidden = add_doc(db, audience="hr")
     for n in (1, 2):
         for q in ("Delta", "alpha", "charlie", "bravo"):
             add_usage(

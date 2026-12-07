@@ -159,7 +159,8 @@ def test_key_policy_cannot_touch_other_policy_document(admin, fresh_db, seeded_d
             == "P0K10"
     with key_conn(fresh_db, policy="") as key:
         assert error_of(lambda: submit(key, ref="drive:hr/y", policy="other"))[0] == "P0K10"
-    assert admin.execute("SELECT count(*) FROM kh.document_revisions").fetchone() == (1,)
+    assert admin.execute(
+        "SELECT count(*) FROM kh.document_revisions WHERE policy = 'other'").fetchone() == (1,)
     assert one(admin, "SELECT policy FROM kh.documents WHERE source_ref = 'drive:hr/x'") == ("other",)
 
 
@@ -305,7 +306,8 @@ def test_retire_pending_by_submitter(admin, fresh_db):
         assert mig.execute("SELECT kh.retire_pending(%s)", ("n8n-token:other",)).fetchone() == (0,)
         assert mig.execute("SELECT kh.retire_pending(%s)", (KEY_SUB,)).fetchone() == (1,)
     assert revisions(admin, got["document_id"]) == [(1, "retired", "unverified", None, False)]
-    retired = admin.execute("SELECT target, detail FROM kh.audit_events WHERE action = 'retired'").fetchall()
+    retired = admin.execute("SELECT target, detail FROM kh.audit_events WHERE action = 'retired'"
+                           " AND target <> 'reset-0017'").fetchall()
     assert retired == [(KEY_SUB, {"pending": 1})]
 
 
