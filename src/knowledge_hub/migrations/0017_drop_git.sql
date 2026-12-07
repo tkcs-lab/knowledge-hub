@@ -6,7 +6,7 @@
 -- "no pointer" is the empty string, as everywhere else.
 
 CREATE TEMP TABLE reset_doc_ids ON COMMIT DROP AS
-    SELECT id FROM kh.documents WHERE source = 'legacy';
+    SELECT id FROM kh.documents WHERE source = 'legacy' OR source IS NULL;  -- NULL: a Git row written after 0011
 CREATE TEMP TABLE reset_rec_ids ON COMMIT DROP AS
     SELECT id FROM kh.records WHERE dataset_row = '';
 

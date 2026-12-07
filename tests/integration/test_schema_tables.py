@@ -19,23 +19,21 @@ EXPECTED = {
                      "scopes", "resource", "expires_at", "used_at", "revoked_at"],
     "oauth_consents": ["email", "client_id", "granted_at"],
     "directory_snapshot": ["id", "data", "fetched_at"],
-    "groups": ["name", "repo"],
+    "groups": ["name"],
     "labels": ["name", "description", "created_at"],
-    "documents": ["id", "repo", "path", "doc_key", "audience", "title", "body", "labels", "review_by",
-                  "stale", "commit_sha", "blob_sha", "indexed_at", "updated_at", "supersedes",
-                  "superseded_by", "tier", "authority", "source", "source_ref", "policy",
+    "documents": ["id", "doc_key", "audience", "title", "labels", "review_by",
+                  "stale", "indexed_at", "updated_at", "supersedes",
+                  "superseded_by", "authority", "source", "source_ref", "policy",
                   "published_revision", "source_url", "withdrawn_at", "state"],
     "records": ["id", "audience", "source", "source_ref", "source_url", "title", "blob_key", "excerpt",
                 "content_type", "occurred_at", "labels", "written_by", "created_by_sub",
                 "created_by_type", "ingested_at", "outdated", "outdated_at", "outdated_by", "outdated_note",
                 "replaced_by", "dataset_row", "outdated_reason", "authority", "policy"],
     "chunks": ["id", "document_id", "record_id", "owner_key", "owner_created_at", "ordinal",
-               "heading_path", "text", "content_sha", "embedding", "embedding_model", "tsv", "tier",
+               "heading_path", "text", "content_sha", "embedding", "embedding_model", "tsv",
                "audience", "labels", "stale", "authority", "revision_id"],
-    "index_jobs": ["id", "kind", "repo", "payload", "state", "attempts", "last_error", "created_at",
+    "index_jobs": ["id", "kind", "payload", "state", "attempts", "last_error", "created_at",
                    "run_after"],
-    "repo_state": ["repo", "last_indexed_sha", "indexed_at"],
-    "index_alerts": ["id", "repo", "path", "message", "created_at"],
     "datasets": ["name", "title", "description", "audiences", "title_column", "history",
                  "max_outdated_percent", "created_at", "updated_at"],
     "columns": ["dataset", "name", "ordinal", "type", "label", "choices", "ref_dataset", "source_name",
@@ -119,12 +117,12 @@ def test_documents_audience_must_be_a_group(conn):
 
 
 def test_documents_unique_keys(conn):
-    add_doc(conn, repo="kb-all", path="a.md", doc_key="a")
-    with pytest.raises(psycopg.errors.UniqueViolation):
-        add_doc(conn, repo="kb-all", path="b.md", doc_key="a")
-    with pytest.raises(psycopg.errors.UniqueViolation):
-        add_doc(conn, repo="kb-all", path="a.md", doc_key="b")
-    add_doc(conn, repo="kb-mgmt", path="a.md", doc_key="a", audience="mgmt")
+    add_doc(conn, source="s", source_ref="a", doc_key="a")
+    with pytest.raises(psycopg.errors.UniqueViolation):  # same audience and doc_key
+        add_doc(conn, source="s", source_ref="b", doc_key="a")
+    with pytest.raises(psycopg.errors.UniqueViolation):  # same audience, source and source_ref
+        add_doc(conn, source="s", source_ref="a", doc_key="b")
+    add_doc(conn, source="s", source_ref="a", doc_key="a", audience="mgmt")
 
 
 def test_records_audience_must_be_a_group(conn):
@@ -143,22 +141,11 @@ def test_records_unique_key_is_audience_source_ref(conn):
 def test_chunk_owner_check(conn):
     d, r = add_doc(conn), add_record(conn)
     add_chunk(conn, document_id=d)
-    add_chunk(conn, record_id=r, tier="T3")
+    add_chunk(conn, record_id=r)
     for owners in ({}, {"document_id": d, "record_id": r}):
         with pytest.raises(psycopg.errors.CheckViolation) as exc:
             add_chunk(conn, authority="unverified", **owners)
         assert exc.value.diag.constraint_name == "chunks_one_owner"
-
-
-def test_chunk_tier_check(conn):
-    add_chunk(conn, document_id=add_doc(conn))
-    with pytest.raises(psycopg.errors.CheckViolation) as exc:
-        conn.execute("UPDATE kh.chunks SET tier = 'T1'")
-    assert exc.value.diag.constraint_name == "chunks_tier_check"
-    definition = conn.execute(
-        "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'chunks_tier_check'"
-    ).fetchone()[0]
-    assert "'T0a'" in definition
 
 
 def test_chunks_cascade_on_owner_delete(conn):
@@ -173,10 +160,9 @@ def test_chunks_cascade_on_owner_delete(conn):
 
 def test_index_job_kinds(conn):
     conn.execute(
-        "INSERT INTO kh.index_jobs (kind) VALUES ('git_push'), ('embed_record'), ('dataset_refresh'),"
-        " ('index_document')"
+        "INSERT INTO kh.index_jobs (kind) VALUES ('embed_record'), ('dataset_refresh'), ('index_document')"
     )
-    for kind in ("embed_raw", "pr_event"):
+    for kind in ("embed_raw", "pr_event", "git_push"):
         with pytest.raises(psycopg.errors.CheckViolation):
             conn.execute("INSERT INTO kh.index_jobs (kind) VALUES (%s)", [kind])
 
