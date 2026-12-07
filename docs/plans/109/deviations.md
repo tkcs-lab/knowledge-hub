@@ -44,7 +44,15 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-review-role-submit
 
-- pending
+- worker: 0012 drops NOT NULL on documents.review_by (plan 3.4 says NULL; a new draft has no review date)
+- worker: Open points settled by the worker: doc_key is source:source_ref; an empty authority keeps the published one (else the policy default); a submission equal to the newest pending revision also answers unchanged; publish_reduced publishes at the requested authority when it ranks at or below reduced_authority; digest kind is the policy kind
+- worker: SQLSTATE reuse: P0K10 also covers on_source_delete keep, P0K11 a document of another policy, and P0K12 means document withdrawn in submit_revision while p6 uses P0K12 for a stale proposal; Python layers must map per call
+- worker: Extra checks inside the definers: policy operations and content types re-checked, policy labels merged, caller-chosen existing ids answer P0K10, supersede links re-checked at publication; internal helper kh.revision_make_published for p6 to reuse
+- review: Security review of 0012 by the orchestrator found no blocking issue; open for later phases: blob_key is not tied to the document and revision (p10 or p11), kh_review may append any audit event through audit_put as plan 3.6 grants
+- scope: tests/integration/test_migration_0011.py: upgrade test now stops after 0011 so it survives later migrations; also touched by p4-revisions-schema and p21-drop-git
+- scope: tests/integration/test_migrate_runner.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_migration_0002.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_rls_policies.py: inventory test updated under the owner decision; also touched by p21-drop-git
 
 ## p6-publish-definers
 
