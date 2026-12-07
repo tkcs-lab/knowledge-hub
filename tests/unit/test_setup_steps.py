@@ -51,3 +51,11 @@ async def test_error_returns_two_hides_secrets_and_stops(capsys):
     assert out.startswith("setup: postgres: connect failed")
     assert "hunter2" not in out and "+ x" not in out
     assert await run([err], "apply", False) == 2
+
+
+def test_governance_step_follows_labels_in_the_step_order():
+    from knowledge_hub.setup import cli as setup_cli
+
+    names = setup_cli.STEP_NAMES
+    assert names.index("labels") < names.index("governance") < names.index("ollama")
+    assert names.index("governance") < names.index("s3")

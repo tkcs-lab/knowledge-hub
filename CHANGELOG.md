@@ -7,6 +7,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 ### Added
 
 - Migration 0009: table `kh.authority` (authoritative, reference, unverified) and an `authority` column on documents, records and chunks, kept in step with `tier` on documents; `kh.groups.repo` may be NULL.
+- Migration 0010: tables `kh.policies`, `kh.governance_state`, `kh.approvers` and the append-only `kh.audit_events`, with the definers `kh.audit_put` and `kh.approvers_put`. `kh setup` gains a `governance` step that writes authority categories, policies, their digest and the approvers from `kh.yaml` (plan reports drift as `governance: <what>`), and `kh audit list [--since] [--action] [--target] [--limit]` prints audit events as JSON lines.
 
 ## [0.10.1] - 2026-12-01
 
