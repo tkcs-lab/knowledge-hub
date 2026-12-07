@@ -1,8 +1,9 @@
-"""Routes of the review page (plan 109, 3.9): sign-in, the pending list and one proposal (read only).
+"""Routes of the review page (plan 109, 3.9): sign-in, the pending list, one proposal and its decision.
 
 Every answer carries the security headers of ``auth.SECURITY_HEADERS``. A person who is not signed in is
 sent to ``/review/login`` (no ``next`` parameter). A revision outside the person's approver groups, or one
-the database does not show them, answers 404 like a missing one. The decision POST arrives in p14.
+the database does not show them, answers 404 like a missing one. The decision POST and the sign-out are
+in ``actions.py``.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
 from knowledge_hub.review import render
+from knowledge_hub.review.actions import build_action_routes
 from knowledge_hub.review.auth import (
     ReviewContext,
     Reviewer,
@@ -138,6 +140,7 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
         Route("/review", pending, methods=["GET"]),
         Route("/review/static/review.css", stylesheet, methods=["GET"]),
         *build_auth_routes(ctx),
+        *build_action_routes(ctx),
         Route("/review/static/{rest:path}", bare, methods=["GET"]),
         Route("/review/{rev}", detail, methods=["GET"]),
     ]
