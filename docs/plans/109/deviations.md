@@ -187,6 +187,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## Final review
 
 - final: Final review 1 (changes, 2 blocking): (1) src still carries tier/T0a/T3 strings (tools/docs.py:357-358, mcp/errors.py:51,75, admin/records_cmd.py, indexer/worker.py:58) so the final_checks grep fails, phase p21/p20; (2) revisions/store.py builds the blob key of an update with a random uuid instead of the document uuid (plan 3.5), phase p10. Both go to fix-1.
+- final: fix-1 merged: tier wording removed from src (grep clean), blob keys of an update now use the existing document id when the caller can see the document (a draft is invisible to kh_app, so a later revision of a never-published draft still gets a fresh key id).
 
 ## Finishing
 
