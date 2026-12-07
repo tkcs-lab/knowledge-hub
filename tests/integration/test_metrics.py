@@ -1,10 +1,7 @@
-"""The /metrics endpoint: token check, job states for the new job kinds, webhook counters, no leaks."""
+"""The /metrics endpoint: token check, job states, no leaks."""
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
 import re
 
 import httpx
@@ -34,10 +31,8 @@ def app_settings(app_settings, tmp_path):
     key.write_bytes(b"k" * 32)
     tok = tmp_path / "metrics.token"
     tok.write_text(TOKEN + "\n")
-    hook = tmp_path / "hmac"
-    hook.write_text(SECRET + "\n")
     return app_settings.model_copy(
-        update={"cursor_key_file": key, "metrics_token_file": tok, "webhook_hmac_file": hook}
+        update={"cursor_key_file": key, "metrics_token_file": tok}
     )
 
 
@@ -54,14 +49,6 @@ async def scrape(http, token=TOKEN):
     return await http.get("/metrics", headers=headers)
 
 
-async def hook(http, payload, event="push"):
-    body = json.dumps(payload).encode()
-    sig = hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
-    return await http.post(
-        "/webhooks/forgejo", content=body, headers={"x-forgejo-event": event, "x-forgejo-signature": sig}
-    )
-
-
 async def test_scrape_lists_every_job_state(mcp_client):
     r = await scrape(mcp_client.http)
     assert r.status_code == 200
@@ -69,27 +56,12 @@ async def test_scrape_lists_every_job_state(mcp_client):
         assert f'kh_index_jobs{{state="{state}"}} 0' in r.text
 
 
-async def test_queued_jobs_of_both_kinds_are_counted(mcp_client, fresh_db):
-    pushed = {"ref": "refs/heads/main", "repository": {"full_name": "kh/kb-all"}}
+async def test_queued_jobs_are_counted(mcp_client, fresh_db):
     with psycopg.connect(fresh_db.admin_dsn("kh_fresh"), autocommit=True) as conn:
-        conn.execute("INSERT INTO kh.groups (name, repo) VALUES ('all', 'kb-all')")
         conn.execute("INSERT INTO kh.index_jobs (kind, payload) VALUES ('embed_record', '{}')")
-    assert (await hook(mcp_client.http, pushed)).status_code == 202
     text = (await scrape(mcp_client.http)).text
-    assert 'kh_index_jobs{state="queued"} 2' in text
-    assert 'kh_webhook_events_total{result="queued"} 1' in text
-
-
-async def test_webhook_results_are_counted(mcp_client):
-    other = {"ref": "refs/heads/main", "repository": {"full_name": "other/kb-all"}}
-    assert (await hook(mcp_client.http, other)).status_code == 202
-    bad = await mcp_client.http.post(
-        "/webhooks/forgejo", content=b"{}", headers={"x-forgejo-signature": "0" * 64}
-    )
-    assert bad.status_code == 401
-    text = (await scrape(mcp_client.http)).text
-    assert 'kh_webhook_events_total{result="ignored"} 1' in text
-    assert 'kh_webhook_events_total{result="bad_signature"} 1' in text
+    assert 'kh_index_jobs{state="queued"} 1' in text
+    assert "kh_webhook_events_total" not in text
 
 
 async def test_rejected_bearer_is_counted(mcp_client):
@@ -117,8 +89,6 @@ async def test_non_bearer_scheme_is_refused(mcp_client):
 
 
 async def test_metrics_text_leaks_nothing(mcp_client):
-    pushed = {"ref": "refs/heads/main", "repository": {"full_name": "kh/kb-all"}}
-    await hook(mcp_client.http, pushed)
     await mcp_client.call(alice_all, "anything", {}, token="junk")
     text = (await scrape(mcp_client.http)).text
     assert "@" not in text
@@ -146,8 +116,7 @@ async def test_empty_token_file_never_authenticates(app_settings, deps, tmp_path
 
 def test_label_values_come_from_fixed_sets():
     METRICS.auth_rejection("alice@example.org")
-    METRICS.webhook_event("anything")
     METRICS.tool_call("t", "doc:123", 0.0)
     text = METRICS.render()
-    assert 'code="other"' in text and 'result="other"' in text and 'outcome="error"' in text
+    assert 'code="other"' in text and 'outcome="error"' in text
     assert "alice" not in text and "doc:" not in text
