@@ -34,7 +34,13 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-revisions-schema
 
-- pending
+- worker: The successor lookup lives in kh.mark_record_outdated (0008); it was recreated with only the state = published clause added (checked by diff)
+- review: documents.review_by stays NOT NULL from the baseline although plan 3.4 says NULL; a later phase that inserts draft documents must relax it
+- review: Worker did not re-run the full suite after its last edits; the orchestrator ran lint, unit and integration suites after the merge, all green
+- scope: tests/integration/test_migrate_runner.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_migration_0002.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_rls_policies.py: inventory test updated under the owner decision; also touched by p21-drop-git
+- scope: tests/integration/test_schema_tables.py: inventory test updated under the owner decision; also touched by p21-drop-git
 
 ## p5-review-role-submit
 
