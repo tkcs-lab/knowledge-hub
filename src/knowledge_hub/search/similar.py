@@ -13,7 +13,7 @@ log = logging.getLogger("knowledge_hub.tools")
 EMBED_TIMEOUT_S = 5
 
 _SIMILAR_SQL = """
-SELECT c.owner_key, c.tier, 1 - (c.embedding <=> %(qvec)s::vector) AS similarity,
+SELECT c.owner_key, c.authority, 1 - (c.embedding <=> %(qvec)s::vector) AS similarity,
        coalesce(d.title, r.title) AS title
 FROM kh.chunks c
 LEFT JOIN kh.documents d ON d.id = c.document_id
@@ -53,12 +53,12 @@ async def similar_items(
         log.warning("similar items failed: %s", type(exc).__name__)
         return []
     best: dict[str, tuple[str, float, str]] = {}
-    for owner_key, tier, similarity, title in rows:
+    for owner_key, authority, similarity, title in rows:
         if owner_key not in best:  # rows come ordered by distance, so the first is the best
-            best[owner_key] = (tier, float(similarity), title)
+            best[owner_key] = (authority, float(similarity), title)
     out = [
-        {"id": key, "tier": tier, "title": title, "similarity": round(sim, 3)}
-        for key, (tier, sim, title) in best.items()
+        {"id": key, "authority": authority, "title": title, "similarity": round(sim, 3)}
+        for key, (authority, sim, title) in best.items()
         if sim >= min_score
     ]
     return out[:limit]

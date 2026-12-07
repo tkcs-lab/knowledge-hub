@@ -10,8 +10,6 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from knowledge_hub.search.sql import parse_tier_weights
-
 
 class DevIdentity(BaseModel):
     sub: str
@@ -63,7 +61,6 @@ class Settings(BaseSettings):
     rrf_k: int = 60
     search_pool: int = 50
     search_min_similarity: float = Field(0.0, ge=0.0, le=1.0)
-    tier_weights: str = "T0:1.0,T0a:0.7,T3:0.4"
     stale_weight: float = 0.5
     review_overdue_half_life_days: int = Field(0, ge=0, le=36500)
     review_overdue_floor: float = Field(0.5, ge=0.0, le=1.0)
@@ -123,12 +120,6 @@ class Settings(BaseSettings):
                 return json.loads(v)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"KH_DEV_IDENTITY is not valid JSON: {exc}") from exc
-        return v
-
-    @field_validator("tier_weights")
-    @classmethod
-    def _check_tier_weights(cls, v: str) -> str:
-        parse_tier_weights(v)
         return v
 
     @model_validator(mode="after")

@@ -370,7 +370,7 @@ class OAuthStack:
 
     async def search_ids(self, token: str) -> list[str]:
         """The ids ``search`` returns for the word every seed chunk holds."""
-        res = await self.mcp_call(token, "search", {"query": "chunk", "min_tier": "T0"})
+        res = await self.mcp_call(token, "search", {"query": "chunk", "min_authority": "authoritative"})
         assert not res.is_error, res.text
         return [h["id"] for h in res.data["hits"]]
 

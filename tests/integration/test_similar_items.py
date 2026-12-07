@@ -76,7 +76,9 @@ async def test_identical_text_is_returned_with_similarity_one(mcp_client, db):
     rec = seed_rec(db, TITLE, BODY)
     db.commit()
     data = await ingest(mcp_client)
-    assert data["similar"] == [{"id": f"rec:{rec}", "tier": "T3", "title": TITLE, "similarity": 1.0}]
+    assert data["similar"] == [
+        {"id": f"rec:{rec}", "authority": "unverified", "title": TITLE, "similarity": 1.0}
+    ]
 
 
 async def test_unrelated_text_is_not_returned(mcp_client, db):

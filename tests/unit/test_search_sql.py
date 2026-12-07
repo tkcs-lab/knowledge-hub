@@ -68,4 +68,15 @@ def test_build_search_query_binds_overdue_params():
     _, params = build_search_query(_filters(overdue_half_life_days=180, overdue_floor=0.2, as_of=day))
     assert (params["half_life"], params["overdue_floor"], params["as_of"]) == (180, 0.2, day)
     assert "LEFT JOIN kh.documents od ON od.id = c.document_id" in sql
-    assert "WHEN %(half_life)s::int > 0 AND c.tier = 'T0' AND od.review_by IS NOT NULL" in sql
+    assert "WHEN %(half_life)s::int > 0 AND c.document_id IS NOT NULL AND od.review_by IS NOT NULL" in sql
+
+
+def test_build_search_query_takes_the_weight_from_the_authority_table():
+    sql, params = build_search_query(
+        _filters(authorities=["authoritative", "reference"], low_authorities=["unverified"])
+    )
+    assert "m.rrf * a.weight" in sql and "JOIN kh.authority a ON a.name = c.authority" in sql
+    assert "tier" not in sql.replace("authority", "")
+    assert params["authorities"] == ["authoritative", "reference"]
+    assert params["low_authorities"] == ["unverified"]
+    assert "tier_weights" not in params

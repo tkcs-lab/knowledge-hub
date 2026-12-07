@@ -34,6 +34,11 @@ def add_doc(conn: psycopg.Connection, **fields) -> str:
         review_by=date(2027, 1, 1), commit_sha="c1", blob_sha=f"b-{n}",
     )
     row.update(fields)
+    # authority and the legacy tier move together; whichever one the caller gives sets the other
+    if "authority" not in row:
+        row["authority"] = "authoritative" if row.get("tier", "T0") == "T0" else "reference"
+    elif "tier" not in row:
+        row["tier"] = {"authoritative": "T0", "reference": "T0a"}.get(row["authority"], "T0a")
     return _insert(conn, "documents", row)
 
 
@@ -46,6 +51,7 @@ def add_record(conn: psycopg.Connection, **fields) -> str:
         created_by_sub=alice_all.sub, created_by_type=alice_all.principal_type,
     )
     row.update(fields)
+    row.setdefault("authority", "unverified")
     return _insert(conn, "records", row)
 
 
