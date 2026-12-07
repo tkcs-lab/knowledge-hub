@@ -132,7 +132,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p14-review-page-actions
 
-- pending
+- gate: Orchestrator addition: pyproject.toml package-data lacks review/static/* (found in p13); p14 may add that one line
 
 ## p15-remove-propose
 
