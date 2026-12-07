@@ -44,6 +44,7 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
         records,
         rows,
         search,
+        sync,
         usage,
     )
 
@@ -59,6 +60,7 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
     usage.register(server, deps)
     rows.register(server, deps)
     datasets.register(server, deps)
+    sync.register(server, deps)
 
 
 def build_mcp(deps: Deps) -> MCPServer:

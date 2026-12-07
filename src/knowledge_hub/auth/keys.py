@@ -26,6 +26,7 @@ KEY_TOOLS = (
     "list_datasets",
     "list_groups",
     "list_labels",
+    "list_source_documents",
     "list_stale",
     "mark_record_outdated",
     "propose_doc",
@@ -33,8 +34,10 @@ KEY_TOOLS = (
     "query",
     "save_query",
     "search",
+    "sync_document",
     "upsert_rows",
     "usage",
+    "withdraw_documents",
 )
 
 

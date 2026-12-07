@@ -30,6 +30,9 @@ KEY_ONLY_TOOLS = frozenset(
         "delete_rows",
         "delete_records",
         "finish_sync",
+        "sync_document",
+        "withdraw_documents",
+        "list_source_documents",
     }
 )
 
