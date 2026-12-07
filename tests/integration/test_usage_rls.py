@@ -14,8 +14,8 @@ from tests.support.seed import add_usage
 
 DB = "kh_fresh"
 INSERT = (
-    "INSERT INTO kh.usage_events (id, kind, who, audiences, query, min_tier)"
-    " VALUES (%s, 'search', %s, {aud}, %s, 'T3')"
+    "INSERT INTO kh.usage_events (id, kind, who, audiences, query, min_authority)"
+    " VALUES (%s, 'search', %s, {aud}, %s, 'unverified')"
 )
 OWN = INSERT.format(aud="kh.caller_audiences()")
 
@@ -77,7 +77,7 @@ async def test_app_cannot_update_or_delete(app_pool, world, stmt):
         dict(who="xyz"),
         dict(who="A" * 32),
         dict(query=None),
-        dict(kind="open", query=None, min_tier=None, owner_keys=["a", "b"]),
+        dict(kind="open", query=None, min_authority=None, owner_keys=["a", "b"]),
         dict(query="x" * 501),
     ],
     ids=["who-not-hex", "who-uppercase", "search-without-query", "open-with-two-keys", "query-501"],
@@ -90,5 +90,5 @@ def test_check_constraints(world, fields):
 
 def test_valid_open_event_is_accepted(world):
     with psycopg.connect(world.admin_dsn(DB), autocommit=True) as conn:
-        add_usage(conn, kind="open", query=None, min_tier=None, owner_keys=["rec:1"])
+        add_usage(conn, kind="open", query=None, min_authority=None, owner_keys=["rec:1"])
         add_usage(conn, query="x" * 500)

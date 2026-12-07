@@ -16,7 +16,7 @@ READ_TOOLS = frozenset(
         "list_stale",
         "list_labels",
         "list_groups",
-        "list_repos",
+        "list_authority",
         "usage",
         "list_datasets",
         "query",

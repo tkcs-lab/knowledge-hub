@@ -54,8 +54,6 @@ def test_changing_document_tier_updates_its_chunks(admin):
     assert _chunk_tier(admin, chunk) == "T0"
 
 
-def test_usage_event_accepts_min_tier_t0a(admin):
-    add_usage(admin, id=str(uuid.uuid4()), min_tier="T0a")
-    with pytest.raises(psycopg.errors.CheckViolation) as exc:
-        add_usage(admin, id=str(uuid.uuid4()), min_tier="T1")
-    assert exc.value.diag.constraint_name == "usage_events_min_tier_check"
+def test_usage_event_takes_any_authority_name_after_0014(admin):
+    # 0004 widened the tier CHECK to T0a; 0014 dropped it and renamed the column to min_authority.
+    add_usage(admin, id=str(uuid.uuid4()), min_authority="reference")

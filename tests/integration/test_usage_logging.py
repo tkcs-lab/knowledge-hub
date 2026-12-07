@@ -64,7 +64,7 @@ async def test_search_writes_one_event(mcp_client, db, fresh_db):
     rows = events(fresh_db)
     assert len(rows) == 1
     row = rows[0]
-    assert (row["kind"], row["query"], row["min_tier"]) == ("search", "wombat", "T3")
+    assert (row["kind"], row["query"], row["min_authority"]) == ("search", "wombat", "unverified")
     assert row["audiences"] == ["all"]
     assert row["owner_keys"] == [h["id"] for h in res.data["hits"]]
     assert set(row["owner_keys"]) == {f"doc:{doc}", f"rec:{rec}"}
@@ -126,7 +126,7 @@ async def test_normative_failure_is_still_logged(mcp_client, db, fresh_db):
     assert res.is_error and "only items below authoritative match" in res.text
     rows = events(fresh_db)
     assert len(rows) == 1
-    assert (rows[0]["min_tier"], rows[0]["owner_keys"]) == ("T0", [])
+    assert (rows[0]["min_authority"], rows[0]["owner_keys"]) == ("authoritative", [])
 
 
 async def test_fts_signals_split_by_tier(mcp_client, db, fresh_db):
@@ -135,7 +135,7 @@ async def test_fts_signals_split_by_tier(mcp_client, db, fresh_db):
     db.commit()
     for query in ("zebrafinch", "axolotl", "nobodyhasthisword"):
         await mcp_client.call(alice_all, "search", {"query": query})
-    got = {r["query"]: (r["t0_fts_hits"], r["t3_fts_hits"]) for r in events(fresh_db)}
+    got = {r["query"]: (r["top_fts_hits"], r["record_fts_hits"]) for r in events(fresh_db)}
     assert got == {"zebrafinch": (1, 0), "axolotl": (0, 1), "nobodyhasthisword": (0, 0)}
 
 
