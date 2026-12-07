@@ -108,7 +108,13 @@ async def _check(deps: Any) -> int:
 
 
 async def _daily(deps: Any) -> int:
-    from knowledge_hub.jobs.daily import purge_dataset_history, purge_identity, purge_records, run_daily
+    from knowledge_hub.jobs.daily import (
+        purge_dataset_history,
+        purge_documents,
+        purge_identity,
+        purge_records,
+        run_daily,
+    )
     from knowledge_hub.jobs.usage import purge_usage
 
     stale = await run_daily(deps.indexer_pool)
@@ -129,6 +135,16 @@ async def _daily(deps: Any) -> int:
         if blob_failures:
             line += f"; record blobs failed: {blob_failures}"
     print(line)
+    if deps.blobs is None:
+        print("documents purged: skipped (no blob store)")
+    else:
+        documents, document_failures = await purge_documents(
+            deps.indexer_pool, deps.blobs, deps.settings.document_purge_days
+        )
+        line = f"documents purged: {documents}"
+        if document_failures:
+            line += f"; document blobs failed: {document_failures}"
+        print(line)
     return 0
 
 
@@ -169,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         from knowledge_hub.panel.cli import main as panel_main
 
         return panel_main(argv[1:])
-    if argv and argv[0] in ("label", "group", "person", "repo", "move", "records"):
+    if argv and argv[0] in ("label", "group", "person", "repo", "move", "records", "authority", "reindex"):
         from knowledge_hub.admin.cli import main as admin_main
 
         return admin_main(argv)

@@ -35,7 +35,7 @@ def calls(monkeypatch):
 
     async def do(deps, email, id, from_group, to_group):
         seen.append(("move", email, id, from_group, to_group))
-        return {"id": id, "moved": True, "note": ""}
+        return {"authority": "reference", "id": id, "moved": True}
 
     monkeypatch.setattr(move_cmd, "load_config", lambda path: KhConfig(admins=["admin@example.test"]))
     monkeypatch.setattr(move_cmd, "load_settings", lambda: object())
@@ -84,5 +84,5 @@ def test_note_is_exit_3(calls, monkeypatch, capsys):
 def test_normal_result_and_by_is_lower_cased(calls, capsys):
     assert move_cmd._move(args()) == 0
     out = capsys.readouterr().out
-    assert out.count("\n") == 1 and json.loads(out) == {"id": ID, "moved": True, "note": ""}
+    assert out.count("\n") == 1 and json.loads(out) == {"authority": "reference", "id": ID, "moved": True}
     assert calls[0] == ("move", "admin@example.test", ID, "all", "mgmt")

@@ -62,6 +62,20 @@ def test_record_purge_days(monkeypatch):
             Settings()
 
 
+def test_document_purge_days(monkeypatch):
+    assert Settings().document_purge_days == 90
+    for bad in ("0", "3651"):
+        monkeypatch.setenv("KH_DOCUMENT_PURGE_DAYS", bad)
+        with pytest.raises(ValidationError):
+            Settings()
+    monkeypatch.setenv("KH_DOCUMENT_PURGE_DAYS", "3650")
+    assert Settings().document_purge_days == 3650
+
+
+def test_propose_settings_are_gone():
+    assert not hasattr(Settings(), "propose_max_bytes") and not hasattr(Settings(), "propose_max_open")
+
+
 def test_usage_settings(monkeypatch):
     s = Settings()
     assert s.usage_log is True and s.usage_retention_days == 180
