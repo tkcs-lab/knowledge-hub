@@ -5,7 +5,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-authority-schema
 
-- pending
+- worker: A document whose authority is unverified or a custom category keeps its tier: the plan maps only authoritative and reference to a tier
+- gate: Owner decision (ask a-17f3c6f4bb4149d0): migration phases may update the four schema inventory tests to list what they add; test_chunk_owner_check gives the ownerless chunk an explicit authority instead of a column default
+- retry: First attempt stopped blocked on 8 existing tests as its brief required; the same worker finished after the owner decision
+- review: An UPDATE of kh.records.authority does not propagate to its chunks (no record-side propagate trigger exists, as before); later phases that change record authority must update chunks themselves
 
 ## p2-policy-config
 
