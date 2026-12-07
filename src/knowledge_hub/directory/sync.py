@@ -11,12 +11,15 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from psycopg.types.json import Jsonb
+
 from knowledge_hub.config import KhConfig
 from knowledge_hub.config_watch import EXIT_RESTART
 from knowledge_hub.directory import store
 from knowledge_hub.directory.model import GroupFetch
 from knowledge_hub.directory.provider import DirectoryProvider, ProviderError, refs_from_config
 from knowledge_hub.directory.rules import effective
+from knowledge_hub.policy.approvers import effective_approvers
 from knowledge_hub.settings import Settings
 
 log = logging.getLogger("knowledge_hub.directory")
@@ -85,6 +88,13 @@ async def sync_once(
 
     async with pool.connection() as conn, conn.transaction():
         await store.put_snapshot(conn, data)
+        # The snapshot is fresh here, so the directory's approvers go with the static ones (plan 109, 3.4).
+        rows = [
+            {"audience": audience, "email": email}
+            for audience, emails in sorted(effective_approvers(config, fetched).items())
+            for email in sorted(emails)
+        ]
+        await conn.execute("SELECT kh.approvers_put(%s)", (Jsonb(rows),))
 
     membership = effective(config, fetched, domains)
     users = count_users(fetched)
