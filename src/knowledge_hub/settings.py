@@ -144,6 +144,8 @@ class Settings(BaseSettings):
                 raise ValueError("KH_OIDC_HOSTED_DOMAINS is required for a Google issuer")
             if self.dev_identity is not None:
                 raise ValueError("KH_DEV_IDENTITY must not be set while OAuth is on")
+        if self.review_key_file is not None and self.db_review_password_file is None:
+            raise ValueError("KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together")
         return self
 
     def _check_public_url(self, url: str) -> None:

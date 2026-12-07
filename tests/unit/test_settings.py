@@ -328,3 +328,17 @@ def test_review_enabled_and_session_minutes(monkeypatch, tmp_path):
             Settings()
     monkeypatch.setenv("KH_REVIEW_SESSION_MINUTES", "5")
     assert Settings().review_session_minutes == 5
+
+
+def test_review_page_partly_configured(monkeypatch, tmp_path):
+    f = tmp_path / "f"
+    f.write_text("x")
+    monkeypatch.setenv("KH_REVIEW_KEY_FILE", str(f))
+    both = "KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together"
+    with pytest.raises(ValidationError, match=both):
+        Settings()
+    monkeypatch.delenv("KH_REVIEW_KEY_FILE")
+    monkeypatch.setenv("KH_DB_REVIEW_PASSWORD_FILE", str(f))
+    assert Settings().review_enabled is False
+    _oauth(monkeypatch, KH_REVIEW_KEY_FILE=str(f))
+    assert Settings().review_enabled is True
