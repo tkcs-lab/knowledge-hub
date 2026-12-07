@@ -64,6 +64,7 @@ def admin(seeded_db, fresh_db):
         add_policy(conn, "docs-manual", "all", on_update="approval",
                    **{**common, "publish": "approval"})
         add_policy(conn, "docs-keeper", "all", on_update="publish", on_source_delete="keep", **common)
+        add_policy(conn, "docs-colon", "all", on_update="publish", **{**common, "sources": ["a:b", "a"]})
         add_policy(conn, "docs-other", "mgmt", on_update="publish",
                    **{**common, "sources": ["wiki"]})
         yield conn
@@ -178,9 +179,18 @@ async def test_update_waits_for_approval(mcp_client, admin):
 async def test_review_url_names_the_review_page_when_it_is_on(mcp_client, admin, deps, tmp_path):
     key_file = tmp_path / "review-db-password"
     key_file.write_text("x")
-    deps.settings = deps.settings.model_copy(
-        update={"public_url": "https://hub.example.test", "db_review_password_file": key_file}
-    )
+    review_key = tmp_path / "review.key"
+    review_key.write_bytes(b"r" * 48)
+    secret = tmp_path / "oidc.secret"
+    secret.write_text("s")
+    on = {
+        "public_url": "https://hub.example.test", "oidc_issuer": "https://idp.example.test",
+        "oidc_client_id": "cid", "oidc_client_secret_file": secret,
+    }
+    # the state `kh setup` leaves: password file set, review key not yet -> no page, no url
+    deps.settings = deps.settings.model_copy(update={**on, "db_review_password_file": key_file})
+    assert (await _sync(mcp_client, manual, ref="specs/q.md"))["review_url"] == ""
+    deps.settings = deps.settings.model_copy(update={"review_key_file": review_key})
     first = await _sync(mcp_client, manual)
     assert first["state"] == "pending"
     assert first["review_url"] == f"https://hub.example.test/review/{first['revision']}"
@@ -293,3 +303,12 @@ async def test_sync_links_are_checked(mcp_client, admin):
     assert res.is_error and res.text.endswith("derived_from or supersedes is invalid")
     assert _one(admin, "SELECT count(*) FROM kh.document_revisions WHERE policy NOT LIKE 'wf-%%'") == (0,)
 
+
+
+async def test_colons_in_source_and_ref_never_collide_on_doc_key(mcp_client, admin):
+    colon = _key("colon", "docs-colon")
+    one = await _sync(mcp_client, colon, source="a:b", source_ref="c")
+    two = await _sync(mcp_client, colon, source="a", source_ref="b:c")
+    assert one["id"] != two["id"]
+    keys = admin.execute("SELECT doc_key FROM kh.documents WHERE source IN ('a:b', 'a')").fetchall()
+    assert len({k[0] for k in keys}) == 2

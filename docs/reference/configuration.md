@@ -126,7 +126,7 @@ The subprocesses of the panel get every `KH_*` variable except `KH_PANEL_*`, so 
 | Variable | Default | Meaning |
 |---|---|---|
 | `KH_S3_ENDPOINT` | none | Endpoint URL, path-style addressing. |
-| `KH_S3_BUCKET` | none | Bucket for record bodies (`records/<uuid>`) and document revisions (`docs/<document uuid>/<revision uuid>/<sha256>`, written once and checked against the SHA-256 on every read). |
+| `KH_S3_BUCKET` | none | Bucket for record bodies (`records/<uuid>`) and document revisions (`docs/<document uuid>/<revision uuid>/<sha256>` for a published document; a revision of a never-published draft may carry a different uuid in its key, written once and checked against the SHA-256 on every read). |
 | `KH_S3_ACCESS_KEY_FILE` | none | File with the access key. |
 | `KH_S3_SECRET_KEY_FILE` | none | File with the secret key. |
 | `KH_S3_REGION` | `garage` | Region used when signing requests. |
