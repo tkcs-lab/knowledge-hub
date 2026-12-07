@@ -160,6 +160,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p18-remove-git-indexing
 
 - gate: Orchestrator allowed p18 to edit tests outside touches that only exercised removed paths: test_metrics.py, test_oauth_http_security.py, test_setup_labels_tech.py, test_setup_postgres.py (and same-kind failures).
+- scope: Edits outside touches accepted: test_metrics.py, test_oauth_http_security.py, test_setup_labels_tech.py, test_setup_postgres.py (tests of removed paths). Acceptance grep still matches settings.py webhook_hmac_file, setup/cli.py and setup/forgejo.py: those belong to p19/p20 (Forgejo setup and config), not p18; p19/p20 must clear them.
 
 ## p19-remove-forgejo-admin
 
