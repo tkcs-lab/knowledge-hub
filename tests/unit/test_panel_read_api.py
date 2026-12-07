@@ -8,8 +8,15 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from knowledge_hub.config import ConfigError, GroupConfig, GroupDirectoryConfig, KhConfig, TechRepoConfig
-from knowledge_hub.panel import stats
+from knowledge_hub.config import (
+    ConfigError,
+    GroupConfig,
+    GroupDirectoryConfig,
+    KhConfig,
+    TechRepoConfig,
+    governance_digest,
+)
+from knowledge_hub.panel import api_read, stats
 from knowledge_hub.panel.app import build_panel_app
 from knowledge_hub.panel.context import PanelContext
 from knowledge_hub.panel.settings import PanelSettings
@@ -160,3 +167,46 @@ def test_invalid_config_is_503(setup, path):
     resp = client.get(path)
     assert resp.status_code == 503
     assert resp.json() == {"error": "config_invalid", "detail": "config: broken"}
+
+
+def _policy_row(name="feed"):
+    return {"name": name, "audience": "all", "kind": "document", "sources": ["drive"],
+            "approver_group": "all"}
+
+
+def test_authority_api(setup, monkeypatch):
+    client, _, _ = setup
+
+    async def load(pool):
+        return [{"name": "unverified", "rank": 0, "weight": 0.5, "description": "d"}]
+
+    monkeypatch.setattr(api_read, "load_authority", load)
+    assert client.get("/api/authority").json() == {"authority": await_value(load)}
+
+
+def await_value(fn):
+    import asyncio
+
+    return asyncio.run(fn(None))
+
+
+def test_policies_api_reports_drift(setup, monkeypatch):
+    client, _, _ = setup
+    applied = {"digest": governance_digest(_config())}
+
+    async def load(pool):
+        return [_policy_row()], applied["digest"], "2026-01-01T00:00:00+00:00"
+
+    monkeypatch.setattr(api_read, "load_policies", load)
+    body = client.get("/api/policies").json()
+    assert body["in_sync"] is True
+    assert body["policies"] == [_policy_row()]
+    assert body["config_digest"] == governance_digest(_config())
+
+    applied["digest"] = "0" * 64
+    body = client.get("/api/policies").json()
+    assert body["in_sync"] is False
+    assert body["applied_digest"] == "0" * 64
+
+    applied["digest"] = None
+    assert client.get("/api/policies").json()["in_sync"] is False

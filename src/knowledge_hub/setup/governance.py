@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import psycopg
 from psycopg.types.json import Jsonb
 
 from knowledge_hub.config import KhConfig, governance_digest
+from knowledge_hub.directory import store as directory_store
+from knowledge_hub.directory.model import GroupFetch
+from knowledge_hub.policy.approvers import effective_approvers, usable_snapshot
 from knowledge_hub.setup.steps import Change
 
 POLICY_COLUMNS = (
@@ -46,15 +50,9 @@ class GovernanceStep:
             out[name] = row
         return out
 
-    def _wanted_approvers(self) -> set[tuple[str, str]]:
-        by_fold = {login.casefold(): email for login, email in self._config.people.items()}
-        out: set[tuple[str, str]] = set()
-        for name in self._config.active_groups:
-            for login in self._config.groups[name].approvers:
-                email = self._config.people.get(login) or by_fold.get(login.casefold())
-                if email:
-                    out.add((name, email.lower()))
-        return out
+    def _wanted_approvers(self, fetched: dict[str, GroupFetch] | None) -> set[tuple[str, str]]:
+        """Static approvers plus the directory's, from the stored snapshot (none when missing or stale)."""
+        return {(a, e) for a, emails in effective_approvers(self._config, fetched).items() for e in emails}
 
     # --- stored state -----------------------------------------------------------------
 
@@ -62,7 +60,7 @@ class GovernanceStep:
         cur = await conn.execute("SELECT to_regclass('kh.governance_state') IS NOT NULL")
         row = await cur.fetchone()
         if not row or not row[0]:
-            return {"authority": {}, "policies": {}, "digest": None, "approvers": set()}
+            return {"authority": {}, "policies": {}, "digest": None, "approvers": set(), "fetched": None}
         cur = await conn.execute("SELECT name, rank, weight, description FROM kh.authority")
         authority = {n: (r, w, d) for n, r, w, d in await cur.fetchall()}
         cols = ", ".join(POLICY_COLUMNS)
@@ -73,7 +71,17 @@ class GovernanceStep:
         cur = await conn.execute("SELECT audience, email FROM kh.approvers")
         approvers = {(a, e) for a, e in await cur.fetchall()}
         return {"authority": authority, "policies": policies, "digest": drow[0] if drow else None,
-                "approvers": approvers}
+                "approvers": approvers, "fetched": await self._fetched(conn)}
+
+    async def _fetched(self, conn: psycopg.AsyncConnection) -> dict[str, GroupFetch] | None:
+        if self._config.directory.provider == "none":
+            return None
+        try:
+            async with conn.transaction():
+                snap = await directory_store.load_snapshot(conn)
+        except (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedFunction):
+            return None
+        return usable_snapshot(self._config, snap, time.time())
 
     def _diff(self, stored: dict[str, Any]) -> list[Change]:
         out: list[Change] = []
@@ -100,7 +108,7 @@ class GovernanceStep:
             out.append(Change("+", "governance: digest"))
         elif stored["digest"] != digest:
             out.append(Change("~", "governance: digest"))
-        want_app = self._wanted_approvers()
+        want_app = self._wanted_approvers(stored["fetched"])
         for audience, email in sorted(want_app - stored["approvers"]):
             out.append(Change("+", f"governance: approver {audience} {email}"))
         for audience, email in sorted(stored["approvers"] - want_app):
@@ -113,14 +121,15 @@ class GovernanceStep:
 
     async def apply(self, prune: bool) -> list[Change]:
         async with await psycopg.AsyncConnection.connect(self._dsn) as conn:
-            changes = self._diff(await self._stored(conn))
+            stored = await self._stored(conn)
+            changes = self._diff(stored)
             if not changes:
                 return []
-            await self._write(conn)
+            await self._write(conn, stored["fetched"])
             await conn.commit()
         return changes
 
-    async def _write(self, conn: psycopg.AsyncConnection) -> None:
+    async def _write(self, conn: psycopg.AsyncConnection, fetched: dict[str, GroupFetch] | None) -> None:
         """Upsert and delete in one transaction: categories, policies, digest, approvers."""
         want_auth = self._wanted_authority()
         # Ranks are unique: park every stored rank below zero first so a swap cannot collide.
@@ -163,5 +172,5 @@ class GovernanceStep:
             " applied_at = EXCLUDED.applied_at",
             (governance_digest(self._config),),
         )
-        rows = [{"audience": a, "email": e} for a, e in sorted(self._wanted_approvers())]
+        rows = [{"audience": a, "email": e} for a, e in sorted(self._wanted_approvers(fetched))]
         await conn.execute("SELECT kh.approvers_put(%s)", (Jsonb(rows),))

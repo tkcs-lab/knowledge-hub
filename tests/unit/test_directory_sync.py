@@ -65,6 +65,11 @@ class FakePool:
     def __init__(self, stored=None):
         self.stored = stored  # snapshot dict or None
         self.puts = []
+        self.approvers = []  # rows of the last kh.approvers_put
+
+    async def execute(self, sql, params=None):
+        assert "kh.approvers_put" in sql
+        self.approvers = params[0].obj
 
     @asynccontextmanager
     async def connection(self):
@@ -111,6 +116,10 @@ async def test_good_run_stores_and_logs(caplog):
     assert "directory: skip g member bad@other.org: domain not allowed" in text
     assert "directory: approvers added in g: u1" in text
     assert len(pool.puts) == 1
+    assert pool.approvers == [
+        {"audience": "g", "email": "sam@x.org"},
+        {"audience": "g", "email": "u1@x.org"},
+    ]
 
 
 async def test_provider_error_keeps_old_snapshot():
