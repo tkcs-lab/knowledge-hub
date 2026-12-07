@@ -67,7 +67,14 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-search-authority
 
-- pending
+- gate: Owner decision a-f37b04c71ffcf4d6 (allow): the worker may edit four tests outside touches, only to the new names and without loosening an assertion
+- worker: The hit field revision stays NULL until p10; search still writes the old usage_events values (min_tier T0/T0a/T3, t0_fts_hits/t3_fts_hits) until the p8 migration 0014 renames them
+- worker: The overdue decay now applies to every document, not only T0; the tier_weights setting and its validator are removed from settings.py (weights come from kh.authority)
+- worker: BELOW_MIN_AUTHORITY replaces the normative error; tests/support/seed.py add_doc keeps authority and the legacy tier in step until p21
+- scope: tests/integration/test_dataset_mirror.py: renamed to the new search names under the owner decision; also named by p10-revision-store-indexing,p21-drop-git
+- scope: tests/integration/test_usage_logging.py: renamed to the new search names under the owner decision; also named by p8-catalog-usage,p21-drop-git
+- scope: tests/support/oauth_app.py: renamed to the new search names under the owner decision; also named by p21-drop-git
+- scope: tests/unit/test_tool_schemas.py: renamed to the new search names under the owner decision; also named by p8,p9,p11,p15,p21
 
 ## p8-catalog-usage
 
