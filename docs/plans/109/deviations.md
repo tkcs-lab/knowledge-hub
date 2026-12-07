@@ -119,7 +119,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p12-review-foundation
 
-- pending
+- gate: Plan 3.9 'partly set fails start' conflicts with kh setup, which sets only KH_DB_REVIEW_PASSWORD_FILE; the worker stopped. Orchestrator decision: the rule is one-way (KH_REVIEW_KEY_FILE without KH_DB_REVIEW_PASSWORD_FILE fails with the plan's error text; the password file alone is allowed and leaves the page off). Flagged for the pull request
 
 ## p13-review-page-read
 
