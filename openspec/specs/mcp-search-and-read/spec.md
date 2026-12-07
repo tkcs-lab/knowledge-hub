@@ -5,21 +5,6 @@ The read side of the MCP server: tools that let a signed-in caller search the kn
 
 ## Requirements
 
-### Requirement: Hybrid search across tiers
-The system SHALL provide a `search` tool that fuses vector and full-text matching over T0 approved documents, T0a technical documents and T3 records, returning one hit per item with the best chunk's score, a snippet of at most 400 characters, and a `next_cursor`.
-
-#### Scenario: Default search spans all tiers
-- **WHEN** a caller runs `search` without `min_tier` and matching T0, T0a and T3 items exist in held groups
-- **THEN** hits from all three tiers are returned, ordered T0 before T0a before T3 under the default tier weights
-
-#### Scenario: One hit per owner
-- **WHEN** several chunks of the same document match the query
-- **THEN** the result contains a single hit for that document
-
-#### Scenario: Limit is clamped
-- **WHEN** a caller passes a `limit` above 50 or below 1
-- **THEN** the page size is clamped into the range 1 to 50
-
 ### Requirement: Search filters
 The system SHALL narrow `search` results by `labels` (a hit must carry all of them) and by `audience` (one group the caller holds), and SHALL return no hits when a requested label is archived.
 
@@ -45,51 +30,6 @@ The system SHALL return only items in groups the caller holds, and naming a fore
 #### Scenario: Caller without groups
 - **WHEN** a caller who holds no groups searches
 - **THEN** no hits are returned
-
-### Requirement: Minimum tier and the normative rule
-The system SHALL support `min_tier` values T0, T0a and T3, where T0 searches approved documents only, T0a searches T0 and T0a, and T3 searches everything, and SHALL fail with a fixed text instead of returning an empty list when only lower tiers match.
-
-#### Scenario: Only T3 matches with min_tier T0
-- **WHEN** a caller searches with `min_tier` T0 and only T3 records match
-- **THEN** the call fails with "only T3 records match; repeat with min_tier T3 to see them"
-
-#### Scenario: Only T0a matches with min_tier T0
-- **WHEN** a caller searches with `min_tier` T0 and only T0a documents (or T0a documents and T3 records) match
-- **THEN** the call fails with "only T0a documents or T3 records match; repeat with min_tier T0a or T3 to see them"
-
-#### Scenario: Only T3 matches with min_tier T0a
-- **WHEN** a caller searches with `min_tier` T0a and only T3 records match
-- **THEN** the call fails with the T3 text above
-
-#### Scenario: Items of other groups do not trigger the rule
-- **WHEN** the only lower-tier matches belong to a group the caller does not hold
-- **THEN** no normative failure is raised
-
-### Requirement: Hit fields
-The system SHALL give each hit its id, tier, title, audience, visible labels, repo and path (documents), source URL, dataset row id (records mirroring a row), occurred-at time, blob sha, stale and outdated flags, replacement marker, score and vector similarity (rounded to three decimals, absent when the hit has no usable vector).
-
-#### Scenario: T0a source link
-- **WHEN** a T0a hit's repo has an original-repository address configured
-- **THEN** its `source_url` links to the file at the indexed commit in that repository, and is empty when no address is configured
-
-#### Scenario: T0 hit has no source URL
-- **WHEN** a T0 document is returned
-- **THEN** its `source_url` is empty
-
-### Requirement: Ranking weights and staleness
-The system SHALL weight hits by tier weight, demote stale items, outdated items (when included) and T0 documents past their review date by a decaying factor with a configured floor, and SHALL drop vector candidates below the configured minimum similarity while keeping full-text matches.
-
-#### Scenario: Stale demotion
-- **WHEN** a stale item matches slightly better than a fresh one
-- **THEN** the fresh item can rank higher according to the stale weight setting
-
-#### Scenario: Overdue decay
-- **WHEN** a T0 document is overdue and the half-life setting is above zero
-- **THEN** its score is multiplied by a factor that falls with days overdue but never below the floor
-
-#### Scenario: Similarity floor
-- **WHEN** a vector neighbour is less similar than the configured minimum
-- **THEN** it is not returned unless it also matches by full text
 
 ### Requirement: Outdated and superseded items are hidden
 The system SHALL hide superseded documents and outdated records from `search` unless `include_outdated` is true, in which case they are returned with their marks.
@@ -132,29 +72,6 @@ The system SHALL embed the query only when every group covered by the search per
 - **WHEN** the covered groups all permit embedding
 - **THEN** the query is embedded and vector matching is used
 
-### Requirement: Open one item with get_doc
-The system SHALL provide a `get_doc` tool that returns one document, record or dataset row by id (`doc:<uuid>`, `rec:<uuid>` or `row:<dataset>:<uuid>` with a lower-case canonical uuid), with full body or fields, and SHALL answer a missing item and an item the caller may not see with the same text "not found".
-
-#### Scenario: Document
-- **WHEN** a caller opens a visible `doc:` id
-- **THEN** the answer carries tier, repo, path, audience, visible labels, title, body, review date, stale flag, commit and blob sha, supersedes and superseded-by links, an outdated flag and a source link
-
-#### Scenario: Record body
-- **WHEN** a caller opens a `rec:` id
-- **THEN** the body comes from the blob store, or is the stored excerpt when no blob store or blob exists
-
-#### Scenario: Dataset row
-- **WHEN** a caller opens a `row:` id
-- **THEN** the answer carries dataset, audience, key, title, ordered field values, resolved references within the same audience and the id of the mirroring record if any
-
-#### Scenario: Malformed id
-- **WHEN** the id has another shape, a non-canonical uuid or an invalid dataset name
-- **THEN** the call fails with "id must be doc:<uuid>, rec:<uuid> or row:<dataset>:<uuid>"
-
-#### Scenario: Hidden equals missing
-- **WHEN** the id names an item in a group the caller does not hold
-- **THEN** the call fails with "not found"
-
 ### Requirement: List stale documents
 The system SHALL provide a `list_stale` tool that lists documents visible to the caller that are flagged stale and not superseded, oldest review date first then by id, optionally narrowed by `audience`, with a limit clamped to 1 to 50 and a bound `next_cursor`.
 
@@ -170,21 +87,44 @@ The system SHALL provide a `list_stale` tool that lists documents visible to the
 - **WHEN** the cursor is used by another caller or with another audience
 - **THEN** the call fails with "cursor does not belong to this query"
 
-### Requirement: Catalogue listings
-The system SHALL provide `list_labels` (name and description of every label that is not archived, ordered by name), `list_groups` (active groups sorted by name with repo, chat channel, approvers with login and e-mail, and approver directory groups) and `list_repos` (group repos then technical repos with kind, audience, and for technical repos directories and visible labels), each usable by any signed-in caller.
+### Requirement: Hybrid search across authority categories
+The system SHALL provide a `search` tool that fuses vector and full-text matching over published documents and records, ranks each hit by its fused score times the weight of its authority category, and by default searches every category.
 
-#### Scenario: Labels
-- **WHEN** a caller runs `list_labels`
-- **THEN** labels are returned ordered by name and archived labels are omitted
+#### Scenario: Default search ranks by authority weight
+- **WHEN** an authoritative document, a reference document and an unverified record match equally
+- **THEN** they are returned in that order
 
-#### Scenario: Groups
-- **WHEN** a caller runs `list_groups`
-- **THEN** active groups are returned sorted by name, archived groups omitted
+### Requirement: Minimum authority filter
+The system SHALL accept `min_authority` (a category name, default the lowest-ranked) and `authority` (a list of category names, default all) to restrict the searched items, and SHALL, when nothing at or above min_authority matches but lower-ranked items of held groups do, fail with "only items below <min_authority> match; repeat with a lower min_authority to see them".
 
-#### Scenario: Repos with index state
-- **WHEN** the index state is readable
-- **THEN** each repo carries its document count, last indexed commit and time
+#### Scenario: Only lower-authority items match
+- **WHEN** a search with min_authority authoritative matches only reference items of held groups
+- **THEN** it fails with "only items below authoritative match; repeat with a lower min_authority to see them"
 
-#### Scenario: Repos without index state
-- **WHEN** the index state cannot be read
-- **THEN** those three fields are null and the call still succeeds
+### Requirement: Hit fields carry authority
+The system SHALL give each hit its id, authority, title, audience, visible labels, source and source_url, revision number (documents), occurred_at and dataset row id (records), score, similarity, stale and outdated flags, and replaced_by.
+
+#### Scenario: Hit carries authority
+- **WHEN** a search returns a document
+- **THEN** the hit carries its authority and revision number and no tier, repo, path or blob sha
+
+### Requirement: Ranking weights and staleness for every authority
+The system SHALL demote stale items, superseded documents and outdated records (when included) by KH_STALE_WEIGHT and documents past their review date by the overdue half-life rule, whatever their authority.
+
+#### Scenario: Overdue document demoted
+- **WHEN** a reference document is past its review date and KH_REVIEW_OVERDUE_HALF_LIFE_DAYS is above zero
+- **THEN** its score is multiplied by the overdue weight
+
+### Requirement: Open one item with get_doc by revision
+The system SHALL answer get_doc for a published document with id, authority, state, audience, visible labels, title, body of the published revision, revision number and id, review date, stale flag, source, source_ref, source_url, provenance (policy, submitter, approver, publication time) and supersede links, and for a record or dataset row as before; a draft, withdrawn, missing or hidden id answers not found.
+
+#### Scenario: get_doc of a document returns authority and revision
+- **WHEN** a caller opens a published document of a held group
+- **THEN** the answer carries its authority, its revision number and the body of that revision
+
+### Requirement: Catalogue listings without repositories
+The system SHALL provide list_labels, list_groups (active groups with approvers and the directory groups they come from, without repositories) and list_authority (the categories with rank and weight) to any signed-in caller, and SHALL no longer provide list_repos.
+
+#### Scenario: list_groups without repositories
+- **WHEN** a caller runs list_groups
+- **THEN** no group carries a repo or slack_channel field

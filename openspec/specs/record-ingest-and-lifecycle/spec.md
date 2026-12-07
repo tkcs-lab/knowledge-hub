@@ -5,21 +5,6 @@ How raw T3 records enter the knowledge base and leave it again: workflow-only in
 
 ## Requirements
 
-### Requirement: Ingest a record
-The system SHALL provide an `ingest_record` tool, available only to workflow principals, that stores one T3 record readable by the named audience, keeps the body in the blob store and an excerpt of its first 2000 characters, and returns the new id with `existed` false.
-
-#### Scenario: New record
-- **WHEN** a workflow whose key holds an active group calls `ingest_record` with source, source_ref, title, body, audience and a timezone-aware `occurred_at`
-- **THEN** a record id starting with `rec:` is returned with `existed` false, the record is searchable by that group and an embedding job is queued
-
-#### Scenario: Non-workflow caller
-- **WHEN** a caller that is not a workflow, such as a Claude client, calls `ingest_record`
-- **THEN** the call fails with "this tool is available to workflows only"
-
-#### Scenario: Audience not held
-- **WHEN** the audience is not held by the caller or is not an active configured group
-- **THEN** the call fails with "audience is not held by this caller or not configured"
-
 ### Requirement: Ingest is idempotent per source and source_ref
 The system SHALL return the existing id with `existed` true when a record with the same audience, source and source_ref already exists, including when two identical calls race.
 
@@ -178,3 +163,10 @@ The system SHALL, in each `kh daily` run with a blob store, delete records hidde
 #### Scenario: Stale flags
 - **WHEN** `kh daily` runs
 - **THEN** documents whose review date has passed are flagged stale, others are cleared, and the number changed is reported
+
+### Requirement: Ingest a record under the key's policy
+The system SHALL provide `ingest_record`, for hub keys only, which stores one record readable by the key's group when the key's record policy permits the source, the source_ref prefix and the content type, with the authority argument (default the policy default, refused above the policy maximum), the policy's labels added to the given ones, and the policy name stored on the record; dataset mirror records keep the lowest-ranked authority and need no policy.
+
+#### Scenario: Record gets the policy's authority
+- **WHEN** a key whose policy default is unverified ingests a record without authority
+- **THEN** the record and its chunks carry authority unverified and the record names the policy

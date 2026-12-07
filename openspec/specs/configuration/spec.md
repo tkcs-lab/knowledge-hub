@@ -5,21 +5,6 @@ Defines how the knowledge hub is configured: the KH_* environment settings read 
 
 ## Requirements
 
-### Requirement: Environment settings defaults and bounds
-The system SHALL read its settings from environment variables with the prefix KH_, ignore unknown KH_ variables, apply the documented defaults, and refuse values outside the documented bounds.
-
-#### Scenario: Defaults apply
-- **WHEN** no KH_ variable is set
-- **THEN** the environment is prod, the database host is postgres, the config watch interval is 10 seconds and the technical-repo poll is 60 minutes
-
-#### Scenario: Out-of-range value
-- **WHEN** KH_QUERY_TIMEOUT_MS is set to 5001
-- **THEN** loading the settings fails with a validation error
-
-#### Scenario: Unknown variable
-- **WHEN** a removed or unknown KH_ variable is present
-- **THEN** the settings load normally and the variable is ignored
-
 ### Requirement: Production safety rules
 The system SHALL refuse to start when KH_ENV is prod and KH_DEV_IDENTITY is set, and when the fake embedding provider is selected while KH_ENV is not dev or test.
 
@@ -65,17 +50,6 @@ The system SHALL accept KH_PUBLIC_URL only as an https URL without path, query, 
 - **WHEN** KH_ENV is prod and KH_PUBLIC_URL is an http URL on localhost
 - **THEN** settings fail
 
-### Requirement: Tier weight validation
-The system SHALL accept KH_TIER_WEIGHTS only when it names T0 and T3, optionally T0a, with no other tier, and when the weights are in descending order T0, T0a, T3.
-
-#### Scenario: T0a omitted
-- **WHEN** KH_TIER_WEIGHTS lists only T0 and T3
-- **THEN** the settings load
-
-#### Scenario: Unknown tier or wrong order
-- **WHEN** KH_TIER_WEIGHTS names an unknown tier or puts T0a above T0
-- **THEN** settings fail validation
-
 ### Requirement: Database connection strings
 The system SHALL build the database connection for each of the migrator, app and indexer roles from the host, port and name settings, using the role's own login and reading its password from the configured password file.
 
@@ -86,17 +60,6 @@ The system SHALL build the database connection for each of the migrator, app and
 #### Scenario: No password file
 - **WHEN** a role has no password file configured
 - **THEN** the connection string contains no password
-
-### Requirement: Blob store and Forgejo credential completeness
-The system SHALL fail at startup when KH_S3_ENDPOINT is set without the bucket and both key files, and when KH_FORGEJO_URL is set without KH_FORGEJO_INDEXER_TOKEN_FILE.
-
-#### Scenario: Partial S3 settings
-- **WHEN** KH_S3_ENDPOINT is set and KH_S3_BUCKET is not
-- **THEN** startup fails with "KH_S3_BUCKET, KH_S3_ACCESS_KEY_FILE and KH_S3_SECRET_KEY_FILE are required when KH_S3_ENDPOINT is set"
-
-#### Scenario: Forgejo without indexer token
-- **WHEN** KH_FORGEJO_URL is set and KH_FORGEJO_INDEXER_TOKEN_FILE is not
-- **THEN** startup fails with "KH_FORGEJO_INDEXER_TOKEN_FILE is required when KH_FORGEJO_URL is set"
 
 ### Requirement: kh.yaml schema and validation
 The system SHALL load kh.yaml from the path in KH_CONFIG_FILE, use built-in defaults when no file is named, refuse unknown keys, and start every config error message with "config:".
@@ -112,40 +75,6 @@ The system SHALL load kh.yaml from the path in KH_CONFIG_FILE, use built-in defa
 #### Scenario: Unreadable or malformed file
 - **WHEN** the file cannot be read, is not valid YAML, or its top level is not a mapping
 - **THEN** loading fails with "config: cannot read ...", "config: invalid YAML in ..." or "config: top level must be a mapping"
-
-### Requirement: Group, people and label rules in kh.yaml
-The system SHALL enforce in kh.yaml that logins and emails are unique, group members are listed people, approvers are members (unless directory members apply) and at least one approver exists, group names are valid and not owners, a group repo defaults to kb- followed by the group name, and archived labels exist in labels.
-
-#### Scenario: Member not in people
-- **WHEN** a group lists a member login that is absent from people
-- **THEN** loading fails with "config: group <g> member <login> is not in people"
-
-#### Scenario: No approver
-- **WHEN** a group has no approvers and no directory approvers
-- **THEN** loading fails with "config: group <g> needs at least one approver"
-
-#### Scenario: Duplicate email
-- **WHEN** two people share the same email ignoring case
-- **THEN** loading fails with "config: email <e> belongs to two people"
-
-#### Scenario: Default repo name
-- **WHEN** a group has no repo key
-- **THEN** its repo is kb- followed by the group name
-
-### Requirement: Technical repos and directory settings in kh.yaml
-The system SHALL require tech_org whenever tech_repos is non-empty, require each tech repo audience to be an active group and each label to exist, validate directory entries, and require directory domains when a directory provider is set.
-
-#### Scenario: Tech repos without tech org
-- **WHEN** tech_repos has an entry and tech_org is unset
-- **THEN** loading fails with "config: tech_repos needs tech_org"
-
-#### Scenario: Archived audience
-- **WHEN** a tech repo audience names an archived group
-- **THEN** loading fails with "config: tech repo <r> audience <g> is archived"
-
-#### Scenario: Provider without domains
-- **WHEN** directory.provider is not none and directory.domains is empty
-- **THEN** loading fails with "config: directory.domains is required when directory.provider is set"
 
 ### Requirement: Admins list
 The system SHALL accept an optional admins list of unique, lower-cased, valid emails with at most 50 entries.
@@ -209,3 +138,31 @@ The system SHALL serve GET /metrics only when KH_METRICS_TOKEN_FILE is set, requ
 #### Scenario: Valid scrape
 - **WHEN** the request carries the correct bearer token
 - **THEN** the response is 200 text and lists every job state, with zero for empty states
+
+### Requirement: Environment settings defaults
+The system SHALL read its settings from environment variables with the prefix KH_, ignore unknown KH_ variables (removed Forgejo variables included), apply the documented defaults, and refuse values outside the documented bounds.
+
+#### Scenario: Defaults without Forgejo
+- **WHEN** no KH_ variable is set
+- **THEN** the environment is prod, the database host is postgres, the config watch interval is 10 seconds, KH_DOCUMENT_PURGE_DAYS is 90 and no Forgejo setting exists
+
+### Requirement: Blob store credential completeness
+The system SHALL fail at startup when KH_S3_ENDPOINT is set without the bucket and both key files, and when KH_REVIEW_KEY_FILE is set without KH_DB_REVIEW_PASSWORD_FILE; the review page is on only when the OAuth settings, KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are all set, and KH_DB_REVIEW_PASSWORD_FILE alone (which `kh setup` needs to create the review role) leaves it off.
+
+#### Scenario: Review page partly configured
+- **WHEN** KH_REVIEW_KEY_FILE is set and KH_DB_REVIEW_PASSWORD_FILE is not
+- **THEN** startup fails with "KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together"
+
+### Requirement: Group, people and directory rules in kh.yaml
+The system SHALL enforce in kh.yaml that logins and emails are unique, group members are listed people, approvers are members (unless directory-sourced), every group has an approver, the directory provider has domains, and that the removed keys org, bot_login, indexer_login, forgejo_web_url, tech_org, tech_repos, repo and slack_channel are refused as unknown.
+
+#### Scenario: Removed key is refused
+- **WHEN** a group in kh.yaml has a repo key
+- **THEN** loading fails with a config error naming repo
+
+### Requirement: Authority categories and policies in kh.yaml
+The system SHALL validate the `authority:` section (unique names and ranks, positive weights, at most 10 categories) and the `policies:` section (the rules of knowledge-governance) when kh.yaml is loaded.
+
+#### Scenario: Duplicate authority rank
+- **WHEN** two categories in kh.yaml share a rank
+- **THEN** loading fails with "config: authority rank <n> is used twice"
