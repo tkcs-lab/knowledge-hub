@@ -173,7 +173,7 @@ BEGIN
     IF NOT FOUND THEN
         INSERT INTO kh.documents (id, doc_key, audience, title, labels, review_by, authority,
                                   source, source_ref, policy, state, source_url)
-        VALUES (coalesce(nullif(doc ->> 'id', '')::uuid, gen_random_uuid()), v_source || ':' || v_ref,
+        VALUES (coalesce(nullif(doc ->> 'id', '')::uuid, gen_random_uuid()), length(v_source)::text || ':' || v_source || ':' || v_ref,
                 pol.audience, v_title, v_labels, NULL, pol.authority,
                 v_source, v_ref, pol.name, 'draft', v_url)
         ON CONFLICT (audience, source, source_ref) DO NOTHING;

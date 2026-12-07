@@ -64,6 +64,7 @@ def admin(seeded_db, fresh_db):
         add_policy(conn, "docs-manual", "all", on_update="approval",
                    **{**common, "publish": "approval"})
         add_policy(conn, "docs-keeper", "all", on_update="publish", on_source_delete="keep", **common)
+        add_policy(conn, "docs-colon", "all", on_update="publish", **{**common, "sources": ["a:b", "a"]})
         add_policy(conn, "docs-other", "mgmt", on_update="publish",
                    **{**common, "sources": ["wiki"]})
         yield conn
@@ -302,3 +303,12 @@ async def test_sync_links_are_checked(mcp_client, admin):
     assert res.is_error and res.text.endswith("derived_from or supersedes is invalid")
     assert _one(admin, "SELECT count(*) FROM kh.document_revisions WHERE policy NOT LIKE 'wf-%%'") == (0,)
 
+
+
+async def test_colons_in_source_and_ref_never_collide_on_doc_key(mcp_client, admin):
+    colon = _key("colon", "docs-colon")
+    one = await _sync(mcp_client, colon, source="a:b", source_ref="c")
+    two = await _sync(mcp_client, colon, source="a", source_ref="b:c")
+    assert one["id"] != two["id"]
+    keys = admin.execute("SELECT doc_key FROM kh.documents WHERE source IN ('a:b', 'a')").fetchall()
+    assert len({k[0] for k in keys}) == 2
