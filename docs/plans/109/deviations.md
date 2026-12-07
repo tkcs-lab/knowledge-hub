@@ -178,7 +178,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p22-docs
 
-- pending
+- worker: configuration.md names removed Forgejo settings only by pointer to runbook (acceptance grep allows forgejo only there); test_docs_links.py not edited. Stale lines left for later: CLAUDE.md:3 still says 'three tiers' (outside every phase's touches), docs/README.md for p23, deploy/kh.example.yaml has no authority/policies example.
 
 ## p23-retirement
 
