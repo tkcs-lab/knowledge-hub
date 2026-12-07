@@ -142,7 +142,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p15-remove-propose
 
-- pending
+- worker: test_archive_tools.py and test_similar_items.py rewritten for the removed tools (the archived-group test now checks search, get_doc and sync_document); propose_render.py keeps its code and only loses a stale mention
+- review: Checked by diff: WRITE_TOOLS is mark_record_outdated and save_query; propose_doc and propose_doc_deletion are gone from KEY_TOOLS and the registration; grep of src finds propose_doc only in compiled files
+- scope: src/knowledge_hub/propose_render.py: docstring only; also named by p10-revision-store-indexing and p16-admin-governance
 
 ## p16-admin-governance
 
