@@ -78,7 +78,18 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-catalog-usage
 
-- pending
+- worker: list_repos removal also touched auth/bearer.py READ_TOOLS and auth/keys.py KEY_TOOLS (list_authority replaces list_repos); migration 0014 drops the min_tier CHECK as plan 3.8 says, so test_migration_0004 lost its invalid-value assertion and gained one that any authority name is accepted
+- worker: search now writes the effective minimum authority name to usage events (tools/search.py, edited under orchestrator rule 11 to follow the 0014 rename); tests/support/seed.py and tests/unit/test_catalog.py follow the renames
+- review: Checked by diff: 0014 maps T0/T0a/T3 to authoritative/reference/unverified and renames the counters and their constraints; the outranked queries read the top category from kh.authority
+- scope: src/knowledge_hub/auth/bearer.py: changed for the 0014 and list_authority renames; also named by another phase
+- scope: src/knowledge_hub/auth/keys.py: changed for the 0014 and list_authority renames; also named by another phase
+- scope: src/knowledge_hub/tools/search.py: changed for the 0014 and list_authority renames; also named by another phase
+- scope: tests/support/seed.py: changed for the 0014 and list_authority renames; also named by another phase
+- scope: tests/unit/test_catalog.py: changed for the 0014 and list_authority renames; also named by another phase
+- scope: tests/integration/test_migration_0004.py: changed for the 0014 and list_authority renames; also named by another phase
+- scope: tests/integration/test_migrate_runner.py: inventory test updated under owner decision a-17f3c6f4bb4149d0; also touched by p21-drop-git
+- scope: tests/integration/test_migration_0002.py: inventory test updated under owner decision a-17f3c6f4bb4149d0; also touched by p21-drop-git
+- scope: tests/integration/test_schema_tables.py: inventory test updated under owner decision a-17f3c6f4bb4149d0; also touched by p21-drop-git
 
 ## p9-key-policies
 
