@@ -1,3 +1,5 @@
+import pytest
+
 from knowledge_hub.setup.steps import Change, run
 
 
@@ -59,3 +61,17 @@ def test_governance_step_follows_labels_in_the_step_order():
     names = setup_cli.STEP_NAMES
     assert names.index("labels") < names.index("governance") < names.index("ollama")
     assert names.index("governance") < names.index("s3")
+
+
+def test_setup_has_no_forgejo_step():
+    from knowledge_hub.config import KhConfig
+    from knowledge_hub.settings import Settings
+    from knowledge_hub.setup import cli as setup_cli
+
+    assert setup_cli.STEP_NAMES == ("postgres", "labels", "governance", "ollama", "s3")
+    builders = setup_cli.build_steps(Settings.model_construct(), KhConfig(org="kh"), False)
+    assert list(builders) == ["postgres", "labels", "governance", "ollama", "s3"]
+    for gone in ("forgejo", "tech"):
+        assert gone not in builders
+        with pytest.raises(SystemExit):
+            setup_cli.main(["plan", "--config", "kh.yaml", "--only", gone])

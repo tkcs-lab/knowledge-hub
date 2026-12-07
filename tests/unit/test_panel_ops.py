@@ -506,7 +506,8 @@ HOSTILE = [
 
 @pytest.mark.parametrize(
     ("op", "args", "dry", "sha"),
-    [(e[0], e[1], e[2], e[3]) for e in EXAMPLES if not e[0].startswith(("health.", "item."))]
+    # no `repo.` ops: `kh repo` is gone (p19); p20 deletes the ops and their examples
+    [(e[0], e[1], e[2], e[3]) for e in EXAMPLES if not e[0].startswith(("health.", "item.", "repo."))]
     + [(op, args, True, SHA) for op, args in HOSTILE]
     + [(op, args, False, None) for op, args in HOSTILE],
 )

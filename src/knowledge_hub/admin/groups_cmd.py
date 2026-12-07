@@ -10,7 +10,6 @@ from typing import Any
 from knowledge_hub.admin import ops, yamledit
 from knowledge_hub.admin.apply import Steps
 from knowledge_hub.admin.cli import add_common, run
-from knowledge_hub.admin.yamledit import Doc
 from knowledge_hub.config import ConfigError, KhConfig
 from knowledge_hub.setup.steps import Change
 
@@ -25,31 +24,6 @@ def _logins(text: str) -> list[str]:
     return [p.strip() for p in text.split(",") if p.strip()]
 
 
-def _old_repo(doc: Doc, name: str) -> str | None:
-    """The repo of ``name`` in the file as it is before the edit (None when it cannot be told)."""
-    try:
-        config = yamledit.validate(doc.text)
-        return config.repo_for_group(name) if name in config.groups else None
-    except (ConfigError, ValueError):
-        return None
-
-
-def _sync(group: str) -> Any:
-    async def after(steps: Steps, write: bool) -> list[Change]:
-        return await steps.forgejo().sync_group(group, write=write)
-
-    return after
-
-
-def _accounts(logins: list[str]) -> Any:
-    async def check(steps: Steps, config: KhConfig) -> str | None:
-        for login in await steps.forgejo().missing_accounts(logins):
-            return f"account {login} does not exist in Forgejo; create it first"
-        return None
-
-    return check
-
-
 # group
 
 
@@ -58,14 +32,11 @@ def _add(args: argparse.Namespace) -> int:
     members, approvers = _logins(args.members), _logins(args.approvers)
 
     async def after(steps: Steps, write: bool) -> list[Change]:
-        out = await steps.postgres().sync_groups(write=write)
-        out.extend(await steps.forgejo().sync_group(name, write=write))
-        return out
+        return await steps.postgres().sync_groups(write=write)
 
     return run(
         args,
         lambda d: ops.group_add(d, name, members, approvers, args.repo, args.slack_channel),
-        check=_accounts(list(dict.fromkeys([*members, *approvers]))),
         after=after,
         target=f"group {name}",
         notes=[TOKEN_NOTE],
@@ -74,55 +45,37 @@ def _add(args: argparse.Namespace) -> int:
 
 def _remove(args: argparse.Namespace) -> int:
     name = args.name
-    repo: list[str] = []
-    notes: list[str] = []
     if args.no_apply and not args.yes and not args.dry_run:
         # --no-apply skips the usage check, so the confirmation cannot show counts
         print(f"admin: group {name}: removing it deletes its documents from the index; --yes is required")
         return 2
-
-    def edit(doc: Doc) -> bool:
-        repo[:] = [_old_repo(doc, name) or f"kb-{name}"]
-        notes[:] = [f"the Forgejo repo {repo[0]} is kept; delete it in Forgejo if you want it gone"]
-        return ops.group_remove(doc, name)
 
     async def check(steps: Steps, config: KhConfig) -> str | None:
         documents, records = await steps.postgres().group_usage(name)
         if records:
             return f"group {name} still has {records} records"
         return (
-            f"group {name}: removing it deletes {documents} documents from the index and keeps "
-            f"the Forgejo repo {repo[0]}; pass --yes to continue"
+            f"group {name}: removing it deletes {documents} documents from the index; pass --yes to continue"
         )
 
     async def after(steps: Steps, write: bool) -> list[Change]:
-        change = await steps.postgres().remove_group(name, write=write)
-        if change.prefix == "!":
-            return [change]
-        return [change, *await steps.forgejo().remove_group(name, repo=repo[0], write=write)]
+        return [await steps.postgres().remove_group(name, write=write)]
 
     return run(
         args,
-        edit,
+        lambda d: ops.group_remove(d, name),
         check=None if args.yes else check,
         after=after,
         target=f"group {name}",
-        notes=notes,
     )
 
 
 def _archive(args: argparse.Namespace) -> int:
-    return run(args, lambda d: ops.group_set_archived(d, args.name, True), after=_sync(args.name))
+    return run(args, lambda d: ops.group_set_archived(d, args.name, True))
 
 
 def _unarchive(args: argparse.Namespace) -> int:
-    notes: list[str] = []
-
-    def edit(doc: Doc) -> bool:
-        notes[:] = [f"run kh rebuild --repo {_old_repo(doc, args.name) or 'kb-' + args.name}"]
-        return ops.group_set_archived(doc, args.name, False)
-
-    return run(args, edit, after=_sync(args.name), notes=notes)
+    return run(args, lambda d: ops.group_set_archived(d, args.name, False))
 
 
 # members and approvers
@@ -131,17 +84,8 @@ def _unarchive(args: argparse.Namespace) -> int:
 def _member(add: bool) -> Callable[[argparse.Namespace], int]:
     def command(args: argparse.Namespace) -> int:
         if add:
-            return run(
-                args,
-                lambda d: ops.member_add(d, args.group, args.login),
-                check=_accounts([args.login]),
-                after=_sync(args.group),
-            )
-        return run(
-            args,
-            lambda d: ops.member_remove(d, args.group, args.login, args.with_approver),
-            after=_sync(args.group),
-        )
+            return run(args, lambda d: ops.member_add(d, args.group, args.login))
+        return run(args, lambda d: ops.member_remove(d, args.group, args.login, args.with_approver))
 
     return command
 
@@ -149,13 +93,8 @@ def _member(add: bool) -> Callable[[argparse.Namespace], int]:
 def _approver(add: bool) -> Callable[[argparse.Namespace], int]:
     def command(args: argparse.Namespace) -> int:
         if add:
-            return run(
-                args,
-                lambda d: ops.approver_add(d, args.group, args.login),
-                check=_accounts([args.login]),
-                after=_sync(args.group),
-            )
-        return run(args, lambda d: ops.approver_remove(d, args.group, args.login), after=_sync(args.group))
+            return run(args, lambda d: ops.approver_add(d, args.group, args.login))
+        return run(args, lambda d: ops.approver_remove(d, args.group, args.login))
 
     return command
 
@@ -175,7 +114,6 @@ def _list(args: argparse.Namespace) -> int:
     rows = [
         {
             "name": name,
-            "repo": config.repo_for_group(name),
             "archived": g.archived,
             "members": list(g.members),
             "approvers": list(g.approvers),
@@ -186,10 +124,10 @@ def _list(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(rows))
     else:
-        print("NAME  REPO  STATE  MEMBERS  APPROVERS  SLACK")
+        print("NAME  STATE  MEMBERS  APPROVERS  SLACK")
         for r in rows:
             print(
-                f"{r['name']}  {r['repo']}  {'archived' if r['archived'] else 'active'}  "
+                f"{r['name']}  {'archived' if r['archived'] else 'active'}  "
                 f"{','.join(r['members'])}  {','.join(r['approvers'])}  {r['slack_channel'] or '-'}"
             )
     return 0
@@ -197,7 +135,7 @@ def _list(args: argparse.Namespace) -> int:
 
 def register(sub: Any) -> None:
     group = sub.add_parser(
-        "group", help="manage groups in kh.yaml, the database and Forgejo", description=NO_RENAME
+        "group", help="manage groups in kh.yaml and the database", description=NO_RENAME
     )
     cmds = group.add_subparsers(dest="group_command", required=True)
 
@@ -210,7 +148,7 @@ def register(sub: Any) -> None:
     add_common(p, mutating=True)
     p.set_defaults(func=_add)
 
-    p = cmds.add_parser("remove", help="remove a group without records (the Forgejo repo is kept)")
+    p = cmds.add_parser("remove", help="remove a group without records")
     p.add_argument("name")
     p.add_argument("--yes", action="store_true", help="confirm the removal")
     add_common(p, mutating=True)

@@ -7,11 +7,8 @@ import json
 from typing import Any
 
 from knowledge_hub.admin import ops, yamledit
-from knowledge_hub.admin.apply import Steps
 from knowledge_hub.admin.cli import add_common, run
-from knowledge_hub.admin.yamledit import Doc
 from knowledge_hub.config import ConfigError
-from knowledge_hub.setup.steps import Change
 
 
 def _add(args: argparse.Namespace) -> int:
@@ -19,25 +16,7 @@ def _add(args: argparse.Namespace) -> int:
 
 
 def _remove(args: argparse.Namespace) -> int:
-    left: list[str] = []
-    want = args.login.casefold()
-
-    def edit(doc: Doc) -> bool:
-        left.clear()
-        for name, g in (doc.data.get("groups") or {}).items():
-            g = g or {}
-            logins = [str(x).casefold() for x in (g.get("members") or []) + (g.get("approvers") or [])]
-            if want in logins:
-                left.append(str(name))
-        return ops.person_remove(doc, args.login, args.from_groups)
-
-    async def after(steps: Steps, write: bool) -> list[Change]:
-        out: list[Change] = []
-        for group in left:
-            out.extend(await steps.forgejo().sync_group(group, write=write))
-        return out
-
-    return run(args, edit, after=after if args.from_groups else None)
+    return run(args, lambda d: ops.person_remove(d, args.login, args.from_groups))
 
 
 def _list(args: argparse.Namespace) -> int:
