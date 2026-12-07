@@ -178,7 +178,8 @@ def test_chunks_cascade_on_owner_delete(conn):
 
 def test_index_job_kinds(conn):
     conn.execute(
-        "INSERT INTO kh.index_jobs (kind) VALUES ('git_push'), ('embed_record'), ('dataset_refresh')"
+        "INSERT INTO kh.index_jobs (kind) VALUES ('git_push'), ('embed_record'), ('dataset_refresh'),"
+        " ('index_document')"
     )
     for kind in ("embed_raw", "pr_event"):
         with pytest.raises(psycopg.errors.CheckViolation):
