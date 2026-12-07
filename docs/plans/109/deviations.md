@@ -97,7 +97,11 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p10-revision-store-indexing
 
-- pending
+- worker: blobs/__init__.py exports BlobExistsError; tests/integration/test_wiring.py now expects a worker without Forgejo; get_doc no longer answers outdated (plan 3.8 field list); submit takes the blob store from call.deps and drops the blob again when the definer refuses or reports unchanged
+- review: Checked by diff: index_document does nothing unless the revision is still the published one, reads the blob verified, replaces the document's chunks in one transaction under an advisory lock; fields of get_doc match plan 3.8
+- review: Open: the key's blob_key is built from document, revision and sha (blob_key in revisions/store.py), but kh.submit_revision does not check it; chunks are inserted with tier T0 until p21
+- scope: src/knowledge_hub/blobs/__init__.py: exports BlobExistsError
+- scope: tests/integration/test_wiring.py: expects a worker without Forgejo; also named by p18-remove-git-indexing and p21-drop-git
 
 ## p11-source-sync-tools
 
