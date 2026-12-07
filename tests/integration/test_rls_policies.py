@@ -15,7 +15,8 @@ NOW = datetime.now(UTC)
 TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chunks",
           "index_jobs", "repo_state", "index_alerts", "usage_events", "record_moves",
           "api_keys", "oauth_clients", "oauth_pending", "oauth_codes", "oauth_tokens", "oauth_consents",
-          "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles")
+          "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles",
+          "authority")
 
 # role -> table -> commands granted (a role or table not listed has no grant)
 ALL = {"SELECT", "INSERT", "UPDATE", "DELETE"}
@@ -23,13 +24,14 @@ GRANTS = {
     "kh_app": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": {"SELECT"},
         "records": {"SELECT", "INSERT"}, "chunks": {"SELECT"}, "usage_events": {"SELECT", "INSERT"},
-        "datasets": {"SELECT"}, "columns": {"SELECT"},
+        "datasets": {"SELECT"}, "columns": {"SELECT"}, "authority": {"SELECT"},
         "saved_queries": {"SELECT", "INSERT", "UPDATE"}, "dataset_syncs": {"SELECT", "INSERT", "UPDATE"},
     },
     "kh_indexer": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": ALL, "records": {"SELECT"},
         "chunks": ALL, "index_jobs": ALL, "repo_state": ALL, "index_alerts": ALL,
         "usage_events": {"SELECT", "DELETE"}, "datasets": {"SELECT"}, "columns": {"SELECT"},
+        "authority": {"SELECT"},
     },
     "kh_bi": {"datasets": {"SELECT"}, "columns": {"SELECT"}},
 }

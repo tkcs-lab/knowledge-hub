@@ -23,14 +23,14 @@ EXPECTED = {
     "labels": ["name", "description", "created_at"],
     "documents": ["id", "repo", "path", "doc_key", "audience", "title", "body", "labels", "review_by",
                   "stale", "commit_sha", "blob_sha", "indexed_at", "updated_at", "supersedes",
-                  "superseded_by", "tier"],
+                  "superseded_by", "tier", "authority"],
     "records": ["id", "audience", "source", "source_ref", "source_url", "title", "blob_key", "excerpt",
                 "content_type", "occurred_at", "labels", "written_by", "created_by_sub",
                 "created_by_type", "ingested_at", "outdated", "outdated_at", "outdated_by", "outdated_note",
-                "replaced_by", "dataset_row", "outdated_reason"],
+                "replaced_by", "dataset_row", "outdated_reason", "authority"],
     "chunks": ["id", "document_id", "record_id", "owner_key", "owner_created_at", "ordinal",
                "heading_path", "text", "content_sha", "embedding", "embedding_model", "tsv", "tier",
-               "audience", "labels", "stale"],
+               "audience", "labels", "stale", "authority"],
     "index_jobs": ["id", "kind", "repo", "payload", "state", "attempts", "last_error", "created_at",
                    "run_after"],
     "repo_state": ["repo", "last_indexed_sha", "indexed_at"],
@@ -43,6 +43,7 @@ EXPECTED = {
     "dataset_syncs": ["dataset", "audience", "sync_id", "started_at", "finished_at", "rows_seen",
                       "outdated", "watermark"],
     "bi_roles": ["role_name", "audience", "created_by", "created_at"],
+    "authority": ["name", "rank", "weight", "description"],
 }
 
 
@@ -138,7 +139,7 @@ def test_chunk_owner_check(conn):
     add_chunk(conn, record_id=r, tier="T3")
     for owners in ({}, {"document_id": d, "record_id": r}):
         with pytest.raises(psycopg.errors.CheckViolation) as exc:
-            add_chunk(conn, **owners)
+            add_chunk(conn, authority="unverified", **owners)
         assert exc.value.diag.constraint_name == "chunks_one_owner"
 
 
