@@ -43,7 +43,7 @@ def add_doc(conn: psycopg.Connection, **fields) -> str:
 
 
 def add_policy(conn: psycopg.Connection, name: str, audience: str, **fields) -> str:
-    """Insert an ingestion policy of kind record (defaults fill what ``fields`` leaves out); returns its name."""
+    """Insert a record policy (defaults fill what ``fields`` leaves out); returns its name."""
     row = dict(
         name=name, audience=audience, kind="record", sources=["meet", "seed", "drive"], scope=[],
         content_types=["text/plain", "text/markdown"], authority="unverified", max_authority="reference",

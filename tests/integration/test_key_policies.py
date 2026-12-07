@@ -1,4 +1,4 @@
-"""Hub keys bound to ingestion policies: deny by default, authority and policy on the record (plan 109, 3.3, 3.6)."""
+"""Hub keys bound to ingestion policies: deny by default, authority and policy of a record (plan 109)."""
 
 from __future__ import annotations
 

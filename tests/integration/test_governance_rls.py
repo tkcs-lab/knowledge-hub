@@ -97,7 +97,7 @@ def test_application_role_definers(admin):
 def test_review_role_cannot_write_tables(admin, fresh_db):
     with _conn(fresh_db, "kh_review", sub="u:boss@example.test", ptype="reviewer") as review:
         assert review.execute("SELECT count(*) FROM kh.authority").fetchone() == (3,)
-        assert review.execute("SELECT count(*) FROM kh.policies").fetchone() == (1,)
+        assert review.execute("SELECT count(*) FROM kh.policies").fetchone() == (4,)
         assert review.execute("SELECT count(*) FROM kh.approvers").fetchone() == (1,)
         for stmt in ("UPDATE kh.authority SET weight = 2", "DELETE FROM kh.approvers",
                      "INSERT INTO kh.approvers (audience, email) VALUES ('all', 'me@example.test')",

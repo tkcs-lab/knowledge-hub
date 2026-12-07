@@ -1,4 +1,7 @@
-"""``kh key create|list|revoke|set-policy`` (plan 3.7, plan 109 3.11). Connects as ``kh_migrator``; never imported by the server."""
+"""``kh key create|list|revoke|set-policy`` (plan 3.7, 109 3.11).
+
+Connects as ``kh_migrator``; never imported by the server.
+"""
 
 from __future__ import annotations
 

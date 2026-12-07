@@ -114,3 +114,8 @@ async def test_tool_guard_allows_inside_allowlist_and_none(no_db, tools):
     ctx = _ctx(_caller(tools), Call("search", {"query": "x"}))
     assert await fn(ctx, query="x") == "done"
     assert ran == ["x"]
+
+
+def test_caller_policy_defaults_to_none():
+    assert _caller(frozenset({"search"})).policy is None
+    assert Caller("key:abc", "n8n_workflow", None, frozenset({"all"}), "abc", None, "notes").policy == "notes"

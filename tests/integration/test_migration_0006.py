@@ -154,7 +154,7 @@ def test_api_key_get_hides_expired_and_revoked_and_touch_throttles(world):
             if extra:
                 mig.execute(f"UPDATE kh.api_keys SET id = id{extra} WHERE id = %s", (kid,))
         assert app.execute("SELECT * FROM kh.api_key_get('aaaaaaaaaa')").fetchall() == [
-            (h("s"), "all", ["search"])
+            (h("s"), "all", ["search"], None)
         ]
         assert app.execute("SELECT * FROM kh.api_key_get('bbbbbbbbbb')").fetchall() == []
         assert app.execute("SELECT * FROM kh.api_key_get('cccccccccc')").fetchall() == []

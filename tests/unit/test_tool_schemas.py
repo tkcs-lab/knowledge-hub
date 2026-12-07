@@ -94,3 +94,10 @@ async def test_usage_fields_are_named_by_authority():
     for old in ("outranked_t0", "asked_for_t0", "t3_matches", "T0", "T3"):
         assert old not in tool.description
     assert "outranked_authoritative" in tool.description and "record_matches" in tool.description
+
+
+async def test_ingest_record_takes_an_optional_authority():
+    deps = Deps(settings=Settings(env="test"), config=KhConfig(), app_pool=None, indexer_pool=None)
+    (tool,) = [t for t in await build_mcp(deps).list_tools() if t.name == "ingest_record"]
+    assert tool.input_schema["properties"]["authority"]["type"] == "string"
+    assert "authority" not in tool.input_schema.get("required", [])

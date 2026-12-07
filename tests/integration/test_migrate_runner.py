@@ -21,6 +21,7 @@ REVISIONS = "0011_revisions.sql"
 SUBMIT = "0012_submit_definers.sql"
 PUBLISH = "0013_publish_definers.sql"
 USAGE_AUTHORITY = "0014_usage_authority.sql"
+KEY_POLICY = "0015_key_policy.sql"
 
 
 def _empty_db(cluster, name: str) -> str:
@@ -35,7 +36,7 @@ def _empty_db(cluster, name: str) -> str:
 def test_eight_migrations_are_shipped():
     names = [n for n, _ in migrate_mod._migration_files()]
     assert names == [BASELINE, USAGE, SUPERSEDE, TECH_TIER, MOVE, IDENTITY, DATASETS, RECORD_DELETE,
-             AUTHORITY, GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY]
+             AUTHORITY, GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY, KEY_POLICY]
 
 
 def test_apply_twice_is_noop(fresh_db):
@@ -49,7 +50,7 @@ def test_schema_migrations_lists_all_migrations(fresh_db):
         rows = conn.execute("SELECT name, sha256 FROM kh.schema_migrations ORDER BY name").fetchall()
     want = []
     for name in (BASELINE, USAGE, SUPERSEDE, TECH_TIER, MOVE, IDENTITY, DATASETS, RECORD_DELETE, AUTHORITY,
-                 GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY):
+                 GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY, KEY_POLICY):
         text = resources.files("knowledge_hub").joinpath(f"migrations/{name}").read_text()
         want.append((name, hashlib.sha256(text.encode()).hexdigest()))
     assert rows == want
@@ -66,7 +67,7 @@ def test_modified_applied_file_raises(fresh_db, monkeypatch):
 def test_missing_schema_migrations_means_nothing_applied(migrated_db):
     dsn = _empty_db(migrated_db, "kh_empty")
     assert migrate(dsn) == [BASELINE, USAGE, SUPERSEDE, TECH_TIER, MOVE, IDENTITY, DATASETS, RECORD_DELETE,
-             AUTHORITY, GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY]
+             AUTHORITY, GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY, KEY_POLICY]
 
 
 def test_foreign_schema_migrations_name_is_refused(fresh_db):
