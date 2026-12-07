@@ -172,7 +172,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p21-drop-git
 
-- pending
+- gate: Orchestrator added src/knowledge_hub/indexer/index_document.py to p21 touches: its chunk insert wrote tier 'T0' (placeholder since p10), which 0017 drops.
 
 ## p22-docs
 
