@@ -359,3 +359,46 @@ def test_defaults_without_forgejo(monkeypatch):
     monkeypatch.setenv("KH_WEBHOOK_HMAC_FILE", "/run/secrets/x")
     got = Settings()
     assert not hasattr(got, "forgejo_url") and not hasattr(got, "webhook_hmac_file")
+
+
+def test_converter_url_without_token_file_fails(monkeypatch):
+    monkeypatch.setenv("KH_CONVERTER_URL", "http://convert:8090")
+    both = "KH_CONVERTER_URL and KH_CONVERTER_TOKEN_FILE are set together"
+    with pytest.raises(ValidationError, match=both):
+        load_settings()
+    monkeypatch.delenv("KH_CONVERTER_URL")
+    monkeypatch.setenv("KH_CONVERTER_TOKEN_FILE", "/run/secrets/c")
+    with pytest.raises(ValidationError, match="are set together"):
+        load_settings()
+
+
+def test_converter_url_must_be_http(monkeypatch):
+    monkeypatch.setenv("KH_CONVERTER_TOKEN_FILE", "/run/secrets/c")
+    monkeypatch.setenv("KH_CONVERTER_URL", "ftp://convert")
+    with pytest.raises(ValidationError, match="http or https"):
+        load_settings()
+    monkeypatch.setenv("KH_CONVERTER_URL", "https://convert:8090")
+    s = load_settings()
+    assert s.processing_enabled is True
+    assert s.processing_ocr_lang == "eng+hun" and s.upload_concurrency == 2
+
+
+def test_document_timeout_below_converter_timeout(monkeypatch):
+    monkeypatch.setenv("KH_CONVERTER_TOKEN_FILE", "/run/secrets/c")
+    monkeypatch.setenv("KH_CONVERTER_URL", "http://convert:8090")
+    monkeypatch.setenv("KH_CONVERTER_TIMEOUT_SECONDS", "600")
+    with pytest.raises(ValidationError, match="below KH_CONVERTER_TIMEOUT_SECONDS"):
+        load_settings()
+    monkeypatch.setenv("KH_CONVERTER_TIMEOUT_SECONDS", "601")
+    assert load_settings().processing_enabled
+
+
+def test_processing_disabled_and_bounds(monkeypatch):
+    assert load_settings().processing_enabled is False
+    monkeypatch.setenv("KH_PROCESSING_OCR_LANG", "english")
+    with pytest.raises(ValidationError):
+        load_settings()
+    monkeypatch.setenv("KH_PROCESSING_OCR_LANG", "eng")
+    monkeypatch.setenv("KH_PROCESSING_MAX_TOKENS", "64")
+    with pytest.raises(ValidationError):
+        load_settings()
