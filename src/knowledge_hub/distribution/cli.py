@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import io
 import json
+import os
 import sys
 import tarfile
 from importlib import resources
+from pathlib import Path
 
 from knowledge_hub.distribution import versions
 from knowledge_hub.distribution.secrets import KINDS, generate
@@ -77,6 +80,116 @@ def _version(_args: argparse.Namespace) -> int:
     return 0
 
 
+class _NotSet(Exception):
+    """A setting of ``kh-init`` is missing or its file cannot be read."""
+
+
+def _env_file(name: str) -> str:
+    """Read the secret file named by the environment variable ``name`` (the variable holds a path)."""
+    path = os.environ.get(name)
+    if not path:
+        raise _NotSet(f"{name} is not set")
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise _NotSet(f"{name}: the file cannot be read") from exc
+
+
+def _settings_config():
+    from knowledge_hub.config import load_config
+    from knowledge_hub.settings import load_settings
+
+    settings = load_settings()
+    return settings, load_config(settings.config_file)
+
+
+def _garage(settings):
+    from knowledge_hub.distribution.garage import GarageBootstrap
+
+    url = os.environ.get("KH_DISTRIBUTION_GARAGE_ADMIN_URL")
+    if not url:
+        raise _NotSet("KH_DISTRIBUTION_GARAGE_ADMIN_URL is not set")
+    token = _env_file("KH_DISTRIBUTION_GARAGE_ADMIN_TOKEN_FILE")
+    key_id = _file(settings.s3_access_key_file, "KH_S3_ACCESS_KEY_FILE")
+    secret = _file(settings.s3_secret_key_file, "KH_S3_SECRET_KEY_FILE")
+    return GarageBootstrap(url, token, key_id, secret, bucket=settings.s3_bucket or versions.BUCKET)
+
+
+def _file(path: Path | None, name: str) -> str:
+    if path is None:
+        raise _NotSet(f"{name} is not set")
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise _NotSet(f"{name}: the file cannot be read") from exc
+
+
+def _init_failure(exc: Exception) -> int:
+    from knowledge_hub.setup.steps import _message
+
+    print(f"distribution: {_message(exc)}", file=sys.stderr)
+    return 2
+
+
+def _bootstrap(_args: argparse.Namespace) -> int:
+    from pydantic import ValidationError
+
+    from knowledge_hub.setup.steps import run
+
+    try:
+        settings, _config = _settings_config()
+        step = _garage(settings)
+    except (_NotSet, ValidationError, ValueError, OSError) as exc:
+        return _init_failure(exc)
+    return asyncio.run(run([step], "apply"))
+
+
+def _setup(args: argparse.Namespace) -> int:
+    from pydantic import ValidationError
+
+    from knowledge_hub.distribution.status import superuser_dsn
+    from knowledge_hub.setup.cli import STEP_NAMES, build_steps
+    from knowledge_hub.setup.steps import run
+
+    try:
+        settings, config = _settings_config()
+        dsn = superuser_dsn(
+            settings,
+            _env_file("KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE"),
+            dbname="postgres",
+        )
+        builders = build_steps(settings, config, create_bucket=False, admin_dsn=dsn)
+        names = [args.only] if args.only else list(STEP_NAMES)
+        steps = [builders[name]() for name in names]
+    except (_NotSet, ValidationError, ValueError, OSError) as exc:
+        return _init_failure(exc)
+    return asyncio.run(run(steps, "apply"))
+
+
+def _status(args: argparse.Namespace) -> int:
+    from pydantic import ValidationError
+
+    from knowledge_hub.distribution import status
+
+    try:
+        settings, config = _settings_config()
+        password = _env_file("KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE")
+        garage = _garage(settings)
+    except (_NotSet, ValidationError, ValueError, OSError) as exc:
+        return _init_failure(exc)
+    checks = asyncio.run(
+        status.run_status(
+            settings,
+            config,
+            sys.stdin.read(),
+            garage=garage,
+            superuser_password=password,
+        )
+    )
+    print(status.render_json(checks) if args.json else status.render_text(checks))
+    return status.exit_code(checks)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="kh distribution")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -91,6 +204,13 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("gen-secret", help="print a new secret of the given kind")
     p.add_argument("kind", help="one of " + ", ".join(KINDS))
     p.set_defaults(func=_gen_secret)
+    sub.add_parser("bootstrap", help="create the Garage layout, key and bucket").set_defaults(func=_bootstrap)
+    p = sub.add_parser("setup", help="run the kh setup steps as the PostgreSQL superuser")
+    p.add_argument("--only", choices=("postgres", "labels", "governance", "ollama", "s3"))
+    p.set_defaults(func=_setup)
+    p = sub.add_parser("status", help="check the whole stack; `compose ps --format json` on stdin")
+    p.add_argument("--json", action="store_true", help="print JSON")
+    p.set_defaults(func=_status)
     sub.add_parser("version", help="print the component versions as JSON").set_defaults(func=_version)
     try:
         args = parser.parse_args(argv)
