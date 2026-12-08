@@ -92,6 +92,16 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - worker: Phase p14-retire: the worker container had no tld, so the orchestrator ran the tld ops archive, validate, render and check steps itself after the owner allowed it on the board; the spec delta needed one fix round (the MODIFIED approval requirement exceeded 500 characters, so the rendition clause became its own ADDED requirement).
 
+## fix-1
+
+- worker: The policy decision is duplicated narrowly in migration 0022 instead of a shared helper, because sharing it would have rewritten kh.submit_revision.
+- worker: The submitter key check applies when submitted_by_sub starts with key: (the only form the hub writes, auth/keys.py), not by submitted_by_type, because tests/integration/test_process_revision.py submits as n8n_workflow with another sub and expects an auto-publish; a fail-closed check on the type needs that test changed (owner decision, left open).
+- worker: The migration-list assertions in test_migrate_runner.py and test_migration_0017.py were updated for migration 0022, as the owner allowed for earlier phases.
+
+## fix-2
+
+- worker: convert/requirements.txt lost the torch pin and the extra index line; convert/requirements-torch.txt (CPU index only) holds torch. Hashes are still missing: the torch index answers 403 from the cloud sessions. The image build was not run.
+
 ## Final review
 
 - pending
