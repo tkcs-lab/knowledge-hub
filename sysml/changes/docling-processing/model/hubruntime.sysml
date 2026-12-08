@@ -15,7 +15,7 @@ package HubRuntime {
         doc /* Authority categories, ingestion policies and their database copy, the immutable revision store with publication and withdrawal, and the audit trail. */
     }
     part def ReviewPage {
-        doc /* The approver web page served on the public host: sign-in, the list and diff of pending revisions with the extracted text of processed originals, and approve, reject, request-changes, accept-degraded and reprocess decisions through the review database role. */
+        doc /* The approver web page served on the public host: sign-in, the list and diff of pending revisions with the extracted text of processed originals, and approve, reject, request-changes and accept-degraded decisions through the review database role. */
     }
     part def UploadIngress {
         doc /* The upload endpoint for hub keys: checks the key's policy, size and file type, streams one original to the blob store and records a single-use upload that sync_document consumes. */
