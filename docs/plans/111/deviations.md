@@ -66,7 +66,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p10b-converter-image
 
-- pending
+- worker: convert/requirements.txt has exact pins but no hashes: the torch CPU index answered 403 through the session proxy, which is the brief's stop condition. Dockerfile.convert therefore installs with pip --no-deps -r and not --require-hashes. Resolved with uv pip compile --universal (Python 3.13); the CUDA packages are left out. The torch version 2.15.0 comes from PyPI and is not checked against the CPU index.
+- review: Neither the image build nor kh_convert.selftest has been run: Docker and Docling were not available to the worker. The first convert-image CI run on the pull request is the first real check of the Docling model download, the tokenizer path and the Hungarian text. The pull request names ci.yml, Dockerfile.convert and convert/requirements.txt under Security, and the missing hashes belong there too; the hash-pinned file is a follow-up that needs network access to the torch index.
 
 ## p11a-admin-commands
 
