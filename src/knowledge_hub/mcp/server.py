@@ -25,6 +25,7 @@ class Deps:
     oauth: Any = None
     ratelimiter: Any = None
     worker: Any = None
+    processing_worker: Any = None
 
 
 def register_tools(server: MCPServer, deps: Deps) -> None:

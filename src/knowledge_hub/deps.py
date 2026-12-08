@@ -72,6 +72,7 @@ async def build_deps(
         config,
         blobs,
         chunker_version=settings.chunker_version,
+        exclude=("process_revision",),
     )
     membership = MembershipCache(app_pool, config, settings)
     provider = flow = upstream = review = None

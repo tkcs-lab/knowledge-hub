@@ -42,6 +42,7 @@ async def test_build_deps_returns_working_dependencies(wiring_settings, caplog):
         assert isinstance(deps.embedder, FakeEmbedder)
         assert deps.blobs is None
         assert deps.worker is not None
+        assert deps.processing_worker is None  # no converter settings
         assert isinstance(deps.bearer, BearerResolver)
         assert deps.oauth is None
         assert deps.membership is not None

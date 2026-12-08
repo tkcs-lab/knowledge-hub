@@ -26,7 +26,11 @@ async def retry_jobs(pool: Any, ids: list[int] | None = None) -> int:
 
 
 async def reclaim_stuck(pool: Any, older_than_minutes: int = 60) -> int:
-    """Put ``running`` jobs created more than ``older_than_minutes`` ago back to ``queued``."""
+    """Put ``running`` jobs with an expired lease back to ``queued``.
+
+    A job without a lease (claimed before leases existed) counts as stuck once it is
+    ``older_than_minutes`` old.
+    """
     async with pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
             """
@@ -34,7 +38,8 @@ async def reclaim_stuck(pool: Any, older_than_minutes: int = 60) -> int:
                SET state = 'queued', run_after = now(),
                    attempts = LEAST(attempts, %s)
              WHERE state = 'running'
-               AND created_at < now() - make_interval(mins => %s)
+               AND (lease_until < now()
+                    OR (lease_until IS NULL AND created_at < now() - make_interval(mins => %s)))
             """,
             (MAX_ATTEMPTS - 1, older_than_minutes),
         )

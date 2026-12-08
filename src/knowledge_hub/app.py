@@ -128,7 +128,8 @@ def build_app(
         if deps.membership is not None:
             await deps.membership.refresh()
             refresher = asyncio.create_task(refresh_loop())
-        task = asyncio.create_task(deps.worker.run_forever()) if deps.worker is not None else None
+        workers = [w for w in (deps.worker, deps.processing_worker) if w is not None]
+        tasks = [(w, asyncio.create_task(w.run_forever())) for w in workers]
         try:
             async with mcp.session_manager.run():
                 yield
@@ -137,8 +138,9 @@ def build_app(
                 refresher.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await refresher
-            if task is not None:
-                deps.worker.stop()
+            for w, _ in tasks:
+                w.stop()
+            for _, task in tasks:
                 try:
                     await asyncio.wait_for(task, DRAIN_SECONDS)
                 except (TimeoutError, asyncio.CancelledError):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from typing import Any
 
@@ -16,10 +17,16 @@ MAX_ATTEMPTS = 5
 BACKOFF_SECONDS = 30
 
 _CLAIM = """
-UPDATE kh.index_jobs SET state = 'running', attempts = attempts + 1
+UPDATE kh.index_jobs
+SET state = 'running', attempts = attempts + 1,
+    claimed_at = now(), lease_until = now() + make_interval(secs => %s)
 WHERE id = (
     SELECT id FROM kh.index_jobs
-    WHERE state IN ('queued', 'failed') AND run_after <= now() AND attempts < %s
+    WHERE ((state IN ('queued', 'failed') AND run_after <= now())
+           OR (state = 'running' AND lease_until < now()))
+      AND attempts < %s
+      AND (%s::text[] IS NULL OR kind = ANY(%s::text[]))
+      AND NOT (kind = ANY(%s::text[]))
     ORDER BY run_after, id
     FOR UPDATE SKIP LOCKED
     LIMIT 1
@@ -39,6 +46,9 @@ class Worker:
         *,
         chunker_version: int = 1,
         poll_seconds: float = 2.0,
+        kinds: tuple[str, ...] | None = None,
+        exclude: tuple[str, ...] = (),
+        lease_seconds: int = 600,
     ) -> None:
         self.pool = indexer_pool
         self.reader = reader
@@ -47,11 +57,17 @@ class Worker:
         self.blobs = blobs
         self.chunker_version = chunker_version
         self.poll_seconds = poll_seconds
+        self.kinds = list(kinds) if kinds is not None else None
+        self.exclude = list(exclude)
+        self.lease_seconds = lease_seconds
         self._stop = asyncio.Event()
 
     async def _claim(self) -> tuple[Any, ...] | None:
         async with self.pool.connection() as conn, conn.transaction():
-            cur = await conn.execute(_CLAIM, (MAX_ATTEMPTS,))
+            cur = await conn.execute(
+                _CLAIM,
+                (self.lease_seconds, MAX_ATTEMPTS, self.kinds, self.kinds, self.exclude),
+            )
             return await cur.fetchone()
 
     async def _embed_record(self, payload: Any) -> None:
@@ -136,14 +152,39 @@ class Worker:
         if job is None:
             return False
         job_id, kind, payload, attempts = job
+        heartbeat = asyncio.create_task(self._heartbeat(job_id))
         try:
             await self._run(kind, payload)
         except Exception as exc:
             log.exception("index job %s failed", job_id)
+            await self._stop_heartbeat(heartbeat)
             await self._finish(job_id, attempts, f"{type(exc).__name__}: {exc}")
         else:
+            await self._stop_heartbeat(heartbeat)
             await self._finish(job_id, attempts, None)
+        finally:
+            await self._stop_heartbeat(heartbeat)
         return True
+
+    @staticmethod
+    async def _stop_heartbeat(task: asyncio.Task[None]) -> None:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    async def _heartbeat(self, job_id: int) -> None:
+        """Extend the lease every third of its length while the job runs."""
+        while True:
+            await asyncio.sleep(self.lease_seconds / 3)
+            try:
+                async with self.pool.connection() as conn:
+                    await conn.execute(
+                        "UPDATE kh.index_jobs SET lease_until = now() + make_interval(secs => %s)"
+                        " WHERE id = %s AND state = 'running'",
+                        (self.lease_seconds, job_id),
+                    )
+            except Exception:
+                log.exception("lease heartbeat for job %s failed", job_id)
 
     async def _finish(self, job_id: int, attempts: int, error: str | None) -> None:
         async with self.pool.connection() as conn:
