@@ -2,12 +2,13 @@
 # Resolved with: uv pip compile requirements.in --universal --python-version 3.13 --no-annotate
 # from: docling-slim[format-pdf,format-docx,format-pptx,format-xlsx,format-html,feat-chunking]==2.156.0,
 #       docling-core==2.110.0, starlette, uvicorn, torch, transformers, huggingface_hub.
-# NOT hash-pinned yet: the torch CPU index was not reachable when this file was written, so --generate-hashes
-# could not cover the torch wheels. Regenerate with --generate-hashes
-# --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match, and then
-# build with pip install --require-hashes. CUDA packages (cuda-*, nvidia-*, triton) are left out on purpose:
+# torch is NOT in this file: it lives in requirements-torch.txt and comes from the PyTorch CPU index only.
+# This file is installed from plain PyPI only (no extra index), so no pinned name can come from another index.
+# NOT hash-pinned yet: no network to the torch index when this was written. Follow-up (the owner decides whether
+# it is a merge condition): regenerate with `uv pip compile requirements.in --universal --python-version 3.13
+# --no-annotate --generate-hashes` (or pip-compile --generate-hashes), drop the torch line, and build with
+# pip install --require-hashes. CUDA packages (cuda-*, nvidia-*, triton) are left out on purpose:
 # the CPU torch wheel does not need them, and the image installs with --no-deps.
---extra-index-url https://download.pytorch.org/whl/cpu
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
@@ -82,7 +83,6 @@ sympy==1.14.0
 tabulate==0.10.0
 tokenizers==0.23.3
 tomlkit==0.15.3
-torch==2.15.0
 tqdm==4.70.1
 transformers==5.27.0
 tree-sitter==0.26.1
