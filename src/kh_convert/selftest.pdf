@@ -1,0 +1,102 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >> >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >> >>
+endobj
+5 0 obj
+<< /Length 921 >>
+stream
+BT /F2 20 Tf 72 760 Td (Kh-convert self-test) Tj ET
+BT /F1 12 Tf 72 730 Td (This page has a heading, a sentence and one ruled table.) Tj ET
+BT /F1 12 Tf 72 710 Td (Az ÄrzÄ Ès a tÅzoltÛ) Tj ET
+BT /F1 12 Tf 72 680 Td (Staffing by role:) Tj ET
+0.5 w
+72 660 m 492 660 l S
+72 636 m 492 636 l S
+72 612 m 492 612 l S
+72 588 m 492 588 l S
+72 564 m 492 564 l S
+72 660 m 72 564 l S
+202 660 m 202 564 l S
+292 660 m 292 564 l S
+492 660 m 492 564 l S
+BT /F2 11 Tf 78 644 Td (Beosztas) Tj ET
+BT /F2 11 Tf 208 644 Td (Letszam) Tj ET
+BT /F2 11 Tf 298 644 Td (Megjegyzes) Tj ET
+BT /F1 11 Tf 78 620 Td (Orzo) Tj ET
+BT /F1 11 Tf 208 620 Td (4) Tj ET
+BT /F1 11 Tf 298 620 Td (ejszakai muszak) Tj ET
+BT /F1 11 Tf 78 596 Td (Tuzolto) Tj ET
+BT /F1 11 Tf 208 596 Td (6) Tj ET
+BT /F1 11 Tf 298 596 Td (kulso szolgalat) Tj ET
+BT /F1 11 Tf 78 572 Td (Karbantarto) Tj ET
+BT /F1 11 Tf 208 572 Td (3) Tj ET
+BT /F1 11 Tf 298 572 Td (napi muszak) Tj ET
+
+endstream
+endobj
+6 0 obj
+<< /Length 216 >>
+stream
+BT /F2 16 Tf 72 760 Td (Second page) Tj ET
+BT /F1 12 Tf 72 735 Td (The converter must read a text layer on every page.) Tj ET
+BT /F1 12 Tf 72 715 Td (Plain English text follows the Hungarian line on page one.) Tj ET
+
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 9 0 R /ToUnicode 10 0 R >>
+endobj
+8 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding 9 0 R /ToUnicode 10 0 R >>
+endobj
+9 0 obj
+<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [128 /odblacute 129 /udblacute 130 /Odblacute 131 /Udblacute] >>
+endobj
+10 0 obj
+<< /Length 355 >>
+stream
+/CIDInit /ProcSet findresource begin 12 dict begin begincmap
+/CMapName /Adobe-Identity-UCS def /CMapType 2 def
+1 begincodespacerange <00> <FF> endcodespacerange
+2 beginbfrange
+<00> <7F> <0000>
+<84> <FF> <0084>
+endbfrange
+4 beginbfchar
+<80> <0151>
+<81> <0171>
+<82> <0150>
+<83> <0170>
+endbfchar
+endcmap CMapName currentdict /CMap defineresource pop end end
+
+endstream
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000263 00000 n 
+0000000399 00000 n 
+0000001371 00000 n 
+0000001638 00000 n 
+0000001742 00000 n 
+0000001851 00000 n 
+0000001994 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+2401
+%%EOF
