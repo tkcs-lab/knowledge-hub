@@ -66,3 +66,26 @@ async def test_reclaimed_job_keeps_a_claimable_attempt_count(fresh_db, indexer_p
     assert await reclaim_stuck(indexer_pool) == 2
     assert row(fresh_db, last)[:2] == ("queued", MAX_ATTEMPTS - 1)
     assert row(fresh_db, some)[:2] == ("queued", 2)
+
+
+async def test_reclaim_by_expired_lease(fresh_db, indexer_pool):
+    # A leased job is reclaimed by its lease, however young it is.
+    with conn_for(fresh_db) as conn:
+        job = conn.execute(
+            "INSERT INTO kh.index_jobs (kind, payload, state, lease_until)"
+            " VALUES ('dataset_refresh', '{}'::jsonb, 'running', now() - interval '1 minute') RETURNING id"
+        ).fetchone()[0]
+    assert await reclaim_stuck(indexer_pool) == 1
+    assert row(fresh_db, job)[0] == "queued"
+
+
+async def test_reclaim_keeps_live_lease(fresh_db, indexer_pool):
+    # A live lease protects a job even when it was created long ago.
+    with conn_for(fresh_db) as conn:
+        job = conn.execute(
+            "INSERT INTO kh.index_jobs (kind, payload, state, lease_until, created_at)"
+            " VALUES ('dataset_refresh', '{}'::jsonb, 'running', now() + interval '1 hour',"
+            " now() - interval '3 hours') RETURNING id"
+        ).fetchone()[0]
+    assert await reclaim_stuck(indexer_pool) == 0
+    assert row(fresh_db, job)[0] == "running"
