@@ -27,7 +27,9 @@ die() {
 }
 
 release_image() {
-  if [ -n "${KHCTL_IMAGE:-}" ]; then
+  if [ -n "${UPGRADE_IMAGE:-}" ]; then
+    printf '%s\n' "$UPGRADE_IMAGE"
+  elif [ -n "${KHCTL_IMAGE:-}" ]; then
     printf '%s\n' "$KHCTL_IMAGE"
   else
     printf 'ghcr.io/tkcs-lab/knowledge-hub:%s\n' "$(basename "$SELF_DIR")"
@@ -58,6 +60,7 @@ cleanup() {
   fi
   [ -z "${WORK:-}" ] || rm -rf "$WORK"
   [ -z "${PARTIAL:-}" ] || rm -f "$PARTIAL"
+  [ -z "${NEW_REL:-}" ] || rm -rf "$NEW_REL" "$H/generated.check" "$H/current.new"
   rm -rf "$H/.khctl.lock"
   exit "$rc"
 }
@@ -89,6 +92,8 @@ usage: khctl <command>
   config check          validate deployment.yaml and config/kh.yaml
   backup                archive the database, the objects and the configuration into backups/
   restore <archive> --yes  replace everything with the contents of an archive
+  upgrade <X.Y.Z>       back up, switch to the release and run setup
+  rollback --yes        return to the release before the last upgrade and restore its backup
   reset --yes           remove every volume (secrets, config and backups stay)
   version | help
 USAGE
@@ -409,6 +414,53 @@ cmd_restore() {
   setup_tail
 }
 
+cmd_upgrade() {
+  target="${1:-}"
+  printf '%s\n' "$target" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die 2 "khctl: $target is not a version"
+  lock
+  [ -f "$H/current/VERSIONS.json" ] || die 2 "khctl: no current release; run khctl setup first"
+  cur="$(version_key "$H/current/VERSIONS.json" product)"
+  [ "$(printf '%s\n%s\n' "$cur" "$target" | sort -t. -k1,1n -k2,2n -k3,3n | sed -n 1p)" = "$cur" ] ||
+    die 2 "upgrade: $target is older than the installed $cur; downgrades go through khctl rollback"
+  [ "$target" != "$cur" ] || { echo "upgrade: $target is already installed"; exit 0; }
+  UPGRADE_IMAGE="${KHCTL_IMAGE:-ghcr.io/tkcs-lab/knowledge-hub:$target}"
+  NEW_REL="$H/releases/.new-$target"
+  rm -rf "$NEW_REL"
+  mkdir -p "$NEW_REL"
+  docker pull "$UPGRADE_IMAGE"
+  docker run --rm --network none "$UPGRADE_IMAGE" distribution export | tar -x -C "$NEW_REL"
+  render_to "$H/generated.check"
+  a="$(version_key "$H/current/VERSIONS.json" postgres_major)"
+  b="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" postgres_major)"
+  [ "$a" = "$b" ] ||
+    die 2 "upgrade: PostgreSQL major changes from $a to $b; this upgrade needs a dump and restore (see the release notes)"
+  rm -rf "$H/releases/$target"
+  mv "$NEW_REL/releases/$target" "$H/releases/$target"
+  mv "$NEW_REL/khctl" "$H/khctl"
+  rm -rf "$NEW_REL" "$H/generated.check"
+  UPGRADE_IMAGE=""
+  do_backup -pre-upgrade
+  printf '%s\n%s\n' "$cur" "$H/backups/$name.tar.gz" >"$H/.previous"
+  ln -s "releases/$target" "$H/current.new"
+  mv -T "$H/current.new" "$H/current"
+  unlock
+  exec "$H/current/khctl" setup
+}
+
+cmd_rollback() {
+  [ "${1:-}" = "--yes" ] || die 2 "khctl: rollback restores the pre-upgrade backup and loses later writes; repeat with --yes"
+  lock
+  [ -f "$H/.previous" ] || die 2 "khctl: nothing to roll back"
+  prev="$(sed -n 1p "$H/.previous")"
+  archive="$(sed -n 2p "$H/.previous")"
+  [ -d "$H/releases/$prev" ] && [ -f "$archive" ] ||
+    die 2 "khctl: release $prev or archive $archive from .previous is missing"
+  ln -s "releases/$prev" "$H/current.new"
+  mv -T "$H/current.new" "$H/current"
+  unlock
+  exec "$H/current/khctl" restore "$archive" --yes
+}
+
 cmd_version() {
   release="$(basename "$(readlink "$H/current" 2>/dev/null || echo "$SELF_DIR")")"
   if [ -f "$H/current/VERSIONS.json" ]; then
@@ -424,8 +476,7 @@ main() {
   shift
   case "$command" in
     help | -h | --help) usage; exit 0 ;;
-    upgrade | rollback) die 2 "khctl: $command is not available yet" ;;
-    setup | up | down | restart | status | logs | config | backup | restore | reset | version) ;;
+    setup | up | down | restart | status | logs | config | backup | restore | reset | upgrade | rollback | version) ;;
     *) usage >&2; exit 2 ;;
   esac
   [ -z "${KHCTL_IMAGE:-}" ] || echo "khctl: using image $KHCTL_IMAGE from KHCTL_IMAGE" >&2
@@ -445,6 +496,8 @@ main() {
     backup) cmd_backup "$@" ;;
     restore) cmd_restore "$@" ;;
     reset) cmd_reset "$@" ;;
+    upgrade) cmd_upgrade "$@" ;;
+    rollback) cmd_rollback "$@" ;;
   esac
 }
 

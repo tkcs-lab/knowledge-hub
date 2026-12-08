@@ -225,13 +225,6 @@ def test_khctl_image_replaces_release_image(env: Env) -> None:
     assert not (env.home / "generated").exists()
 
 
-def test_unavailable_commands(env: Env) -> None:
-    for command in ("upgrade", "rollback"):
-        r = env.run(command)
-        assert r.returncode == 2
-        assert f"khctl: {command} is not available yet" in r.stderr
-
-
 def test_version_key_reads_versions_json(tmp_path: Path) -> None:
     text = KHCTL.read_text()
     start = text.index("version_key() {")
