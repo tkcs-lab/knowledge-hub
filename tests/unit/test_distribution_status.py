@@ -1,0 +1,163 @@
+"""The consolidated status (plan 112, 3.12) with fake probes; no database, no network."""
+
+import json
+
+import httpx
+import pytest
+
+from knowledge_hub.config import KhConfig
+from knowledge_hub.distribution import cli, status, versions
+from knowledge_hub.setup.steps import Change
+
+pytestmark = pytest.mark.unit
+
+IMAGE = "ghcr.io/tkcs-lab/knowledge-hub:9.9.9"
+ENV = {
+    "KH_DISTRIBUTION_IMAGE": IMAGE,
+    "KH_DISTRIBUTION_PANEL": "false",
+    "KH_DISTRIBUTION_PUBLIC_BIND": "false",
+}
+STEPS = ("postgres", "labels", "governance", "ollama", "s3")
+
+
+class Settings:
+    ollama_url = "http://ollama:11434"
+    embed_model = "bge-m3:567m"
+
+    def dsn(self, role):
+        return "host=x"
+
+
+class FakeStep:
+    def __init__(self, lines=()):
+        self.lines = lines
+
+    async def plan(self):
+        return list(self.lines)
+
+
+class FakeGarage:
+    async def plan(self):
+        return []
+
+    async def health(self):
+        return "healthy"
+
+
+def ps(**overrides):
+    rows = []
+    for name in ("postgres", "garage", "ollama", "knowledge-hub", "knowledge-hub-jobs"):
+        image = IMAGE if name.startswith("knowledge-hub") else "other"
+        row = {"Service": name, "State": "running", "Health": "healthy", "Image": image}
+        row.update(overrides.get(name, {}))
+        rows.append(row)
+    return "\n".join(json.dumps(r) for r in rows)
+
+
+def web(dims=1024):
+    def handler(request):
+        if request.url.path == "/api/embed":
+            return httpx.Response(200, json={"embeddings": [[0.0] * dims]})
+        return httpx.Response(200, text="ok")
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+async def _db():
+    return {"id": "database", "status": "ok", "detail": ""}
+
+
+async def run(ps_json=None, dims=1024, env=None, steps=None):
+    return await status.run_status(
+        Settings(),
+        KhConfig(),
+        ps_json if ps_json is not None else ps(),
+        web(dims),
+        env=env or ENV,
+        garage=FakeGarage(),
+        steps=steps or {n: (lambda: FakeStep()) for n in STEPS},
+        pending=lambda dsn: [],
+        database=_db,
+    )
+
+
+def by_id(checks):
+    return {c["id"]: c for c in checks}
+
+
+async def test_all_ok_exit_0():
+    checks = await run()
+    assert [c["id"] for c in checks] == [
+        "containers", "images", "database", "migrations", "setup",
+        "embedding", "garage", "hub", "panel", "exposure",
+    ]
+    assert all(c["status"] == "ok" for c in checks)
+    assert status.exit_code(checks) == 0
+    assert "ok panel: disabled" in status.render_text(checks)
+
+
+async def test_failing_container_exit_1():
+    checks = await run(ps(postgres={"State": "exited"}, garage={"Health": "unhealthy"}))
+    c = by_id(checks)["containers"]
+    assert c["status"] == "fail"
+    assert c["detail"] == "postgres exited, garage unhealthy"
+    assert status.exit_code(checks) == 1
+    assert status.render_text(checks).splitlines()[0].startswith("fail containers: postgres exited")
+
+
+async def test_image_mismatch_fails():
+    checks = await run(ps(**{"knowledge-hub": {"Image": "old:1"}}))
+    assert by_id(checks)["images"]["detail"] == "knowledge-hub runs old:1"
+
+
+async def test_json_output_shape():
+    checks = await run()
+    data = json.loads(status.render_json(checks))
+    assert set(data) == {"product_version", "checks"}
+    assert data["product_version"] == versions.PRODUCT
+    assert all(set(c) == {"id", "status", "detail"} for c in data["checks"])
+
+
+async def test_public_bind_warns():
+    checks = await run(env={**ENV, "KH_DISTRIBUTION_PUBLIC_BIND": "true"})
+    c = by_id(checks)["exposure"]
+    assert c["status"] == "warn"
+    assert "non-loopback" in c["detail"]
+    assert status.exit_code(checks) == 0
+
+
+async def test_embedding_dimension_checked():
+    checks = await run(dims=768)
+    c = by_id(checks)["embedding"]
+    assert c["status"] == "fail"
+    assert c["detail"] == "model bge-m3:567m answers 768 dimensions, expected 1024"
+    assert status.exit_code(checks) == 1
+
+
+async def test_setup_drift_fails():
+    steps = {n: (lambda: FakeStep()) for n in STEPS}
+    steps["labels"] = lambda: FakeStep([Change("+", "label x")])
+    c = by_id(await run(steps=steps))["setup"]
+    assert c["status"] == "fail" and "labels: + label x" in c["detail"]
+
+
+async def test_exception_becomes_fail_with_redacted_detail():
+    async def boom():
+        raise RuntimeError("connect failed password=hunter2 " + "x" * 400)
+
+    async def fine():
+        return {"id": "b", "status": "ok", "detail": ""}
+
+    out = await status.run_checks([("a", boom), ("b", fine)])
+    assert out[0]["status"] == "fail"
+    assert out[0]["detail"].startswith("RuntimeError: connect failed password=***")
+    assert "hunter2" not in out[0]["detail"]
+    assert len(out[0]["detail"]) <= 200 + len("RuntimeError: ")
+    assert out[1]["status"] == "ok"
+
+
+def test_status_needs_garage_settings(monkeypatch, capsys):
+    for k in ("KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE", "KH_DISTRIBUTION_GARAGE_ADMIN_URL"):
+        monkeypatch.delenv(k, raising=False)
+    assert cli.main(["status"]) == 2
+    assert "KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE is not set" in capsys.readouterr().err

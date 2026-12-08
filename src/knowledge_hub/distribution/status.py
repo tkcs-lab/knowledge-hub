@@ -1,0 +1,244 @@
+"""The consolidated status of the product: one line per check (plan 112, 3.12)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any
+
+import httpx
+import psycopg
+import psycopg.conninfo
+
+from knowledge_hub.config import KhConfig
+from knowledge_hub.db import migrate
+from knowledge_hub.distribution import versions
+from knowledge_hub.distribution.garage import GarageBootstrap
+from knowledge_hub.settings import Settings
+from knowledge_hub.setup.cli import STEP_NAMES, build_steps
+from knowledge_hub.setup.steps import DRIFT, _message
+
+HTTP_TIMEOUT = 5.0
+MESSAGE_CHARS = 200
+HUB_URL = "http://knowledge-hub:8080"
+PANEL_URL = "http://knowledge-hub-panel:8081"
+CORE_SERVICES = ("postgres", "garage", "ollama", "knowledge-hub", "knowledge-hub-jobs")
+KH_SERVICES = ("knowledge-hub", "knowledge-hub-panel", "knowledge-hub-directory", "knowledge-hub-jobs")
+
+Check = dict[str, str]
+CheckFn = Callable[[], Awaitable[Check]]
+
+
+def _check(id_: str, status: str, detail: str = "") -> Check:
+    return {"id": id_, "status": status, "detail": detail}
+
+
+def _failure(id_: str, exc: BaseException) -> Check:
+    return _check(id_, "fail", f"{type(exc).__name__}: {_message(exc)[:MESSAGE_CHARS]}")
+
+
+async def run_checks(checks: Sequence[tuple[str, CheckFn]]) -> list[Check]:
+    """Run the checks in order; an exception becomes ``fail`` with a redacted detail."""
+    out: list[Check] = []
+    for id_, fn in checks:
+        try:
+            out.append(await fn())
+        except Exception as exc:
+            out.append(_failure(id_, exc))
+    return out
+
+
+def parse_ps(text: str) -> list[dict[str, Any]]:
+    """``docker compose ps --format json``: one object per line, or one list."""
+    text = text.strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        data = json.loads(text)
+        return [d for d in data if isinstance(d, dict)]
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def expected_services(config: KhConfig, env: Mapping[str, str]) -> list[str]:
+    names = list(CORE_SERVICES)
+    if env.get("KH_DISTRIBUTION_PANEL") == "true":
+        names.append("knowledge-hub-panel")
+    if config.directory.provider != "none":
+        names.append("knowledge-hub-directory")
+    if env.get("KH_DISTRIBUTION_CONVERTER") == "true":
+        names.append("kh-convert")
+    return names
+
+
+def superuser_dsn(settings: Settings, password: str, dbname: str | None = None) -> str:
+    """The superuser DSN, built in memory; no file ever holds it."""
+    return psycopg.conninfo.make_conninfo(
+        host=settings.db_host,
+        port=settings.db_port,
+        user="postgres",
+        dbname=dbname or settings.db_name,
+        password=password,
+    )
+
+
+async def _database(dsn: str) -> Check:
+    async with await psycopg.AsyncConnection.connect(dsn, autocommit=True, connect_timeout=5) as conn:
+        cur = await conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
+        if await cur.fetchone() is None:
+            return _check("database", "fail", "extension vector is missing")
+    return _check("database", "ok")
+
+
+async def run_status(
+    settings: Settings,
+    config: KhConfig,
+    ps_json: str,
+    http: httpx.AsyncClient | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    garage: GarageBootstrap | None = None,
+    superuser_password: str | None = None,
+    steps: Mapping[str, Callable[[], Any]] | None = None,
+    pending: Callable[[str], list[str]] | None = None,
+    database: Callable[[], Awaitable[Check]] | None = None,
+) -> list[Check]:
+    """The checks of plan 3.12, in order. The keyword arguments are test seams."""
+    env = os.environ if env is None else env
+    own_http = http is None
+    client = http or httpx.AsyncClient(timeout=HTTP_TIMEOUT)
+    pending_fn = pending or migrate.pending
+
+    async def containers() -> Check:
+        rows = parse_ps(ps_json)
+        by_service = {str(r.get("Service", "")): r for r in rows}
+        bad: list[str] = []
+        for name in expected_services(config, env):
+            row = by_service.get(name)
+            if row is None:
+                bad.append(f"{name} missing")
+                continue
+            state = str(row.get("State", ""))
+            health = str(row.get("Health", ""))
+            if state != "running":
+                bad.append(f"{name} {state or 'unknown'}")
+            elif health not in ("", "healthy"):
+                bad.append(f"{name} {health}")
+        if bad:
+            return _check("containers", "fail", ", ".join(bad))
+        return _check("containers", "ok")
+
+    async def images() -> Check:
+        wanted = env.get("KH_DISTRIBUTION_IMAGE", "")
+        bad = [
+            f"{r.get('Service')} runs {r.get('Image')}"
+            for r in parse_ps(ps_json)
+            if r.get("Service") in KH_SERVICES and r.get("State") == "running" and r.get("Image") != wanted
+        ]
+        if bad:
+            return _check("images", "fail", ", ".join(bad))
+        return _check("images", "ok", wanted)
+
+    async def db() -> Check:
+        if database is not None:
+            return await database()
+        return await _database(superuser_dsn(settings, superuser_password or ""))
+
+    async def migrations() -> Check:
+        names = await asyncio.to_thread(pending_fn, settings.dsn("migrator"))
+        if names:
+            return _check("migrations", "fail", f"{len(names)} pending")
+        return _check("migrations", "ok")
+
+    async def setup() -> Check:
+        builders = steps if steps is not None else build_steps(settings, config, False)
+        drift: list[str] = []
+        for name in STEP_NAMES:
+            step = builders[name]()
+            for change in await step.plan():
+                if change.prefix in DRIFT:
+                    drift.append(f"{name}: {change.render()}")
+        if drift:
+            return _check("setup", "fail", "; ".join(drift[:3]))
+        return _check("setup", "ok")
+
+    async def embedding() -> Check:
+        url = (settings.ollama_url or "").rstrip("/")
+        response = await client.post(
+            f"{url}/api/embed", json={"model": settings.embed_model, "input": "status"}
+        )
+        response.raise_for_status()
+        vectors = response.json().get("embeddings") or []
+        n = len(vectors[0]) if len(vectors) == 1 else 0
+        if n != versions.EMBED_DIM:
+            return _check(
+                "embedding",
+                "fail",
+                f"model {settings.embed_model} answers {n} dimensions, expected {versions.EMBED_DIM}",
+            )
+        return _check("embedding", "ok", settings.embed_model)
+
+    async def garage_check() -> Check:
+        if garage is None:
+            return _check("garage", "fail", "no Garage admin settings")
+        lines = await garage.plan()
+        if lines:
+            return _check("garage", "fail", "; ".join(c.render() for c in lines[:3]))
+        health = await garage.health()
+        if health != "healthy":
+            return _check("garage", "fail", f"cluster is {health}")
+        return _check("garage", "ok")
+
+    async def _healthz(id_: str, url: str) -> Check:
+        response = await client.get(f"{url}/healthz")
+        if response.status_code != 200 or response.text.strip() != "ok":
+            return _check(id_, "fail", f"healthz answered {response.status_code}")
+        return _check(id_, "ok")
+
+    async def hub() -> Check:
+        return await _healthz("hub", HUB_URL)
+
+    async def panel() -> Check:
+        if env.get("KH_DISTRIBUTION_PANEL") != "true":
+            return _check("panel", "ok", "disabled")
+        return await _healthz("panel", PANEL_URL)
+
+    async def exposure() -> Check:
+        if env.get("KH_DISTRIBUTION_PUBLIC_BIND") == "true":
+            return _check("exposure", "warn", "ports are published on a non-loopback address")
+        return _check("exposure", "ok")
+
+    checks: list[tuple[str, CheckFn]] = [
+        ("containers", containers),
+        ("images", images),
+        ("database", db),
+        ("migrations", migrations),
+        ("setup", setup),
+        ("embedding", embedding),
+        ("garage", garage_check),
+        ("hub", hub),
+        ("panel", panel),
+        ("exposure", exposure),
+    ]
+    try:
+        return await run_checks(checks)
+    finally:
+        if own_http:
+            await client.aclose()
+
+
+def render_text(checks: Sequence[Check]) -> str:
+    lines = []
+    for c in checks:
+        detail = f": {c['detail']}" if c["detail"] else ""
+        lines.append(f"{c['status']} {c['id']}{detail}")
+    return "\n".join(lines)
+
+
+def render_json(checks: Sequence[Check]) -> str:
+    return json.dumps({"product_version": versions.PRODUCT, "checks": list(checks)}, indent=1)
+
+
+def exit_code(checks: Sequence[Check]) -> int:
+    return 1 if any(c["status"] == "fail" for c in checks) else 0
