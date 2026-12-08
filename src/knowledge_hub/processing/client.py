@@ -71,8 +71,9 @@ class ConverterClient:
         if content_type:
             headers["Content-Type"] = content_type
         try:
+            # trust_env=False: a proxy from the environment would get the token and the original's bytes
             async with httpx.AsyncClient(
-                follow_redirects=False, timeout=self._timeout_s, transport=self._transport
+                follow_redirects=False, timeout=self._timeout_s, transport=self._transport, trust_env=False
             ) as client:
                 async with client.stream(
                     method, self._url + path, params=params, content=content, headers=headers

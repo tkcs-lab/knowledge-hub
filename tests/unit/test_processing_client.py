@@ -116,3 +116,18 @@ async def test_info() -> None:
     }
     got = await _client(lambda r: httpx.Response(200, json=info)).info()
     assert got.ocr_langs == ["eng", "hun"]
+
+
+
+async def test_proxy_settings_of_the_environment_are_ignored(monkeypatch) -> None:
+    # a proxy from HTTP(S)_PROXY or ALL_PROXY would receive the bearer token and the original's bytes
+    seen: list[bool] = []
+
+    class Spy(httpx.AsyncClient):
+        def __init__(self, **kwargs) -> None:
+            seen.append(kwargs.get("trust_env", True))
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Spy)
+    resp = await _convert(lambda request: httpx.Response(200, content=FIXTURE.read_bytes()))
+    assert resp.status == "success" and seen == [False]
