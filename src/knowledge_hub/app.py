@@ -1,4 +1,5 @@
-"""The HTTP application: ``/mcp`` behind the caller middleware, ``/healthz``, ``/metrics``."""
+"""The HTTP application: ``/mcp`` behind the caller middleware, ``/ingest/upload``, ``/healthz``,
+``/metrics``."""
 
 import asyncio
 import contextlib
@@ -19,6 +20,7 @@ from knowledge_hub.auth.hostguard import PublicHostGuard
 from knowledge_hub.auth.middleware import CallerMiddleware
 from knowledge_hub.config import KhConfig
 from knowledge_hub.config_watch import config_digest
+from knowledge_hub.ingest.upload import UploadEndpoint
 from knowledge_hub.mcp.server import Deps, build_mcp
 from knowledge_hub.metrics import JOB_STATES, METRICS
 from knowledge_hub.oauth.routes import build_oauth_routes
@@ -150,6 +152,8 @@ def build_app(
 
     routes = [
         Route("/mcp", endpoint=McpRoute()),
+        # internal only: not a public path, and the endpoint checks the Host header itself (plan 111, 3.6)
+        Route("/ingest/upload", endpoint=UploadEndpoint(settings, deps), methods=["POST"]),
         Route("/healthz", make_healthz(deps.config)),
     ]
     if settings.metrics_token_file is not None:
