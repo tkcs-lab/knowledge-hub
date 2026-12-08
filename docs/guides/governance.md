@@ -133,7 +133,7 @@ policies:
     on_update: publish
 ```
 
-- **Publication waits for the extraction.** A revision of an original stays `pending` until its text was extracted. With a policy that publishes by itself, a **passed** extraction then publishes it (the rule stored at submission is applied once the policy and group are re-checked). A **degraded** one is held; a **failed** one never publishes.
+- **Publication waits for the extraction.** A revision of an original stays `pending` until its text was extracted. With a policy that publishes by itself, a **passed** extraction then publishes it (the rule stored at submission is applied only if the current policy still allows it: same group, source, content type and operation, a publish rule that still publishes by itself, and the authority within the current limits; and only if the hub key that submitted it is still live. Otherwise the revision waits for an approver). A **degraded** one is held; a **failed** one never publishes.
 - **Reprocessing needs no approval.** After an upgrade, a new passed extraction of the published original becomes active at once. The revision, its approver and its authority stay.
 - **The key** needs the tool `upload` besides `sync_document`; the policy must list the content type and the source (`X-KH-Source`), else the upload is refused with `no ingestion policy permits this write` and audited as `policy_denied` (reason `upload`).
 

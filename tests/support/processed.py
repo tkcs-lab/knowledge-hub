@@ -110,3 +110,26 @@ def add_processed_doc(
         embedding_model=FakeEmbedder.model,
     )
     return doc, rendition
+
+
+def add_api_key(
+    conn,
+    key_id: str,
+    *,
+    audience: str = "all",
+    policy: str | None = None,
+    expires_in: timedelta | None = None,
+    revoked: bool = False,
+) -> str:
+    """Insert a ``kh.api_keys`` row with a throwaway secret hash and return its subject ``key:<id>``.
+
+    ``conn`` must bypass row-level security. ``key_id`` is ten characters of ``[a-z2-7]``. A negative
+    ``expires_in`` makes an expired key; ``revoked`` sets ``revoked_at``.
+    """
+    conn.execute(
+        "INSERT INTO kh.api_keys (id, secret_sha256, name, audience, tools, created_by, policy, expires_at,"
+        " revoked_at) VALUES (%s, %s, 'n8n', %s, ARRAY['upload', 'sync_document'], 'test', %s,"
+        " now() + %s, CASE WHEN %s THEN now() END)",
+        (key_id, hashlib.sha256(key_id.encode()).digest(), audience, policy, expires_in, revoked),
+    )
+    return f"key:{key_id}"

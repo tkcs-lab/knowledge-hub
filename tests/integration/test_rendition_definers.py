@@ -1,19 +1,23 @@
-"""Migration 0021: kh.rendition_ready, publication and activation of renditions (plan 111, 3.4)."""
+"""Migrations 0021 and 0022: kh.rendition_ready, publication and activation of renditions (plan 111, 3.4).
+
+0022 re-checks the current policy and the submitting key before a passed rendition publishes.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import uuid
+from datetime import timedelta
 
 import psycopg
 import pytest
 
-from tests.integration.test_publish_definers import BOSS, add_policy, error_of, key_conn, review_conn
+from tests.integration.test_publish_definers import BOSS, _conn, add_policy, error_of, key_conn, review_conn
 from tests.integration.test_publish_definers import admin as _admin
 from tests.integration.test_submit_definer import KEY_SUB, submit
 from tests.support.pg import FRESH_DB
-from tests.support.processed import make_upload
+from tests.support.processed import add_api_key, make_upload
 
 pytestmark = pytest.mark.integration
 admin = _admin  # the superuser connection fixture, with the policies of the publish tests
@@ -232,3 +236,128 @@ def test_indexer_only_may_call_rendition_ready(admin, fresh_db, policies):
         assert error_of(lambda: key.execute(query, (str(uuid.uuid4()),)))[0] == "42501"
     with review_conn(fresh_db) as review:
         assert error_of(lambda: review.execute(query, (str(uuid.uuid4()),)))[0] == "42501"
+
+
+# ---------------------------------------------------------------------------
+# 0022: the current policy and the submitting key are re-checked (plan 111, fix-1)
+# ---------------------------------------------------------------------------
+
+KEY_ID = "abcdefgh23"
+
+
+def submit_as(admin, cluster, policy: str, data: bytes, sub: str, ref: str = "drive:specs/k", **rev) -> dict:
+    upload = make_upload(admin, key_sub=sub, policy=policy, audience="all", content_type=PDF, data=data)
+    with _conn(cluster, "kh_app", sub, "n8n_workflow", policy=policy) as key:
+        return submit(key, ref=ref, policy=policy, upload=str(upload), blob_key="",
+                      sha256=hashlib.sha256(data).hexdigest(), size=len(data), content_type=PDF, **rev)
+
+
+def assert_held(admin, cluster, got: dict, rendition: str, reason: str) -> None:
+    assert ready(cluster, rendition) == {"action": "held"}
+    assert revision(admin, got["revision_id"])[0] == "pending"
+    assert doc_row(admin, got["document_id"])[1:3] == (None, None)
+    assert jobs(admin) == [] and audit(admin, "published") == []
+    assert audit(admin, "rendition_held") == [
+        {"rendition": rendition, "revision": got["revision_id"], "reason": reason}]
+
+
+@pytest.fixture
+def live_key(admin, policies) -> str:
+    return add_api_key(admin, KEY_ID, policy="auto")
+
+
+def test_live_key_and_unchanged_policy_publish(admin, fresh_db, live_key):
+    data = b"%PDF live"
+    got = submit_as(admin, fresh_db, "auto", data, live_key)
+    rendition = add_rendition(admin, got["document_id"], data)
+    assert ready(fresh_db, rendition)["action"] == "published"
+    assert revision(admin, got["revision_id"]) == ("published", None, "unverified")
+    assert audit(admin, "rendition_held") == []
+
+
+def test_policy_moved_to_review_after_submission_holds(admin, fresh_db, live_key):
+    data = b"%PDF review"
+    got = submit_as(admin, fresh_db, "auto", data, live_key)
+    admin.execute("UPDATE kh.policies SET publish = 'approval' WHERE name = 'auto'")
+    assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "policy_changed")
+
+
+def test_on_update_moved_to_review_holds_an_update(admin, fresh_db, live_key):
+    first = submit_as(admin, fresh_db, "auto", b"%PDF u1", live_key)
+    ready(fresh_db, add_rendition(admin, first["document_id"], b"%PDF u1"))
+    second = submit_as(admin, fresh_db, "auto", b"%PDF u2", live_key)
+    admin.execute("UPDATE kh.policies SET on_update = 'approval' WHERE name = 'auto'")
+    rendition = add_rendition(admin, second["document_id"], b"%PDF u2")
+    assert ready(fresh_db, rendition) == {"action": "held"}
+    assert revision(admin, second["revision_id"])[0] == "pending"
+    assert doc_row(admin, first["document_id"])[1] == u(first["revision_id"])
+    assert audit(admin, "rendition_held")[-1]["reason"] == "policy_changed"
+
+
+def test_max_authority_lowered_below_publish_authority_holds(admin, fresh_db, live_key):
+    data = b"%PDF authority"
+    got = submit_as(admin, fresh_db, "auto", data, live_key, authority="reference")
+    assert admin.execute("SELECT publish_authority FROM kh.document_revisions WHERE id = %s",
+                         (got["revision_id"],)).fetchone() == ("reference",)
+    admin.execute("UPDATE kh.policies SET max_authority = 'unverified' WHERE name = 'auto'")
+    assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "policy_changed")
+
+
+def test_content_type_removed_from_policy_holds(admin, fresh_db, live_key):
+    data = b"%PDF ctype"
+    got = submit_as(admin, fresh_db, "auto", data, live_key)
+    admin.execute("UPDATE kh.policies SET content_types = ARRAY['text/markdown'] WHERE name = 'auto'")
+    assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "policy_changed")
+
+
+def test_source_removed_from_policy_holds(admin, fresh_db, live_key):
+    data = b"%PDF source"
+    got = submit_as(admin, fresh_db, "auto", data, live_key)
+    admin.execute("UPDATE kh.policies SET sources = ARRAY['wiki'] WHERE name = 'auto'")
+    assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "policy_changed")
+
+
+def test_revoked_submitter_key_holds(admin, fresh_db, live_key):
+    data = b"%PDF revoked"
+    got = submit_as(admin, fresh_db, "auto", data, live_key)
+    admin.execute("UPDATE kh.api_keys SET revoked_at = now() WHERE id = %s", (KEY_ID,))
+    assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "submitter_revoked")
+
+
+def test_expired_submitter_key_holds(admin, fresh_db, live_key):
+    data = b"%PDF expired"
+    got = submit_as(admin, fresh_db, "auto", data, live_key)
+    admin.execute("UPDATE kh.api_keys SET expires_at = now() - interval '1 minute' WHERE id = %s", (KEY_ID,))
+    assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "submitter_revoked")
+
+
+def test_deleted_submitter_key_holds(admin, fresh_db, live_key):
+    data = b"%PDF deleted"
+    got = submit_as(admin, fresh_db, "auto", data, live_key)
+    admin.execute("DELETE FROM kh.api_keys WHERE id = %s", (KEY_ID,))
+    assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "submitter_revoked")
+
+
+def test_key_expiring_later_still_publishes(admin, fresh_db, policies):
+    sub = add_api_key(admin, "zyxwvuts76", policy="auto", expires_in=timedelta(days=1))
+    data = b"%PDF later"
+    got = submit_as(admin, fresh_db, "auto", data, sub)
+    assert ready(fresh_db, add_rendition(admin, got["document_id"], data))["action"] == "published"
+
+
+def test_person_submitted_revision_is_not_held_by_the_key_check(admin, fresh_db, live_key):
+    data = b"%PDF person"
+    got = submit_as(admin, fresh_db, "auto", data, live_key)
+    # a pending revision of a person (no hub key behind it); the immutability trigger is bypassed to
+    # build the fixture, since kh.submit_revision accepts hub keys only
+    admin.execute("SET session_replication_role = replica")
+    try:
+        admin.execute("UPDATE kh.document_revisions SET submitted_by_sub = 'u:alice@example.test',"
+                      " submitted_by_type = 'claude_client' WHERE id = %s", (got["revision_id"],))
+    finally:
+        admin.execute("SET session_replication_role = origin")
+    admin.execute("DELETE FROM kh.api_keys WHERE id = %s", (KEY_ID,))
+    rendition = add_rendition(admin, got["document_id"], data)
+    assert ready(fresh_db, rendition)["action"] == "published"
+    assert revision(admin, got["revision_id"])[0] == "published"
+    assert audit(admin, "rendition_held") == []
