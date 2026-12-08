@@ -78,7 +78,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p11b-processing-metrics
 
-- pending
+- worker: none. A 411 answer of the upload endpoint counts as refused, which the orchestrator brief did not list; a client disconnect sends no answer and is not counted; an unavailable converter that is requeued is not timed.
 
 ## p12-benchmark-tools
 
