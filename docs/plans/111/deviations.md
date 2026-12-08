@@ -49,7 +49,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-upload-ingress
 
-- pending
+- worker: Two files outside touches were edited: src/knowledge_hub/cli.py (kh daily prints the upload purge counts there) and tests/unit/test_cli_rebuild.py (a stub for purge_uploads). The plan was silent on these points, so the worker decided: a missing, malformed or unlisted X-KH-Source is a policy refusal (403, audited policy_denied with reason upload); a 429 for no free upload slot within 5 s reads "too many uploads at once; retry later" with Retry-After 5; a body shorter than its Content-Length answe
+- review: For the security review: the route is declared methods=["POST"], so Starlette answers 405 to another method before the endpoint checks the Host, which tells a caller on a non-public host that the route exists (no auth or data is reached); the body is read into memory up to KH_MAX_ORIGINAL_BYTES, bounded by the upload slots; the metric kh_uploads_total is left to p11b; the endpoint and the upload key tool are not documented yet (p13). The worker reviewed the endpoint itself, which is not an indep
 
 ## p8-review-page
 
