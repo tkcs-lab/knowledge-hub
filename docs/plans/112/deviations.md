@@ -20,7 +20,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-khctl-core
 
-- pending
+- None.
+- conflict: CHANGELOG.md: both phases added a line to the same Unreleased list; kept both lines
+- review: worker could not run tld, so roles were run by the orchestrator (none required); worker prompt named the manifest entry instead of pasting it; p6 must release the lock before its exec in upgrade (worker note)
 
 ## p5-backup-restore
 
