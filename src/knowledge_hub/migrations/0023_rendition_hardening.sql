@@ -1,8 +1,13 @@
 -- 0023: rendition hardening (plan 111, fix-3).
 --
 -- kh.rendition_ready and the five-argument kh.publish_revision mark the document's previous active
--- rendition 'superseded' when a revision publishes with another rendition, so a replaced rendition is no longer
--- counted as passed; the reprocess activation does the same for an accepted degraded rendition. Same signatures, SECURITY DEFINER and grants as 0021/0022.
+-- rendition 'superseded' when a revision publishes with another rendition, so a replaced rendition is no
+-- longer counted as passed; the reprocess activation does the same for an accepted degraded rendition.
+--
+-- kh.rendition_ready holds a revision a hub key submitted (reason submitter_revoked) also when that key is
+-- no longer bound to the revision's policy.
+--
+-- Same signatures, SECURITY DEFINER and grants as 0021 and 0022.
 
 CREATE OR REPLACE FUNCTION kh.rendition_ready(p_rendition uuid) RETURNS jsonb
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
@@ -93,11 +98,13 @@ BEGIN
                AND (kh.authority_rank(n.publish_authority)
                     <= kh.authority_rank(pol.reduced_authority)) IS NOT TRUE) THEN
             v_held := 'policy_changed';
-        -- a revision submitted by a hub key publishes on its own only while that key is live
+        -- a revision submitted by a hub key publishes on its own only while that key is live and still
+        -- bound to the revision's policy (kh key set-policy moves a key to another policy)
         ELSIF n.submitted_by_sub LIKE 'key:%'
               AND NOT EXISTS (SELECT 1 FROM kh.api_keys k
                                WHERE 'key:' || k.id = n.submitted_by_sub AND k.revoked_at IS NULL
-                                 AND (k.expires_at IS NULL OR k.expires_at > now())) THEN
+                                 AND (k.expires_at IS NULL OR k.expires_at > now())
+                                 AND k.policy IS NOT DISTINCT FROM n.policy) THEN
             v_held := 'submitter_revoked';
         END IF;
         IF v_held IS NOT NULL THEN

@@ -373,6 +373,13 @@ def test_deleted_submitter_key_holds(admin, fresh_db, live_key):
     assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "submitter_revoked")
 
 
+def test_submitter_key_moved_to_another_policy_holds(admin, fresh_db, live_key):
+    data = b"%PDF moved key"
+    got = submit_as(admin, fresh_db, "auto", data, live_key)
+    admin.execute("UPDATE kh.api_keys SET policy = 'manual' WHERE id = %s", (KEY_ID,))
+    assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "submitter_revoked")
+
+
 def test_key_expiring_later_still_publishes(admin, fresh_db, policies):
     sub = add_api_key(admin, "zyxwvuts76", policy="auto", expires_in=timedelta(days=1))
     data = b"%PDF later"
