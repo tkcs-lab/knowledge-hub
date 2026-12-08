@@ -1,0 +1,43 @@
+# The kh-convert image (plan 111, 3.8): Docling, Tesseract, the layout, table and tokenizer models.
+# Build: docker build -f Dockerfile.convert -t kh-convert:test .
+# Self-test: docker run --rm --network none --entrypoint python kh-convert:test -m kh_convert.selftest
+# Nothing is downloaded at run time. The token is a file named by KHC_TOKEN_FILE; none is baked in.
+FROM python:3.13-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-hun \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin khc
+
+# Every package is pinned in convert/requirements.txt. While that file has no hashes, --require-hashes cannot
+# be used; switch it on when the file is regenerated with --generate-hashes (see its header).
+COPY convert/requirements.txt /tmp/requirements.txt
+RUN python -m pip install --no-cache-dir --no-deps -r /tmp/requirements.txt && rm -f /tmp/requirements.txt
+
+# Models and the embedding tokenizer, fetched once at build into /opt/kh-convert/models. The tokenizer goes
+# where docling-core looks for it (get_tokenizer_folder), which is where kh_convert.chunks loads it from.
+RUN HF_HOME=/tmp/hf docling-tools models download layout tableformer -o /opt/kh-convert/models \
+    && HF_HOME=/tmp/hf python -c "import os; \
+from huggingface_hub import snapshot_download; \
+from docling_core.transforms.chunker.tokenizer.huggingface import get_tokenizer_folder; \
+snapshot_download(repo_id='BAAI/bge-m3', \
+allow_patterns=['tokenizer*', 'special_tokens_map.json', 'sentencepiece.bpe.model', 'config.json'], \
+local_dir=os.path.join('/opt/kh-convert/models', get_tokenizer_folder('BAAI/bge-m3')))" \
+    && rm -rf /tmp/hf \
+    && find /opt/kh-convert/models -type f -exec sha256sum {} + | sort > /opt/kh-convert/models.sha256 \
+    && chmod -R a-w /opt/kh-convert
+
+ENV HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    DOCLING_ARTIFACTS_PATH=/opt/kh-convert/models \
+    KHC_ARTIFACTS_PATH=/opt/kh-convert/models \
+    PYTHONPATH=/app \
+    PYTHONUNBUFFERED=1
+
+COPY src/kh_convert /app/kh_convert
+
+USER 10001
+WORKDIR /app
+EXPOSE 8090
+ENTRYPOINT ["python", "-m", "kh_convert.server"]
