@@ -16,6 +16,7 @@ package Operations {
     dependency from AdminSetup to HubRuntime::McpTools;
     dependency from AdminSetup to HubRuntime::Governance;
     dependency from AdminSetup to Ingestion::Indexer;
+    dependency from AdminSetup to Ingestion::DocumentProcessing;
     dependency from AdminSetup to Ingestion::DirectorySync;
     dependency from AdminSetup to Adapters::Persistence;
     dependency from AdminSetup to Adapters::EmbedBlobs;
