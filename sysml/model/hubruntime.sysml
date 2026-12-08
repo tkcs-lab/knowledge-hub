@@ -15,7 +15,10 @@ package HubRuntime {
         doc /* Authority categories, ingestion policies and their database copy, the immutable revision store with publication and withdrawal, and the audit trail. */
     }
     part def ReviewPage {
-        doc /* The approver web page served on the public host: sign-in, the list and diff of pending revisions, and approve, reject and request-changes decisions through the review database role. */
+        doc /* The approver web page served on the public host: sign-in, the list and diff of pending revisions with the extracted text of processed originals, and approve, reject, request-changes and accept-degraded decisions through the review database role. */
+    }
+    part def UploadIngress {
+        doc /* The upload endpoint for hub keys: checks the key's policy, size and file type, streams one original to the blob store and records a single-use upload that sync_document consumes. */
     }
     part def Datasets {
         doc /* Tabular datasets: table definitions, row upserts, queries, saved queries and read-only database roles for reporting. */
@@ -24,6 +27,7 @@ package HubRuntime {
     dependency from AppWiring to McpTools;
     dependency from AppWiring to AuthOAuth;
     dependency from AppWiring to ReviewPage;
+    dependency from AppWiring to UploadIngress;
     dependency from AppWiring to Ingestion::Indexer;
     dependency from AppWiring to Ingestion::DirectorySync;
     dependency from AppWiring to Adapters::Persistence;
@@ -45,6 +49,12 @@ package HubRuntime {
     dependency from ReviewPage to AuthOAuth;
     dependency from ReviewPage to Ingestion::DirectorySync;
     dependency from ReviewPage to Adapters::Persistence;
+    dependency from ReviewPage to Ingestion::DocumentProcessing;
+    dependency from UploadIngress to AuthOAuth;
+    dependency from UploadIngress to Governance;
+    dependency from UploadIngress to Adapters::Persistence;
+    dependency from UploadIngress to Adapters::EmbedBlobs;
+    dependency from McpTools to Ingestion::DocumentProcessing;
     dependency from Datasets to McpTools;
     dependency from Datasets to AuthOAuth;
     dependency from Datasets to Adapters::Persistence;

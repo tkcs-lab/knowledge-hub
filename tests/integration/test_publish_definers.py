@@ -383,3 +383,105 @@ def test_publish_queues_index_document(admin, fresh_db):
     assert len(jobs(admin)) == 4
     assert admin.execute("SELECT DISTINCT state FROM kh.index_jobs WHERE kind = 'index_document'"
                          ).fetchall() == [("queued",)]
+
+
+PDF = "application/pdf"
+UNUSABLE = ("P0K15", "the extraction is not usable")
+
+
+def pdf_revision(admin, fresh_db, ref: str = "drive:specs/pdf", data: bytes = b"%PDF-1.7 pending") -> dict:
+    """A pending processed revision under an approval policy (the process job has not run)."""
+    from tests.support.processed import make_upload
+
+    if admin.execute("SELECT 1 FROM kh.policies WHERE name = 'slowpdf'").fetchone() is None:
+        add_policy(admin, "slowpdf", content_types=["application/pdf", "text/markdown"])
+    upload = make_upload(admin, key_sub=KEY_SUB, policy="slowpdf", audience="all", content_type=PDF,
+                         data=data)
+    return submit(fresh_db, ref=ref, policy="slowpdf", upload=str(upload), blob_key="",
+                  sha256=sha_bytes(data), size=len(data), content_type=PDF)
+
+
+def sha_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def add_rendition(admin, doc: str, data: bytes, state: str) -> str:
+    rid = str(uuid.uuid4())
+    admin.execute(
+        "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, finished_at)"
+        " VALUES (%s, %s, %s, %s, 'docling', %s, now())", (rid, doc, sha_bytes(data), rid, state))
+    return rid
+
+
+def publish5(conn, rev: str, dig: str | None, rendition, accept: bool = False) -> dict:
+    return conn.execute("SELECT kh.publish_revision(%s, %s, '', %s, %s)",
+                        (rev, dig, rendition, accept)).fetchone()[0]
+
+
+def test_approval_of_processed_revision_without_usable_rendition_is_refused(admin, fresh_db):
+    data = b"%PDF-1.7 pending"
+    got = pdf_revision(admin, fresh_db, data=data)
+    other = pdf_revision(admin, fresh_db, ref="drive:specs/other", data=b"%PDF-1.7 other")
+    rev, doc = got["revision_id"], got["document_id"]
+    dig = digest(admin, rev)
+    candidates = [
+        None,                                                         # no rendition at all
+        str(uuid.uuid4()),                                            # a rendition that does not exist
+        add_rendition(admin, doc, data, "queued"),
+        add_rendition(admin, doc, data, "running"),
+        add_rendition(admin, doc, data, "failed"),
+        add_rendition(admin, doc, data, "degraded"),                  # not accepted
+        add_rendition(admin, doc, b"%PDF-1.7 another content", "passed"),   # another content
+        add_rendition(admin, other["document_id"], data, "passed"),         # another document
+    ]
+    before = snapshot(admin)
+    with review_conn(fresh_db) as review:
+        for rendition in candidates:
+            assert error_of(lambda r=rendition: publish5(review, rev, dig, r)) == UNUSABLE, rendition
+        assert snapshot(admin) == before
+        # a usable rendition lets the same approval through
+        usable = add_rendition(admin, doc, data, "passed")
+        assert publish5(review, rev, dig, usable)["state"] == "published"
+    assert document(admin, doc)[1] == uuid.UUID(rev)
+    assert admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone() == (
+        uuid.UUID(usable),)
+    assert jobs(admin) == [{"revision_id": rev, "rendition_id": usable}]
+    (event,) = admin.execute("SELECT detail FROM kh.audit_events WHERE action = 'published'").fetchone()[:1]
+    assert event["rendition"] == usable and event["accepted_degraded"] is False
+
+
+def test_approver_accepts_degraded_rendition(admin, fresh_db):
+    data = b"%PDF-1.7 pending"
+    got = pdf_revision(admin, fresh_db, data=data)
+    rev, doc = got["revision_id"], got["document_id"]
+    degraded = add_rendition(admin, doc, data, "degraded")
+    with review_conn(fresh_db) as review:
+        done = publish5(review, rev, digest(admin, rev), degraded, accept=True)
+    assert done["state"] == "published" and done["revision_id"] == rev
+    assert admin.execute("SELECT state, accepted_by FROM kh.renditions WHERE id = %s", (degraded,)
+                         ).fetchone() == ("degraded", "boss@example.test")
+    assert admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone() == (
+        uuid.UUID(degraded),)
+    assert jobs(admin) == [{"revision_id": rev, "rendition_id": degraded}]
+    (detail,) = admin.execute("SELECT detail FROM kh.audit_events WHERE action = 'published'").fetchone()[:1]
+    assert detail["rendition"] == degraded and detail["accepted_degraded"] is True
+    assert detail["approver"] == BOSS and detail["submitter"] == KEY_SUB
+    with key_conn(fresh_db, "slowpdf") as app:
+        pub = app.execute("SELECT kh.published_revision(%s)", (doc,)).fetchone()[0]
+    assert pub["content_type"] == PDF
+    assert pub["rendition"]["id"] == degraded and pub["rendition"]["state"] == "degraded"
+    assert pub["rendition"]["accepted_by"] == "boss@example.test"
+    with review_conn(fresh_db) as review:
+        view = review.execute("SELECT kh.revision_view(%s)", (rev,)).fetchone()[0]
+    assert view["processing"]["rendition"] == degraded and view["content_type"] == PDF
+
+
+def test_three_argument_publish_refuses_processed_revision(admin, fresh_db):
+    data = b"%PDF-1.7 pending"
+    got = pdf_revision(admin, fresh_db, data=data)
+    add_rendition(admin, got["document_id"], data, "passed")
+    before = snapshot(admin)
+    with review_conn(fresh_db) as review:
+        dig = digest(admin, got["revision_id"])
+        assert error_of(lambda: publish(review, got["revision_id"], dig)) == UNUSABLE
+    assert snapshot(admin) == before

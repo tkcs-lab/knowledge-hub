@@ -1,0 +1,62 @@
+{
+  "contract": 1,
+  "status": "success",
+  "errors": [],
+  "pages": {
+    "count": 2,
+    "without_text": [],
+    "ocr": [
+      2
+    ]
+  },
+  "stats": {
+    "chars": 120,
+    "tables": 1,
+    "pictures": 0,
+    "table_errors": 0,
+    "seconds": 1.5,
+    "peak_rss_bytes": 734003200
+  },
+  "markdown": "# Jelentés\n\nAz őrző megnézi a leltárt.\n\n| Tétel | Db |\n| --- | --- |\n| őrző | 3 |\n",
+  "document_gz_b64": "H4sIAP6KF2sC/6tWKk7OSM1NjM9LzE1VslJQcslPzsnMSwdSpbmpeSVKOgpKMKmU1Nx8pVoAdSG6IDIAAAA=",
+  "chunks": [
+    {
+      "text": "Az őrző megnézi a leltárt.",
+      "embed_text": "Jelentés\nAz őrző megnézi a leltárt.",
+      "headings": [
+        "Jelentés"
+      ],
+      "page_from": 1,
+      "page_to": 1,
+      "table": null,
+      "boxes": [
+        [
+          1,
+          72.0,
+          700.0,
+          520.0,
+          680.0
+        ]
+      ]
+    },
+    {
+      "text": "Tétel | Db\nőrző | 3",
+      "embed_text": "Jelentés\nTétel | Db\nőrző | 3",
+      "headings": [
+        "Jelentés"
+      ],
+      "page_from": 2,
+      "page_to": 2,
+      "table": "#/tables/0",
+      "boxes": [
+        [
+          2,
+          72.0,
+          500.0,
+          520.0,
+          420.0
+        ]
+      ]
+    }
+  ]
+}

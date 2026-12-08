@@ -35,7 +35,7 @@ Agents read them with `list_authority`, search with `min_authority` (the lowest 
 | `kind` | required | `record` or `document` |
 | `sources` | required | allowed `source` names (`^[a-z0-9][a-z0-9:._-]{0,99}$`) |
 | `scope` | any | allowed `source_ref` prefixes |
-| `content_types` | `text/plain`, `text/markdown` | allowed content types |
+| `content_types` | `text/plain`, `text/markdown` | allowed content types; add processed types such as `application/pdf` to take uploaded originals (see "Processed originals") |
 | `authority` | lowest category | authority given when the caller asks for none |
 | `max_authority` | same as `authority` | highest authority a caller may ask for or an approver may grant |
 | `labels` | none | labels added to every item |
@@ -116,6 +116,27 @@ policies:
 
 `kh setup plan` reports `+`, `~` or `-` lines named `governance: authority <name>`, `governance: policy <name>` and `governance: approver <group> <email>` when `kh.yaml` differs from the database copy, and the panel's `/api/policies` shows `in_sync`. The hub reads policies from the database at every write, never from the loaded file, so a change takes effect at `kh setup apply`, not at the restart. A policy that disappears from `kh.yaml` marks the pending revisions of its keys retired and the keys stop writing.
 
+### Processed originals
+
+A document policy that lists a processed content type (`application/pdf`, DOCX, PPTX, XLSX, `text/html`, `image/png`, `image/jpeg`, `image/tiff`) takes uploaded originals; the policy needs nothing else, and its `publish`, `on_update`, `max_authority` and approver rules apply as for text. See [document processing](document-processing.md).
+
+```yaml
+policies:
+  manuals:
+    group: all
+    kind: document
+    sources: [drive:manuals]
+    content_types: [text/markdown, application/pdf]
+    authority: reference
+    max_authority: reference
+    publish: auto
+    on_update: publish
+```
+
+- **Publication waits for the extraction.** A revision of an original stays `pending` until its text was extracted. With a policy that publishes by itself, a **passed** extraction then publishes it (the rule stored at submission is applied only if the current policy still allows it: same group, source, content type and operation, a publish rule that still publishes by itself, and the authority within the current limits; and only if the hub key that submitted it is still live. Otherwise the revision waits for an approver). A **degraded** one is held; a **failed** one never publishes.
+- **Reprocessing needs no approval.** After an upgrade, a new passed extraction of the published original becomes active at once. The revision, its approver and its authority stay.
+- **The key** needs the tool `upload` besides `sync_document`; the policy must list the content type and the source (`X-KH-Source`), else the upload is refused with `no ingestion policy permits this write` and audited as `policy_denied` (reason `upload`).
+
 ## Keys and policies
 
 ```bash
@@ -137,6 +158,7 @@ When a policy requires approval, the revision waits as `pending`. Approvers revi
 **What an approver sees.** After signing in, `/review` lists the pending revisions of the groups whose approvers include the person (from `kh.yaml` and the directory, see the [identity runbook](runbook-identity.md)). A revision opens with its metadata, the requested authority, the submitter's key and policy, a line diff against the published revision (control and format characters are shown as `⟨U+XXXX⟩`; long diffs stop at 2000 lines) and a digest. The approver chooses:
 
 - **Approve**, with an authority up to the policy's `max_authority`. The revision is published, the previous one retired, and the document is indexed within seconds.
+- For an original (PDF, Office file, HTML, image) the page also shows the **extracted text** instead of the file, with the original's content type, the extraction state, its quality and the reasons. **Review the extracted text:** it is what search will return, and tables, diagrams and pictures may be missing or wrong. A passed extraction is approved as usual. A **degraded** one offers **Accept degraded extraction** instead of Approve; accepting it publishes the text with `extraction: degraded` on every hit and records who accepted. A failed or running extraction cannot be approved. Approval binds both the revision digest and the extraction the approver saw.
 - **Reject** or **Ask for changes**, with a note. Nothing is published; the workflow sends a new revision when the source changes.
 
 **Rules worth knowing.**
@@ -149,7 +171,7 @@ When a policy requires approval, the revision waits as `pending`. Approvers revi
 
 ## Audit and corrections
 
-Every decision is a row in an append-only log: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`. A row names the actor (a key or a person), the target, the policy and a `detail` object that never holds content.
+Every decision is a row in an append-only log: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`, `rendition_held`, `rendition_failed`, `rendition_activated`. A row names the actor (a key or a person), the target, the policy and a `detail` object that never holds content.
 
 ```bash
 kh audit list --since 2026-12-01 --action policy_denied --limit 50

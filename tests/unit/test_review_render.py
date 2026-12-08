@@ -133,3 +133,17 @@ def test_list_page_escapes_titles_and_links():
     assert "<i>x</i>" not in page and "&lt;i&gt;x&lt;/i&gt;" in page
     assert f'href="/review/{REV["id"]}"' in page
     assert "You approve no group" in render.list_page("a@example.test", [], [])
+
+
+def test_extracted_markdown_is_escaped():
+    rev = {**REV, "content_type": "application/pdf"}
+    processing = {"rendition": "r-1", "state": "degraded", "reasons": ["<b>little_text</b>"]}
+    page = render.detail_page(
+        "ann@example.test", rev, None, "", "# T\n<img src=x onerror=alert(1)>‮", authorities=["reference"],
+        csrf="c" * 64, processing=processing,
+    )
+    assert "<img" not in page and "<b>little" not in page
+    assert "&lt;img src=x onerror=alert(1)&gt;⟨U+202E⟩" in page
+    assert "&lt;b&gt;little_text&lt;/b&gt;" in page
+    assert 'name="rendition" value="r-1"' in page and "Accept degraded extraction" in page
+    assert 'value="approve"' not in page

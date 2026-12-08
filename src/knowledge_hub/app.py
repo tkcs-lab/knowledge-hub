@@ -1,4 +1,5 @@
-"""The HTTP application: ``/mcp`` behind the caller middleware, ``/healthz``, ``/metrics``."""
+"""The HTTP application: ``/mcp`` behind the caller middleware, ``/ingest/upload``, ``/healthz``,
+``/metrics``."""
 
 import asyncio
 import contextlib
@@ -19,6 +20,7 @@ from knowledge_hub.auth.hostguard import PublicHostGuard
 from knowledge_hub.auth.middleware import CallerMiddleware
 from knowledge_hub.config import KhConfig
 from knowledge_hub.config_watch import config_digest
+from knowledge_hub.ingest.upload import UploadEndpoint
 from knowledge_hub.mcp.server import Deps, build_mcp
 from knowledge_hub.metrics import JOB_STATES, METRICS
 from knowledge_hub.oauth.routes import build_oauth_routes
@@ -128,7 +130,8 @@ def build_app(
         if deps.membership is not None:
             await deps.membership.refresh()
             refresher = asyncio.create_task(refresh_loop())
-        task = asyncio.create_task(deps.worker.run_forever()) if deps.worker is not None else None
+        workers = [w for w in (deps.worker, deps.processing_worker) if w is not None]
+        tasks = [(w, asyncio.create_task(w.run_forever())) for w in workers]
         try:
             async with mcp.session_manager.run():
                 yield
@@ -137,8 +140,9 @@ def build_app(
                 refresher.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await refresher
-            if task is not None:
-                deps.worker.stop()
+            for w, _ in tasks:
+                w.stop()
+            for _, task in tasks:
                 try:
                     await asyncio.wait_for(task, DRAIN_SECONDS)
                 except (TimeoutError, asyncio.CancelledError):
@@ -148,6 +152,9 @@ def build_app(
 
     routes = [
         Route("/mcp", endpoint=McpRoute()),
+        # internal only: not a public path, and the endpoint checks the Host header itself (plan 111, 3.6),
+        # then the method; no methods= here, so a wrong host gets 404 before any 405 shows the route exists
+        Route("/ingest/upload", endpoint=UploadEndpoint(settings, deps)),
         Route("/healthz", make_healthz(deps.config)),
     ]
     if settings.metrics_token_file is not None:

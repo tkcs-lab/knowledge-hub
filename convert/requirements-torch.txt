@@ -1,0 +1,11 @@
+# torch and torchvision for the kh-convert image (plan 111, 3.8): the only packages taken from the PyTorch CPU
+# index, both published by the PyTorch project and built against each other (torchvision 0.29.2 pairs with
+# torch 2.15.0). Everything else is in requirements.txt and comes from plain PyPI, so no other name can be served
+# by this index.
+# NOT hash-pinned yet: no network to the torch index when this was written. Follow-up (the owner decides whether
+# it is a merge condition): regenerate with `uv pip compile requirements-torch.in --python-version 3.13
+# --generate-hashes --index-url https://download.pytorch.org/whl/cpu` (or pip-compile --generate-hashes), and build
+# with pip install --require-hashes.
+--index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0
+torchvision==0.29.2

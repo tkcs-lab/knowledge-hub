@@ -7,7 +7,7 @@ services:
     #   docker buildx imagetools inspect ghcr.io/tkcs-lab/knowledge-hub:0.6.0
     image: ghcr.io/tkcs-lab/knowledge-hub:0.6.0
     restart: unless-stopped
-    networks: [db, kh, egress]   # egress only for the sign-in: restrict it to the issuer's hosts by name
+    networks: [db, kh, egress, convert]   # egress only for the sign-in: restrict it to the issuer's hosts by name; convert reaches kh-convert only
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -30,6 +30,10 @@ services:
       # The review page (plan 109): the kh_review role password and the key that signs its sessions.
       # KH_DB_REVIEW_PASSWORD_FILE: /run/secrets/pg_kh_review
       # KH_REVIEW_KEY_FILE: /run/secrets/kh_review_key
+      # Document processing (plan 111): both together, with the kh-convert service below. Uploads reach
+      # the hub only on an internal host listed in KH_ALLOWED_HOSTS.
+      # KH_CONVERTER_URL: "http://kh-convert:8090"
+      # KH_CONVERTER_TOKEN_FILE: /run/secrets/kh_convert_token
       KH_CONFIG_FILE: /etc/kh/kh.yaml
       KH_EMBED_PROVIDER: ollama
       KH_OLLAMA_URL: "http://ollama:11434"
@@ -51,6 +55,7 @@ services:
       - pg_kh_indexer
       # - pg_kh_review
       # - kh_review_key
+      # - kh_convert_token
       - kh_s3_access_key
       - kh_s3_secret_key
       - kh_cursor_key
@@ -155,6 +160,31 @@ services:
       retries: 3
       start_period: 20s
 
+  # The document converter (docs/guides/document-processing.md): Docling and Tesseract in one image built
+  # from this repository (docker build -f Dockerfile.convert -t kh-convert:<tag> .). It parses untrusted
+  # files, so it has no database, no blob store and no internet: only the internal network `convert`, which
+  # it shares with knowledge-hub alone. Models are baked into the image; nothing is downloaded at run time.
+  # Remove this service and the secret if you do not process originals. 7g is the hard backstop above KHC_MEMORY_BYTES (6 GiB per conversion).
+  kh-convert:
+    image: kh-convert:0.6.0   # built locally; replace with the registry image when you publish one
+    restart: unless-stopped
+    networks: [convert]
+    read_only: true
+    tmpfs: ["/tmp:size=1g,mode=1777"]   # each conversion gets its own directory, removed after it
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 7g
+    pids_limit: 256
+    cpus: 6
+    environment:
+      KHC_TOKEN_FILE: /run/secrets/kh_convert_token
+      KHC_ARTIFACTS_PATH: /opt/kh-convert/models
+      KHC_MAX_BYTES: "52428800"
+      KHC_MEMORY_BYTES: "6442450944"
+      KHC_PORT: "8090"
+    secrets:
+      - kh_convert_token
+
   # Embeddings for bge-m3 on CPU. The `kh` network has no internet access, so `ollama pull` cannot run
   # here: pull the model once with a short-lived container (docs/guides/deployment.md, section "First deploy").
   ollama:
@@ -174,6 +204,7 @@ services:
 networks:
   db: {internal: true}
   kh: {internal: true}
+  convert: {internal: true}   # knowledge-hub and kh-convert only
   egress: {}   # not internal: allow only the issuer's and the provider's hosts at a proxy or firewall
 
 volumes:
@@ -186,6 +217,7 @@ secrets:
   pg_kh_indexer: {file: /etc/stack-secrets/pg_kh_indexer}
   # pg_kh_review: {file: /etc/stack-secrets/pg_kh_review}
   # kh_review_key: {file: /etc/stack-secrets/kh_review_key}
+  kh_convert_token: {file: /etc/stack-secrets/kh_convert_token}   # one token, at least 32 bytes, read by kh-convert and by the hub
   kh_s3_access_key: {file: /etc/stack-secrets/kh_s3_access_key}
   kh_s3_secret_key: {file: /etc/stack-secrets/kh_s3_secret_key}
   kh_cursor_key: {file: /etc/stack-secrets/kh_cursor_key}

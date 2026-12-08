@@ -1,0 +1,244 @@
+"""The conversion child: Docling with the options of plan 111, 3.8, answering contract v1 (3.7).
+
+This module runs in a fresh ``spawn`` child per conversion. Docling is imported only inside ``convert``,
+so the server and the unit tests import this module without Docling installed.
+"""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import io
+import json
+import re
+import resource
+import time
+from typing import Any
+
+CONTRACT = 1
+MAX_MESSAGE = 500
+
+# The processed content types (the hub's PROCESSED_TYPES) and the file name Docling detects them by.
+EXTENSIONS: dict[str, str] = {
+    "application/pdf": ".pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "text/html": ".html",
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/tiff": ".tiff",
+}
+
+
+# Limits on the decompressed members of an Office archive (DOCX, PPTX, XLSX), set explicitly so Docling
+# checks them again after the hub's own check; never looser than the hub's (processing/formats.py).
+ARCHIVE_LIMITS: dict[str, int] = {
+    "max_member_count": 10_000,
+    "max_file_bytes": 128 * 1024 * 1024,
+    "max_total_bytes": 512 * 1024 * 1024,
+}
+# No backend fetches anything: the network `convert` also holds the hub, and a local file is not the
+# original's. The HTML backend neither fetches images nor renders the page in a browser.
+NO_FETCH: dict[str, bool] = {"enable_remote_fetch": False, "enable_local_fetch": False}
+
+
+def backend_option_values() -> dict[str, dict[str, Any]]:
+    """The keyword arguments of the Docling backend options of each declarative format."""
+    return {
+        "html": {**NO_FETCH, "fetch_images": False, "render_page": False},
+        "docx": {**NO_FETCH, **ARCHIVE_LIMITS},
+        "pptx": {**NO_FETCH, **ARCHIVE_LIMITS},
+        "xlsx": {**NO_FETCH, **ARCHIVE_LIMITS},
+    }
+
+
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def text_chars(markdown: str) -> int:
+    """Characters of extracted text: the Markdown without comments (image markers) and whitespace."""
+    return sum(1 for ch in _COMMENT.sub("", markdown) if not ch.isspace())
+
+
+def message(text: object) -> str:
+    return str(text)[:MAX_MESSAGE]
+
+
+def failure(category: str, text: str, seconds: float = 0.0, peak_rss_bytes: int = 0) -> dict[str, Any]:
+    """A complete contract v1 answer for a conversion that produced nothing."""
+    return {
+        "contract": CONTRACT,
+        "status": "failure",
+        "errors": [{"category": category, "message": message(text)}],
+        "pages": {"count": 0, "without_text": [], "ocr": []},
+        "stats": {
+            "chars": 0,
+            "tables": 0,
+            "pictures": 0,
+            "table_errors": 0,
+            "seconds": round(max(seconds, 0.0), 3),
+            "peak_rss_bytes": max(int(peak_rss_bytes), 0),
+        },
+        "markdown": "",
+        "document_gz_b64": "",
+        "chunks": [],
+    }
+
+
+def own_peak_rss_bytes() -> int:
+    # ru_maxrss is in KiB on Linux.
+    return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
+
+
+def _enum_value(value: Any) -> str:
+    return str(getattr(value, "value", value) or "")
+
+
+def categorize(error: Any) -> str:
+    """The contract category of one Docling ErrorItem."""
+    text = str(getattr(error, "error_message", "")).lower()
+    module = str(getattr(error, "module_name", "")).lower()
+    category = _enum_value(getattr(error, "category", ""))
+    component = _enum_value(getattr(error, "component_type", ""))
+    if category == "timeout" or "timeout" in text:
+        return "timeout"
+    if "password" in text or "encrypt" in text:
+        return "password_protected"
+    if "max_num_pages" in text:
+        return "too_many_pages"
+    if "not allowed" in text or (component == "user_input" and category == "policy"):
+        return "unsupported"
+    if "table" in module:
+        return "table"
+    if getattr(error, "page_no", None) is not None:
+        return "page"
+    if component in ("document_backend", "user_input") or category == "backend_failure":
+        return "corrupt"
+    return "other"
+
+
+def _page_numbers(result: Any, document: Any) -> tuple[int, list[int], list[int]]:
+    """Page count, pages with no extracted text, and pages where OCR produced text."""
+    numbers = sorted(int(n) for n in (getattr(document, "pages", None) or {}))
+    count = len(numbers) or int(getattr(getattr(result, "input", None), "page_count", 0) or 0)
+    with_text: set[int] = set()
+    for item, _level in document.iterate_items():
+        if getattr(item, "text", None):
+            for prov in getattr(item, "prov", None) or []:
+                with_text.add(int(prov.page_no))
+    ocr: set[int] = set()
+    for page in getattr(result, "pages", None) or []:
+        elements = getattr(getattr(page, "assembled", None), "elements", None) or []
+        if any(getattr(cell, "from_ocr", False) for el in elements for cell in el.cluster.cells):
+            ocr.add(int(page.page_no) + 1)  # Page.page_no is 0-based, provenance is 1-based
+    without_text = [n for n in numbers if n not in with_text]
+    return count, without_text, sorted(ocr)
+
+
+def _status(result: Any) -> str:
+    status = _enum_value(getattr(result, "status", ""))
+    if status in ("success", "partial_success"):
+        return status
+    return "failure"
+
+
+def convert(data: bytes, content_type: str, options: dict[str, Any], artifacts_path: str) -> dict[str, Any]:
+    """Convert one original. Runs in the child process; the parent enforces time and memory."""
+    started = time.monotonic()
+    extension = EXTENSIONS.get(content_type)
+    if extension is None:
+        return failure("unsupported", "the content type is not supported")
+
+    from docling.datamodel.backend_options import (
+        HTMLBackendOptions,
+        MsExcelBackendOptions,
+        MsPowerpointBackendOptions,
+        MsWordBackendOptions,
+    )
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import PdfPipelineOptions, TesseractCliOcrOptions
+    from docling.document_converter import (
+        DocumentConverter,
+        ExcelFormatOption,
+        HTMLFormatOption,
+        ImageFormatOption,
+        PdfFormatOption,
+        PowerpointFormatOption,
+        WordFormatOption,
+    )
+    from docling_core.types.doc import PictureItem, TableItem
+    from docling_core.types.io import DocumentStream
+
+    from kh_convert.chunks import chunk_document
+
+    timeout = int(options["timeout"])
+    pdf_options = PdfPipelineOptions(
+        do_ocr=True,
+        ocr_options=TesseractCliOcrOptions(lang=str(options["ocr_lang"]).split("+")),
+        do_table_structure=True,
+        document_timeout=timeout,
+        artifacts_path=artifacts_path,
+        enable_remote_services=False,
+        allow_external_plugins=False,
+        generate_page_images=False,
+        generate_picture_images=False,
+    )
+    backend = backend_option_values()
+    converter = DocumentConverter(
+        allowed_formats=[
+            InputFormat.PDF,
+            InputFormat.IMAGE,
+            InputFormat.DOCX,
+            InputFormat.PPTX,
+            InputFormat.XLSX,
+            InputFormat.HTML,
+        ],
+        format_options={
+            InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options),
+            InputFormat.IMAGE: ImageFormatOption(pipeline_options=pdf_options),
+            InputFormat.HTML: HTMLFormatOption(backend_options=HTMLBackendOptions(**backend["html"])),
+            InputFormat.DOCX: WordFormatOption(backend_options=MsWordBackendOptions(**backend["docx"])),
+            InputFormat.PPTX: PowerpointFormatOption(
+                backend_options=MsPowerpointBackendOptions(**backend["pptx"])
+            ),
+            InputFormat.XLSX: ExcelFormatOption(backend_options=MsExcelBackendOptions(**backend["xlsx"])),
+        },
+    )
+    source = DocumentStream(name=f"original{extension}", stream=io.BytesIO(data))
+    result = converter.convert(source, raises_on_error=False, max_num_pages=int(options["max_pages"]))
+
+    errors = [{"category": categorize(e), "message": message(e.error_message)} for e in result.errors]
+    status = _status(result)
+    document = getattr(result, "document", None)
+    if status == "failure" or document is None:
+        answer = failure("other", "conversion failed")
+        answer["errors"] = errors[:50] or answer["errors"]
+        answer["stats"]["seconds"] = round(time.monotonic() - started, 3)
+        answer["stats"]["peak_rss_bytes"] = own_peak_rss_bytes()
+        return answer
+
+    markdown = document.export_to_markdown()
+    count, without_text, ocr = _page_numbers(result, document)
+    tables = sum(1 for item, _ in document.iterate_items() if isinstance(item, TableItem))
+    pictures = sum(1 for item, _ in document.iterate_items() if isinstance(item, PictureItem))
+    table_errors = sum(1 for e in errors if e["category"] == "table")
+    raw = json.dumps(document.export_to_dict(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    chunks = chunk_document(document, artifacts_path, int(options["max_tokens"]))
+    return {
+        "contract": CONTRACT,
+        "status": status,
+        "errors": errors[:50],
+        "pages": {"count": count, "without_text": without_text, "ocr": ocr},
+        "stats": {
+            "chars": text_chars(markdown),
+            "tables": tables,
+            "pictures": pictures,
+            "table_errors": table_errors,
+            "seconds": round(time.monotonic() - started, 3),
+            "peak_rss_bytes": own_peak_rss_bytes(),
+        },
+        "markdown": markdown,
+        "document_gz_b64": base64.b64encode(gzip.compress(raw, mtime=0)).decode("ascii"),
+        "chunks": chunks,
+    }

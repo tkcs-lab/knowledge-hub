@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -105,6 +106,20 @@ class Settings(BaseSettings):
 
     setup_pg_admin_dsn_file: Path | None = None
 
+    converter_url: str | None = None
+    converter_token_file: Path | None = None
+    converter_timeout_seconds: int = Field(900, ge=60, le=7200)
+    converter_max_response_bytes: int = Field(67108864, ge=1048576, le=268435456)
+    max_original_bytes: int = Field(52428800, ge=1, le=209715200)
+    upload_concurrency: int = Field(2, ge=1, le=8)
+    upload_ttl_hours: int = Field(24, ge=1, le=168)
+    uploads_per_key: int = Field(50, ge=1, le=1000)
+    processing_ocr_lang: str = Field("eng+hun", pattern=r"^[a-z]{3}(\+[a-z]{3})*$")
+    processing_max_pages: int = Field(1000, ge=1, le=5000)
+    processing_max_tokens: int = Field(512, ge=128, le=2048)
+    processing_document_timeout: int = Field(600, ge=30, le=7200)
+    processing_lease_seconds: int = Field(1200, ge=120, le=14400)
+
     @field_validator("dev_identity", mode="before")
     @classmethod
     def _parse_dev_identity(cls, v):
@@ -138,10 +153,25 @@ class Settings(BaseSettings):
                 raise ValueError("KH_DEV_IDENTITY must not be set while OAuth is on")
         if self.review_key_file is not None and self.db_review_password_file is None:
             raise ValueError("KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together")
+        if self.converter_url == "":
+            self.converter_url = None
+        if (self.converter_url is None) != (self.converter_token_file is None):
+            raise ValueError("KH_CONVERTER_URL and KH_CONVERTER_TOKEN_FILE are set together")
+        if self.converter_url is not None:
+            if not re.match(r"^https?://[^/\s]+", self.converter_url):
+                raise ValueError("KH_CONVERTER_URL must be an http or https URL")
+            if self.processing_document_timeout >= self.converter_timeout_seconds:
+                raise ValueError(
+                    "KH_PROCESSING_DOCUMENT_TIMEOUT must be below KH_CONVERTER_TIMEOUT_SECONDS"
+                )
         return self
 
     def _check_public_url(self, url: str) -> None:
         check_public_url(url, self.env, "KH_PUBLIC_URL")
+
+    @property
+    def processing_enabled(self) -> bool:
+        return bool(self.converter_url)
 
     @property
     def review_enabled(self) -> bool:

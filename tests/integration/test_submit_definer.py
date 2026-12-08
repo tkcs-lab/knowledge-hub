@@ -196,7 +196,8 @@ def test_digest_binds_content_and_metadata(admin, fresh_db):
     row = admin.execute("SELECT digest, document_id FROM kh.document_revisions WHERE id = %s",
                         (got["revision_id"],)).fetchone()
     canonical = admin.execute(
-        "SELECT jsonb_build_object('sha256', %s::text, 'kind', 'document', 'title', 'Spec',"
+        "SELECT jsonb_build_object('sha256', %s::text, 'content_type', 'text/markdown',"
+        " 'kind', 'document', 'title', 'Spec',"
         " 'labels', ARRAY['ember'], 'review_by', '2027-01-01'::date, 'supersedes', '{}'::text[],"
         " 'derived_from', '{}'::text[], 'authority', 'unverified', 'base_revision', NULL::uuid,"
         " 'policy', 'slow', 'document_id', %s::uuid)::text", (sha("text"), row[1])).fetchone()[0]

@@ -112,3 +112,22 @@ async def test_s3_put_new_passes_other_errors_through() -> None:
     stubber.add_client_error("put_object", service_error_code="AccessDenied", http_status_code=403)
     with pytest.raises(ClientError):
         await store.put_new("docs/1", b"data", "text/markdown")
+
+
+async def test_s3_list_keys_follows_pagination() -> None:
+    store, stubber = make_s3_store_with_stubber()
+    stubber.add_response(
+        "list_objects_v2",
+        {"IsTruncated": True, "NextContinuationToken": "t1", "Contents": [{"Key": "derived/d/a"}]},
+        {"Bucket": TEST_BUCKET, "Prefix": "derived/d/"},
+    )
+    stubber.add_response(
+        "list_objects_v2",
+        {"IsTruncated": False, "Contents": [{"Key": "derived/d/b"}, {"Key": "derived/d/c"}]},
+        {"Bucket": TEST_BUCKET, "Prefix": "derived/d/", "ContinuationToken": "t1"},
+    )
+    assert await store.list_keys("derived/d/") == ["derived/d/a", "derived/d/b", "derived/d/c"]
+    stubber.assert_no_pending_responses()
+    expected = {"Bucket": TEST_BUCKET, "Prefix": "none/"}
+    stubber.add_response("list_objects_v2", {"IsTruncated": False}, expected)
+    assert await store.list_keys("none/") == []

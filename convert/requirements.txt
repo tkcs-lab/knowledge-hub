@@ -1,0 +1,108 @@
+# Pins of the kh-convert image (plan 111, 3.8): Python 3.13, linux/arm64 and linux/amd64.
+# Resolved with: uv pip compile requirements.in --universal --python-version 3.13 --no-annotate
+# from: docling-slim[format-pdf,format-docx,format-pptx,format-xlsx,format-html,feat-chunking,convert-core,
+#       models-local]==2.156.0, docling-core==2.110.0, docling-ibm-models[opencv-python-headless], starlette,
+#       uvicorn, torch, transformers, huggingface_hub.
+# torch and torchvision are NOT in this file: they live in requirements-torch.txt and come from the PyTorch CPU
+# index only.
+# This file is installed from plain PyPI only (no extra index), so no pinned name can come from another index.
+# NOT hash-pinned yet: no network to the torch index when this was written. Follow-up (the owner decides whether
+# it is a merge condition): regenerate with `uv pip compile requirements.in --universal --python-version 3.13
+# --no-annotate --generate-hashes` (or pip-compile --generate-hashes), drop the torch and torchvision lines, and
+# build with pip install --require-hashes. CUDA packages (cuda-*, nvidia-*, triton) are left out on purpose:
+# the CPU torch wheel does not need them, and the image installs with --no-deps.
+accelerate==1.16.0
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+attrs==26.1.0
+beautifulsoup4==4.15.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+click==8.5.1
+colorama==0.4.6 ; sys_platform == 'win32'
+defusedxml==0.7.1
+dill==0.4.1
+doclang==0.11.0
+docling-core==2.110.0
+docling-ibm-models==4.0.5
+docling-parse==7.28.0
+docling-slim==2.156.0
+et-xmlfile==2.0.0
+filelock==4.3.3
+filetype==1.2.0
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.0 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
+httpx2==2.18.1
+httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
+huggingface-hub==2.6.0
+idna==3.21
+jinja2==3.1.6
+jsonref==1.1.0
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+kernels==0.19.1
+langcodes==3.5.1
+latex2mathml==3.81.1
+lxml==6.2.1
+markdown-it-py==4.3.0
+markupsafe==3.0.4
+mdurl==0.1.2
+mpire==2.10.2
+mpmath==1.3.0
+multiprocess==0.70.19
+networkx==3.7
+numpy==2.5.5
+opencv-python-headless==4.14.0.94
+openpyxl==3.1.5
+packaging==26.4
+pandas==3.1.2
+pillow==13.0.0
+pluggy==1.7.0
+psutil==7.2.2
+pydantic==2.14.4
+pydantic-core==2.50.5
+pydantic-settings==2.16.4
+pygments==2.21.0
+pylatexenc==2.11
+pypdfium2==5.15.2
+python-dateutil==4.0.0
+python-docx==1.2.0
+python-dotenv==1.2.4
+python-pptx==1.0.2
+pywin32==312 ; sys_platform == 'win32'
+pyyaml==6.0.4
+referencing==0.37.0
+regex==2026.12.6
+requests==2.34.2
+rich==15.0.0
+rpds-py==2026.9.1
+rtree==1.4.1
+safetensors==0.8.0
+scipy==1.18.1
+semchunk==3.2.5
+setuptools==84.2.1
+shellingham==1.5.4
+soupsieve==4.1.4
+starlette==1.10.0
+sympy==1.14.0
+tabulate==0.10.0
+tokenizers==0.23.3
+tomlkit==0.15.3
+tqdm==4.70.1
+transformers==5.27.0
+tree-sitter==0.26.1
+tree-sitter-c==0.24.2
+tree-sitter-javascript==0.25.0
+tree-sitter-python==0.25.0
+tree-sitter-typescript==0.23.2
+truststore==0.10.5 ; sys_platform != 'emscripten'
+typer==0.27.3
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+tzdata==2026.6
+urllib3==2.8.0
+uvicorn==0.56.0
+xlsxwriter==3.3.5

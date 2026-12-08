@@ -16,6 +16,7 @@ from knowledge_hub.mcp.errors import KhError, ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.policy.engine import AUTHORITY_ABOVE_MAX, DENIED, WriteRequest, evaluate
 from knowledge_hub.policy.store import load_policy, load_ranks
+from knowledge_hub.processing.formats import PROCESSED_TYPES
 from knowledge_hub.revisions.store import submit
 from knowledge_hub.revisions.text import check_text
 
@@ -31,7 +32,13 @@ TOO_MANY_REFS = "at most 500 source_refs per call"
 KEEPS_DOCUMENTS = "this policy keeps documents whose source was deleted"
 
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_UPLOAD_RE = re.compile(r"upl:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 
+# under row-level security a key sees only its own uploads
+_UPLOAD_SQL = (
+    "SELECT sha256, size, content_type FROM kh.uploads"
+    " WHERE id = %s AND consumed_at IS NULL AND expires_at > now()"
+)
 _EXISTS_SQL = "SELECT id FROM kh.documents WHERE audience = %s AND source = %s AND source_ref = %s"
 _LIVE_REFS_SQL = (
     "SELECT source_ref FROM kh.documents WHERE audience = %s AND source = %s AND policy = %s"
@@ -114,13 +121,14 @@ async def sync_document(
     supersedes: list[str] = [],  # noqa: B006
     derived_from: list[str] = [],  # noqa: B006
     authority: str = "",
+    upload: str = "",
 ) -> dict[str, Any]:
     _require_workflow(call)
     deps = call.deps
     bad = _nul_arg(
         {"source": source, "source_ref": source_ref, "title": title, "body": body,
          "content_type": content_type, "source_revision": source_revision, "source_url": source_url,
-         "review_by": review_by, "authority": authority},
+         "review_by": review_by, "authority": authority, "upload": upload},
         {"labels": labels, "supersedes": supersedes, "derived_from": derived_from},
     )
     if bad is not None:
@@ -136,6 +144,11 @@ async def sync_document(
             dt.date.fromisoformat(review_by)
         except ValueError:
             raise kh_error("bad_arg", errors.BAD_ARG, name="review_by") from None
+    if upload:
+        if body:
+            raise kh_error("bad_arg", errors.BAD_ARG, name="body")
+        if content_type not in PROCESSED_TYPES:
+            raise kh_error("bad_arg", errors.BAD_ARG, name="content_type")
     if not (check_text(title) and check_text(body)):
         raise kh_error("bad_text", errors.BAD_TEXT)
     data = body.encode()
@@ -165,15 +178,23 @@ async def sync_document(
     if not decision.allowed:
         text = AUTHORITY_ABOVE_MAX if decision.reason == "authority_above_max" else DENIED
         raise await _deny(call, "sync_document", policy.name, decision.reason, text)
+    if not upload and content_type in PROCESSED_TYPES:
+        # checked after the policy, so a type the policy does not list is refused as before (plan 109)
+        raise kh_error("bad_arg", errors.BAD_ARG, name="content_type")
 
+    rev_fields: dict[str, Any] = {
+        "policy": policy.name, "content_type": content_type, "title": title, "labels": wanted,
+        "review_by": review_by, "supersedes": supersedes, "derived_from": derived_from,
+        "authority": authority, "source_revision": source_revision, "source_url": source_url,
+        "summary": "",
+    }
+    if upload:
+        rev_fields.update(await _upload_fields(call, upload, content_type))
     try:
         result = await submit(
             call,
             {"source": source, "source_ref": source_ref, **({"id": str(found[0])} if found else {})},
-            {"policy": policy.name, "content_type": content_type, "title": title, "labels": wanted,
-             "review_by": review_by, "supersedes": supersedes, "derived_from": derived_from,
-             "authority": authority, "source_revision": source_revision, "source_url": source_url,
-             "summary": ""},
+            rev_fields,
             data,
         )
     except pg_errors.Error as exc:
@@ -185,7 +206,24 @@ async def sync_document(
         "state": result.state,
         "unchanged": result.unchanged,
         "review_url": _review_url(deps, result.revision_id, result.state),
+        "processing": bool(upload) and not result.unchanged,
     }
+
+
+async def _upload_fields(call: ToolCall, upload: str, content_type: str) -> dict[str, Any]:
+    """The revision fields of an open upload of this key (plan 111, 3.6); ``unknown upload`` otherwise.
+
+    The definer checks the same row again under its lock and consumes it.
+    """
+    m = _UPLOAD_RE.fullmatch(upload)
+    if m is None:
+        raise kh_error("unknown_upload", errors.UNKNOWN_UPLOAD)
+    async with call.conn.cursor() as cur:
+        await cur.execute(_UPLOAD_SQL, (m.group(1),))
+        row = await cur.fetchone()
+    if row is None or row[2] != content_type:
+        raise kh_error("unknown_upload", errors.UNKNOWN_UPLOAD)
+    return {"upload": m.group(1), "sha256": row[0], "size": int(row[1]), "content_type": row[2]}
 
 
 async def _map_submit_error(call: ToolCall, policy_name: str, exc: pg_errors.Error) -> KhError:
@@ -193,6 +231,8 @@ async def _map_submit_error(call: ToolCall, policy_name: str, exc: pg_errors.Err
     state = exc.sqlstate
     if state == "P0K11" and exc.diag.message_primary == BAD_LINKS:
         return kh_error("bad_links", BAD_LINKS)
+    if state == "P0K11" and exc.diag.message_primary == errors.UNKNOWN_UPLOAD:
+        return kh_error("unknown_upload", errors.UNKNOWN_UPLOAD)
     if state in ("P0K10", "P0K11"):  # not permitted, or the document belongs to another policy
         return await _deny(call, "sync_document", policy_name, "definer", DENIED)
     if state == "P0K12":  # here it means: the document was withdrawn
@@ -265,7 +305,10 @@ def register(server: MCPServer, deps: Deps) -> None:
             "when it is on). authority names a category up to the policy maximum; empty keeps the current "
             "one or the policy default. review_by is YYYY-MM-DD and optional. supersedes and derived_from "
             "list doc: and rec: ids of the same group. Titles are one line; text may hold no control "
-            "characters other than tab and newline, no bidirectional controls, no HTML comment or tag."
+            "characters other than tab and newline, no bidirectional controls, no HTML comment or tag. "
+            "An original (PDF, Office, HTML or image) is first sent to POST /ingest/upload; pass the "
+            "returned upl: id as upload, its content_type and an empty body. Its text is extracted before "
+            "it publishes, and processing is true in the answer."
         ),
     )(tool_guard("sync_document", deps)(sync_document))
     server.tool(

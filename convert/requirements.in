@@ -1,0 +1,16 @@
+# Inputs of requirements.txt (the kh-convert image, plan 111, 3.8). Resolve with
+# `uv pip compile requirements.in --universal --python-version 3.13 --no-annotate`, then drop the torch and
+# torchvision lines (they come from requirements-torch.in and the PyTorch CPU index only) and the CUDA lines.
+# The image installs with --no-deps, so every module the conversion imports must be reachable from these inputs:
+# convert-core (scipy for OCR, rtree for the PDF backend and reading order) and models-local (docling-ibm-models,
+# torchvision, accelerate for the layout and TableFormer models) are needed by the PDF and image pipeline, and
+# docling-ibm-models imports cv2 but declares OpenCV only as an extra, hence the headless one below.
+# tests/unit/test_kh_convert_requirements.py checks these extras and the pins against the imports.
+docling-slim[format-pdf,format-docx,format-pptx,format-xlsx,format-html,feat-chunking,convert-core,models-local]==2.156.0
+docling-core==2.110.0
+docling-ibm-models[opencv-python-headless]
+starlette
+uvicorn
+torch
+transformers
+huggingface_hub

@@ -5,12 +5,13 @@ Day-two work is in the [runbook](runbook.md); sign-in, directory and hub keys ar
 
 ## What you deploy and what you bring
 
-`deploy/compose.example.yaml` has four services:
+`deploy/compose.example.yaml` has five services:
 
 - `knowledge-hub`: `kh serve`, the HTTP app (MCP, OAuth, the review page, `/healthz`) and the job worker.
 - `knowledge-hub-directory`: `kh directory sync --every 300`, the only container that holds a directory credential. Start it only when `directory.provider` is set.
 - `knowledge-hub-panel`: `kh panel serve`, the admin panel.
 - `ollama`: embeddings with the model `bge-m3`.
+- `kh-convert`: the document converter (Docling and Tesseract), only when you process originals; see "The converter".
 
 You bring: PostgreSQL, an S3-compatible store, a reverse proxy or edge, and timers (see "Scheduled jobs"). The hub needs PostgreSQL, S3, Ollama and the OIDC provider only: it has no Git server, no Git code and no webhook.
 
@@ -41,6 +42,7 @@ This guide is a contract with that stack: this repository cannot test how you ru
 | Reverse proxy or edge | operator-provided, in front of the public paths; the panel sits on a private network or behind an access proxy | not pinned | by hand, not verified |
 | n8n (the only ingress) | feeds records, documents and datasets with a hub key (`Authorization: Bearer khk_<id>.<secret>`); version not pinned; support for the hub's streamable HTTP endpoint is not confirmed | not pinned | by hand |
 | Backup tools | `pg_dump`, `pg_restore`, the `aws` CLI and restic, used by `deploy/backup-kh.sh` | not pinned | not verified: the script is not run in CI |
+| Converter image | `kh-convert`, built from `Dockerfile.convert` (`python:3.13-slim`, Docling 2.156.0 pinned in `convert/requirements.txt`, torch and torchvision alone from the PyTorch CPU index via `convert/requirements-torch.txt`, Tesseract `eng` and `hun`, models baked in); the hub image does not contain it | `Dockerfile.convert`, `convert/requirements.txt`, `convert/requirements-torch.txt` | the CI job `convert-image` runs its self-test; no hashes in the requirements yet |
 | GHCR | `ghcr.io/tkcs-lab/knowledge-hub`, tags `X.Y.Z`, no `latest` | `deploy/compose.example.yaml` | `docker buildx imagetools inspect` (see "Upgrade") |
 
 The admin panel adds no component and no Python dependency. Its container needs Postgres, the hub at `KH_PANEL_HUB_URL` (`/healthz`), Ollama and the S3 store (for `setup plan`), and egress to the OIDC issuer.
@@ -49,14 +51,15 @@ The image is the supported artefact. A wheel install takes the current versions 
 
 ## Networks, hosts and public paths
 
-The compose example has three networks: `db` and `kh` are internal (no internet), `egress` is not internal.
+The compose example has four networks: `db`, `kh` and `convert` are internal (no internet), `egress` is not internal.
 
 | Service | Networks |
 |---|---|
-| `knowledge-hub` | `db`, `kh`, `egress` (only for the sign-in) |
+| `knowledge-hub` | `db`, `kh`, `egress` (only for the sign-in), `convert` |
 | `knowledge-hub-directory` | `db`, `egress` |
 | `knowledge-hub-panel` | `db`, `kh`, `egress` (only for the sign-in issuer) |
 | `ollama` | `kh` |
+| `kh-convert` | `convert` only: no database, no blob store, no internet |
 
 `egress` is not filtered by the example: allow only the hosts below at a proxy or firewall.
 
@@ -76,6 +79,7 @@ Every secret is a file; the compose example mounts it at `/run/secrets/<name>` a
 | `pg_kh_app` | `KH_DB_APP_PASSWORD_FILE` | hub, panel | the search and tool queries |
 | `pg_kh_indexer` | `KH_DB_INDEXER_PASSWORD_FILE` | hub, directory, panel | worker, reindex, daily, audit, directory sync |
 | `pg_kh_review` | `KH_DB_REVIEW_PASSWORD_FILE` | hub | the password of the database role `kh_review`, the only role that may publish a revision |
+| `kh_convert_token` | `KH_CONVERTER_TOKEN_FILE` (hub) and `KHC_TOKEN_FILE` (converter) | hub, kh-convert | the bearer token between hub and converter, at least 32 bytes; one file, both sides |
 | `kh_review_key` | `KH_REVIEW_KEY_FILE` | hub | signing the review page's cookies and form tokens, at least 32 bytes; turns the review page on |
 | `kh_s3_access_key` | `KH_S3_ACCESS_KEY_FILE` | hub, panel | record bodies and document revisions in the S3 store |
 | `kh_s3_secret_key` | `KH_S3_SECRET_KEY_FILE` | hub, panel | record bodies and document revisions in the S3 store |
@@ -100,6 +104,8 @@ A mounted secret file must exist, or compose fails to start the service. For the
 | `kh migrate`, `kh label` | one with the migrator password | migrator | none |
 | `kh group\|person` | one-off container or the panel container (like `kh setup`) | migrator | none (they run the postgres and governance steps) |
 | `kh setup` | one-off container or the panel container | migrator | setup Postgres admin DSN (optional) |
+| `kh reprocess`, `kh renditions`, `kh bench-processing` | `knowledge-hub` (needs `KH_CONVERTER_URL`, except `kh renditions` and `reprocess --cancel-queued`) | indexer | the converter token file |
+| `kh eval-search` | `knowledge-hub` | indexer | none |
 | `kh move`, `kh authority set`, `kh records restore` | `knowledge-hub`, or the panel container | migrator | the S3 secrets for `kh move`; `--by` must be in `admins` |
 | `kh key create\|list\|revoke\|set-policy`, `kh directory plan\|people\|show` | `knowledge-hub` (it has the migrator password) | migrator | none |
 | `kh directory sync` | `knowledge-hub-directory` | indexer | the directory credential; needs migration 0006 and the role `kh_indexer` |
@@ -107,11 +113,23 @@ A mounted secret file must exist, or compose fails to start the service. For the
 
 `kh setup` and `kh group|person` create roles and edit `kh.yaml`; the `knowledge-hub` service never mounts the setup secret, so they run in a one-off container or in the panel container.
 
+## The converter
+
+Processing of PDFs, Office files, HTML and images is optional ([document processing](document-processing.md)). Without `KH_CONVERTER_URL` the upload answers 503 and nothing else changes.
+
+1. **Build the image** from a checkout of the tag you run, on the host that will run it (arm64 on the Mac mini; the first build takes 10 to 20 minutes): `docker build -f Dockerfile.convert -t kh-convert:X.Y.Z .`. The build downloads the Docling layout and table models and the `BAAI/bge-m3` tokenizer into `/opt/kh-convert/models`, writes their checksums to `models.sha256`, and sets `HF_HUB_OFFLINE=1`, so **the model download happens at build time and never at run time**. Check it without the network: `docker run --rm --network none --entrypoint python kh-convert:X.Y.Z -m kh_convert.selftest` (it needs no token: it converts one bundled PDF with Hungarian text and prints `selftest: ok`, the versions and the peak resident memory).
+2. **Secret.** Create `kh_convert_token` (for example `openssl rand -hex 32`), at least 32 bytes, and mount it in `kh-convert` (`KHC_TOKEN_FILE`) and in `knowledge-hub` (`KH_CONVERTER_TOKEN_FILE`). Rotate it by replacing the file and restarting both.
+3. **Network and limits.** `kh-convert` sits only on the internal network `convert`, which only `knowledge-hub` shares: it has no database, S3 or internet access. It runs read-only with all capabilities dropped, `mem_limit: 7g`, `pids_limit: 256` and `cpus: 6`; one conversion at a time, each in a child process that is killed above `KHC_MEMORY_BYTES` (6 GiB resident). Size `mem_limit` to your host next to Ollama's 3 GB.
+4. **Hub settings.** Uncomment `KH_CONVERTER_URL: http://kh-convert:8090`, `KH_CONVERTER_TOKEN_FILE` and the secret in `knowledge-hub`, set `KH_ALLOWED_HOSTS` to the internal host n8n uses (uploads are refused on the public host and when `KH_ALLOWED_HOSTS` is empty), and restart. `kh serve` then runs the processing lane.
+5. **Policy and key.** Add a processed content type to a document policy ([governance](governance.md)), `kh setup apply`, and give the workflow's key the tool `upload` (`kh key create ... --tools upload,sync_document,...`).
+
+Upgrade of the converter: [runbook](runbook.md), "Document processing".
+
 ## Scheduled jobs
 
 This repository ships none of these timers; your stack provides them.
 
-- `kh daily`: once a day. It also deletes withdrawn documents older than `KH_DOCUMENT_PURGE_DAYS`, with their revisions and blobs.
+- `kh daily`: once a day. It also deletes withdrawn documents older than `KH_DOCUMENT_PURGE_DAYS`, with their revisions, blobs and derived artifacts, and uploads that were never used (`KH_UPLOAD_TTL_HOURS`).
 - `kh setup plan`: as a drift alarm, alert on exit 1 or 2 (it reports `governance:` lines when `kh.yaml` and the database copy of authority, policies and approvers differ).
 - The `knowledge-hub-directory` service (`kh directory sync --every 300`), when a provider is set. It also refreshes the approvers the review page checks.
 - `deploy/backup-kh.sh` and the backup of documents (see "Backup and restore").

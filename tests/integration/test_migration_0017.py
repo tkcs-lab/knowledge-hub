@@ -18,6 +18,9 @@ pytestmark = pytest.mark.integration
 
 PREVIOUS = "0016_admin_definers.sql"
 LAST = "0017_drop_git.sql"
+# later migrations run in the same migrate() call
+AFTER = ["0018_job_lanes.sql", "0019_renditions.sql", "0020_submit_processing.sql",
+         "0021_rendition_definers.sql", "0022_rendition_recheck.sql", "0023_rendition_hardening.sql"]
 UPGRADE_DB = "kh_upgrade_0017"
 SUB = "n8n-token:feed"
 
@@ -137,7 +140,7 @@ def _count(world, sql: str, *args):
 
 def test_applies_to_an_empty_database(upgrade):
     world, dsn = upgrade
-    assert migrate(dsn) == [LAST]
+    assert migrate(dsn) == [LAST, *AFTER]
     assert _count(world, "SELECT count(*) FROM kh.documents") == 0
     assert _count(world, "SELECT detail::text FROM kh.audit_events WHERE target = 'reset-0017'") in (
         '{"records": 0, "documents": 0}', '{"documents": 0, "records": 0}')
@@ -146,7 +149,7 @@ def test_applies_to_an_empty_database(upgrade):
 def test_reset_deletes_pilot_documents_and_records(upgrade):
     world, dsn = upgrade
     ids = _pilot(world)
-    assert migrate(dsn) == [LAST]
+    assert migrate(dsn) == [LAST, *AFTER]
     docs = {str(r[0]) for r in _rows(world, "SELECT id FROM kh.documents")}
     assert docs == {ids["kept_doc"]}                    # the Git documents are gone, the reviewed one stays
     assert _count(world, "SELECT count(*) FROM kh.document_revisions") == 1

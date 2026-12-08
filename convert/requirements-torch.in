@@ -1,0 +1,5 @@
+# Input of requirements-torch.txt (the kh-convert image, plan 111, 3.8): torch and torchvision (its build-matched
+# companion, needed by docling-ibm-models and the TableFormer stage), from the PyTorch CPU index. Resolve with `uv pip compile requirements-torch.in --python-version 3.13
+# --index-url https://download.pytorch.org/whl/cpu`.
+torch==2.15.0
+torchvision==0.29.2

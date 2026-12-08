@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 import psycopg
 import pytest
 
@@ -34,6 +36,7 @@ keeper = _key("keeper", "docs-keeper")
 other = _key("other", "docs-other", "mgmt")
 no_policy = _key("nopolicy", None)
 record_key = _key("rec", "wf-all")
+pdf = _key("pdf", "docs-pdf")
 
 
 def _args(ref: str = "specs/a.md", body: str = "# A\n\nfirst text\n", **over) -> dict:
@@ -67,6 +70,8 @@ def admin(seeded_db, fresh_db):
         add_policy(conn, "docs-colon", "all", on_update="publish", **{**common, "sources": ["a:b", "a"]})
         add_policy(conn, "docs-other", "mgmt", on_update="publish",
                    **{**common, "sources": ["wiki"]})
+        add_policy(conn, "docs-pdf", "all", on_update="publish",
+                   **{**common, "content_types": ["text/markdown", "application/pdf"]})
         yield conn
 
 
@@ -312,3 +317,24 @@ async def test_colons_in_source_and_ref_never_collide_on_doc_key(mcp_client, adm
     assert one["id"] != two["id"]
     keys = admin.execute("SELECT doc_key FROM kh.documents WHERE source IN ('a:b', 'a')").fetchall()
     assert len({k[0] for k in keys}) == 2
+
+
+async def test_sync_with_upload_and_body_is_refused(mcp_client, admin, blobs):
+    upload = f"upl:{uuid.uuid4()}"
+    res = await mcp_client.call(pdf, "sync_document",
+                                _args(content_type="application/pdf", upload=upload))
+    assert res.is_error and res.text.endswith(BAD_ARG.format(name="body"))
+    # an upload names a processed type: a native type with an upload is refused too
+    res = await mcp_client.call(pdf, "sync_document", _args(body="", upload=upload))
+    assert res.is_error and res.text.endswith(BAD_ARG.format(name="content_type"))
+    assert _revisions(admin) == [] and blobs.objects == {}
+
+
+async def test_processed_type_without_upload_is_refused(mcp_client, admin, blobs):
+    for body in ("%PDF-1.7 text", ""):
+        res = await mcp_client.call(pdf, "sync_document", _args(body=body, content_type="application/pdf"))
+        assert res.is_error and res.text.endswith(BAD_ARG.format(name="content_type"))
+    # a policy that does not list the type refuses it as before
+    res = await mcp_client.call(auto, "sync_document", _args(content_type="application/pdf"))
+    assert res.is_error and res.text.endswith(DENIED)
+    assert _revisions(admin) == [] and blobs.objects == {}

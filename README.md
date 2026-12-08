@@ -32,7 +32,7 @@ A group is a name such as `all` or `mgmt`. Each group has a list of members and 
 | `list_authority` | The authority categories with rank, weight and description. |
 | `usage` | Which records people find and open most, and which queries no authoritative document answers; for the promotion agent. |
 | `ingest_record` | Store a raw record readable by one group under the key's record policy, with an optional `authority`; hub keys only. The answer lists up to three `similar` items of that group. |
-| `sync_document` | Create a document or add a revision from a source (`source`, `source_ref`, `title`, `body`, optional `authority`, `labels`, `supersedes`, `derived_from`); published or pending under the key's document policy; hub keys only. The answer carries `review_url` for a pending revision. |
+| `sync_document` | Create a document or add a revision from a source (`source`, `source_ref`, `title`, `body`, optional `authority`, `labels`, `supersedes`, `derived_from`, and `upload` for a PDF, Office, HTML or image original sent to `POST /ingest/upload` first); published or pending under the key's document policy; hub keys only. The answer carries `review_url` for a pending revision. |
 | `withdraw_documents` | Withdraw the documents of a source that the source no longer has (hub keys only, at most 500). |
 | `list_source_documents` | The key's own documents of a source with their `source_ref` and hash, so a workflow can find what the source lost (hub keys only). |
 | `mark_record_outdated` | Mark a raw record outdated (hidden from search) or current again. |
@@ -76,6 +76,10 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 | `kh reindex` | Queue indexing of the published documents (`--doc ID` for one); `--check` lists documents without chunks and exits 1 if any. |
 | `kh daily` | Recompute stale flags, purge expired OAuth rows, delete usage events past the retention, purge old dataset history, the records that `delete_records` hid more than `KH_RECORD_PURGE_DAYS` ago and the documents withdrawn more than `KH_DOCUMENT_PURGE_DAYS` ago. |
 | `kh requeue-embeddings` | Queue embedding jobs for records without chunks. |
+| `kh reprocess` | Queue the conversion of uploaded originals again after an upgrade or a changed setting (`--doc`, `--content-type` or `--all`; `--dry-run`, `--limit`, `--retry-failed`, `--cancel-queued`). |
+| `kh renditions` | Show the processing results of originals: state, quality, diagnostics (`list`, `show`). |
+| `kh bench-processing` | Convert a folder once and write timings, states and reasons (no content) to check the go-live thresholds. |
+| `kh eval-search` | Measure recall@5, recall@10 and MRR of `search` for a list of queries. |
 
 ## Documentation
 
@@ -86,4 +90,5 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 - [Configuration](docs/reference/configuration.md): every `KH_*` variable, every `kh.yaml` key, `kh setup`.
 - [Runbook](docs/guides/runbook.md): routine tasks, alerts, moves, restore, rotation and releasing.
 - [Admin panel](docs/guides/runbook.md#admin-panel): first start, the five tabs, how a change reaches the hub and what to do when something fails.
+- [Document processing](docs/guides/document-processing.md): PDFs, Office files, HTML and images: formats, pipeline, quality rules, citations, reprocessing and limits.
 - [Identity runbook](docs/guides/runbook-identity.md): sign-in, the directory, hub keys and the move to them.

@@ -85,17 +85,41 @@ A finished `sync_id` cannot be reused. `finish_sync` refuses when it would outda
 
 A document is a text with a stable identity in its source: `source` (a name the policy lists, such as `git:company-policies` or `drive:handbook`) and `source_ref` (the id inside that source, such as a file path). The hub keeps every version as an immutable revision.
 
-`sync_document(source, source_ref, title, body, content_type="text/markdown", labels=[], source_revision="", source_url="", review_by="", supersedes=[], derived_from=[], authority="")`
+`sync_document(source, source_ref, title, body, content_type="text/markdown", labels=[], source_revision="", source_url="", review_by="", supersedes=[], derived_from=[], authority="", upload="")`
 
 - The first call for a `(source, source_ref)` creates the document, later calls with other content add a revision. The policy decides whether the revision is published at once or waits for an approver.
 - `authority` is optional: empty means the policy's default; a value above the policy's `max_authority` is refused with `authority above the policy maximum`.
 - `source_revision` (a commit sha or a modified time) and `source_url` are stored for people to trace the text back; the hub does not read them.
 - `supersedes` and `derived_from` list `doc:` ids in the same group; an id the key cannot read is answered like a missing one.
-- The answer is `{"id", "revision", "number", "state", "unchanged", "review_url"}`. `state` is `published` or `pending`; `unchanged: true` means the content, metadata and authority equal the published (or newest pending) revision and nothing was stored, so a workflow may send every file on every run. `review_url` is the review page of a pending revision, or empty when nothing waits or the page is off (see the governance guide).
+- With `upload` (an original, see the next section) `body` stays empty. The answer is `{"id", "revision", "number", "state", "unchanged", "review_url"}` (and `processing: true` for an upload). `state` is `published` or `pending`; `unchanged: true` means the content, metadata and authority equal the published (or newest pending) revision and nothing was stored, so a workflow may send every file on every run. `review_url` is the review page of a pending revision, or empty when nothing waits or the page is off (see the governance guide).
 - Text must be UTF-8 without control characters other than tab and newline, bidirectional controls, HTML comments or tags (`text contains forbidden characters`), and at most `KH_MAX_RECORD_BYTES`.
 - A withdrawn document cannot be synced again (`the document was withdrawn; it cannot be synced again`): use a new `source_ref`.
 
 `withdraw_documents(source, source_refs)` withdraws up to 500 documents of the key's own policy when the policy's `on_source_delete` is `withdraw`; the answer is `{"withdrawn": n, "not_found": [refs]}`. `list_source_documents(source, cursor="", limit=500)` lists the key's own published documents (`source_ref`, `id`, `state`, `sha256`, `source_revision`), which a workflow compares with the source to find what is gone.
+
+### Originals: PDF, Office files, HTML and images
+
+A binary original goes in two calls, and the hub extracts the text ([document processing](document-processing.md)). The policy must list the content type, the key needs the tool `upload` (`kh key create --tools upload,sync_document,withdraw_documents,list_source_documents`), and the converter must be deployed.
+
+1. **Upload** with an HTTP Request node, to the hub's **internal** address (for example `http://knowledge-hub:8080/ingest/upload`; the public host answers 404, and so does any host not in `KH_ALLOWED_HOSTS`). Method `POST`, the file as the binary body, and these headers:
+   - `Authorization: Bearer khk_<id>.<secret>` (the hub key; a wrong key or one without `upload` answers 401 with an empty body);
+   - `Content-Type`: the original's type, one of `application/pdf`, the DOCX, PPTX or XLSX type, `text/html`, `image/png`, `image/jpeg`, `image/tiff`;
+   - `X-KH-Source`: the `source` the policy lists (the same value as in `sync_document`);
+   - `Content-Length`, which the HTTP node sets (a chunked upload answers 411).
+2. The answer is `{"upload": "upl:<uuid>", "sha256", "size", "expires_at"}`. The upload is single-use, bound to the key and expires after `KH_UPLOAD_TTL_HOURS` (24).
+3. **Call `sync_document`** with `source`, `source_ref`, `title`, `content_type` (the same as the upload), `upload` (the `upl:` id), an empty `body` and the usual `source_url`. The answer has `state: pending` and `processing: true`; the revision publishes after the extraction passes and the policy allows it, or waits for an approver. A resend of an identical original answers `unchanged: true` and does not consume the upload.
+
+| Answer of the upload | Meaning |
+|---|---|
+| 404, 401 (empty body) | not the internal host; key unknown, wrong type or without `upload` |
+| 403 `no ingestion policy permits this write` | the policy does not list the type or the `X-KH-Source` (audited) |
+| 400 `the file does not match its content type` | the bytes are not what the type says |
+| 413 `the file is too large` | over `KH_MAX_ORIGINAL_BYTES` (50 MiB) |
+| 415 `the content type is not supported` | not a processed type, or an old Office file: convert it before the upload |
+| 429 | too many uploads at once (retry after 5 s) or `too many open uploads` for the key |
+| 503 `document processing is not configured` | `KH_CONVERTER_URL` is unset |
+
+`sync_document` answers `unknown upload` for a missing, used, expired or foreign upload, and `argument body is invalid` when `body` is not empty. Upload each file again rather than reusing an id. Convert legacy `.doc`, `.ppt`, `.xls` and `.rtf` files to their current formats upstream, and send CSV or row-by-row tables to a dataset.
 
 ### Pattern: an n8n workflow that feeds a Git repository
 

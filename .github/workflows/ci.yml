@@ -91,3 +91,21 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm knowledge-hub:ci --help
+
+  convert-image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build converter image
+        run: |
+          set -euo pipefail
+          docker build -f Dockerfile.convert -t kh-convert:ci .
+
+      - name: Self-test (no network)
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest

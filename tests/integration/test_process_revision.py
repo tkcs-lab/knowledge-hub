@@ -1,0 +1,304 @@
+"""The process_revision job, rendition chunks in index_document and the processing lane (plan 111, 3.7)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from knowledge_hub.deps import make_converter_client
+from knowledge_hub.embed.base import FakeEmbedder
+from knowledge_hub.indexer.worker import Worker
+from knowledge_hub.mcp.server import Deps
+from knowledge_hub.processing.client import ConverterClient
+from knowledge_hub.processing.config import ProcessingConfig, config_hash
+from tests.integration.test_publish_definers import admin as _admin
+from tests.integration.test_rendition_definers import key_sub, policy_key
+from tests.integration.test_rendition_definers import policies as _policies
+from tests.integration.test_submit_definer import submit
+from tests.support.bearer import TestBearerResolver
+from tests.support.blobs import MemoryBlobStore
+from tests.support.fake_converter import INFO, TOKEN, FakeConverter
+from tests.support.principals import KH_CONFIG, alice_all
+from tests.support.processed import make_upload
+
+pytestmark = pytest.mark.integration
+admin = _admin
+policies = _policies
+
+PDF = "application/pdf"
+CFG = ProcessingConfig(ocr_lang="eng+hun", max_pages=100, max_tokens=512, document_timeout=600)
+
+
+@pytest.fixture
+def blobs() -> MemoryBlobStore:
+    return MemoryBlobStore()
+
+
+@pytest.fixture
+def fake() -> FakeConverter:
+    return FakeConverter()
+
+
+@pytest.fixture
+def deps(app_settings, kh_config, app_pool, indexer_pool, blobs) -> Deps:
+    return Deps(settings=app_settings, config=kh_config, app_pool=app_pool, indexer_pool=indexer_pool,
+                bearer=TestBearerResolver(kh_config), blobs=blobs, embedder=FakeEmbedder(1024))
+
+
+def lane(indexer_pool, blobs, fake: FakeConverter, client: ConverterClient | None = None) -> Worker:
+    return Worker(indexer_pool, None, FakeEmbedder(1024), KH_CONFIG, blobs, chunker_version=1,
+                  kinds=("process_revision",), converter=client or fake.client(), processing_config=CFG)
+
+
+def main_lane(indexer_pool, blobs) -> Worker:
+    return Worker(indexer_pool, None, FakeEmbedder(1024), KH_CONFIG, blobs, chunker_version=1,
+                  kinds=("index_document",))
+
+
+async def drain(w: Worker) -> int:
+    n = 0
+    while await w.run_once():
+        n += 1
+    return n
+
+
+def submit_pdf(admin, cluster, data: bytes, policy: str = "auto", ref: str = "drive:specs/p", **rev) -> dict:
+    upload = make_upload(admin, key_sub=key_sub(policy), policy=policy, audience="all", content_type=PDF,
+                         data=data)
+    with policy_key(cluster, policy) as key:
+        return submit(key, ref=ref, policy=policy, upload=str(upload), blob_key="",
+                      sha256=hashlib.sha256(data).hexdigest(), size=len(data), content_type=PDF, **rev)
+
+
+def renditions(admin, doc: str) -> list[tuple]:
+    return admin.execute("SELECT state, quality, job_id FROM kh.renditions WHERE document_id = %s"
+                         " ORDER BY created_at", (doc,)).fetchall()
+
+
+def chunk_rows(admin, doc: str) -> list[tuple]:
+    return admin.execute(
+        "SELECT text, heading_path, page_from, page_to, locator, rendition_id, audience FROM kh.chunks"
+        " WHERE document_id = %s ORDER BY ordinal", (doc,)).fetchall()
+
+
+async def publish(admin, fresh_db, blobs, indexer_pool, fake, data=b"%PDF-1.7 e2e", **kw) -> dict:
+    got = submit_pdf(admin, fresh_db, data, **kw)
+    await drain(lane(indexer_pool, blobs, fake))
+    await drain(main_lane(indexer_pool, blobs))
+    return got
+
+
+async def test_auto_policy_publishes_after_a_passed_rendition_end_to_end(
+    admin, fresh_db, policies, blobs, fake, indexer_pool, mcp_client
+):
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 e2e")
+    assert got["processing"] is True and got["state"] == "pending"
+    assert await drain(lane(indexer_pool, blobs, fake)) == 1
+    assert await drain(main_lane(indexer_pool, blobs)) == 1
+    assert [s for s, _q, _j in renditions(admin, got["document_id"])] == ["passed"]
+    res = await mcp_client.call(alice_all, "search", {"query": "leltárt"})
+    assert not res.is_error, res.text
+    assert any("őrző" in h["snippet"] for h in res.data["hits"]), res.text
+    doc = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{got['document_id']}"})
+    assert not doc.is_error, doc.text
+
+
+async def test_auto_policy_does_not_publish_before_conversion(
+    admin, fresh_db, policies, blobs, fake, indexer_pool, mcp_client
+):
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 early")
+    doc = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{got['document_id']}"})
+    assert doc.is_error and "not found" in doc.text.lower()
+    assert await drain(main_lane(indexer_pool, blobs)) == 0  # the process job is not the main lane's
+
+
+async def test_partial_conversion_is_held(admin, fresh_db, policies, blobs, fake, indexer_pool):
+    fake.mode = "partial"
+    got = await publish(admin, fresh_db, blobs, indexer_pool, fake)
+    ((state, quality, _job),) = renditions(admin, got["document_id"])
+    assert state == "degraded" and quality["reasons"] == ["partial", "page"]
+    # the converter's message ("page 2 failed") is not stored: it could quote the document
+    (diagnostics,) = admin.execute("SELECT diagnostics FROM kh.renditions WHERE document_id = %s",
+                                   (got["document_id"],)).fetchone()
+    assert diagnostics["errors"] == [{"category": "page", "message": "a page could not be converted"}]
+    assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s",
+                         (got["revision_id"],)).fetchone() == ("pending",)
+    assert chunk_rows(admin, got["document_id"]) == []
+
+
+async def test_converter_503_retries_job(admin, fresh_db, policies, blobs, fake, indexer_pool):
+    fake.mode = "convert503"
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 flaky")
+    w = lane(indexer_pool, blobs, fake)
+    assert await w.run_once() is True
+    ((state, _q, _j),) = renditions(admin, got["document_id"])
+    assert state == "queued"
+    job = admin.execute("SELECT state, attempts, last_error FROM kh.index_jobs"
+                        " WHERE kind = 'process_revision'").fetchone()
+    assert job[0] == "failed" and job[1] == 1 and "ConverterUnavailable" in job[2]
+    fake.mode = "success"
+    admin.execute("UPDATE kh.index_jobs SET run_after = now() WHERE kind = 'process_revision'")
+    assert await w.run_once() is True
+    assert [s for s, _q, _j in renditions(admin, got["document_id"])] == ["passed"]
+    assert admin.execute("SELECT state FROM kh.index_jobs WHERE kind = 'process_revision'"
+                         ).fetchone() == ("done",)
+
+
+async def test_last_unavailable_attempt_fails_the_rendition(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    fake.mode = "convert503"
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 down")
+    admin.execute("UPDATE kh.index_jobs SET attempts = 4 WHERE kind = 'process_revision'")
+    assert await lane(indexer_pool, blobs, fake).run_once() is True
+    ((state, quality, _j),) = renditions(admin, got["document_id"])
+    assert state == "failed" and quality["reasons"] == ["converter_error"]
+    assert admin.execute("SELECT state, attempts FROM kh.index_jobs WHERE kind = 'process_revision'"
+                         ).fetchone() == ("failed", 5)
+    assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s",
+                         (got["revision_id"],)).fetchone() == ("pending",)
+
+
+def other_job(admin, lease: str) -> int:
+    return admin.execute(
+        "INSERT INTO kh.index_jobs (kind, payload, state, attempts, lease_until)"
+        f" VALUES ('process_revision', '{{}}', 'running', 1, now() + interval '{lease}') RETURNING id"
+    ).fetchone()[0]
+
+
+def seed_rendition(admin, got: dict, data: bytes, fake: FakeConverter, job: int) -> str:
+    rid = str(uuid.uuid4())
+    admin.execute(
+        "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, job_id)"
+        " VALUES (%s, %s, %s, %s, 'docling', 'running', %s)",
+        (rid, got["document_id"], hashlib.sha256(data).hexdigest(), config_hash(CFG, fake.info), job))
+    return rid
+
+
+async def test_rendition_owned_by_live_job_is_skipped(admin, fresh_db, policies, blobs, fake, indexer_pool):
+    data = b"%PDF-1.7 owned"
+    got = submit_pdf(admin, fresh_db, data)
+    owner = other_job(admin, "1 hour")
+    seed_rendition(admin, got, data, fake, owner)
+    assert await lane(indexer_pool, blobs, fake).run_once() is True
+    assert fake.calls == []
+    assert renditions(admin, got["document_id"])[0][0] == "running"
+
+
+async def test_rendition_of_dead_job_is_taken_over(admin, fresh_db, policies, blobs, fake, indexer_pool):
+    data = b"%PDF-1.7 dead"
+    got = submit_pdf(admin, fresh_db, data)
+    owner = other_job(admin, "-1 minute")
+    seed_rendition(admin, got, data, fake, owner)
+    assert await lane(indexer_pool, blobs, fake).run_once() is True
+    assert len(fake.calls) == 1
+    ((state, _q, job),) = renditions(admin, got["document_id"])
+    assert state == "passed" and job != owner
+
+
+async def test_reindex_without_rendition_id_uses_active_rendition(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    got = await publish(admin, fresh_db, blobs, indexer_pool, fake)
+    before = chunk_rows(admin, got["document_id"])
+    assert before
+    admin.execute("DELETE FROM kh.chunks WHERE document_id = %s", (got["document_id"],))
+    admin.execute("INSERT INTO kh.index_jobs (kind, payload) VALUES ('index_document',"
+                  " jsonb_build_object('revision_id', %s::text))", (got["revision_id"],))
+    await drain(main_lane(indexer_pool, blobs))
+    assert chunk_rows(admin, got["document_id"]) == before
+
+
+async def test_move_document_reindexes_processed_document(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    admin.execute("INSERT INTO kh.groups (name) VALUES ('ops') ON CONFLICT DO NOTHING")
+    got = await publish(admin, fresh_db, blobs, indexer_pool, fake)
+    before = chunk_rows(admin, got["document_id"])
+    admin.execute("SELECT kh.move_document(%s, 'all', 'ops')", (got["document_id"],))
+    await drain(main_lane(indexer_pool, blobs))
+    after = chunk_rows(admin, got["document_id"])
+    assert len(after) == len(before) and {r[6] for r in after} == {"ops"}
+    assert [r[:6] for r in after] == [r[:6] for r in before]
+
+
+async def test_converter_failure_marks_rendition_failed(admin, fresh_db, policies, blobs, fake, indexer_pool):
+    fake.mode = "failure"
+    got = await publish(admin, fresh_db, blobs, indexer_pool, fake)
+    ((state, quality, _job),) = renditions(admin, got["document_id"])
+    assert state == "failed" and quality["reasons"] == ["corrupt"]
+    assert admin.execute("SELECT artifacts FROM kh.renditions").fetchone() == ({},)
+    assert admin.execute("SELECT count(*) FROM kh.audit_events WHERE action = 'rendition_failed'"
+                         ).fetchone() == (1,)
+    assert chunk_rows(admin, got["document_id"]) == []
+
+
+async def test_converter_timeout_fails_the_rendition_with_timeout_total(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/info":
+            return httpx.Response(200, json=INFO)
+        raise httpx.ReadTimeout("slow", request=request)
+
+    client = ConverterClient("http://converter.test", TOKEN, transport=httpx.MockTransport(handler))
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 slow")
+    await drain(lane(indexer_pool, blobs, fake, client))
+    ((state, quality, _job),) = renditions(admin, got["document_id"])
+    assert state == "failed" and quality["reasons"] == ["timeout_total"]
+    assert admin.execute("SELECT detail FROM kh.audit_events WHERE action = 'rendition_failed'"
+                         ).fetchone()[0]["reasons"] == ["timeout_total"]
+
+
+async def test_same_content_reuses_rendition(admin, fresh_db, policies, blobs, fake, indexer_pool):
+    data = b"%PDF-1.7 same"
+    first = await publish(admin, fresh_db, blobs, indexer_pool, fake, data=data)
+    second = submit_pdf(admin, fresh_db, data, title="Spec renamed")
+    assert second["document_id"] == first["document_id"] and second["state"] == "pending"
+    await drain(lane(indexer_pool, blobs, fake))
+    await drain(main_lane(indexer_pool, blobs))
+    assert len(fake.calls) == 1  # no second conversion for the same content
+    assert len(renditions(admin, first["document_id"])) == 1
+    assert admin.execute("SELECT published_revision FROM kh.documents WHERE id = %s",
+                         (first["document_id"],)).fetchone() == (uuid.UUID(second["revision_id"]),)
+    assert chunk_rows(admin, first["document_id"])
+
+
+async def test_table_chunk_keeps_its_header(admin, fresh_db, policies, blobs, fake, indexer_pool):
+    got = await publish(admin, fresh_db, blobs, indexer_pool, fake)
+    tables = [r for r in chunk_rows(admin, got["document_id"]) if r[4]["table"]]
+    assert tables and all(r[0].startswith("Tétel | Db") for r in tables)
+
+
+async def test_chunks_carry_pages_and_locator(admin, fresh_db, policies, blobs, fake, indexer_pool):
+    got = await publish(admin, fresh_db, blobs, indexer_pool, fake)
+    rows = chunk_rows(admin, got["document_id"])
+    assert [(r[1], r[2], r[3]) for r in rows] == [("Jelentés", 1, 1), ("Jelentés", 2, 2)]
+    assert rows[0][4] == {"table": None, "boxes": [[1, 72.0, 700.0, 520.0, 680.0]]}
+    assert rows[1][4]["table"] == "#/tables/0"
+    active = admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s",
+                           (got["document_id"],)).fetchone()[0]
+    assert {r[5] for r in rows} == {active}
+    assert json.dumps(rows[0][0]) and "őrző" in rows[0][0]
+
+
+def settings_with(tmp_path, token: bytes | None, url: str | None = "http://kh-convert:8090"):
+    path = tmp_path / f"token{uuid.uuid4().hex}"
+    if token is not None:
+        path.write_bytes(token)
+    return SimpleNamespace(processing_enabled=url is not None, converter_url=url, converter_token_file=path,
+                           converter_timeout_seconds=900, converter_max_response_bytes=67108864)
+
+
+def test_converter_client_needs_a_token_file_of_32_bytes(tmp_path):
+    assert make_converter_client(settings_with(tmp_path, None, url=None)) is None
+    assert isinstance(make_converter_client(settings_with(tmp_path, b"k" * 32 + b"\n")), ConverterClient)
+    with pytest.raises(ValueError, match="cannot be read"):
+        make_converter_client(settings_with(tmp_path, None))
+    with pytest.raises(ValueError, match="at least 32 bytes"):
+        make_converter_client(settings_with(tmp_path, b"short\n"))

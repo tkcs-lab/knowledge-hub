@@ -7,11 +7,12 @@ from datetime import UTC, date, datetime, timedelta
 import psycopg
 import pytest
 
-from knowledge_hub.jobs.daily import purge_documents, purge_identity, run_daily
+from knowledge_hub.jobs.daily import purge_documents, purge_identity, purge_uploads, run_daily
 from knowledge_hub.jobs.requeue import requeue_embeddings
 from knowledge_hub.jobs.usage import purge_usage
-from tests.support.blobs import MemoryBlobStore
-from tests.support.seed import add_chunk, add_doc, add_record, add_usage
+from tests.support.blobs import SEEDED_BODIES, MemoryBlobStore
+from tests.support.processed import make_upload
+from tests.support.seed import add_chunk, add_doc, add_policy, add_record, add_usage
 
 DB = "kh_fresh"
 
@@ -98,11 +99,12 @@ async def test_daily_prints_the_usage_purge(world, deps, capsys):
     with conn_for(world) as conn:
         add_usage(conn, at=datetime.now(UTC) - timedelta(days=200))
     assert await _daily(deps) == 0
-    first, second = capsys.readouterr().out.strip().splitlines()
+    first, second, third = capsys.readouterr().out.strip().splitlines()
     assert first.endswith(
         "usage events purged: 1; dataset history rows purged: 0; records purged: skipped (no blob store)"
     )
     assert second == "documents purged: skipped (no blob store)"
+    assert third == "uploads purged: skipped (no blob store)"
 
 
 async def test_purge_identity_removes_expired_oauth_state(world, indexer_pool):
@@ -167,3 +169,58 @@ async def test_document_blob_failures_are_counted(world, indexer_pool):
             (doc,),
         )
     assert await purge_documents(indexer_pool, Failing(), 90) == (1, 1)
+
+
+async def test_daily_purges_expired_uploads(world, indexer_pool):
+    blobs = MemoryBlobStore()
+    common = dict(key_sub="key:k", policy="pdfs", audience="all", content_type="application/pdf")
+    with conn_for(world) as conn:
+        add_policy(conn, "pdfs", "all", kind="document", content_types=["application/pdf"])
+        make_upload(conn, data=b"%PDF-1 expired", expires_in=timedelta(hours=-1), **common)
+        live = make_upload(conn, data=b"%PDF-1 live", **common)
+        old_used = make_upload(conn, data=b"%PDF-1 old used", consumed=True, **common)
+        new_used = make_upload(conn, data=b"%PDF-1 new used", consumed=True, **common)
+        used_expired = make_upload(conn, data=b"%PDF-1 used expired", consumed=True,
+                                   expires_in=timedelta(hours=-1), **common)
+        conn.execute("UPDATE kh.uploads SET consumed_at = now() - interval '8 days' WHERE id = %s",
+                     (old_used,))
+        keys = dict(conn.execute("SELECT id, blob_key FROM kh.uploads").fetchall())
+    for key in keys.values():
+        await blobs.put(key, SEEDED_BODIES.pop(key), "application/pdf")
+    assert await purge_uploads(indexer_pool, blobs) == (1, 1, 0)
+    with conn_for(world) as conn:
+        left = {r[0] for r in conn.execute("SELECT id FROM kh.uploads").fetchall()}
+    assert left == {live, new_used, used_expired}
+    # the expired upload's blob goes; a consumed upload's blob is a revision blob and stays
+    assert set(blobs.objects) == {keys[live], keys[old_used], keys[new_used], keys[used_expired]}
+    assert await purge_uploads(indexer_pool, blobs) == (0, 0, 0)
+
+
+async def test_daily_deletes_derived_artifacts_of_purged_documents(world, indexer_pool):
+    blobs = MemoryBlobStore()
+    now = datetime.now(UTC)
+    with conn_for(world) as conn:
+        old = add_doc(conn, source="drive", source_ref="old", policy="p", state="withdrawn",
+                      withdrawn_at=now - timedelta(days=91), revision=False)
+        live = add_doc(conn, source="drive", source_ref="live", policy="p", revision=False)
+    kept = [f"derived/{live}/sha/cfg/content.md", f"derived/{old}x/sha/cfg/content.md"]  # not under old/
+    gone = [f"derived/{old}/sha/cfg/{name}" for name in ("content.md", "document.json.gz", "chunks.json.gz")]
+    for key in (*kept, *gone, f"derived/{old}/sha2/cfg2/content.md"):
+        await blobs.put(key, b"x", "text/markdown")
+    gone.append(f"derived/{old}/sha2/cfg2/content.md")
+    assert await purge_documents(indexer_pool, blobs, 90) == (1, 0)
+    assert sorted(blobs.objects) == sorted(kept)
+    assert await purge_documents(indexer_pool, blobs, 90) == (0, 0)
+
+
+async def test_derived_artifact_delete_failures_are_counted(world, indexer_pool):
+    class Failing(MemoryBlobStore):
+        async def delete(self, key):
+            raise OSError("down")
+
+    blobs = Failing()
+    with conn_for(world) as conn:
+        old = add_doc(conn, source="drive", source_ref="old", policy="p", state="withdrawn",
+                      withdrawn_at=datetime.now(UTC) - timedelta(days=100), revision=False)
+    await MemoryBlobStore.put(blobs, f"derived/{old}/sha/cfg/content.md", b"x", "text/markdown")
+    assert await purge_documents(indexer_pool, blobs, 90) == (1, 1)

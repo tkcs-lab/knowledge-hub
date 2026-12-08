@@ -52,19 +52,28 @@ async def submit(
     ``doc_fields`` holds ``source`` and ``source_ref`` (and optionally ``id``); ``rev_fields`` the revision
     metadata including ``policy`` and ``content_type``. The server sets ``id``, ``blob_key``, ``sha256``
     and ``size``.
+
+    With ``rev_fields["upload"]`` (plan 111, 3.6) the upload's blob is the content: nothing is written or
+    deleted here, ``rev_fields`` carries the upload's ``sha256`` and ``size``, ``blob_key`` is sent empty
+    and the definer takes the key from the upload row.
     """
     blobs = call.deps.blobs
     if blobs is None:
         raise RuntimeError("no blob store configured")
     if len(body) > call.deps.settings.max_record_bytes:
         raise TooLargeError(len(body))
-    sha = hashlib.sha256(body).hexdigest()
     doc_id = str(doc_fields.get("id") or uuid.uuid4())
     rev_id = str(uuid.uuid4())
-    key = blob_key(doc_id, rev_id, sha)
     doc = {**doc_fields, "id": doc_id}
-    rev = {**rev_fields, "id": rev_id, "blob_key": key, "sha256": sha, "size": len(body)}
-    await blobs.put_new(key, body, str(rev.get("content_type") or "text/markdown"))
+    uploaded = bool(rev_fields.get("upload"))
+    if uploaded:
+        key = ""
+        rev = {**rev_fields, "id": rev_id, "blob_key": ""}
+    else:
+        sha = hashlib.sha256(body).hexdigest()
+        key = blob_key(doc_id, rev_id, sha)
+        rev = {**rev_fields, "id": rev_id, "blob_key": key, "sha256": sha, "size": len(body)}
+        await blobs.put_new(key, body, str(rev.get("content_type") or "text/markdown"))
     try:
         async with call.conn.cursor() as cur:
             await cur.execute(
@@ -72,10 +81,11 @@ async def submit(
             )
             row = await cur.fetchone()
     except BaseException:
-        await _drop(blobs, key)
+        if not uploaded:
+            await _drop(blobs, key)
         raise
     out = row[0]
-    if out.get("unchanged"):
+    if out.get("unchanged") and not uploaded:
         await _drop(blobs, key)  # the published or pending revision already holds this content
     return SubmitResult(
         document_id=str(out["document_id"]),

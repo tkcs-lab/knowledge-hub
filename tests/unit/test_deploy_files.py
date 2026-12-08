@@ -34,6 +34,14 @@ def test_dockerfile():
     assert re.search(r'^CMD\s+\["serve"\]', text, re.M)
 
 
+def test_convert_image_pip_ignores_pip_config_and_environment():
+    text = (ROOT / "Dockerfile.convert").read_text().replace("\\\n", " ")
+    installs = re.findall(r"[^&\n]*pip install[^&\n]*", text)
+    assert len(installs) == 2
+    for command in installs:
+        assert "PIP_CONFIG_FILE=/dev/null python -m pip install --isolated " in command, command
+
+
 def test_backup_script_syntax():
     subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
 
@@ -78,8 +86,8 @@ def test_compose_example_networks():
         if name != "egress":
             assert data["networks"][name]["internal"] is True
     assert not (data["networks"]["egress"] or {}).get("internal", False)
-    assert set(data["networks"]) == {"db", "kh", "egress"}
-    assert used == {"db", "kh", "egress"}
+    assert set(data["networks"]) == {"db", "kh", "egress", "convert"}
+    assert used == {"db", "kh", "egress", "convert"}
     assert "egress" not in data["services"]["ollama"]["networks"]
 
 
@@ -116,6 +124,34 @@ def test_compose_example_ollama_and_image():
     assert env["OLLAMA_NUM_PARALLEL"] == "1"
     assert env["OLLAMA_KEEP_ALIVE"] == "-1"
     assert data["volumes"]["ollama-models"]["name"] == "kh-ollama-models"
+
+
+def test_compose_example_convert_service():
+    data = _compose()
+    svc = data["services"]["kh-convert"]
+    # The converter parses untrusted files: no database, no egress, only the network it shares with the hub.
+    assert svc["networks"] == ["convert"]
+    assert "db" not in svc["networks"] and "egress" not in svc["networks"]
+    assert data["networks"]["convert"]["internal"] is True
+    assert "convert" in data["services"]["knowledge-hub"]["networks"]
+    for other in ("knowledge-hub-directory", "knowledge-hub-panel", "ollama"):
+        assert "convert" not in data["services"][other]["networks"]
+    assert svc["read_only"] is True and svc["cap_drop"] == ["ALL"]
+    assert svc["mem_limit"] == "7g" and svc["pids_limit"] == 256
+    # Only the token, as a file: no database or blob-store secret.
+    assert svc["secrets"] == ["kh_convert_token"]
+    assert svc["environment"]["KHC_TOKEN_FILE"] == "/run/secrets/kh_convert_token"
+    assert data["secrets"]["kh_convert_token"] == {"file": "/etc/stack-secrets/kh_convert_token"}
+    assert not [k for k in svc["environment"] if k.startswith("KH_")]
+    text = COMPOSE.read_text()
+    assert "# KH_CONVERTER_URL:" in text
+    assert "# KH_CONVERTER_TOKEN_FILE: /run/secrets/kh_convert_token" in text
+
+
+def test_example_config_documents_pdf_policy():
+    text = (ROOT / "deploy" / "kh.example.yaml").read_text()
+    assert "application/pdf" in text
+    assert all(line.lstrip().startswith("#") for line in text.splitlines() if "application/pdf" in line)
 
 
 def test_compose_example_config_passes():

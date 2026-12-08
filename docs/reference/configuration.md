@@ -158,6 +158,38 @@ A partial S3 setting is a startup error. With no S3 setting `ingest_record`, `sy
 | `KH_BI_ENABLED` | `false` | `true` allows `kh dataset bi-role` (read-only per-group database logins for BI tools; see the runbook, "BI access"). The command also needs `KH_SETUP_PG_ADMIN_DSN_FILE`. |
 | `KH_METRICS_TOKEN_FILE` | none | Bearer token for `/metrics`. Without it the route does not exist. The file is read on every request, so the token can be rotated. |
 
+### Document processing
+
+Uploads and the converter ([document processing](../guides/document-processing.md)). Processing is on only when `KH_CONVERTER_URL` is set, together with the token file (else exit 2: `KH_CONVERTER_URL and KH_CONVERTER_TOKEN_FILE are set together`).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KH_CONVERTER_URL` | none | `http` or `https` URL of `kh-convert`, for example `http://kh-convert:8090`. Unset: uploads answer 503. |
+| `KH_CONVERTER_TOKEN_FILE` | none | File with the bearer token (at least 32 bytes); the same file as the converter's `KHC_TOKEN_FILE`. |
+| `KH_CONVERTER_TIMEOUT_SECONDS` | `900` | 60 to 7200: time limit of one converter call; above it the rendition fails with `timeout_total`. |
+| `KH_CONVERTER_MAX_RESPONSE_BYTES` | `67108864` | 1048576 to 268435456: largest converter answer. |
+| `KH_MAX_ORIGINAL_BYTES` | `52428800` | 1 to 209715200: largest upload (413 above it). |
+| `KH_UPLOAD_CONCURRENCY` | `2` | 1 to 8: uploads read at the same time (429 after 5 s). |
+| `KH_UPLOAD_TTL_HOURS` | `24` | 1 to 168: how long an unused upload lives; `kh daily` deletes it. |
+| `KH_UPLOADS_PER_KEY` | `50` | 1 to 1000: open uploads one key may hold. |
+| `KH_PROCESSING_OCR_LANG` | `eng+hun` | OCR languages, `^[a-z]{3}(\+[a-z]{3})*$`; the image holds `eng` and `hun` only. |
+| `KH_PROCESSING_MAX_PAGES` | `1000` | 1 to 5000: more pages fail with `too_many_pages`. |
+| `KH_PROCESSING_MAX_TOKENS` | `512` | 128 to 2048: chunk size in bge-m3 tokens. |
+| `KH_PROCESSING_DOCUMENT_TIMEOUT` | `600` | 30 to 7200, sent to the converter; must be below `KH_CONVERTER_TIMEOUT_SECONDS`, else start fails. |
+| `KH_PROCESSING_LEASE_SECONDS` | `1200` | 120 to 14400: lease of a conversion job in the processing lane. |
+
+`KH_PROCESSING_OCR_LANG`, `_MAX_PAGES`, `_MAX_TOKENS` and `_DOCUMENT_TIMEOUT` are part of the rendition's configuration hash: changing one means `kh reprocess`. Uploads also need `KH_ALLOWED_HOSTS`.
+
+**Converter (`kh-convert`, environment only).**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KHC_TOKEN_FILE` | required | File with the bearer token (at least 32 bytes). |
+| `KHC_ARTIFACTS_PATH` | `/opt/kh-convert/models` | Baked-in models and the bge-m3 tokenizer. |
+| `KHC_MAX_BYTES` | `52428800` | Largest accepted body. |
+| `KHC_MEMORY_BYTES` | `6442450944` | Resident memory limit of one conversion; the child is killed above it. |
+| `KHC_PORT` | `8090` | Listening port. |
+
 ### Usage log
 
 | Variable | Default | Meaning |
@@ -167,9 +199,7 @@ A partial S3 setting is a startup error. With no S3 setting `ingest_record`, `sy
 
 `KH_CURSOR_KEY_FILE` is also the source of the searcher hash stored with each event, so rotating it resets the distinct-people counts of the usage log.
 
-Removed settings (a leftover one is ignored like any unknown `KH_*` variable): every setting of the Git server (URL, tokens, organisation), the push webhook secret, the technical-repo poll, the setup credentials for the Git server and for Slack hooks, `KH_TIER_WEIGHTS` (the weights are the `weight` of each category in `kh.yaml`), `KH_PROPOSE_MAX_BYTES`, `KH_PROPOSE_MAX_OPEN`, `KH_DEFAULT_REVIEW_DAYS` (still read, nothing uses it), `KH_MAX_RAW_BYTES` (renamed), every `KH_AGENT_*`, `KH_CI_STATUS_LOGINS`, `KH_PROMOTION_DAILY_LIMIT`, `KH_SUPERSEDED_WEIGHT`, `KH_DISPUTED_WEIGHT` and `KH_GRIST_*`. The exact names are listed in the [runbook](../guides/runbook.md), "Cut-over to the unified model".
-
-New settings: `KH_DB_REVIEW_PASSWORD_FILE`, `KH_REVIEW_KEY_FILE`, `KH_REVIEW_SESSION_MINUTES` and `KH_DOCUMENT_PURGE_DAYS`.
+Removed settings (a leftover one is ignored like any unknown `KH_*` variable): every setting of the Git server (URL, tokens, organisation), the push webhook secret, the technical-repo poll, the setup credentials for the Git server and for Slack hooks, `KH_TIER_WEIGHTS` (the weights are the `weight` of each category in `kh.yaml`), `KH_PROPOSE_MAX_BYTES`, `KH_PROPOSE_MAX_OPEN`, `KH_DEFAULT_REVIEW_DAYS` (still read, nothing uses it), `KH_MAX_RAW_BYTES` (renamed), every `KH_AGENT_*`, `KH_CI_STATUS_LOGINS`, `KH_PROMOTION_DAILY_LIMIT`, `KH_SUPERSEDED_WEIGHT`, `KH_DISPUTED_WEIGHT` and `KH_GRIST_*`. The exact names are listed in the [runbook](../guides/runbook.md), "Cut-over to the unified model". New settings: `KH_DB_REVIEW_PASSWORD_FILE`, `KH_REVIEW_KEY_FILE`, `KH_REVIEW_SESSION_MINUTES` and `KH_DOCUMENT_PURGE_DAYS`.
 
 ## Commands
 
@@ -193,11 +223,15 @@ New settings: `KH_DB_REVIEW_PASSWORD_FILE`, `KH_REVIEW_KEY_FILE`, `KH_REVIEW_SES
 | `kh dataset create\|add-column\|rename-column\|drop-column\|set-flags\|set-choices\|set\|import\|list\|show\|bi-role` | Define and change datasets and their columns, load a CSV file, and manage BI logins; administrators only (`--by` must be in `admins`; `list`, `show` and `bi-role list` need no `--by`). `--config` defaults to `KH_CONFIG_FILE`. Prints `dataset: <done>` or `dataset: <reason>`; exit 0 done, 1 refused, 2 bad arguments (a `drop-column` or history removal without `--yes`, `--finish` without `--sync-id`, a malformed `--sync-id`). Details are in the runbook, "Datasets" and "BI access", and in [feeds](../guides/feeds.md). |
 | `kh move ID --from G --to H --by EMAIL [--config FILE]` | Move a record (`rec:<uuid>`) or a document (`doc:<uuid>`) from group G to group H at once; both keep their id, a document keeps its revisions. `--by` must be in `admins` of `kh.yaml` and is attribution only; the administrator need not hold either group. Prints one JSON line. Exit 0 moved; 1 refused (`move: <email> is not an administrator` or the refusal text); 2 bad arguments or config. Audited as `moved`. |
 | `kh authority set ID CATEGORY --by EMAIL [--config FILE]` | Set the authority of `doc:<uuid>` or `rec:<uuid>` to a category of `kh.yaml`. `--by` must be in `admins`. Prints `{"authority": ..., "id": ...}`; exit 0 done, 1 refused (`authority: not found`, `authority: <email> is not an administrator`, a dataset mirror record), 2 bad arguments or config. Audited as `authority_changed`. |
-| `kh audit list [--since YYYY-MM-DD] [--action A] [--target ID] [--limit N]` | Print audit events as JSON lines, newest first (default `--limit` 1000), as `kh_indexer`. Actions: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`. Exit 2 on an error. |
+| `kh audit list [--since YYYY-MM-DD] [--action A] [--target ID] [--limit N]` | Print audit events as JSON lines, newest first (default `--limit` 1000), as `kh_indexer`. Actions: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`, `rendition_held`, `rendition_failed`, `rendition_activated`. Exit 2 on an error. |
 | `kh reindex [--doc doc:<uuid>] [--check]` | Queue one `index_document` job per published document (or one document), which the hub's worker runs; prints `queued N`. `--check` queues nothing and lists published documents without chunks of their published revision (`doc:<id>: no chunks of its published revision`); exit 1 when it lists any. Replaces `kh rebuild` and `kh check`. |
 | `kh records restore --audience G --source S [--prefix P] [--since ISO] --by EMAIL [--config FILE]` | Undo a wrong removal: make the records that `delete_records` hid in group G and source S live again (only those hidden by `delete_records`, never one that the purge has claimed). `--prefix` limits it to `source_ref` values that start with P, `--since` (ISO 8601 with a time zone) to records hidden at or after that time. `--by` must be in `admins` of `kh.yaml`. Prints `{"restored": N}`. Exit 0 done; 1 refused; 2 bad arguments or config. |
-| `kh daily` | Recompute the `stale` flags, purge expired OAuth rows, delete usage events past `KH_USAGE_RETENTION_DAYS` and dataset history versions past `KH_DATASET_HISTORY_DAYS`, delete the records that `delete_records` hid more than `KH_RECORD_PURGE_DAYS` ago (row, chunks and S3 body) and the documents withdrawn more than `KH_DOCUMENT_PURGE_DAYS` ago (rows, revisions, blobs). It prints `stale flags changed: N; identity rows purged: N; usage events purged: N; dataset history rows purged: N; records purged: N` (ending `; records purged: skipped (no blob store)` without an S3 store, and gaining `; record blobs failed: M` when M is above 0) and a second line `documents purged: N` (with `; document blobs failed: M` likewise). |
+| `kh daily` | Recompute the `stale` flags, purge expired OAuth rows, delete usage events past `KH_USAGE_RETENTION_DAYS` and dataset history versions past `KH_DATASET_HISTORY_DAYS`, delete the records that `delete_records` hid more than `KH_RECORD_PURGE_DAYS` ago (row, chunks and S3 body), the documents withdrawn more than `KH_DOCUMENT_PURGE_DAYS` ago (rows, revisions, blobs, derived artifacts) and the uploads that no revision consumed within `KH_UPLOAD_TTL_HOURS` (prints `uploads purged: N expired, M consumed`). It prints `stale flags changed: N; identity rows purged: N; usage events purged: N; dataset history rows purged: N; records purged: N` (ending `; records purged: skipped (no blob store)` without an S3 store, and gaining `; record blobs failed: M` when M is above 0) and a second line `documents purged: N` (with `; document blobs failed: M` likewise). |
 | `kh requeue-embeddings` | Queue an `embed_record` job for every record without chunks. |
+| `kh reprocess (--doc doc:<uuid> \| --content-type T \| --all) [--limit N] [--dry-run] [--retry-failed]` and `kh reprocess --cancel-queued` | Queue a conversion for each processed document whose original has no rendition with the current configuration; prints `queued N` (`would queue N` with `--dry-run`; `--limit` default 1000). `--retry-failed` first deletes the failed renditions of the selection. `--cancel-queued` deletes every queued conversion job and prints `cancelled N`. Needs `KH_CONVERTER_URL` (not for `--cancel-queued`). Exit 2 on an error. |
+| `kh renditions list [--doc ID] [--state S] [--limit 100]` and `kh renditions show RENDITION` | Print rendition rows as JSON lines (state, quality, diagnostics, versions, artifact keys; no content). |
+| `kh bench-processing DIR --out FILE` | Convert each processed file of a folder once and write JSON lines plus a summary line: pages, characters, tables, chunks, seconds, peak memory, state, reasons. File names become 12 hex characters of an HMAC-SHA256 under a random key of the run; no content. Needs `KH_CONVERTER_URL`. |
+| `kh eval-search QUERIES.yaml --group G --out FILE` | Run `search` as a development caller of group G for a list of `{query, expect, lang}` and write recall@5, recall@10 and MRR, overall and per language. |
 
 Exit 2 means a settings or config error. Exit 75 of `kh serve` and `kh directory sync --every` is not an error: `kh.yaml` changed validly and the process leaves so that the container restarts it with the new file. The comparison ignores comments, formatting and `admins`, and a change must be seen on two polls in a row. Without a restart policy (`restart: unless-stopped` in the compose example) the process stays down.
 

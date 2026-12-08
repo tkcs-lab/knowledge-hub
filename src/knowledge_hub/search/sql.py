@@ -93,6 +93,7 @@ WITH hidden AS (
 {low_lists},
 scored AS (
   SELECT c.id, c.owner_key, c.authority, c.stale, c.text, c.document_id, c.record_id,
+         c.heading_path, c.page_from, c.page_to, c.rendition_id, rn.state AS rendition_state,
          (h.owner_key IS NOT NULL) AS outdated,
          m.rrf * a.weight
                * CASE WHEN h.owner_key IS NOT NULL THEN %(stale_weight)s
@@ -109,6 +110,7 @@ scored AS (
     JOIN kh.authority a ON a.name = c.authority
     LEFT JOIN hidden h ON h.owner_key = c.owner_key
     LEFT JOIN kh.documents od ON od.id = c.document_id
+    LEFT JOIN kh.renditions rn ON rn.id = c.rendition_id
 ),
 best AS (
   SELECT DISTINCT ON (owner_key) * FROM scored ORDER BY owner_key, score DESC, id
@@ -131,6 +133,7 @@ meta AS (
     FROM (SELECT name FROM kh.authority ORDER BY rank DESC LIMIT 1) top
 )
 SELECT p.id, p.owner_key, p.authority, p.stale, p.outdated, p.text, p.score, p.similarity,
+       p.document_id, p.heading_path, p.page_from, p.page_to, p.rendition_id, p.rendition_state,
        d.superseded_by AS doc_superseded_by, d.source AS doc_source, d.source_url AS doc_source_url,
        d.title AS doc_title, d.audience AS doc_audience, d.labels AS doc_labels,
        r.title AS rec_title, r.audience AS rec_audience, r.labels AS rec_labels,

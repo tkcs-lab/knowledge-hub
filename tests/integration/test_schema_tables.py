@@ -24,16 +24,17 @@ EXPECTED = {
     "documents": ["id", "doc_key", "audience", "title", "labels", "review_by",
                   "stale", "indexed_at", "updated_at", "supersedes",
                   "superseded_by", "authority", "source", "source_ref", "policy",
-                  "published_revision", "source_url", "withdrawn_at", "state"],
+                  "published_revision", "source_url", "withdrawn_at", "state", "active_rendition"],
     "records": ["id", "audience", "source", "source_ref", "source_url", "title", "blob_key", "excerpt",
                 "content_type", "occurred_at", "labels", "written_by", "created_by_sub",
                 "created_by_type", "ingested_at", "outdated", "outdated_at", "outdated_by", "outdated_note",
                 "replaced_by", "dataset_row", "outdated_reason", "authority", "policy"],
     "chunks": ["id", "document_id", "record_id", "owner_key", "owner_created_at", "ordinal",
                "heading_path", "text", "content_sha", "embedding", "embedding_model", "tsv",
-               "audience", "labels", "stale", "authority", "revision_id"],
+               "audience", "labels", "stale", "authority", "revision_id", "rendition_id", "page_from",
+               "page_to", "locator"],
     "index_jobs": ["id", "kind", "payload", "state", "attempts", "last_error", "created_at",
-                   "run_after"],
+                   "run_after", "claimed_at", "lease_until"],
     "datasets": ["name", "title", "description", "audiences", "title_column", "history",
                  "max_outdated_percent", "created_at", "updated_at"],
     "columns": ["dataset", "name", "ordinal", "type", "label", "choices", "ref_dataset", "source_name",
@@ -52,7 +53,13 @@ EXPECTED = {
                            "title", "labels", "review_by", "supersedes", "derived_from", "authority",
                            "base_revision", "source_revision", "source_url", "policy", "digest",
                            "submitted_by_sub", "submitted_by_type", "summary", "created_at", "state",
-                           "decided_by", "decided_at", "decision_note", "published_authority"],
+                           "decided_by", "decided_at", "decision_note", "published_authority", "publish_rule",
+                           "publish_authority"],
+    "renditions": ["id", "document_id", "sha256", "config_hash", "processor", "versions", "config", "state",
+                   "accepted_by", "job_id", "quality", "diagnostics", "artifacts", "created_at",
+                   "finished_at"],
+    "uploads": ["id", "key_sub", "policy", "audience", "blob_key", "sha256", "size", "content_type",
+                "created_at", "expires_at", "consumed_at", "revision_id"],
     "audit_events": ["id", "at", "actor_sub", "actor_type", "action", "target", "policy", "detail"],
 }
 
@@ -160,7 +167,8 @@ def test_chunks_cascade_on_owner_delete(conn):
 
 def test_index_job_kinds(conn):
     conn.execute(
-        "INSERT INTO kh.index_jobs (kind) VALUES ('embed_record'), ('dataset_refresh'), ('index_document')"
+        "INSERT INTO kh.index_jobs (kind) VALUES ('embed_record'), ('dataset_refresh'), ('index_document'),"
+        " ('process_revision')"
     )
     for kind in ("embed_raw", "pr_event", "git_push"):
         with pytest.raises(psycopg.errors.CheckViolation):

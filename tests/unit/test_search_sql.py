@@ -80,3 +80,11 @@ def test_build_search_query_takes_the_weight_from_the_authority_table():
     assert params["authorities"] == ["authoritative", "reference"]
     assert params["low_authorities"] == ["unverified"]
     assert "tier_weights" not in params
+
+
+def test_statement_selects_citation_fields_without_content_type():
+    sql, _ = build_search_query(SearchFilters(query="x", query_vector=None, embedding_model="m"))
+    for column in ("c.heading_path", "c.page_from", "c.page_to", "c.rendition_id", "rn.state"):
+        assert column in sql
+    assert "LEFT JOIN kh.renditions rn ON rn.id = c.rendition_id" in sql
+    assert "content_type" not in sql

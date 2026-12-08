@@ -15,7 +15,8 @@ __all__ = ["KEY_RE", "KEY_TOOLS", "create_key", "new_key", "parse_key", "verify_
 
 KEY_RE = re.compile(r"^khk_([a-z2-7]{10})\.([A-Za-z0-9_-]{43})$")
 
-# The tools registered by build_mcp (a unit test compares this with build_mcp).
+# The tools registered by build_mcp (a unit test compares this with build_mcp), plus ``upload``, which
+# allows POST /ingest/upload (plan 111, 3.6) and is not an MCP tool.
 KEY_TOOLS = (
     "delete_records",
     "delete_rows",
@@ -33,6 +34,7 @@ KEY_TOOLS = (
     "save_query",
     "search",
     "sync_document",
+    "upload",
     "upsert_rows",
     "usage",
     "withdraw_documents",

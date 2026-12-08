@@ -23,6 +23,10 @@ COMMAND_MODULES = (
     "records_cmd",
     "authority_cmd",
     "reindex_cmd",
+    "reprocess_cmd",
+    "renditions_cmd",
+    "bench_cmd",
+    "eval_cmd",
 )
 
 

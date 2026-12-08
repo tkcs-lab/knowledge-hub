@@ -18,6 +18,8 @@ from knowledge_hub.oauth.flow import AuthorizationFlow
 from knowledge_hub.oauth.provider import HubAuthProvider
 from knowledge_hub.oauth.store import OAuthStore
 from knowledge_hub.oauth.upstream import UpstreamClient, UpstreamConfig
+from knowledge_hub.processing.client import ConverterClient
+from knowledge_hub.processing.config import ProcessingConfig
 from knowledge_hub.ratelimit import RateLimiter
 from knowledge_hub.review.auth import ReviewContext, load_key
 from knowledge_hub.settings import Settings
@@ -43,6 +45,30 @@ def make_blob_store(settings: Settings) -> S3BlobStore | None:
     )
 
 
+MIN_CONVERTER_TOKEN_BYTES = 32
+
+
+def make_converter_client(settings: Settings) -> ConverterClient | None:
+    """The converter client, or None when processing is off; the token file must hold 32 bytes or more."""
+    if not settings.processing_enabled:
+        return None
+    path = settings.converter_token_file
+    try:
+        token = path.read_text().strip()  # type: ignore[union-attr]
+    except OSError as exc:
+        raise ValueError(f"KH_CONVERTER_TOKEN_FILE {path} cannot be read: {exc.strerror}") from exc
+    if len(token.encode()) < MIN_CONVERTER_TOKEN_BYTES:
+        raise ValueError(
+            f"KH_CONVERTER_TOKEN_FILE {path} must hold a token of at least {MIN_CONVERTER_TOKEN_BYTES} bytes"
+        )
+    return ConverterClient(
+        settings.converter_url,  # type: ignore[arg-type]
+        token,
+        timeout_s=settings.converter_timeout_seconds,
+        max_response_bytes=settings.converter_max_response_bytes,
+    )
+
+
 async def build_deps(
     settings: Settings, config: KhConfig, *, upstream_http: httpx.AsyncClient | None = None
 ) -> Deps:
@@ -51,6 +77,7 @@ async def build_deps(
     blobs = make_blob_store(settings)
     app_pool = make_app_pool(settings)
     indexer_pool = make_indexer_pool(settings)
+    converter = make_converter_client(settings)
     review_key = load_key(settings.review_key_file) if settings.review_enabled else None
     review_pool = make_review_pool(settings)
     try:
@@ -72,7 +99,22 @@ async def build_deps(
         config,
         blobs,
         chunker_version=settings.chunker_version,
+        exclude=("process_revision",),
     )
+    processing_worker = None
+    if converter is not None:
+        processing_worker = Worker(
+            indexer_pool,
+            None,
+            embedder,
+            config,
+            blobs,
+            chunker_version=settings.chunker_version,
+            kinds=("process_revision",),
+            lease_seconds=settings.processing_lease_seconds,
+            converter=converter,
+            processing_config=ProcessingConfig.from_settings(settings),
+        )
     membership = MembershipCache(app_pool, config, settings)
     provider = flow = upstream = review = None
     own_http: httpx.AsyncClient | None = None
@@ -130,6 +172,7 @@ async def build_deps(
         blobs=blobs,
         ratelimiter=RateLimiter(settings.rate_limit_per_min),
         worker=worker,
+        processing_worker=processing_worker,
         bearer=bearer,
         membership=membership,
         oauth={"provider": provider, "flow": flow, "upstream": upstream, "http": own_http, "review": review}
@@ -141,6 +184,8 @@ async def build_deps(
 async def close_deps(deps: Deps) -> None:
     if deps.worker is not None:
         deps.worker.stop()
+    if deps.processing_worker is not None:
+        deps.processing_worker.stop()
     review = deps.oauth.get("review") if deps.oauth else None
     if review is not None:
         await review.pool.close()
