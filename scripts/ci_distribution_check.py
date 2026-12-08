@@ -19,10 +19,10 @@ BODY = "The distribution pipeline marker zanzibar survives backup and restore."
 
 
 def _payload(result: Any) -> dict[str, Any]:
-    if result.isError:
+    if result.is_error:
         raise SystemExit(f"tool error: {result.content}")
-    if result.structuredContent is not None:
-        return dict(result.structuredContent)
+    if result.structured_content is not None:
+        return dict(result.structured_content)
     return json.loads(result.content[0].text)
 
 
@@ -40,11 +40,15 @@ async def run(mode: str, key: str, url: str) -> int:
                     out = _payload(await session.call_tool("ingest_record", args))
                     print("ingest:", out.get("id"), "existed" if out.get("existed") else "new")
                     return 0
-                out = _payload(await session.call_tool("search", {"query": "zanzibar", "audience": "all"}))
-                hits = out.get("hits", [])
-                if any(h.get("title") == TITLE for h in hits):
-                    print(f"search: ok ({len(hits)} hits)")
-                    return 0
+                hits: list[dict[str, Any]] = []
+                for _ in range(24):  # the hub's worker embeds a new record asynchronously
+                    found = await session.call_tool("search", {"query": "zanzibar", "audience": "all"})
+                    out = _payload(found)
+                    hits = out.get("hits", [])
+                    if any(h.get("title") == TITLE for h in hits):
+                        print(f"search: ok ({len(hits)} hits)")
+                        return 0
+                    await asyncio.sleep(5)
                 print(f"search: no hit titled {TITLE!r} among {len(hits)} hits", file=sys.stderr)
                 return 1
 

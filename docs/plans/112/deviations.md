@@ -48,6 +48,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - review: worker could not run tld, so roles were run by the orchestrator (none required); ci.yml gains a distribution job (no secrets, no permissions, no pull_request_target); risk: khctl setup pulls the local-only image knowledge-hub:ci, first CI run may fail there
 - gate: CI job distribution failed at khctl config check: the ci-records record policy lacked publish: auto (record policies must be auto); fixed in tests/fixtures/distribution/kh.ci.yaml and test_distribution_fixtures.py added so the fixtures are validated in the unit suite
 - gate: CI job distribution: kh key create --out writes the line key: <key>, so the script now takes the value after key: (the whole line was sent as the bearer token, 401 bearer_unknown); the stack install, second setup and status already passed in CI
+- gate: CI job distribution: the mcp 2.x client names the result fields is_error and structured_content (script fixed), and the search check now polls up to 2 minutes because the worker embeds a new record asynchronously
 
 ## p8-docs
 
