@@ -32,7 +32,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p6-upgrade
 
-- pending
+- worker: worker removed test_unavailable_commands from tests/unit/test_khctl.py (it asserted the upgrade and rollback stubs); release_image honours UPGRADE_IMAGE; khctl is 504 lines (plan allows about 500)
+- review: worker could not run tld, so roles were run by the orchestrator (none required); full pytest -q passes locally with Postgres
 
 ## p7-ci-e2e
 
