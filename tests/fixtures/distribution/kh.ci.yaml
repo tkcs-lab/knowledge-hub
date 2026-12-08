@@ -47,3 +47,4 @@ policies:
     kind: record
     sources: [ci]
     authority: unverified
+    publish: auto
