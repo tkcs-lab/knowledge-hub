@@ -174,3 +174,23 @@ def test_application_role_cannot_publish(admin, fresh_db):
     assert admin.execute("SELECT state, published_revision FROM kh.documents WHERE id = %s",
                          (got["document_id"],)).fetchone() == ("draft", None)
     assert admin.execute("SELECT count(*) FROM kh.audit_events WHERE action = 'published'").fetchone() == (0,)
+
+
+def test_kh_app_cannot_write_renditions(admin, fresh_db):
+    doc = admin.execute("SELECT id FROM kh.documents LIMIT 1").fetchone()
+    if doc is None:
+        from tests.support.seed import add_doc
+        doc = (add_doc(admin),)
+    with _conn(fresh_db, "kh_app") as app:
+        for stmt in ("INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor)"
+                     f" VALUES ('{uuid.uuid4()}', '{doc[0]}', 's', 'c', 'docling')",
+                     "UPDATE kh.renditions SET state = 'passed'", "DELETE FROM kh.renditions"):
+            with pytest.raises(errors.InsufficientPrivilege):
+                app.execute(stmt)
+
+
+def test_kh_review_has_no_rendition_grant(admin):
+    q = "SELECT has_table_privilege('kh_review', %s, %s)"
+    for table in ("renditions", "uploads"):
+        for priv in ("SELECT", *WRITES):
+            assert admin.execute(q, (f"kh.{table}", priv)).fetchone() == (False,), (table, priv)
