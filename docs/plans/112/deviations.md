@@ -10,7 +10,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-bundle
 
-- pending
+- None.
+- review: worker could not run tld, so roles were run by the orchestrator (none required); worker prompt named the manifest entry instead of pasting it
 
 ## p3-garage-status
 
