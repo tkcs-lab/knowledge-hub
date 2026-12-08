@@ -43,7 +43,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-docs
 
-- pending
+- worker: owner decision (ask a-01ec42f5c78be0c2): distribution reference sections live in a new docs/reference/distribution.md because configuration.md was at the 400-line limit; p8 also fixed one line of docs/guides/runbook-identity.md at the owner's request
+- scope: scope: docs/reference/distribution.md and docs/guides/runbook-identity.md (owner approved, accepted)
+- retry: first report was blocked on the doc placement decision; revised after the owner answered
+- review: worker could not run tld, so roles were run by the orchestrator (none required); docs index rows for the two new docs are left to p9; full pytest -q passes locally with Postgres
 
 ## p9-retirement
 
