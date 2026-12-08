@@ -1,0 +1,35 @@
+# Host settings of the Knowledge Hub product (root-owned, mode 0600). Governance lives in config/kh.yaml.
+# Check with: khctl config check
+version: 1                      # required, must be 1
+hub:
+  bind_address: 127.0.0.1       # IPv4 or IPv6 literal; a non-loopback address needs public_bind: true
+  port: 8080                    # 1..65535
+  public_url: null              # https URL without path; sign-in and the review page need it
+  allowed_hosts: []             # extra host[:port] values for KH_ALLOWED_HOSTS
+  oidc: null                    # {issuer, client_id, allowed_domains: [..], hosted_domains: [..]}; secret file secrets/kh_oidc_client_secret
+  # oidc:
+  #   issuer: https://accounts.google.com
+  #   client_id: example-client-id.apps.example.com
+  #   allowed_domains: [example.com]
+  #   hosted_domains: [example.com]   # required for a Google issuer
+  review_page: false            # true needs public_url and oidc
+  metrics: false                # true mounts kh_metrics_token
+panel:
+  enabled: false
+  port: 8081
+  public_url: null              # required when enabled
+  oidc: null                    # required when enabled; same shape as hub.oidc; secret secrets/kh_panel_oidc_client_secret
+public_bind: false              # true allows a bind_address that is not loopback
+directory:                      # non-secret provider settings; the provider itself is directory.provider in kh.yaml
+  google_subject: null
+  keycloak_url: null
+  keycloak_realm: null
+  keycloak_client_id: null
+converter:
+  image: null                   # e.g. kh-convert:0.11.0 built per docs/guides/deployment.md; null = no converter
+resources:
+  ollama_memory: 3g
+  converter_memory: 7g
+  postgres_shared_buffers: 256MB
+backup:
+  keep: 7                       # 1..365 archives kept in backups/ (pre-upgrade archives are never deleted)

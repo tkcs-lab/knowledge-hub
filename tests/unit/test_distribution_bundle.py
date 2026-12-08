@@ -1,0 +1,147 @@
+"""Static checks of the compose bundle and the export (plan 112, 3.2 and 3.6)."""
+
+from __future__ import annotations
+
+import io
+import re
+import tarfile
+from importlib import resources
+from pathlib import Path
+
+import pytest
+import yaml
+
+from knowledge_hub.distribution import versions
+from knowledge_hub.distribution.cli import WRAPPER, export_tar
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
+BUNDLE = ROOT / "src" / "knowledge_hub" / "distribution" / "bundle"
+KH_SERVICES = (
+    "knowledge-hub",
+    "knowledge-hub-panel",
+    "knowledge-hub-directory",
+    "knowledge-hub-jobs",
+    "kh-convert",
+)
+
+
+def _compose() -> dict:
+    return yaml.safe_load((BUNDLE / "compose.yaml").read_text())
+
+
+def test_internal_networks():
+    nets = _compose()["networks"]
+    assert set(nets) == {"db", "s3", "kh", "convert", "egress"}
+    for name, spec in nets.items():
+        assert bool((spec or {}).get("internal")) is (name != "egress"), name
+    used = {n for s in _compose()["services"].values() for n in s.get("networks", [])}
+    assert used <= set(nets)
+
+
+def test_no_secret_values():
+    text = (BUNDLE / "compose.yaml").read_text()
+    for name, svc in _compose()["services"].items():
+        for key, value in (svc.get("environment") or {}).items():
+            if re.search(r"(PASSWORD|TOKEN|KEY|HMAC|SECRET|CREDENTIALS)", key):
+                assert key.endswith("_FILE"), (name, key)
+                assert str(value).startswith("/run/secrets/"), (name, key)
+    assert not re.search(r"(?i)(password|token|secret)\s*[:=]\s*[\"']?[A-Za-z0-9+/]{16,}", text)
+
+
+def test_compose_has_no_version_literal():
+    for name, svc in _compose()["services"].items():
+        image = svc["image"]
+        assert re.fullmatch(r"\$\{[A-Z_]+\}", image), (name, image)
+        assert not re.search(r":\d", image), (name, image)
+
+
+def test_superuser_and_admin_token_only_in_init():
+    services = _compose()["services"]
+    for secret, allowed in (
+        ("pg_superuser_password", {"kh-init", "postgres"}),
+        ("garage_admin_token", {"kh-init", "garage"}),
+    ):
+        holders = {n for n, s in services.items() if secret in s.get("secrets", [])}
+        assert holders == allowed, secret
+    assert "pg_superuser_password" not in services["knowledge-hub-panel"]["secrets"]
+    assert "garage_admin_token" not in services["knowledge-hub-panel"]["secrets"]
+
+
+def test_tools_profile():
+    services = _compose()["services"]
+    for name in ("kh-init", "ollama-pull"):
+        assert services[name]["profiles"] == ["tools"]
+        assert "restart" not in services[name]
+
+
+def test_ports_templated():
+    services = _compose()["services"]
+    assert services["knowledge-hub"]["ports"] == ["${KH_BIND_ADDRESS}:${KH_HUB_PORT}:8080"]
+    assert services["knowledge-hub-panel"]["ports"] == ["${KH_BIND_ADDRESS}:${KH_PANEL_PORT}:8081"]
+    for name, svc in services.items():
+        if name not in ("knowledge-hub", "knowledge-hub-panel"):
+            assert "ports" not in svc, name
+
+
+def test_every_secret_declared():
+    data = _compose()
+    declared = data["secrets"]
+    for name, spec in declared.items():
+        assert spec == {"file": f"./secrets/{name}"}
+    used = {s for svc in data["services"].values() for s in svc.get("secrets", [])}
+    assert used <= set(declared)
+    assert set(declared) == {
+        *("pg_superuser_password", "pg_kh_migrator", "pg_kh_app", "pg_kh_indexer", "pg_kh_review"),
+        *("garage_rpc_secret", "garage_admin_token", "kh_s3_access_key", "kh_s3_secret_key"),
+        *("kh_cursor_key", "kh_review_key", "kh_panel_session_key", "kh_metrics_token"),
+        *("kh_convert_token", "kh_oidc_client_secret", "kh_panel_oidc_client_secret"),
+        *("kh_directory_google_key", "kh_directory_keycloak_secret"),
+    }
+
+
+def test_kh_services_are_hardened():
+    services = _compose()["services"]
+    for name in KH_SERVICES:
+        svc = services[name]
+        assert svc["read_only"] is True and svc["cap_drop"] == ["ALL"], name
+        assert svc["security_opt"] == ["no-new-privileges:true"], name
+        assert svc["restart"] == "unless-stopped", name
+
+
+def test_kh_example_copy_identical():
+    assert (BUNDLE / "kh.example.yaml").read_bytes() == (ROOT / "deploy" / "kh.example.yaml").read_bytes()
+
+
+def test_deployment_example_loads():
+    from knowledge_hub.distribution.config import load_deployment
+
+    load_deployment((BUNDLE / "deployment.example.yaml").read_text())
+
+
+def test_bundle_is_package_data():
+    assert (resources.files("knowledge_hub.distribution") / "bundle" / "compose.yaml").is_file()
+    assert "distribution/bundle/*" in (ROOT / "pyproject.toml").read_text()
+
+
+def test_export_tar_members():
+    out = io.BytesIO()
+    export_tar(out)
+    out.seek(0)
+    with tarfile.open(fileobj=out) as tar:
+        members = {m.name: m for m in tar.getmembers()}
+        prefix = f"releases/{versions.PRODUCT}/"
+        assert "current" not in members
+        assert members["khctl"].mode == 0o755
+        assert tar.extractfile("khctl").read().decode() == WRAPPER
+        for name in ("compose.yaml", "deployment.example.yaml", "kh.example.yaml", "VERSIONS.json"):
+            assert members[prefix + name].mode == 0o644, name
+        assert tar.extractfile(prefix + "compose.yaml").read() == (BUNDLE / "compose.yaml").read_bytes()
+        if (BUNDLE / "khctl").is_file():
+            assert members[prefix + "khctl"].mode == 0o755
+        else:
+            assert prefix + "khctl" not in members
+        assert all(n == "khctl" or n.startswith(prefix) for n in members)
+        text = tar.extractfile(prefix + "VERSIONS.json").read().decode()
+        assert f'"product": "{versions.PRODUCT}"' in text

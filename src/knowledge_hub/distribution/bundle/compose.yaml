@@ -1,0 +1,245 @@
+# Knowledge Hub product bundle (plan 112). Rendered inputs live in ./generated, secrets in ./secrets;
+# khctl runs compose with --project-directory set to the install directory. No secret value and no
+# version literal is written here: every image comes from generated/compose.env.
+name: knowledge-hub
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  postgres:
+    image: ${KH_POSTGRES_IMAGE}
+    restart: unless-stopped
+    networks: [db]
+    command: ["postgres", "-c", "shared_buffers=${KH_PG_SHARED_BUFFERS}"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_password
+    secrets:
+      - pg_superuser_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # Garage has no shell, so it has no healthcheck; kh-init waits for it through the admin API.
+  garage:
+    image: ${KH_GARAGE_IMAGE}
+    restart: unless-stopped
+    networks: [s3]
+    secrets:
+      - garage_rpc_secret
+      - garage_admin_token
+    volumes:
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+      - ./generated/garage.toml:/etc/garage.toml:ro
+
+  # Embeddings for bge-m3 on CPU. The `kh` network has no internet access: the model is pulled by
+  # the one-off ollama-pull service.
+  ollama:
+    image: ${KH_OLLAMA_IMAGE}
+    restart: unless-stopped
+    networks: [kh]
+    mem_limit: ${KH_OLLAMA_MEMORY}
+    environment:
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_KEEP_ALIVE: "-1"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  knowledge-hub:
+    <<: *hardened
+    image: ${KH_IMAGE}
+    # egress carries the published port and the sign-in; convert reaches kh-convert only
+    networks: [db, s3, kh, convert, egress]
+    ports:
+      - "${KH_BIND_ADDRESS}:${KH_HUB_PORT}:8080"
+    env_file: ./generated/hub.env
+    secrets:
+      - pg_kh_migrator
+      - pg_kh_app
+      - pg_kh_indexer
+      - pg_kh_review
+      - kh_s3_access_key
+      - kh_s3_secret_key
+      - kh_cursor_key
+      - kh_review_key
+      - kh_metrics_token
+      - kh_oidc_client_secret
+      - kh_convert_token
+    volumes:
+      - ./config:/etc/kh:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+      garage: {condition: service_started}
+      ollama: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).read().strip()==b'ok' else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  knowledge-hub-panel:
+    <<: *hardened
+    image: ${KH_IMAGE}
+    profiles: [panel]
+    command: ["panel", "serve", "--port", "8081"]
+    networks: [db, s3, kh, egress]
+    ports:
+      - "${KH_BIND_ADDRESS}:${KH_PANEL_PORT}:8081"
+    env_file: ./generated/panel.env
+    secrets:
+      - pg_kh_migrator
+      - pg_kh_app
+      - pg_kh_indexer
+      - kh_s3_access_key
+      - kh_s3_secret_key
+      - kh_cursor_key
+      - kh_panel_oidc_client_secret
+      - kh_panel_session_key
+    volumes:
+      # Read-write: the panel writes a lock file and a temporary file next to kh.yaml (owner uid 10001).
+      - ./config:/etc/kh
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8081/healthz', timeout=3).read().strip()==b'ok' else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  knowledge-hub-directory:
+    <<: *hardened
+    image: ${KH_IMAGE}
+    profiles: [directory]
+    command: ["directory", "sync", "--every", "300"]
+    networks: [db, egress]
+    env_file: ./generated/directory.env
+    secrets:
+      - pg_kh_indexer
+      - kh_directory_google_key
+      - kh_directory_keycloak_secret
+    volumes:
+      - ./config:/etc/kh:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  # Scheduled maintenance inside the product: kh daily once a day.
+  knowledge-hub-jobs:
+    <<: *hardened
+    image: ${KH_IMAGE}
+    command: ["daily", "--every", "86400"]
+    networks: [db, s3]
+    env_file: ./generated/jobs.env
+    secrets:
+      - pg_kh_migrator
+      - pg_kh_app
+      - pg_kh_indexer
+      - kh_s3_access_key
+      - kh_s3_secret_key
+      - kh_cursor_key
+    volumes:
+      - ./config:/etc/kh:ro
+
+  # Document converter: no database, no blob store, no internet; only the internal network `convert`.
+  kh-convert:
+    <<: *hardened
+    image: ${KH_CONVERTER_IMAGE}
+    profiles: [convert]
+    networks: [convert]
+    env_file: ./generated/convert.env
+    mem_limit: ${KH_CONVERTER_MEMORY}
+    pids_limit: 256
+    cpus: 6
+    tmpfs: ["/tmp:size=1g,mode=1777"]
+    secrets:
+      - kh_convert_token
+
+  # One-off tools (profile tools): `up` never starts them.
+  kh-init:
+    image: ${KH_IMAGE}
+    profiles: [tools]
+    entrypoint: ["kh"]
+    networks: [db, s3, kh]
+    env_file: ./generated/init.env
+    secrets:
+      - pg_superuser_password
+      - pg_kh_migrator
+      - pg_kh_app
+      - pg_kh_indexer
+      - pg_kh_review
+      - garage_rpc_secret
+      - garage_admin_token
+      - kh_s3_access_key
+      - kh_s3_secret_key
+      - kh_cursor_key
+      - kh_review_key
+      - kh_panel_session_key
+      - kh_metrics_token
+      - kh_convert_token
+    volumes:
+      - ./config:/etc/kh:ro
+
+  ollama-pull:
+    image: ${KH_OLLAMA_IMAGE}
+    profiles: [tools]
+    entrypoint: ["sh", "-c"]
+    command: ["ollama serve >/dev/null 2>&1 & until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull \"$KH_EMBED_MODEL\""]
+    environment:
+      KH_EMBED_MODEL: ${KH_EMBED_MODEL}
+    networks: [egress]
+    volumes:
+      - ollama-models:/root/.ollama
+
+networks:
+  db: {internal: true}
+  s3: {internal: true}
+  kh: {internal: true}
+  convert: {internal: true}   # knowledge-hub and kh-convert only
+  egress: {}   # not internal: Docker publishes ports only on a non-internal network
+
+volumes:
+  pgdata:
+  garage-meta:
+  garage-data:
+  ollama-models:
+
+secrets:
+  pg_superuser_password: {file: ./secrets/pg_superuser_password}
+  pg_kh_migrator: {file: ./secrets/pg_kh_migrator}
+  pg_kh_app: {file: ./secrets/pg_kh_app}
+  pg_kh_indexer: {file: ./secrets/pg_kh_indexer}
+  pg_kh_review: {file: ./secrets/pg_kh_review}
+  garage_rpc_secret: {file: ./secrets/garage_rpc_secret}
+  garage_admin_token: {file: ./secrets/garage_admin_token}
+  kh_s3_access_key: {file: ./secrets/kh_s3_access_key}
+  kh_s3_secret_key: {file: ./secrets/kh_s3_secret_key}
+  kh_cursor_key: {file: ./secrets/kh_cursor_key}
+  kh_review_key: {file: ./secrets/kh_review_key}
+  kh_panel_session_key: {file: ./secrets/kh_panel_session_key}
+  kh_metrics_token: {file: ./secrets/kh_metrics_token}
+  kh_convert_token: {file: ./secrets/kh_convert_token}
+  kh_oidc_client_secret: {file: ./secrets/kh_oidc_client_secret}
+  kh_panel_oidc_client_secret: {file: ./secrets/kh_panel_oidc_client_secret}
+  kh_directory_google_key: {file: ./secrets/kh_directory_google_key}
+  kh_directory_keycloak_secret: {file: ./secrets/kh_directory_keycloak_secret}
