@@ -27,7 +27,7 @@ async def test_daily_every_loops(monkeypatch, capsys):
     async def fake_daily(_deps):
         calls.append(1)
         if len(calls) == 1:
-            raise RuntimeError("boom")
+            raise RuntimeError("boom password=hunter2")
         if len(calls) == 2:
             os.kill(os.getpid(), signal.SIGTERM)
         return 0
@@ -36,4 +36,4 @@ async def test_daily_every_loops(monkeypatch, capsys):
     code = await asyncio.wait_for(cli._daily_every(object(), 0.01), 5)
     assert code == 0
     assert len(calls) == 2
-    assert "daily: RuntimeError: boom" in capsys.readouterr().out
+    assert "daily: RuntimeError: boom password=***" in capsys.readouterr().out
