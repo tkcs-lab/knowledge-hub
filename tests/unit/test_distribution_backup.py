@@ -170,3 +170,17 @@ def test_verify_requires_the_fixed_member_set(work, capsys, dropped) -> None:
     (directory / "manifest.json").write_text(json.dumps(manifest))
     assert restore.verify(directory) == 1
     assert f"restore: the manifest does not list {dropped}" in capsys.readouterr().err
+
+
+def test_verify_rejects_symlink_member_with_matching_checksum(work, tmp_path, capsys) -> None:
+    directory, _ = make_backup(work)
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"host file")
+    link = directory / "objects/000002"
+    link.unlink()
+    link.symlink_to(outside)
+    manifest = json.loads((directory / "manifest.json").read_text())
+    manifest["members"]["objects/000002"] = hashlib.sha256(b"host file").hexdigest()
+    (directory / "manifest.json").write_text(json.dumps(manifest))
+    assert restore.verify(directory) == 1
+    assert "restore: checksum mismatch for objects/000002" in capsys.readouterr().err
