@@ -227,3 +227,49 @@ async def test_get_doc_fails_closed_on_a_tampered_blob(mcp_client, admin, fresh_
     blobs.tamper(key, b"# Spec\n\nforged")
     got = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{res.document_id}"})
     assert got.is_error and "forged" not in got.text
+
+
+async def test_get_doc_of_a_processed_document_returns_extracted_text(mcp_client, seeded_db, fresh_db):
+    from tests.support.processed import add_processed_doc
+
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        doc, rendition = add_processed_doc(conn, markdown="# Pump\n\nÁrvíztűrő text", state="degraded",
+                                           accepted_by="ann@x")
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{doc}"})
+    assert not res.is_error, res.text
+    got = res.data
+    assert got["body"] == "# Pump\n\nÁrvíztűrő text" and "truncated" not in got
+    assert got["content_type"] == "application/pdf"
+    assert len(got["original_sha256"]) == 64 and got["original_size"] > 0
+    assert got["rendition"]["id"] == rendition and got["rendition"]["state"] == "degraded"
+    assert got["rendition"]["accepted_by"] == "ann@x" and got["rendition"]["versions"] == {"docling": "2.0"}
+    assert got["rendition"]["quality"] == {"reasons": ["little_text"]} and got["rendition"]["created_at"]
+
+
+async def test_get_doc_never_returns_original_bytes(mcp_client, seeded_db, fresh_db):
+    from tests.support.processed import add_processed_doc
+
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        doc, _ = add_processed_doc(conn)
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{doc}"})
+    assert not res.is_error, res.text
+    assert "%PDF" not in res.text and "original bytes" not in res.text
+
+
+async def test_get_doc_cuts_long_extracted_text(mcp_client, seeded_db, fresh_db):
+    from tests.support.processed import add_processed_doc
+
+    # 3-byte characters: the cut at 1048576 bytes falls inside one, so it must back off to a boundary
+    long = "€" * 400000
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        doc, _ = add_processed_doc(conn, markdown=long)
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{doc}"})
+    assert not res.is_error, res.text
+    assert res.data["truncated"] is True
+    assert len(res.data["body"].encode()) == 1048575 and set(res.data["body"]) == {"€"}
+
+
+async def test_native_get_doc_adds_content_type_only(mcp_client, seeded_db):
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{seeded_db['documents']['all']}"})
+    assert res.data["content_type"] == "text/markdown"
+    assert "rendition" not in res.data and "original_sha256" not in res.data

@@ -44,7 +44,21 @@ def _cursor_scope(
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
 
-def _hit(row: dict[str, Any], config: KhConfig) -> dict[str, Any]:
+async def _content_types(call: ToolCall, rows: list[dict[str, Any]]) -> dict[Any, str | None]:
+    """The published revision's content type of each document on the page, in the caller's transaction."""
+    ids = list({r["document_id"] for r in rows if r["id"] is not None and r["document_id"] is not None})
+    if not ids:
+        return {}
+    async with call.conn.cursor() as cur:
+        await cur.execute(
+            "SELECT d.id, kh.published_revision(d.id) ->> 'content_type'"
+            " FROM kh.documents d WHERE d.id = ANY(%s)",
+            (ids,),
+        )
+        return dict(await cur.fetchall())
+
+
+def _hit(row: dict[str, Any], config: KhConfig, content_type: str | None = None) -> dict[str, Any]:
     is_doc = row["doc_title"] is not None
     pre = "doc_" if is_doc else "rec_"
     when = None if is_doc else row["rec_occurred_at"]
@@ -69,6 +83,12 @@ def _hit(row: dict[str, Any], config: KhConfig) -> dict[str, Any]:
         "score": float(row["score"]),
         "similarity": round(float(row["similarity"]), 3) if row["similarity"] is not None else None,
         "snippet": row["text"][:SNIPPET_CHARS],
+        "content_type": content_type if is_doc else None,
+        "rendition": str(row["rendition_id"]) if row["rendition_id"] is not None else None,
+        "extraction": row["rendition_state"] if row["rendition_state"] in ("passed", "degraded") else None,
+        "page_from": row["page_from"],
+        "page_to": row["page_to"],
+        "heading_path": row["heading_path"],
     }
 
 
@@ -145,7 +165,8 @@ async def search(
         await cur.execute(sql, params)
         rows = await cur.fetchall()
     meta = rows[0]  # the statement always returns at least the aggregate row
-    hits = [_hit(r, deps.config) for r in rows if r["id"] is not None]
+    types = await _content_types(call, rows)
+    hits = [_hit(r, deps.config, types.get(r["document_id"])) for r in rows if r["id"] is not None]
     if offset == 0:
         call.events.append(
             UsageEvent.searched(

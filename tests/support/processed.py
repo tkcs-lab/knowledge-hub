@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from datetime import timedelta
 
@@ -48,3 +49,64 @@ def make_upload(
         ),
     )
     return upload_id
+
+
+def add_processed_doc(
+    conn,
+    *,
+    audience: str = "all",
+    title: str = "Scan",
+    markdown: str = "# Heading\n\nExtracted text",
+    state: str = "passed",
+    content_type: str = "application/pdf",
+    chunk_text: str = "extracted zebra",
+    heading_path: str = "Heading",
+    page_from: int | None = 3,
+    page_to: int | None = 4,
+    accepted_by: str | None = None,
+) -> tuple[str, str]:
+    """A published document whose original is ``content_type`` with an active rendition and one chunk.
+
+    Inserted as the sandbox superuser. The rendition's Markdown is served by every ``MemoryBlobStore``.
+    Returns ``(document id, rendition id)``.
+    """
+    from knowledge_hub.embed.base import FakeEmbedder
+    from tests.support.seed import _insert, add_chunk, add_doc, vector_literal
+
+    doc = add_doc(conn, audience=audience, title=title, revision=False)
+    original = b"%PDF-1.7 original bytes " + doc.encode()
+    sha = hashlib.sha256(original).hexdigest()
+    rev = _insert(
+        conn,
+        "document_revisions",
+        dict(
+            document_id=doc, number=1, blob_key=f"docs/{doc}/rev1/{sha}", sha256=sha, size=len(original),
+            content_type=content_type, title=title, labels=[], supersedes=[], derived_from=[],
+            authority="authoritative", policy=f"wf-{audience}", digest=sha, state="published",
+            published_authority="authoritative",
+        ),
+    )
+    md = markdown.encode()
+    md_sha = hashlib.sha256(md).hexdigest()
+    md_key = f"derived/{doc}/{sha}/cfg/document.md"
+    SEEDED_BODIES[md_key] = md
+    rendition = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, quality,"
+        " versions, accepted_by, artifacts)"
+        " VALUES (%s, %s, %s, 'cfg', 'docling', %s, %s::jsonb, %s::jsonb, %s, %s::jsonb)",
+        (
+            rendition, doc, sha, state, '{"reasons": ["little_text"]}', '{"docling": "2.0"}', accepted_by,
+            json.dumps({"markdown": {"key": md_key, "sha256": md_sha, "size": len(md)}}),
+        ),
+    )
+    conn.execute(
+        "UPDATE kh.documents SET published_revision = %s, active_rendition = %s WHERE id = %s",
+        (rev, rendition, doc),
+    )
+    add_chunk(
+        conn, document_id=doc, ordinal=0, text=chunk_text, audience=audience, heading_path=heading_path,
+        rendition_id=rendition, page_from=page_from, page_to=page_to, embedding=vector_literal(chunk_text),
+        embedding_model=FakeEmbedder.model,
+    )
+    return doc, rendition
