@@ -53,7 +53,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-review-page
 
-- pending
+- worker: The rendition is not added to the csrf_token signature in review/auth.py (outside touches); actions.py builds the token as csrf_token(.., "<digest>|<rendition>"), so a processed revision binds csrf|iat|email|rev|digest|rendition and native revisions keep the old token. For a degraded rendition the form offers accept_degraded, reject and request changes, without plain approve, because the database refuses it with P0K15.
 
 ## p9-read-citations
 
