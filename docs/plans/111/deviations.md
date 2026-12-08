@@ -28,7 +28,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-rendition-definers
 
-- pending
+- worker: The three migration-count tests (test_migrate_runner.py, test_migration_0017.py, test_rls_policies.py) were edited for migration 0021, under the owner's earlier widening for migration phases.
+- review: Open seams for later phases: the policy re-check treats the group as active when kh.groups has a row named like the document audience (kh.groups has no active column); revision_view reads reasons from quality->reasons, so the process job (p6) must store quality as {"reasons":[...],"metrics":{...}}; publishing a different revision does not supersede the old rendition, only a reprocess activation does (as plan 3.4 says); test_publish_definers.py repeats some helpers of test_rendition_definers.py. 
 
 ## p5a-processing-rules
 
