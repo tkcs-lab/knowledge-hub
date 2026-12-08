@@ -26,7 +26,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5a-processing-rules
 
-- pending
+- worker: The 32-byte minimum and existence of the converter token file are not checked at start-up; the brief lists only the two start-up rules. A later phase (p5b or p6) should check the file when it reads it.
+- review: Diff reviewed against plan 3.5, 3.6, 3.18: rules, refusal texts and settings bounds match; no protected paths touched; no tests weakened. tld was unavailable to the worker; no roles are required at this point.
 
 ## p5b-converter-client
 
