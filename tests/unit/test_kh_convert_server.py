@@ -86,6 +86,13 @@ def child_temp_file_sleeps(data: bytes, content_type: str, options: dict, artifa
     return {}
 
 
+def child_spawns_a_hog(data: bytes, content_type: str, options: dict, artifacts_path: str) -> dict:
+    hog = "b = b'x' * (512 * 1024 * 1024); import time; time.sleep(120)"
+    subprocess.Popen([sys.executable, "-c", hog])  # in the child's group, like a Tesseract run
+    time.sleep(120)
+    return {}
+
+
 # --- helpers ------------------------------------------------------------------------------------------
 
 
@@ -353,3 +360,16 @@ def test_temp_dir_of_a_killed_child_is_removed(tmp_path, monkeypatch):
     result = server.run_child(child_temp_file_sleeps, (b"", PDF, {}, "/nowhere"), 2**30, 2, 0.05)
     assert result["errors"][0]["category"] == "timeout"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_memory_of_the_childs_subprocesses_counts():
+    started = time.monotonic()
+    result = server.run_child(child_spawns_a_hog, (b"", PDF, {}, "/nowhere"), 256 * 1024 * 1024, 30, 0.05)
+    assert time.monotonic() - started < 25
+    assert [(e["category"], e["message"]) for e in result["errors"]] == [("other", "memory limit")]
+    assert result["stats"]["peak_rss_bytes"] > 256 * 1024 * 1024
+
+
+def test_read_group_rss_of_this_group_and_of_a_missing_one():
+    assert (server.read_group_rss(os.getpgrp()) or 0) >= (server.read_rss(os.getpid()) or 0) > 0
+    assert server.read_group_rss(2**22 + 12345) is None

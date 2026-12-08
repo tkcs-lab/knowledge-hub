@@ -96,6 +96,29 @@ def read_rss(pid: int) -> int | None:
     return None
 
 
+def read_group_rss(pgid: int) -> int | None:
+    """Resident memory in bytes of every process in group ``pgid`` (the child and its OCR subprocesses),
+    from /proc/<pid>/stat; None when the group has no process."""
+    page = os.sysconf("SC_PAGE_SIZE")
+    total = 0
+    found = False
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry.name}/stat", encoding="ascii", errors="replace") as fh:
+                stat = fh.read()
+            # the fields after the command name, which is in parentheses and may hold spaces
+            fields = stat[stat.rindex(")") + 2 :].split()
+            if int(fields[2]) != pgid:  # pgrp
+                continue
+            total += int(fields[21]) * page  # rss, in pages
+            found = True
+        except (OSError, ValueError, IndexError):
+            continue
+    return total if found else None
+
+
 def _kill(proc: multiprocessing.process.BaseProcess) -> None:
     pid = proc.pid
     if pid is None:
@@ -139,7 +162,8 @@ def run_child(
             reader.join(poll_seconds)
             if not reader.is_alive():
                 break
-            rss = read_rss(proc.pid) if proc.pid is not None else None
+            # the child leads its own group (setpgrp) as soon as it runs; until then only it counts
+            rss = (read_group_rss(proc.pid) or read_rss(proc.pid)) if proc.pid is not None else None
             if rss is not None:
                 peak = max(peak, rss)
                 if rss > memory_bytes:
