@@ -27,6 +27,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p5-backup-restore
 
 - retry: first merge was red: test_setup_order in test_khctl.py is flaky (pipeline logs two docker calls in either order); merge undone locally, fix sent back to the worker
+- worker: object store handed to backup and restore_objects is a small wrapper with the bucket built in rather than a raw boto3 client (plan did not specify); runbook.md still describes old backup flow, left for p8
+- review: worker could not run tld, so roles were run by the orchestrator (none required); first merge was red on a flaky test, fixed by the worker in the retry round; full pytest -q passes locally with Postgres
 
 ## p6-upgrade
 
