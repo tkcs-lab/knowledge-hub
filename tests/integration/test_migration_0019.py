@@ -23,12 +23,13 @@ def mig(seeded_db, fresh_db):
         conn.rollback()
 
 
-def _as(fresh_db, role: str, audiences: str = "all", sub: str = "key:k1", ptype: str = "n8n_workflow"):
+def _as(fresh_db, role: str, audiences: str = "all", sub: str = "key:k1", ptype: str = "n8n_workflow",
+        policy: str = ""):
     conn = psycopg.connect(fresh_db.dsn(role, DB), autocommit=True)
     conn.execute(
         "SELECT set_config('kh.audiences', %s, false), set_config('kh.principal_type', %s, false),"
-        " set_config('kh.sub', %s, false)",
-        (audiences, ptype, sub),
+        " set_config('kh.sub', %s, false), set_config('kh.policy', %s, false)",
+        (audiences, ptype, sub, policy),
     )
     return conn
 
@@ -86,21 +87,28 @@ def test_kh_app_cannot_update_uploads(mig, fresh_db):
 
 
 def test_kh_app_inserts_upload_only_for_own_sub(mig, fresh_db):
-    policy = mig.execute("SELECT name FROM kh.policies LIMIT 1").fetchone()[0]
+    policy, other_policy = [r[0] for r in mig.execute("SELECT name FROM kh.policies ORDER BY name LIMIT 2")]
     mig.commit()
     insert = (
         "INSERT INTO kh.uploads (id, key_sub, policy, audience, blob_key, sha256, size, content_type,"
-        " expires_at) VALUES (%s, %s, %s, %s, 'docs/_in/x', 's', 1, 'application/pdf',"
-        " now() + interval '1 hour')"
+        " expires_at) VALUES (%s, %s, %s, %s, %s, 's', 1, 'application/pdf', now() + interval '1 hour')"
     )
-    with _as(fresh_db, "kh_app") as app:
-        app.execute(insert, (str(uuid.uuid4()), "key:k1", policy, "all"))
-        for who, audience in (("key:other", "all"), ("key:k1", "hr")):
+
+    def row(who: str = "key:k1", pol: str = policy, audience: str = "all", blob: str | None = None) -> tuple:
+        upload = str(uuid.uuid4())
+        return (upload, who, pol, audience, f"docs/_in/{upload}/s" if blob is None else blob)
+
+    with _as(fresh_db, "kh_app", policy=policy) as app:
+        app.execute(insert, row())
+        # another key, a group not held, another policy than the key's (0023), a blob key that is not
+        # docs/_in/<id>/<sha256> (0023)
+        for bad in (row(who="key:other"), row(audience="hr"), row(pol=other_policy),
+                    row(blob="docs/_in/x"), row(blob=f"docs/_in/{uuid.uuid4()}/s")):
             with pytest.raises(errors.InsufficientPrivilege):
-                app.execute(insert, (str(uuid.uuid4()), who, policy, audience))
-    with _as(fresh_db, "kh_app", ptype="person") as person:
+                app.execute(insert, bad)
+    with _as(fresh_db, "kh_app", ptype="person", policy=policy) as person:
         with pytest.raises(errors.InsufficientPrivilege):
-            person.execute(insert, (str(uuid.uuid4()), "key:k1", policy, "all"))
+            person.execute(insert, row())
     with _as(fresh_db, "kh_app", sub="key:other") as other:
         assert other.execute("SELECT count(*) FROM kh.uploads").fetchone() == (0,)
 

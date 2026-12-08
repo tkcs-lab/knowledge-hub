@@ -170,7 +170,7 @@ services:
     restart: unless-stopped
     networks: [convert]
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: ["/tmp:size=1g,mode=1777"]   # each conversion gets its own directory, removed after it
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 7g

@@ -2,8 +2,9 @@
 
 Every file under ``DIR`` with a processed extension goes through the converter once; ``.md`` and ``.txt``
 files only through ``chunk_markdown``, for comparison. The output is JSON lines plus a last summary line.
-It holds numbers, states and reason codes only: a file is named by the first 12 hex characters of the
-sha256 of its relative path, and no text, title, path or converter message is written.
+It holds numbers, states and reason codes only: a file is named by the first 12 hex characters of an
+HMAC-SHA256 of its relative path under a random key of the run that is never written, so a guessed name
+cannot be confirmed, and no text, title, path or converter message is written.
 """
 
 from __future__ import annotations
@@ -11,8 +12,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import hmac
 import json
 import math
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -47,9 +50,11 @@ SCANNED = ":scanned"
 STATES = ("passed", "degraded", "failed")
 
 
-def file_id(relative: str) -> str:
-    """The name a file goes by in the output: 12 hex characters of the sha256 of its relative path."""
-    return hashlib.sha256(relative.encode()).hexdigest()[:12]
+def file_id(relative: str, key: bytes) -> str:
+    """The name a file goes by in the output: 12 hex characters of the HMAC-SHA256 of its relative path
+    under the run's ``key``, which is never written out (an unsalted hash of a guessable name such as
+    ``manual.pdf`` could be confirmed by a dictionary)."""
+    return hmac.new(key, relative.encode(), hashlib.sha256).hexdigest()[:12]
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -139,11 +144,13 @@ async def bench(
 ) -> list[dict[str, Any]]:
     """The per-file records followed by the summary line."""
     versions = (await client.info()).model_dump()
+    key = secrets.token_bytes(32)
     records: list[dict[str, Any]] = []
     for path in _files(directory):
         ext = path.suffix.lower()
         content_type = PROCESSED_EXTENSIONS.get(ext) or NATIVE_EXTENSIONS[ext]
-        head: dict[str, Any] = {"file": file_id(path.relative_to(directory).as_posix()), "type": content_type}
+        name = file_id(path.relative_to(directory).as_posix(), key)
+        head: dict[str, Any] = {"file": name, "type": content_type}
         try:
             data = path.read_bytes()
         except OSError:

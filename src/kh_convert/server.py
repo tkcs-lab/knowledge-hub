@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
 import hashlib
 import hmac
 import importlib.metadata
@@ -15,8 +16,11 @@ import json
 import multiprocessing
 import os
 import re
+import shutil
 import signal
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -51,10 +55,17 @@ ChildFn = Callable[[bytes, str, dict[str, Any], str], dict[str, Any]]
 # --- the child ---------------------------------------------------------------------------------------
 
 
-def _child_main(conn: Connection, fn: ChildFn, args: tuple[Any, ...]) -> None:
+def _child_main(conn: Connection, fn: ChildFn, args: tuple[Any, ...], tmpdir: str) -> None:
     """Entry point of the spawned child: its own process group, one conversion, one answer."""
     with contextlib.suppress(OSError):
         os.setpgrp()  # the parent kills the whole group, including OCR subprocesses
+    # temporary files (page images, Tesseract input) go to the parent's fresh directory for this child,
+    # which the parent removes after the child ended, also when it killed it; OCR subprocesses inherit it
+    os.environ["TMPDIR"] = tmpdir
+    tempfile.tempdir = tmpdir
+    # the child never authenticates anything, so it is not told where the token is (it runs as the same
+    # uid and could still read the file: an accepted residual in design.md)
+    os.environ.pop("KHC_TOKEN_FILE", None)
     try:
         try:
             result = fn(*args)
@@ -85,6 +96,29 @@ def read_rss(pid: int) -> int | None:
     return None
 
 
+def read_group_rss(pgid: int) -> int | None:
+    """Resident memory in bytes of every process in group ``pgid`` (the child and its OCR subprocesses),
+    from /proc/<pid>/stat; None when the group has no process."""
+    page = os.sysconf("SC_PAGE_SIZE")
+    total = 0
+    found = False
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry.name}/stat", encoding="ascii", errors="replace") as fh:
+                stat = fh.read()
+            # the fields after the command name, which is in parentheses and may hold spaces
+            fields = stat[stat.rindex(")") + 2 :].split()
+            if int(fields[2]) != pgid:  # pgrp
+                continue
+            total += int(fields[21]) * page  # rss, in pages
+            found = True
+        except (OSError, ValueError, IndexError):
+            continue
+    return total if found else None
+
+
 def _kill(proc: multiprocessing.process.BaseProcess) -> None:
     pid = proc.pid
     if pid is None:
@@ -105,8 +139,9 @@ def run_child(
     """Run ``fn(*args)`` in a fresh spawn child under the memory and time limits; return contract v1."""
     ctx = multiprocessing.get_context("spawn")
     started = time.monotonic()
+    tmpdir = tempfile.mkdtemp(prefix="khc-")  # mode 0700, one per conversion
     recv_conn, send_conn = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_child_main, args=(send_conn, fn, args), daemon=True)
+    proc = ctx.Process(target=_child_main, args=(send_conn, fn, args, tmpdir), daemon=True)
     proc.start()
     send_conn.close()  # the child holds the only writer, so its death ends the read with EOF
 
@@ -127,7 +162,8 @@ def run_child(
             reader.join(poll_seconds)
             if not reader.is_alive():
                 break
-            rss = read_rss(proc.pid) if proc.pid is not None else None
+            # the child leads its own group (setpgrp) as soon as it runs; until then only it counts
+            rss = (read_group_rss(proc.pid) or read_rss(proc.pid)) if proc.pid is not None else None
             if rss is not None:
                 peak = max(peak, rss)
                 if rss > memory_bytes:
@@ -141,6 +177,7 @@ def run_child(
         proc.join(10)
         reader.join(5)
         recv_conn.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
     seconds = time.monotonic() - started
     if outcome == "memory":
@@ -300,7 +337,23 @@ def create_app(
     )
 
 
+PR_SET_DUMPABLE = 4
+
+
+def not_dumpable() -> bool:
+    """Make this process non-dumpable (Linux), so a same-uid child can neither ptrace it nor read its
+    /proc memory and environment; True when it worked."""
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
 def main() -> None:
+    not_dumpable()  # before the token is read into memory of a server that spawns conversion children
     cfg = load_or_exit()
     import uvicorn
 

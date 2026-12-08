@@ -206,7 +206,7 @@ async def sync_document(
         "state": result.state,
         "unchanged": result.unchanged,
         "review_url": _review_url(deps, result.revision_id, result.state),
-        "processing": bool(upload),
+        "processing": bool(upload) and not result.unchanged,
     }
 
 

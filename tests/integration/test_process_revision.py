@@ -17,9 +17,9 @@ from knowledge_hub.mcp.server import Deps
 from knowledge_hub.processing.client import ConverterClient
 from knowledge_hub.processing.config import ProcessingConfig, config_hash
 from tests.integration.test_publish_definers import admin as _admin
-from tests.integration.test_publish_definers import key_conn
+from tests.integration.test_rendition_definers import key_sub, policy_key
 from tests.integration.test_rendition_definers import policies as _policies
-from tests.integration.test_submit_definer import KEY_SUB, submit
+from tests.integration.test_submit_definer import submit
 from tests.support.bearer import TestBearerResolver
 from tests.support.blobs import MemoryBlobStore
 from tests.support.fake_converter import INFO, TOKEN, FakeConverter
@@ -68,8 +68,9 @@ async def drain(w: Worker) -> int:
 
 
 def submit_pdf(admin, cluster, data: bytes, policy: str = "auto", ref: str = "drive:specs/p", **rev) -> dict:
-    upload = make_upload(admin, key_sub=KEY_SUB, policy=policy, audience="all", content_type=PDF, data=data)
-    with key_conn(cluster, policy) as key:
+    upload = make_upload(admin, key_sub=key_sub(policy), policy=policy, audience="all", content_type=PDF,
+                         data=data)
+    with policy_key(cluster, policy) as key:
         return submit(key, ref=ref, policy=policy, upload=str(upload), blob_key="",
                       sha256=hashlib.sha256(data).hexdigest(), size=len(data), content_type=PDF, **rev)
 
@@ -121,6 +122,10 @@ async def test_partial_conversion_is_held(admin, fresh_db, policies, blobs, fake
     got = await publish(admin, fresh_db, blobs, indexer_pool, fake)
     ((state, quality, _job),) = renditions(admin, got["document_id"])
     assert state == "degraded" and quality["reasons"] == ["partial", "page"]
+    # the converter's message ("page 2 failed") is not stored: it could quote the document
+    (diagnostics,) = admin.execute("SELECT diagnostics FROM kh.renditions WHERE document_id = %s",
+                                   (got["document_id"],)).fetchone()
+    assert diagnostics["errors"] == [{"category": "page", "message": "a page could not be converted"}]
     assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s",
                          (got["revision_id"],)).fetchone() == ("pending",)
     assert chunk_rows(admin, got["document_id"]) == []
@@ -142,6 +147,21 @@ async def test_converter_503_retries_job(admin, fresh_db, policies, blobs, fake,
     assert [s for s, _q, _j in renditions(admin, got["document_id"])] == ["passed"]
     assert admin.execute("SELECT state FROM kh.index_jobs WHERE kind = 'process_revision'"
                          ).fetchone() == ("done",)
+
+
+async def test_last_unavailable_attempt_fails_the_rendition(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    fake.mode = "convert503"
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 down")
+    admin.execute("UPDATE kh.index_jobs SET attempts = 4 WHERE kind = 'process_revision'")
+    assert await lane(indexer_pool, blobs, fake).run_once() is True
+    ((state, quality, _j),) = renditions(admin, got["document_id"])
+    assert state == "failed" and quality["reasons"] == ["converter_error"]
+    assert admin.execute("SELECT state, attempts FROM kh.index_jobs WHERE kind = 'process_revision'"
+                         ).fetchone() == ("failed", 5)
+    assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s",
+                         (got["revision_id"],)).fetchone() == ("pending",)
 
 
 def other_job(admin, lease: str) -> int:

@@ -34,6 +34,14 @@ def test_dockerfile():
     assert re.search(r'^CMD\s+\["serve"\]', text, re.M)
 
 
+def test_convert_image_pip_ignores_pip_config_and_environment():
+    text = (ROOT / "Dockerfile.convert").read_text().replace("\\\n", " ")
+    installs = re.findall(r"[^&\n]*pip install[^&\n]*", text)
+    assert len(installs) == 2
+    for command in installs:
+        assert "PIP_CONFIG_FILE=/dev/null python -m pip install --isolated " in command, command
+
+
 def test_backup_script_syntax():
     subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
 

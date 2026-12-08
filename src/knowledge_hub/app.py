@@ -152,8 +152,9 @@ def build_app(
 
     routes = [
         Route("/mcp", endpoint=McpRoute()),
-        # internal only: not a public path, and the endpoint checks the Host header itself (plan 111, 3.6)
-        Route("/ingest/upload", endpoint=UploadEndpoint(settings, deps), methods=["POST"]),
+        # internal only: not a public path, and the endpoint checks the Host header itself (plan 111, 3.6),
+        # then the method; no methods= here, so a wrong host gets 404 before any 405 shows the route exists
+        Route("/ingest/upload", endpoint=UploadEndpoint(settings, deps)),
         Route("/healthz", make_healthz(deps.config)),
     ]
     if settings.metrics_token_file is not None:

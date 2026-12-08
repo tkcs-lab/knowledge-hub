@@ -153,6 +153,17 @@ async def test_upload_of_a_pdf_under_a_policy_that_lists_it(http, mcp_client, ad
     assert again.is_error and again.text.endswith(f": {UNKNOWN_UPLOAD}")  # single use
 
 
+async def test_unchanged_upload_is_not_processing(http, mcp_client, make_key):
+    key, caller = await make_key()
+    upload = (await _post(http, key)).json()["upload"]
+    first = await mcp_client.call(caller, "sync_document", _sync_args(upload))
+    assert not first.is_error and first.data["processing"] is True, first.text
+    upload = (await _post(http, key)).json()["upload"]  # the same bytes again
+    again = await mcp_client.call(caller, "sync_document", _sync_args(upload))
+    assert not again.is_error, again.text
+    assert again.data["unchanged"] is True and again.data["processing"] is False
+
+
 async def test_upload_of_another_key_is_refused(http, mcp_client, admin, make_key):
     key, _ = await make_key()
     _, other = await make_key()
@@ -291,6 +302,15 @@ async def test_upload_needs_allowed_host(app_settings, deps, make_key):
         resp = await _post(http, key)
         assert resp.status_code == 404 and resp.content == b""
     assert deps.blobs.objects == {}
+
+
+async def test_get_on_a_wrong_host_is_404_before_the_method_check(app_settings, deps):
+    assert app_settings.public_url is None
+    async with _client(app_settings, deps) as http:
+        resp = await http.get("/ingest/upload", headers={"host": "evil.example"})
+        assert resp.status_code == 404 and resp.content == b""
+        resp = await http.get("/ingest/upload")  # the internal host: the endpoint's own 405
+        assert resp.status_code == 405 and resp.headers["allow"] == "POST"
 
 
 async def test_open_upload_cap_per_key(app_settings, deps, admin, make_key):

@@ -5,14 +5,23 @@ from __future__ import annotations
 import re
 
 _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]")
+# zero-width and directional marks (U+200B-200F): invisible, so they can hide or split words
+_FORMAT = re.compile("[\u200b-\u200f]")
+# raw HTML tags, which native documents refuse (revisions/text.py): a whole tag goes, and the "<" of any
+# tag opener left over, so no tag reaches a client
+_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+_TAG_OPEN = re.compile(r"<(?=/?[A-Za-z])")
 _IMAGE = "<!-- image -->"
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _PLACEHOLDER = "\x00IMG\x00"  # cannot occur: control characters are stripped first
 
 
 def normalize_extracted(text: str) -> str:
-    """Drop control and bidi characters; keep image markers as ``[image]``, drop other comments."""
+    """Drop control, bidi and zero-width characters; keep image markers as ``[image]``, drop other comments
+    and HTML tags."""
     text = _CONTROL.sub("", text)
+    text = _FORMAT.sub("", text)
     text = text.replace(_IMAGE, _PLACEHOLDER)
     text = _COMMENT.sub("", text)
+    text = _TAG_OPEN.sub("", _TAG.sub("", text))
     return text.replace(_PLACEHOLDER, "[image]")

@@ -50,6 +50,20 @@ UPDATE kh.renditions
 """
 
 
+# The stored text of a converter error, by category: a converter's own message can quote the document,
+# and diagnostics are never content (plan 3.3), so only the category and a fixed text are kept.
+ERROR_TEXT: dict[str, str] = {
+    "timeout": "the conversion timed out",
+    "password_protected": "the file is password protected",
+    "corrupt": "the file could not be read",
+    "unsupported": "the format or a feature of the file is not supported",
+    "too_many_pages": "the document has more pages than allowed",
+    "page": "a page could not be converted",
+    "table": "a table could not be recognised",
+    "other": "the converter reported an error",
+}
+
+
 def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -64,6 +78,18 @@ async def _requeue(pool: Any, rendition_id: Any) -> None:
         await conn.execute(
             "UPDATE kh.renditions SET state = 'queued' WHERE id = %s AND state = 'running'", (rendition_id,)
         )
+
+
+async def _last_attempt(pool: Any, job_id: int | None) -> bool:
+    """True when the job has used its last attempt, so the worker will not run it again on its own."""
+    from knowledge_hub.indexer.worker import MAX_ATTEMPTS  # the worker imports this module
+
+    if job_id is None:
+        return False
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT attempts FROM kh.index_jobs WHERE id = %s", (job_id,))
+        row = await cur.fetchone()
+    return row is not None and row[0] >= MAX_ATTEMPTS
 
 
 async def _fail(pool: Any, rendition_id: Any, reason: str, detail: str) -> None:
@@ -129,8 +155,13 @@ async def process_revision(
         await _fail(pool, rendition_id, "converter_error", str(exc)[:200])
         await _ready(pool, rendition_id)
         return
-    except Exception:  # ConverterUnavailable and anything unexpected: the job retries and takes it again
-        await _requeue(pool, rendition_id)
+    except Exception as exc:  # ConverterUnavailable and anything unexpected: the job retries and runs again
+        if await _last_attempt(pool, job_id):
+            # no retry follows: a failed rendition is what kh reprocess --retry-failed queues again
+            await _fail(pool, rendition_id, "converter_error", f"{type(exc).__name__}: {exc}"[:200])
+            await _ready(pool, rendition_id)
+        else:
+            await _requeue(pool, rendition_id)
         raise
 
     METRICS.conversion_seconds(time.monotonic() - started)
@@ -150,7 +181,10 @@ async def process_revision(
     q = assess(resp, content_type)
     quality = {"reasons": q.reasons, "metrics": {**q.metrics, "chunks": len(chunks)}}
     diagnostics = {
-        "errors": [{"category": e.category, "message": e.message} for e in resp.errors],
+        "errors": [
+            {"category": e.category, "message": ERROR_TEXT.get(e.category, ERROR_TEXT["other"])}
+            for e in resp.errors
+        ],
         "seconds": resp.stats.seconds,
         "peak_rss_bytes": resp.stats.peak_rss_bytes,
     }

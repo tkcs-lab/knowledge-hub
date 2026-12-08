@@ -21,3 +21,16 @@ def test_image_marker_and_comments():
 
 def test_plain_text_unchanged():
     assert n("Árvíztűrő — tükörfúrógép") == "Árvíztűrő — tükörfúrógép"
+
+
+def test_zero_width_characters_removed():
+    assert n("pass​word ‌x‍y‎‏z") == "password xyz"
+
+
+def test_html_tags_removed():
+    from knowledge_hub.revisions.text import check_text
+
+    assert n('a<script src="x">alert(1)</script>b') == "aalert(1)b"
+    assert n("<b>bold</b> <img src=x onerror=y> and <a href") == "bold  and a href"
+    assert n("1 < 2 and 3 <= 4, a<>b") == "1 < 2 and 3 <= 4, a<>b"  # not tags: kept
+    assert check_text(n("x <div>y</div> <!-- image --> <p"))
