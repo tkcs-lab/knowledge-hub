@@ -12,7 +12,8 @@ The checks run in this order, and each one answers before any later work starts:
 5. Policy: a document policy of an active group of the key that lists the type and the ``X-KH-Source``
    source (403, audited as ``policy_denied`` with reason ``upload``).
 6. Limits: a free upload slot within 5 s, and fewer than ``KH_UPLOADS_PER_KEY`` open uploads (429).
-7. Body: read in chunks with a running SHA-256, stopped at ``Content-Length`` + 1 byte (413).
+7. Body: read in chunks with a running SHA-256, stopped at ``Content-Length`` + 1 byte (413), within
+   ``BODY_SECONDS`` for the whole body (408).
 8. Sniff: the bytes must fit the declared type (400, or 415 for an OLE file).
 9. Store: the blob first, then the ``kh.uploads`` row in the caller's transaction; a failed insert
    deletes the blob again.
@@ -50,6 +51,7 @@ TOO_MANY_OPEN = "too many open uploads"
 BUSY = "too many uploads at once; retry later"
 
 SLOT_WAIT_SECONDS = 5.0
+BODY_SECONDS = 120.0  # the whole body read; a slow sender must not hold an upload slot for longer
 AUDIT_TIMEOUT = 5.0
 TX_TIMEOUT = 5.0
 
@@ -82,7 +84,7 @@ def _result(status: int) -> str:
         return "busy"
     if status >= 500:
         return "unavailable"
-    return "refused"  # 401, 403, 404, 405, 411
+    return "refused"  # 401, 403, 404, 405, 408, 411
 
 
 class _Disconnected(Exception):
@@ -185,7 +187,11 @@ class UploadEndpoint:
             raise _Answer(429, BUSY, {"retry-after": "5"}) from None
         try:
             await self._check_open(caller)
-            data, sha = await self._read_body(receive, length)
+            try:
+                async with asyncio.timeout(BODY_SECONDS):
+                    data, sha = await self._read_body(receive, length)
+            except TimeoutError:
+                raise _Answer(408) from None
             refusal = sniff(content_type, data)
             if refusal is not None:
                 raise _Answer(415 if refusal == UNSUPPORTED else 400, refusal)
