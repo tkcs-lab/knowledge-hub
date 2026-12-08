@@ -10,8 +10,9 @@ RUN apt-get update \
 
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin khc
 
-# Two install steps, so the PyTorch CPU index can serve torch and nothing else (no dependency confusion):
-# torch from convert/requirements-torch.txt (CPU index only), everything else from convert/requirements.txt
+# Two install steps, so the PyTorch CPU index can serve torch and torchvision and nothing else (no dependency
+# confusion): torch and torchvision from convert/requirements-torch.txt (CPU index only), everything else from
+# convert/requirements.txt
 # (plain PyPI, --index-url explicit). PIP_CONFIG_FILE=/dev/null loads no pip.conf and --isolated ignores the
 # PIP_* variables, so neither can add an index (extra-index-url) to either step. The files have no hashes yet, so
 # --require-hashes is not used: there was no network to the torch index to generate them. Pending follow-up

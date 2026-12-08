@@ -109,6 +109,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - worker: convert/requirements.txt lost the torch pin and the extra index line; convert/requirements-torch.txt (CPU index only) holds torch. Hashes are still missing: the torch index answers 403 from the cloud sessions. The image build was not run.
 
+## fix-4
+
+- worker: the convert-image self-test failed with ModuleNotFoundError: requirements.in asked docling-slim only for the format and chunking extras, so with --no-deps the PDF and image pipeline lacked torchvision (the first import hit, TableFormer v2 module), docling-ibm-models, cv2 (docling-ibm-models declares OpenCV only as an extra), scipy (OCR), rtree (PDF backend, reading order), accelerate and psutil. Added the convert-core and models-local extras and docling-ibm-models[opencv-python-headless]; torchvision 0.29.2 joins torch in requirements-torch.txt (CPU index). The torch index and Hugging Face answer 403 from the cloud session, so the image and the real self-test were not run; the conversion path was run in a venv installed with --no-deps from these pins (torch and torchvision from PyPI) with the layout model, the TableFormer weights and the tokenizer stubbed.
+
 ## Final review
 
 - final: p4: kh.rendition_ready published on the stored rule and re-checked too little (policy tightened, submitter key revoked or expired); fixed by fix-1 (migration 0022).
