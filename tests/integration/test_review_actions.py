@@ -42,6 +42,13 @@ async def form_of(st: ReviewStack, rev: str) -> dict[str, str]:
     return {"digest": digest.group(1), "csrf": csrf.group(1)}
 
 
+async def processed_form(st: ReviewStack, rev: str) -> dict[str, str]:
+    fields = await form_of(st, rev)
+    page = await st.hub.get(f"/review/{rev}")
+    fields["rendition"] = re.search(r'name="rendition" value="([0-9a-f-]+)"', page.text).group(1)
+    return fields
+
+
 async def decide(st: ReviewStack, rev: str, fields: dict[str, str], headers: dict[str, str] | None = None,
                  **kw: Any):
     return await st.hub.post(f"/review/{rev}/decision", data=fields,
@@ -305,3 +312,61 @@ async def test_logout(stack):  # noqa: F811
     after = await stack.hub.get("/review")
     assert after.status_code in (302, 303) and after.headers["location"] == "/review/login"
     assert not form.search(resp.text)  # the signed-out page offers no sign-out
+
+
+async def test_approve_processed_revision_passes_rendition(stack):  # noqa: F811
+    data = b"%PDF-1.7 good"
+    pending = await stack.submit_pdf(data, title="Good")
+    rev, doc = pending["revision_id"], pending["document_id"]
+    rendition = await stack.add_rendition(pending, data, "Good text")
+    assert (await stack.sign_in(ANN)).status_code == 200
+    form = await processed_form(stack, rev)
+    assert form["rendition"] == rendition
+    resp = await decide(stack, rev, {**form, "decision": "approve", "authority": "", "note": ""})
+    assert resp.status_code == 200, resp.text
+    assert "Published" in resp.text
+    assert revision(stack, rev)["state"] == "published"
+    with stack.admin() as conn:
+        active = conn.execute("SELECT active_rendition::text FROM kh.documents WHERE id = %s",
+                              (doc,)).fetchone()[0]
+        accepted = conn.execute("SELECT accepted_by FROM kh.renditions WHERE id = %s",
+                                (rendition,)).fetchone()[0]
+    assert active == rendition and accepted is None
+
+
+async def test_accept_degraded_publishes_with_rendition(stack):  # noqa: F811
+    data = b"%PDF-1.7 thin"
+    pending = await stack.submit_pdf(data, title="Thin")
+    rev = pending["revision_id"]
+    rendition = await stack.add_rendition(pending, data, "Thin text", "degraded", ["little_text"])
+    assert (await stack.sign_in(ANN)).status_code == 200
+    form = await processed_form(stack, rev)
+    # plain approve of a degraded extraction is refused by the database
+    refused = await decide(stack, rev, {**form, "decision": "approve", "authority": "", "note": ""})
+    assert refused.status_code == 409 and "The extraction is not usable." in refused.text
+    assert revision(stack, rev)["state"] == "pending"
+    resp = await decide(stack, rev, {**form, "decision": "accept_degraded", "authority": "", "note": ""})
+    assert resp.status_code == 200, resp.text
+    assert revision(stack, rev)["state"] == "published"
+    with stack.admin() as conn:
+        accepted = conn.execute("SELECT accepted_by FROM kh.renditions WHERE id = %s",
+                                (rendition,)).fetchone()[0]
+    assert accepted == ANN
+
+
+async def test_unusable_extraction_message(stack):  # noqa: F811
+    data = b"%PDF-1.7 bad"
+    pending = await stack.submit_pdf(data, title="Bad")
+    rev = pending["revision_id"]
+    await stack.add_rendition(pending, data, "", "failed", ["corrupt"])
+    assert (await stack.sign_in(ANN)).status_code == 200
+    form = await processed_form(stack, rev)
+    resp = await decide(stack, rev, {**form, "decision": "approve", "authority": "", "note": ""})
+    assert resp.status_code == 409 and "The extraction is not usable." in resp.text
+    assert revision(stack, rev)["state"] == "pending"
+    # a decision on a native revision cannot be accept_degraded
+    native = await stack.submit("sales-docs", "sales", b"plain", title="Plain")
+    nform = await form_of(stack, native["revision_id"])
+    bad = await decide(stack, native["revision_id"],
+                       {**nform, "rendition": "", "decision": "accept_degraded", "authority": "", "note": ""})
+    assert bad.status_code == 400

@@ -3,10 +3,12 @@
 Every POST passes the same gate before anything else happens: ``Origin`` equals the origin of
 ``KH_PUBLIC_URL``; ``Sec-Fetch-Site``, when sent, is ``same-origin``; the body is
 ``application/x-www-form-urlencoded``; the person has a valid session; the ``csrf`` field equals
-HMAC(review key, ``csrf|<session iat>|<email>|<rev>|<digest>``), compared in constant time. Any failure
+HMAC(review key, ``csrf|<session iat>|<email>|<rev>|<digest>``, plus ``|<rendition>`` for a processed
+original: see ``decision_token``), compared in constant time. Any failure
 answers 403 with an empty body and changes nothing.
 
-The decision calls ``kh.publish_revision`` (approve) or ``kh.decide_revision`` (reject, request changes)
+The decision calls ``kh.publish_revision`` (approve, or accept a degraded extraction; a processed original
+passes its rendition) or ``kh.decide_revision`` (reject, request changes)
 through the ``kh_review`` pool as the person (``review_tx``). A revision outside the person's approver
 groups answers 404 like a missing one, before and inside the database (P0K13).
 """
@@ -42,20 +44,29 @@ log = logging.getLogger(__name__)
 FORM_TYPE = "application/x-www-form-urlencoded"
 MAX_BODY = 16 * 1024
 MAX_NOTE = 2000
-FIELDS = frozenset({"decision", "authority", "digest", "csrf", "note"})
+FIELDS = frozenset({"decision", "authority", "digest", "rendition", "csrf", "note"})
 LOGOUT_REV = "logout"  # the csrf token of the sign-out form binds this in place of a revision
 
 NOT_FOUND = "proposal not found"
 STALE = "the document changed since this proposal; ask for a new proposal"
 AUTHORITY = "the policy of this proposal does not permit that authority"
+UNUSABLE = "The extraction is not usable."
 BAD_DECISION = "choose approve, reject or request changes"
 NOTE_TOO_LONG = f"the note is longer than {MAX_NOTE} characters"
 UNAVAILABLE = "the review page is unavailable; try again later"
 SIGNED_OUT = "You are signed out."
 
 # decision field -> the revision state kh.decide_revision sets (approve publishes instead)
-DECISIONS = {"approve": "published", "reject": "rejected", "changes": "changes_requested"}
+DECISIONS = {
+    "approve": "published",
+    "accept_degraded": "published",
+    "reject": "rejected",
+    "changes": "changes_requested",
+}
 DONE = {
+    "accept_degraded": (
+        "Published", "Revision {number} of “{title}” is published with authority {authority}"
+        " and a degraded extraction."),
     "approve": ("Published", "Revision {number} of “{title}” is published with authority {authority}."),
     "reject": ("Rejected", "Revision {number} of “{title}” is rejected."),
     "changes": ("Changes requested", "Changes are requested for revision {number} of “{title}”."),
@@ -115,8 +126,16 @@ def _form(data: bytes) -> dict[str, str] | None:
     return {name: values[0] for name, values in parsed.items()}
 
 
-def _csrf_ok(ctx: ReviewContext, who: Reviewer, rev: str, digest: str, sent: str) -> bool:
-    want = csrf_token(ctx.key, who.iat, who.email, rev, digest)
+def decision_token(key: bytes, iat: int, email: str, rev: str, digest: str, rendition: str = "") -> str:
+    """The csrf value of a decision form: ``csrf|<iat>|<email>|<rev>|<digest>``, and ``|<rendition>`` when
+    the revision is a processed original, so a token never approves another rendition."""
+    return csrf_token(key, iat, email, rev, f"{digest}|{rendition}" if rendition else digest)
+
+
+def _csrf_ok(
+    ctx: ReviewContext, who: Reviewer, rev: str, digest: str, sent: str, rendition: str = ""
+) -> bool:
+    want = decision_token(ctx.key, who.iat, who.email, rev, digest, rendition)
     return hmac.compare_digest(sent.encode("utf-8", "replace"), want.encode())
 
 
@@ -172,13 +191,16 @@ def build_action_routes(ctx: ReviewContext) -> list[Route]:
             return empty(403)
         who, form = passed
         digest = form.get("digest", "")
-        if not digest or not _csrf_ok(ctx, who, raw, digest, form["csrf"]):
+        rendition = form.get("rendition", "")
+        if not digest or not _csrf_ok(ctx, who, raw, digest, form["csrf"], rendition):
             return empty(403)
         rev = _rev_id(raw)
         if rev is None or not who.groups:
             return _message(ctx, who, "Not found", NOT_FOUND, 404)
         choice = form.get("decision", "")
         if choice not in DECISIONS:
+            return _message(ctx, who, "Invalid decision", BAD_DECISION, 400, rev)
+        if rendition and _rev_id(rendition) is None:
             return _message(ctx, who, "Invalid decision", BAD_DECISION, 400, rev)
         note = form.get("note", "")
         if len(note) > MAX_NOTE:
@@ -189,10 +211,21 @@ def build_action_routes(ctx: ReviewContext) -> list[Route]:
                 view = await _view(conn, rev)
                 if view is None or view.get("approver_group") not in who.groups:
                     return _message(ctx, who, "Not found", NOT_FOUND, 404)
-                if choice == "approve":
-                    cur = await conn.execute(
-                        "SELECT kh.publish_revision(%s::uuid, %s, %s)", (rev, digest, authority)
-                    )
+                processed = render.is_processed(view)
+                if choice == "accept_degraded" and not processed:
+                    return _message(ctx, who, "Invalid decision", BAD_DECISION, 400, rev)
+                if choice in ("approve", "accept_degraded"):
+                    if processed:
+                        if not rendition:
+                            return _message(ctx, who, "Extraction not usable", UNUSABLE, 409, rev)
+                        cur = await conn.execute(
+                            "SELECT kh.publish_revision(%s::uuid, %s, %s, %s::uuid, %s)",
+                            (rev, digest, authority, rendition, choice == "accept_degraded"),
+                        )
+                    else:
+                        cur = await conn.execute(
+                            "SELECT kh.publish_revision(%s::uuid, %s, %s)", (rev, digest, authority)
+                        )
                     row = await cur.fetchone()
                     result = row[0] if row and isinstance(row[0], dict) else {}
                 else:
@@ -207,6 +240,8 @@ def build_action_routes(ctx: ReviewContext) -> list[Route]:
                 return _message(ctx, who, "Proposal changed", STALE, 409, rev)
             if state == "P0K13":
                 return _message(ctx, who, "Not found", NOT_FOUND, 404)
+            if state == "P0K15":
+                return _message(ctx, who, "Extraction not usable", UNUSABLE, 409, rev)
             if state == "P0K10":
                 return _message(ctx, who, "Authority not permitted", AUTHORITY, 400, rev)
             log.error("review: decision on %s failed (%s): %s", rev, state, type(exc).__name__)
