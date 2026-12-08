@@ -46,6 +46,22 @@ init_run() {
   compose run --rm -T kh-init distribution "$@"
 }
 
+# cleanup (EXIT trap): restarts stopped writers, removes work files and the lock.
+cleanup() {
+  rc=$?
+  trap - EXIT
+  if [ -n "${WRITERS:-}" ]; then
+    w="$WRITERS"
+    WRITERS=""
+    # shellcheck disable=SC2086
+    compose up -d --no-recreate $w || echo "khctl: restarting the writers failed: $w" >&2
+  fi
+  [ -z "${WORK:-}" ] || rm -rf "$WORK"
+  [ -z "${PARTIAL:-}" ] || rm -f "$PARTIAL"
+  rm -rf "$H/.khctl.lock"
+  exit "$rc"
+}
+
 lock() {
   mkdir -p "$H"
   if ! mkdir "$H/.khctl.lock" 2>/dev/null; then
@@ -53,7 +69,7 @@ lock() {
     die 2 "khctl: another khctl run holds $H/.khctl.lock (pid $pid); remove it if no khctl runs"
   fi
   echo "$$" >"$H/.khctl.lock/pid"
-  trap 'rm -rf "$H/.khctl.lock"' EXIT
+  trap cleanup EXIT
   trap 'exit 1' HUP INT TERM
 }
 
@@ -71,6 +87,8 @@ usage: khctl <command>
   status [--json]       check every component
   logs [service]        the last 200 log lines
   config check          validate deployment.yaml and config/kh.yaml
+  backup                archive the database, the objects and the configuration into backups/
+  restore <archive> --yes  replace everything with the contents of an archive
   reset --yes           remove every volume (secrets, config and backups stay)
   version | help
 USAGE
@@ -209,6 +227,20 @@ write_example() {
   return 0
 }
 
+# setup_tail: steps 9 to 12 of setup (bootstrap, migrations and governance, start, status).
+setup_tail() {
+  init_run bootstrap </dev/null
+  init_run setup --only postgres </dev/null
+  if profile_on directory; then
+    compose run --rm knowledge-hub-directory directory sync --once </dev/null
+  fi
+  init_run setup </dev/null
+  compose up -d --wait --remove-orphans
+  if ! run_status; then
+    die 1 "khctl: setup finished but the status is not ok; see the lines above"
+  fi
+}
+
 cmd_setup() {
   lock
   mkdir -p "$H"
@@ -227,16 +259,7 @@ cmd_setup() {
   compose stop ollama
   compose run --rm ollama-pull
   compose up -d --wait postgres garage ollama
-  init_run bootstrap </dev/null
-  init_run setup --only postgres </dev/null
-  if profile_on directory; then
-    compose run --rm knowledge-hub-directory directory sync --once </dev/null
-  fi
-  init_run setup </dev/null
-  compose up -d --wait --remove-orphans
-  if ! run_status; then
-    die 1 "khctl: setup finished but the status is not ok; see the lines above"
-  fi
+  setup_tail
 }
 
 cmd_up() {
@@ -274,6 +297,118 @@ cmd_reset() {
   compose down -v --remove-orphans
 }
 
+# writers: the enabled services that write to the database or the bucket.
+writers() {
+  w="knowledge-hub"
+  if profile_on panel; then w="$w knowledge-hub-panel"; fi
+  if profile_on directory; then w="$w knowledge-hub-directory"; fi
+  echo "$w knowledge-hub-jobs"
+}
+
+stop_writers() {
+  compose stop knowledge-hub knowledge-hub-panel knowledge-hub-directory knowledge-hub-jobs
+}
+
+# make_work <stamp>: the work directory backups/.work-<stamp>, owned by the hub user.
+make_work() {
+  mkdir -p "$H/backups"
+  WORK="$H/backups/.work-$1"
+  rm -rf "$WORK"
+  mkdir -m 700 "$WORK"
+  $CHOWN "$HUB_UID:$HUB_UID" "$WORK"
+  chmod 0700 "$WORK"
+}
+
+# work_run <stamp> <command> [args]: kh-init distribution <command> --dir /work/<stamp> with the work directory mounted.
+work_run() {
+  stamp="$1"
+  shift
+  compose run --rm -T -v "$WORK:/work/$stamp" kh-init distribution "$1" --dir "/work/$stamp" </dev/null
+}
+
+# prune_backups: keeps the KH_BACKUP_KEEP newest regular archives; pre-upgrade archives stay.
+prune_backups() {
+  keep="$(sed -n "s/^KH_BACKUP_KEEP='\([0-9]*\)'$/\1/p" "$H/generated/compose.env")"
+  [ -n "$keep" ] || keep=7
+  for f in "$H"/backups/kh-*-[0-9]*Z.tar.gz; do
+    [ -f "$f" ] || continue
+    b="${f##*/}"
+    s="${b%Z.tar.gz}"
+    echo "${s##*-} $f"
+  done | sort -r | sed "1,${keep}d" | cut -d' ' -f2- | while read -r old; do
+    rm -f "$old"
+  done
+}
+
+# do_backup <suffix>: steps 1 to 5 of plan 3.9; the caller holds the lock.
+do_backup() {
+  [ -f "$H/generated/compose.env" ] || die 2 "khctl: nothing to back up; run khctl setup first"
+  render
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  name="kh-$(version_key "$H/current/VERSIONS.json" product)-$stamp$1"
+  WRITERS="$(writers)"
+  stop_writers
+  make_work "$stamp"
+  compose exec -T postgres pg_dump -Fc -U postgres -d kh >"$WORK/db.dump" </dev/null
+  work_run "$stamp" backup
+  mkdir "$WORK/reference"
+  cp "$H/deployment.yaml" "$WORK/reference/deployment.yaml"
+  PARTIAL="$H/backups/.partial-$name.tar.gz"
+  (umask 077 && tar -C "$WORK" -czf "$PARTIAL" .)
+  mv "$PARTIAL" "$H/backups/$name.tar.gz"
+  PARTIAL=""
+  rm -rf "$WORK"
+  WORK=""
+  # shellcheck disable=SC2086
+  compose up -d --no-recreate $WRITERS
+  WRITERS=""
+  prune_backups
+  echo "backup: backups/$name.tar.gz"
+}
+
+cmd_backup() {
+  suffix=""
+  case "${1:-}" in
+    "") ;;
+    --pre-upgrade) suffix="-pre-upgrade" ;;
+    *) die 2 "usage: khctl backup [--pre-upgrade]" ;;
+  esac
+  lock
+  do_backup "$suffix"
+}
+
+cmd_restore() {
+  archive=""
+  yes=0
+  for a in "$@"; do
+    case "$a" in
+      --yes) yes=1 ;;
+      *) archive="$a" ;;
+    esac
+  done
+  [ "$yes" = 1 ] || die 2 "khctl: restore replaces every document, record and key; repeat with --yes"
+  [ -f "$archive" ] || die 2 "usage: khctl restore <archive> --yes"
+  lock
+  [ -f "$H/generated/compose.env" ] || render
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  make_work "$stamp"
+  tar -C "$WORK" -xzf "$archive"
+  $CHOWN -R "$HUB_UID:$HUB_UID" "$WORK"
+  work_run "$stamp" verify
+  render
+  stop_writers
+  compose up -d --wait postgres garage
+  work_run "$stamp" restore-prepare
+  compose exec -T postgres pg_restore --exit-on-error --single-transaction -U postgres -d kh <"$WORK/db.dump"
+  work_run "$stamp" restore-objects
+  cp "$H/config/kh.yaml" "$H/config/kh.yaml.before-restore"
+  cp "$WORK/config/kh.yaml" "$H/config/kh.yaml"
+  $CHOWN "$HUB_UID:$HUB_UID" "$H/config/kh.yaml"
+  chmod 0640 "$H/config/kh.yaml"
+  render
+  setup_tail
+}
+
 cmd_version() {
   release="$(basename "$(readlink "$H/current" 2>/dev/null || echo "$SELF_DIR")")"
   if [ -f "$H/current/VERSIONS.json" ]; then
@@ -289,8 +424,8 @@ main() {
   shift
   case "$command" in
     help | -h | --help) usage; exit 0 ;;
-    backup | restore | upgrade | rollback) die 2 "khctl: $command is not available yet" ;;
-    setup | up | down | restart | status | logs | config | reset | version) ;;
+    upgrade | rollback) die 2 "khctl: $command is not available yet" ;;
+    setup | up | down | restart | status | logs | config | backup | restore | reset | version) ;;
     *) usage >&2; exit 2 ;;
   esac
   [ -z "${KHCTL_IMAGE:-}" ] || echo "khctl: using image $KHCTL_IMAGE from KHCTL_IMAGE" >&2
@@ -307,6 +442,8 @@ main() {
     status) cmd_status "$@" ;;
     logs) cmd_logs "$@" ;;
     config) cmd_config_check "$@" ;;
+    backup) cmd_backup "$@" ;;
+    restore) cmd_restore "$@" ;;
     reset) cmd_reset "$@" ;;
   esac
 }

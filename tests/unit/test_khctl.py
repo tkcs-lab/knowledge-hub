@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -135,14 +136,18 @@ def test_setup_order(env: Env) -> None:
         "knowledge-hub-directory directory sync --once",
         "distribution setup",
         "up -d --wait --remove-orphans",
-        "ps --all --format json",
-        "distribution status",
+        # one pipeline (`compose ps | init_run status`): its two processes log in either order
+        ("ps --all --format json", "distribution status"),
     ]
     pos = -1
-    for fragment in wanted:
-        found = [i for i, c in enumerate(calls) if i > pos and fragment in c and c.startswith("compose")]
-        assert found, f"{fragment!r} missing after position {pos}: {calls}"
-        pos = found[0]
+    for step in wanted:
+        fragments = step if isinstance(step, tuple) else (step,)
+        ends = []
+        for fragment in fragments:
+            found = [i for i, c in enumerate(calls) if i > pos and fragment in c and c.startswith("compose")]
+            assert found, f"{fragment!r} missing after position {pos}: {calls}"
+            ends.append(found[0])
+        pos = max(ends)
     assert any("distribution render" in c for c in calls[:pos])
 
 
@@ -221,7 +226,7 @@ def test_khctl_image_replaces_release_image(env: Env) -> None:
 
 
 def test_unavailable_commands(env: Env) -> None:
-    for command in ("backup", "restore", "upgrade", "rollback"):
+    for command in ("upgrade", "rollback"):
         r = env.run(command)
         assert r.returncode == 2
         assert f"khctl: {command} is not available yet" in r.stderr
@@ -241,3 +246,85 @@ def test_version_key_reads_versions_json(tmp_path: Path) -> None:
             check=True,
         )
         assert out.stdout.strip() == want
+
+
+def _ready(env: Env, profiles: str = "") -> None:
+    env.configured()
+    generated = env.home / "generated"
+    generated.mkdir()
+    (generated / "compose.env").write_text(f"KH_BACKUP_KEEP='2'\nCOMPOSE_PROFILES='{profiles}'\n")
+    env.extra.update(FAKE_COMPOSE_PROFILES=profiles, FAKE_BACKUP_KEEP="2")
+    (env.home / "current").symlink_to(f"releases/{VERSION}")
+
+
+def test_backup_restarts_writers_after_failure(env: Env) -> None:
+    _ready(env, "panel")
+    r = env.run("backup", FAKE_PG_DUMP_EXIT="3")
+    assert r.returncode != 0
+    calls = env.calls()
+    stop = next(i for i, c in enumerate(calls) if " stop knowledge-hub " in c)
+    restart = "up -d --no-recreate knowledge-hub knowledge-hub-panel "
+    start = next(i for i, c in enumerate(calls) if restart in c)
+    assert stop < start
+    assert not any("distribution backup" in c for c in calls)
+    assert not list((env.home / "backups").glob(".work-*"))
+    assert not (env.home / ".khctl.lock").exists()
+
+
+def test_backup_writes_archive_and_restarts_writers(env: Env) -> None:
+    _ready(env)
+    (env.home / "backups").mkdir()
+    r = env.run("backup")
+    assert r.returncode == 0, r.stderr
+    [archive] = (env.home / "backups").glob("kh-1.2.3-*Z.tar.gz")
+    assert oct(archive.stat().st_mode & 0o777) == "0o600"
+    with tarfile.open(archive) as tar:
+        names = {n.lstrip("./") for n in tar.getnames()}
+    assert {"db.dump", "reference/deployment.yaml"} <= names
+    assert env.calls()[-1].endswith("up -d --no-recreate knowledge-hub knowledge-hub-jobs")
+    assert f"backup: backups/{archive.name}" in r.stdout
+
+
+def test_restore_needs_yes(env: Env) -> None:
+    _ready(env)
+    r = env.run("restore", "x.tar.gz")
+    assert r.returncode == 2
+    assert "khctl: restore replaces every document, record and key; repeat with --yes" in r.stderr
+    assert not any("stop" in c for c in env.calls())
+
+
+def test_restore_order(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    work = tmp_path / "w"
+    (work / "config").mkdir(parents=True)
+    (work / "db.dump").write_text("dump")
+    (work / "config/kh.yaml").write_text("restored: 1\n")
+    archive = tmp_path / "a.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(work, arcname=".")
+    r = env.run("restore", str(archive), "--yes")
+    assert r.returncode == 0, r.stderr
+    calls = env.calls()
+    order = ["distribution verify", " stop ", "up -d --wait postgres garage", "distribution restore-prepare",
+             "pg_restore --exit-on-error --single-transaction", "distribution restore-objects",
+             "distribution bootstrap"]
+    idx = [next(i for i, c in enumerate(calls) if o in c) for o in order]
+    assert idx == sorted(idx)
+    assert (env.home / "config/kh.yaml").read_text() == "restored: 1\n"
+    assert (env.home / "config/kh.yaml.before-restore").read_text() == "x: 1\n"
+
+
+def test_backup_retention_keeps_pre_upgrade(env: Env) -> None:
+    _ready(env)
+    backups = env.home / "backups"
+    backups.mkdir()
+    names = [f"kh-1.2.3-2026010{d}T000000Z.tar.gz" for d in range(1, 5)]
+    pre = "kh-1.0.0-20250101T000000Z-pre-upgrade.tar.gz"
+    for n in [*names, pre]:
+        (backups / n).write_text("x")
+    assert env.run("backup").returncode == 0
+    left = sorted(p.name for p in backups.iterdir())
+    assert pre in left
+    assert names[0] not in left and names[1] not in left and names[2] not in left
+    assert names[3] in left
+    assert len([n for n in left if n != pre]) == 2

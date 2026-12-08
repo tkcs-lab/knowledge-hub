@@ -253,12 +253,13 @@ class PostgresStep:
     async def apply(self, prune: bool) -> list[Change]:
         out, ready = await self._server_changes()
         if self._admin is not None:
-            await self._apply_server()
+            await self.apply_server()
         if ready:
             out += await self._database_changes(prune=prune)
         return out
 
-    async def _apply_server(self) -> None:
+    async def apply_server(self, *, create_extension: bool = True) -> None:
+        """Roles, database and (unless ``create_extension`` is false) the extension; needs the admin DSN."""
         db = self._settings.db_name
         async with await self._connect(self._admin) as conn:  # type: ignore[arg-type]
             roles, owner = await self._server_state(conn)
@@ -280,6 +281,8 @@ class PostgresStep:
                 await conn.execute(
                     sql.SQL("ALTER DATABASE {} OWNER TO kh_migrator").format(sql.Identifier(db))
                 )
+        if not create_extension:
+            return
         async with await self._connect(self._db_dsn(self._admin)) as conn:  # type: ignore[arg-type]
             await conn.execute(sql.SQL("CREATE EXTENSION IF NOT EXISTS {}").format(sql.Identifier(EXTENSION)))
 
