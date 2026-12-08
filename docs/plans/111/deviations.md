@@ -74,7 +74,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p11a-admin-commands
 
-- pending
+- worker: tests/unit/test_blobs.py (outside touches) gained test_s3_list_keys_follows_pagination. purge_documents keeps its (purged, failures) return shape because tests/unit/test_cli_rebuild.py mocks it, so failures deleting derived artifacts are added to the "document blobs failed" figure and kh daily prints no separate derived-artifact count (the brief asked for one). --retry-failed deletes only failed renditions with the current configuration hash. --cancel-queued cancels every queued process_revision
 
 ## p11b-processing-metrics
 
