@@ -7,6 +7,8 @@
 -- kh.rendition_ready holds a revision a hub key submitted (reason submitter_revoked) also when that key is
 -- no longer bound to the revision's policy, and a workflow revision whose subject is not a hub key.
 --
+-- kh_app's INSERT policy on kh.uploads also binds the key's policy and the blob key.
+--
 -- Same signatures, SECURITY DEFINER and grants as 0021 and 0022.
 
 CREATE OR REPLACE FUNCTION kh.rendition_ready(p_rendition uuid) RETURNS jsonb
@@ -232,3 +234,13 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION kh.publish_revision(uuid, text, text, uuid, boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION kh.publish_revision(uuid, text, text, uuid, boolean) TO kh_review;
+
+-- ---------------------------------------------------------------------------
+-- kh.uploads: kh_app inserts an upload only under the key's own policy and at the blob key the endpoint
+-- derives from the row (docs/_in/<id>/<sha256>). kh.submit_revision re-checks the policy and
+-- kh.revisions.read_verified the content; this binds both at the row as well.
+-- ---------------------------------------------------------------------------
+
+ALTER POLICY kh_app_insert ON kh.uploads
+    WITH CHECK (key_sub = kh.caller_sub() AND kh.can_read(audience) AND kh.caller_type() = 'n8n_workflow'
+                AND policy = kh.caller_policy() AND blob_key = 'docs/_in/' || id || '/' || sha256);
