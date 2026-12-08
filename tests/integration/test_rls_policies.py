@@ -17,7 +17,7 @@ TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chun
           "api_keys", "oauth_clients", "oauth_pending", "oauth_codes", "oauth_tokens", "oauth_consents",
           "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles",
           "authority", "policies", "governance_state", "approvers", "audit_events",
-          "document_revisions")
+          "document_revisions", "renditions", "uploads")
 
 # role -> table -> commands granted (a role or table not listed has no grant)
 ALL = {"SELECT", "INSERT", "UPDATE", "DELETE"}
@@ -28,13 +28,15 @@ GRANTS = {
         "datasets": {"SELECT"}, "columns": {"SELECT"}, "authority": {"SELECT"},
         "policies": {"SELECT"}, "governance_state": {"SELECT"},
         "saved_queries": {"SELECT", "INSERT", "UPDATE"}, "dataset_syncs": {"SELECT", "INSERT", "UPDATE"},
+        "renditions": {"SELECT"}, "uploads": {"SELECT", "INSERT"},
     },
     "kh_indexer": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": ALL, "records": {"SELECT"},
         "chunks": ALL, "index_jobs": ALL,
         "usage_events": {"SELECT", "DELETE"}, "datasets": {"SELECT"}, "columns": {"SELECT"},
         "authority": {"SELECT"}, "policies": {"SELECT"}, "governance_state": {"SELECT"},
-        "audit_events": {"SELECT"}, "document_revisions": ALL,
+        "audit_events": {"SELECT"}, "document_revisions": ALL, "renditions": ALL,
+        "uploads": {"SELECT", "DELETE"},
     },
     "kh_bi": {"datasets": {"SELECT"}, "columns": {"SELECT"}},
     "kh_review": {"authority": {"SELECT"}, "policies": {"SELECT"}, "approvers": {"SELECT"}},

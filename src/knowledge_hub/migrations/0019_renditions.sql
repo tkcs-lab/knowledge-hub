@@ -38,7 +38,7 @@ CREATE TABLE kh.uploads (
 ALTER TABLE kh.renditions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE kh.renditions FORCE ROW LEVEL SECURITY;
 CREATE POLICY kh_migrator_all ON kh.renditions FOR ALL TO kh_migrator USING (true) WITH CHECK (true);
-GRANT ALL ON kh.renditions TO kh_indexer;
+GRANT SELECT, INSERT, UPDATE, DELETE ON kh.renditions TO kh_indexer;
 CREATE POLICY kh_indexer_all ON kh.renditions FOR ALL TO kh_indexer USING (true) WITH CHECK (true);
 -- kh_app reads the renditions of the documents it can see; the documents policy does the filtering.
 GRANT SELECT ON kh.renditions TO kh_app;
