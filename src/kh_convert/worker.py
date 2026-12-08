@@ -31,6 +31,28 @@ EXTENSIONS: dict[str, str] = {
 }
 
 
+# Limits on the decompressed members of an Office archive (DOCX, PPTX, XLSX), set explicitly so Docling
+# checks them again after the hub's own check; never looser than the hub's (processing/formats.py).
+ARCHIVE_LIMITS: dict[str, int] = {
+    "max_member_count": 10_000,
+    "max_file_bytes": 128 * 1024 * 1024,
+    "max_total_bytes": 512 * 1024 * 1024,
+}
+# No backend fetches anything: the network `convert` also holds the hub, and a local file is not the
+# original's. The HTML backend neither fetches images nor renders the page in a browser.
+NO_FETCH: dict[str, bool] = {"enable_remote_fetch": False, "enable_local_fetch": False}
+
+
+def backend_option_values() -> dict[str, dict[str, Any]]:
+    """The keyword arguments of the Docling backend options of each declarative format."""
+    return {
+        "html": {**NO_FETCH, "fetch_images": False, "render_page": False},
+        "docx": {**NO_FETCH, **ARCHIVE_LIMITS},
+        "pptx": {**NO_FETCH, **ARCHIVE_LIMITS},
+        "xlsx": {**NO_FETCH, **ARCHIVE_LIMITS},
+    }
+
+
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
@@ -128,9 +150,23 @@ def convert(data: bytes, content_type: str, options: dict[str, Any], artifacts_p
     if extension is None:
         return failure("unsupported", "the content type is not supported")
 
+    from docling.datamodel.backend_options import (
+        HTMLBackendOptions,
+        MsExcelBackendOptions,
+        MsPowerpointBackendOptions,
+        MsWordBackendOptions,
+    )
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.pipeline_options import PdfPipelineOptions, TesseractCliOcrOptions
-    from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
+    from docling.document_converter import (
+        DocumentConverter,
+        ExcelFormatOption,
+        HTMLFormatOption,
+        ImageFormatOption,
+        PdfFormatOption,
+        PowerpointFormatOption,
+        WordFormatOption,
+    )
     from docling_core.types.doc import PictureItem, TableItem
     from docling_core.types.io import DocumentStream
 
@@ -148,6 +184,7 @@ def convert(data: bytes, content_type: str, options: dict[str, Any], artifacts_p
         generate_page_images=False,
         generate_picture_images=False,
     )
+    backend = backend_option_values()
     converter = DocumentConverter(
         allowed_formats=[
             InputFormat.PDF,
@@ -160,6 +197,12 @@ def convert(data: bytes, content_type: str, options: dict[str, Any], artifacts_p
         format_options={
             InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options),
             InputFormat.IMAGE: ImageFormatOption(pipeline_options=pdf_options),
+            InputFormat.HTML: HTMLFormatOption(backend_options=HTMLBackendOptions(**backend["html"])),
+            InputFormat.DOCX: WordFormatOption(backend_options=MsWordBackendOptions(**backend["docx"])),
+            InputFormat.PPTX: PowerpointFormatOption(
+                backend_options=MsPowerpointBackendOptions(**backend["pptx"])
+            ),
+            InputFormat.XLSX: ExcelFormatOption(backend_options=MsExcelBackendOptions(**backend["xlsx"])),
         },
     )
     source = DocumentStream(name=f"original{extension}", stream=io.BytesIO(data))

@@ -92,3 +92,18 @@ def test_failure_answer_and_categories():
 def test_text_chars_ignore_image_markers_and_whitespace():
     assert worker.text_chars("<!-- image -->\n\n") == 0
     assert worker.text_chars("# Cím\n\nőrző <!-- x -->") == 8
+
+
+def test_backends_fetch_nothing_and_check_archive_limits():
+    from knowledge_hub.processing import formats
+
+    values = worker.backend_option_values()
+    assert set(values) == {"html", "docx", "pptx", "xlsx"}
+    for options in values.values():
+        assert options["enable_remote_fetch"] is False and options["enable_local_fetch"] is False
+    assert values["html"]["fetch_images"] is False and values["html"]["render_page"] is False
+    for kind in ("docx", "pptx", "xlsx"):
+        limits = values[kind]
+        assert limits["max_member_count"] <= formats.MAX_MEMBERS
+        assert limits["max_file_bytes"] <= formats.MAX_MEMBER_BYTES
+        assert limits["max_total_bytes"] <= formats.MAX_TOTAL_BYTES
