@@ -64,7 +64,7 @@ Upgrade order:
 
 Before go-live, run the converter on a private corpus (40 to 60 files of the kinds you hold, at least 5 of each: Markdown, DOCX, manuals, technical PDFs with tables, scans, multi-page tables, Hungarian and English, documents from before 2015, badly formatted files), and 30 queries, half of them Hungarian. Keep it outside the repository.
 
-- `kh bench-processing DIR --out FILE` converts each file once and writes JSON lines plus a summary: pages, characters, tables, chunks, seconds, peak memory, state and reasons, and p50 and p95 seconds per page by type. File names are replaced by 12 hex characters of the SHA-256 of the relative path; no content is written. It needs `KH_CONVERTER_URL`.
+- `kh bench-processing DIR --out FILE` converts each file once and writes JSON lines plus a summary: pages, characters, tables, chunks, seconds, peak memory, state and reasons, and p50 and p95 seconds per page by type. File names are replaced by 12 hex characters of an HMAC-SHA256 of the relative path under a random key of the run that is never written, so a guessed name cannot be confirmed; no content is written. It needs `KH_CONVERTER_URL`.
 - Feed the corpus through a staging policy, then `kh eval-search QUERIES.yaml --group G --out FILE`. `QUERIES.yaml` is a list of `{query, expect: [doc ids], lang}`; it reports recall@5, recall@10 and MRR, overall and per language.
 
 Go-live thresholds:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
 
 import pytest
 
@@ -44,9 +46,13 @@ async def test_summary_has_both_types_and_no_file_name(corpus):
     out = "\n".join(json.dumps(line) for line in lines)
     for leaked in (SECRET_NAME, SECRET_TEXT, "sub/", ".pdf", ".md"):
         assert leaked not in out
-    assert {f["file"] for f in files} == {
-        bench_cmd.file_id(f"sub/{SECRET_NAME}.pdf"), bench_cmd.file_id(f"{SECRET_NAME}.md")}
-    assert all(len(f["file"]) == 12 for f in files)
+    names = {f["file"] for f in files}
+    assert len(names) == 2 and all(re.fullmatch(r"[0-9a-f]{12}", n) for n in names)
+    # a guessed name cannot be confirmed: neither the unsalted sha256 nor the next run gives these names
+    for relative in (f"sub/{SECRET_NAME}.pdf", f"{SECRET_NAME}.md"):
+        assert hashlib.sha256(relative.encode()).hexdigest()[:12] not in names
+    again = await bench_cmd.bench(corpus, FakeConverter().client(), CFG)
+    assert names.isdisjoint(f["file"] for f in again[:-1])
 
 
 async def test_a_failed_conversion_is_recorded_with_a_reason(corpus):
