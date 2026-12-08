@@ -14,7 +14,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-renditions-schema
 
-- pending
+- retry: Blocked first on six tests outside touches; sent back after the owner allowed three test files on the board, and merged feature (with p1) into the branch.
+- worker: kh_indexer gets SELECT, INSERT, UPDATE, DELETE on kh.renditions instead of ALL, which would also grant TRUNCATE; this follows the grants of every other table.
+- scope: scope: tests/integration/test_migrate_runner.py, test_migration_0017.py, test_rls_policies.py (owner allowed widening on the board)
+- review: Diff reviewed against the brief and plan 3.3: tables, policies and columns match; no protected paths; no tests weakened. tld was unavailable to the worker; no roles are required at this point.
 
 ## p3-submit-gate
 
