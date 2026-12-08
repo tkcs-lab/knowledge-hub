@@ -62,7 +62,7 @@ The first `khctl setup` finds no `deployment.yaml` and no `config/kh.yaml`, writ
 
 ## The two configuration files
 
-**`deployment.yaml`** holds host settings: the published address and ports, the public URLs and OIDC settings of the hub and the panel, whether the review page, the metrics endpoint, the panel and the converter are on, resource limits and how many backups to keep. Every key and its default is in [configuration](../reference/configuration.md), "deployment.yaml"; `khctl config check` validates it and `config/kh.yaml` together and prints `config: ok`. Unknown keys are refused, so a typo is an error, not a silent default.
+**`deployment.yaml`** holds host settings: the published address and ports, the public URLs and OIDC settings of the hub and the panel, whether the review page, the metrics endpoint, the panel and the converter are on, resource limits and how many backups to keep. Every key and its default is in [distribution reference](../reference/distribution.md), "deployment.yaml"; `khctl config check` validates it and `config/kh.yaml` together and prints `config: ok`. Unknown keys are refused, so a typo is an error, not a silent default.
 
 **`config/kh.yaml`** is the governance file of the [governance guide](governance.md): groups, people, authority categories and policies. Start from `kh.example.yaml` of the release (the same file as `deploy/kh.example.yaml`). The hub restarts itself within `KH_CONFIG_WATCH_SECONDS` after a valid change; the jobs service re-reads it at `khctl restart`.
 
