@@ -122,6 +122,10 @@ async def test_partial_conversion_is_held(admin, fresh_db, policies, blobs, fake
     got = await publish(admin, fresh_db, blobs, indexer_pool, fake)
     ((state, quality, _job),) = renditions(admin, got["document_id"])
     assert state == "degraded" and quality["reasons"] == ["partial", "page"]
+    # the converter's message ("page 2 failed") is not stored: it could quote the document
+    (diagnostics,) = admin.execute("SELECT diagnostics FROM kh.renditions WHERE document_id = %s",
+                                   (got["document_id"],)).fetchone()
+    assert diagnostics["errors"] == [{"category": "page", "message": "a page could not be converted"}]
     assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s",
                          (got["revision_id"],)).fetchone() == ("pending",)
     assert chunk_rows(admin, got["document_id"]) == []
