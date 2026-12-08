@@ -52,7 +52,8 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "delete_records", "restore_records", "records_purge_claim", "records_purge_delete",
             "audit_put", "approvers_put",
             "submit_revision", "withdraw_source_documents", "revision_view", "published_revision",
-            "retire_pending", "publish_revision", "decide_revision", "pending_for_reviewer")
+            "retire_pending", "publish_revision", "decide_revision", "pending_for_reviewer",
+            "rendition_ready")
 HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 
@@ -193,7 +194,8 @@ def test_definers_are_owned_by_migrator_with_a_pinned_search_path(fresh_db):
                 "SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig FROM pg_proc p"
                 " JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'kh'"
                 " AND p.proname = %s", (fn,)).fetchall()
-            assert rows == [("kh_migrator", True, ["search_path=kh, pg_temp"])], fn
+            overloads = 2 if fn == "publish_revision" else 1   # 3 and 5 arguments (migration 0021)
+            assert rows == [("kh_migrator", True, ["search_path=kh, pg_temp"])] * overloads, fn
         for fn in HELPERS:
             q = ("SELECT p.prosecdef, has_function_privilege(%s, p.oid, 'EXECUTE') FROM pg_proc p"
                  " WHERE p.proname = %s AND p.pronamespace = 'kh'::regnamespace")

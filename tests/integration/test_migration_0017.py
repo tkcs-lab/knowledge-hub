@@ -19,7 +19,8 @@ pytestmark = pytest.mark.integration
 PREVIOUS = "0016_admin_definers.sql"
 LAST = "0017_drop_git.sql"
 # later migrations run in the same migrate() call
-AFTER = ["0018_job_lanes.sql", "0019_renditions.sql", "0020_submit_processing.sql"]
+AFTER = ["0018_job_lanes.sql", "0019_renditions.sql", "0020_submit_processing.sql",
+         "0021_rendition_definers.sql"]
 UPGRADE_DB = "kh_upgrade_0017"
 SUB = "n8n-token:feed"
 
