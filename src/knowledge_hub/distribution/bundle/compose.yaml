@@ -180,6 +180,10 @@ services:
     image: ${KH_IMAGE}
     profiles: [tools]
     entrypoint: ["kh"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     networks: [db, s3, kh]
     env_file: ./generated/init.env
     secrets:
@@ -204,6 +208,8 @@ services:
     image: ${KH_OLLAMA_IMAGE}
     profiles: [tools]
     entrypoint: ["sh", "-c"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     command: ["ollama serve >/dev/null 2>&1 & until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull \"$KH_EMBED_MODEL\""]
     environment:
       KH_EMBED_MODEL: ${KH_EMBED_MODEL}
