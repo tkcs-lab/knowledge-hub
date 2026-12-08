@@ -194,3 +194,33 @@ async def test_daily_purges_expired_uploads(world, indexer_pool):
     # the expired upload's blob goes; a consumed upload's blob is a revision blob and stays
     assert set(blobs.objects) == {keys[live], keys[old_used], keys[new_used], keys[used_expired]}
     assert await purge_uploads(indexer_pool, blobs) == (0, 0, 0)
+
+
+async def test_daily_deletes_derived_artifacts_of_purged_documents(world, indexer_pool):
+    blobs = MemoryBlobStore()
+    now = datetime.now(UTC)
+    with conn_for(world) as conn:
+        old = add_doc(conn, source="drive", source_ref="old", policy="p", state="withdrawn",
+                      withdrawn_at=now - timedelta(days=91), revision=False)
+        live = add_doc(conn, source="drive", source_ref="live", policy="p", revision=False)
+    kept = [f"derived/{live}/sha/cfg/content.md", f"derived/{old}x/sha/cfg/content.md"]  # not under old/
+    gone = [f"derived/{old}/sha/cfg/{name}" for name in ("content.md", "document.json.gz", "chunks.json.gz")]
+    for key in (*kept, *gone, f"derived/{old}/sha2/cfg2/content.md"):
+        await blobs.put(key, b"x", "text/markdown")
+    gone.append(f"derived/{old}/sha2/cfg2/content.md")
+    assert await purge_documents(indexer_pool, blobs, 90) == (1, 0)
+    assert sorted(blobs.objects) == sorted(kept)
+    assert await purge_documents(indexer_pool, blobs, 90) == (0, 0)
+
+
+async def test_derived_artifact_delete_failures_are_counted(world, indexer_pool):
+    class Failing(MemoryBlobStore):
+        async def delete(self, key):
+            raise OSError("down")
+
+    blobs = Failing()
+    with conn_for(world) as conn:
+        old = add_doc(conn, source="drive", source_ref="old", policy="p", state="withdrawn",
+                      withdrawn_at=datetime.now(UTC) - timedelta(days=100), revision=False)
+    await MemoryBlobStore.put(blobs, f"derived/{old}/sha/cfg/content.md", b"x", "text/markdown")
+    assert await purge_documents(indexer_pool, blobs, 90) == (1, 1)

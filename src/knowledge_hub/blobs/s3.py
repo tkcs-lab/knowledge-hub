@@ -29,6 +29,8 @@ class BlobStore(Protocol):
 
     async def delete(self, key: str) -> None: ...
 
+    async def list_keys(self, prefix: str) -> list[str]: ...
+
 
 class S3BlobStore:
     def __init__(self, endpoint: str, bucket: str, access_key: str, secret_key: str, region: str) -> None:
@@ -68,6 +70,19 @@ class S3BlobStore:
     def _delete(self, key: str) -> None:
         self._client.delete_object(Bucket=self.bucket, Key=key)
 
+    def _list_keys(self, prefix: str) -> list[str]:
+        keys: list[str] = []
+        token: str | None = None
+        while True:
+            kwargs: dict[str, Any] = {"Bucket": self.bucket, "Prefix": prefix}
+            if token:
+                kwargs["ContinuationToken"] = token
+            page = self._client.list_objects_v2(**kwargs)
+            keys.extend(item["Key"] for item in page.get("Contents", []))
+            if not page.get("IsTruncated"):
+                return keys
+            token = page["NextContinuationToken"]
+
     async def put(self, key: str, data: bytes, content_type: str) -> None:
         await asyncio.to_thread(self._put, key, data, content_type)
 
@@ -80,3 +95,7 @@ class S3BlobStore:
 
     async def delete(self, key: str) -> None:
         await asyncio.to_thread(self._delete, key)
+
+    async def list_keys(self, prefix: str) -> list[str]:
+        """Every key that starts with ``prefix`` (ListObjectsV2, all pages)."""
+        return await asyncio.to_thread(self._list_keys, prefix)
