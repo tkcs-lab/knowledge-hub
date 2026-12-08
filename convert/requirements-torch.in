@@ -1,0 +1,4 @@
+# Input of requirements-torch.txt (the kh-convert image, plan 111, 3.8): torch alone, from the PyTorch CPU
+# index. Resolve with `uv pip compile requirements-torch.in --python-version 3.13
+# --index-url https://download.pytorch.org/whl/cpu`.
+torch==2.15.0

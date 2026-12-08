@@ -1,0 +1,10 @@
+# Inputs of requirements.txt (the kh-convert image, plan 111, 3.8). Resolve with
+# `uv pip compile requirements.in --universal --python-version 3.13 --no-annotate`, then drop the torch line:
+# torch comes from requirements-torch.in and the PyTorch CPU index only.
+docling-slim[format-pdf,format-docx,format-pptx,format-xlsx,format-html,feat-chunking]==2.156.0
+docling-core==2.110.0
+starlette
+uvicorn
+torch
+transformers
+huggingface_hub
