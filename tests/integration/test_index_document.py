@@ -173,3 +173,15 @@ async def test_pending_revision_not_searchable(
         await task
     assert "quokka" not in out.text
     assert out.is_error or out.data["hits"] == []
+
+
+async def test_native_revision_path_unchanged(admin, fresh_db, blobs, app_settings, indexer_pool):
+    """A native revision gets no rendition: its chunks carry no rendition, pages or locator."""
+    one = await submit_doc(fresh_db, blobs, app_settings, b"# Spec\n\nalpha rollout plan")
+    await drain(worker(indexer_pool, blobs))
+    rows = admin.execute(
+        "SELECT rendition_id, page_from, page_to, locator FROM kh.chunks WHERE document_id = %s",
+        (one.document_id,)).fetchall()
+    assert rows and all(r == (None, None, None, {}) for r in rows)
+    assert admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s",
+                         (one.document_id,)).fetchone() == (None,)
