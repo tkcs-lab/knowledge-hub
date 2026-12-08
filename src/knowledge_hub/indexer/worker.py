@@ -10,6 +10,7 @@ from typing import Any
 from knowledge_hub.config import KhConfig
 from knowledge_hub.indexer.chunker import chunk_markdown
 from knowledge_hub.indexer.index_document import index_document
+from knowledge_hub.indexer.process_revision import process_revision
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +50,8 @@ class Worker:
         kinds: tuple[str, ...] | None = None,
         exclude: tuple[str, ...] = (),
         lease_seconds: int = 600,
+        converter: Any = None,
+        processing_config: Any = None,
     ) -> None:
         self.pool = indexer_pool
         self.reader = reader
@@ -60,6 +63,9 @@ class Worker:
         self.kinds = list(kinds) if kinds is not None else None
         self.exclude = list(exclude)
         self.lease_seconds = lease_seconds
+        self.converter = converter
+        self.processing_config = processing_config
+        self._job_id: int | None = None
         self._stop = asyncio.Event()
 
     async def _claim(self) -> tuple[Any, ...] | None:
@@ -143,6 +149,12 @@ class Worker:
             await index_document(self.pool, self.blobs, self.embedder, self.chunker_version, payload)
         elif kind == "dataset_refresh":
             await self._dataset_refresh(payload)
+        elif kind == "process_revision":
+            if self.converter is None or self.processing_config is None:
+                raise RuntimeError("no converter configured")
+            await process_revision(
+                self.pool, self.blobs, self.converter, self.processing_config, payload, job_id=self._job_id
+            )
         else:
             raise ValueError(f"unknown job kind {kind}")
 
@@ -154,6 +166,7 @@ class Worker:
         job_id, kind, payload, attempts = job
         heartbeat = asyncio.create_task(self._heartbeat(job_id))
         try:
+            self._job_id = job_id  # a worker runs one job at a time
             await self._run(kind, payload)
         except Exception as exc:
             log.exception("index job %s failed", job_id)

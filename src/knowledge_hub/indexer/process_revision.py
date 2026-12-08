@@ -1,0 +1,174 @@
+"""The ``process_revision`` job: convert the original of a processed revision into a rendition (plan 3.7)."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import gzip
+import json
+import logging
+from dataclasses import asdict
+from typing import Any
+
+from knowledge_hub.processing.artifacts import artifact_key, write_artifact
+from knowledge_hub.processing.client import ConverterRejected, ConverterTimeout
+from knowledge_hub.processing.config import config_hash
+from knowledge_hub.processing.normalize import normalize_extracted
+from knowledge_hub.processing.quality import assess
+from knowledge_hub.revisions.store import read_verified
+
+log = logging.getLogger(__name__)
+
+_REVISION = """
+SELECT r.document_id, r.blob_key, r.sha256, r.content_type, r.state, d.state,
+       kh.is_processed_type(r.content_type)
+  FROM kh.document_revisions r JOIN kh.documents d ON d.id = r.document_id
+ WHERE r.id = %s
+"""
+
+_CLAIM_RENDITION = """
+INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, job_id, versions, config)
+VALUES (gen_random_uuid(), %s, %s, %s, 'docling', 'queued', %s, %s::jsonb, %s::jsonb)
+ON CONFLICT (document_id, sha256, config_hash) DO NOTHING
+"""
+
+_LOCK_RENDITION = """
+SELECT id, state, job_id FROM kh.renditions
+ WHERE document_id = %s AND sha256 = %s AND config_hash = %s FOR UPDATE
+"""
+
+_OWNER_ALIVE = """
+SELECT EXISTS (SELECT 1 FROM kh.index_jobs WHERE id = %s AND state = 'running' AND lease_until > now())
+"""
+
+_FINISH = """
+UPDATE kh.renditions
+   SET state = %s, quality = %s::jsonb, diagnostics = %s::jsonb, artifacts = %s::jsonb, finished_at = now()
+ WHERE id = %s
+"""
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+async def _ready(pool: Any, rendition_id: Any) -> None:
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute("SELECT kh.rendition_ready(%s)", (rendition_id,))
+
+
+async def _requeue(pool: Any, rendition_id: Any) -> None:
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE kh.renditions SET state = 'queued' WHERE id = %s AND state = 'running'", (rendition_id,)
+        )
+
+
+async def _fail(pool: Any, rendition_id: Any, reason: str, detail: str) -> None:
+    quality = {"reasons": [reason], "metrics": {}}
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute(_FINISH, ("failed", _dump(quality), _dump({"error": detail}), "{}", rendition_id))
+
+
+async def process_revision(
+    pool: Any, blobs: Any, client: Any, cfg: Any, payload: Any, *, job_id: int | None = None
+) -> None:
+    rev_id = payload.get("revision_id") if isinstance(payload, dict) else None
+    if not isinstance(rev_id, str):
+        raise ValueError("process_revision job without a revision_id")
+    async with pool.connection() as conn:
+        cur = await conn.execute(_REVISION, (rev_id,))
+        row = await cur.fetchone()
+    if row is None:
+        return
+    doc_id, blob_key, sha256, content_type, rev_state, doc_state, processed = row
+    if rev_state not in ("pending", "published") or doc_state == "withdrawn" or not processed:
+        return
+    if blobs is None:
+        raise RuntimeError("no blob store configured")
+
+    info = (await client.info()).model_dump()
+    h = config_hash(cfg, info)
+    config = {**asdict(cfg), "contract": 1}
+
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute(_CLAIM_RENDITION, (doc_id, sha256, h, job_id, _dump(info), _dump(config)))
+        cur = await conn.execute(_LOCK_RENDITION, (doc_id, sha256, h))
+        rendition_id, state, owner = await cur.fetchone()
+        if state in ("passed", "degraded", "failed", "superseded"):
+            final = True
+        else:
+            final = False
+            if owner is not None and owner != job_id:
+                cur = await conn.execute(_OWNER_ALIVE, (owner,))
+                if (await cur.fetchone())[0]:
+                    return  # another live job owns this rendition
+            await conn.execute(
+                "UPDATE kh.renditions SET state = 'running', job_id = %s WHERE id = %s",
+                (job_id, rendition_id),
+            )
+    if final:
+        await _ready(pool, rendition_id)  # idempotent: publishes or activates what an earlier run left
+        return
+
+    try:
+        data = await read_verified(blobs, blob_key, sha256)
+        resp = await client.convert(data, content_type, cfg)
+    except ConverterTimeout as exc:
+        await _fail(pool, rendition_id, "timeout_total", str(exc)[:200])
+        await _ready(pool, rendition_id)
+        return
+    except ConverterRejected as exc:
+        await _fail(pool, rendition_id, "converter_error", str(exc)[:200])
+        await _ready(pool, rendition_id)
+        return
+    except Exception:  # ConverterUnavailable and anything unexpected: the job retries and takes it again
+        await _requeue(pool, rendition_id)
+        raise
+
+    markdown = normalize_extracted(resp.markdown)
+    chunks = [
+        {
+            "text": normalize_extracted(c.text),
+            "embed_text": normalize_extracted(c.embed_text),
+            "headings": [normalize_extracted(x) for x in c.headings],
+            "page_from": c.page_from,
+            "page_to": c.page_to,
+            "table": c.table,
+            "boxes": [list(b) for b in c.boxes],
+        }
+        for c in resp.chunks
+    ]
+    q = assess(resp, content_type)
+    quality = {"reasons": q.reasons, "metrics": {**q.metrics, "chunks": len(chunks)}}
+    diagnostics = {
+        "errors": [{"category": e.category, "message": e.message} for e in resp.errors],
+        "seconds": resp.stats.seconds,
+        "peak_rss_bytes": resp.stats.peak_rss_bytes,
+    }
+    artifacts: dict[str, Any] = {}
+    state_out = q.state
+    if state_out in ("passed", "degraded"):
+        try:
+            document = base64.b64decode(resp.document_gz_b64, validate=True)
+        except binascii.Error:
+            state_out = "failed"
+            quality["reasons"] = ["converter_error"]
+            diagnostics["error"] = "invalid document encoding"
+        else:
+            chunks_gz = gzip.compress(_dump(chunks).encode("utf-8"), mtime=0)
+            artifacts["markdown"] = await write_artifact(
+                blobs, artifact_key(str(doc_id), sha256, h, "content.md"), markdown.encode("utf-8"),
+                "text/markdown",
+            )
+            artifacts["document"] = await write_artifact(
+                blobs, artifact_key(str(doc_id), sha256, h, "document.json.gz"), document, "application/gzip"
+            )
+            artifacts["chunks"] = await write_artifact(
+                blobs, artifact_key(str(doc_id), sha256, h, "chunks.json.gz"), chunks_gz, "application/gzip"
+            )
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            _FINISH, (state_out, _dump(quality), _dump(diagnostics), _dump(artifacts), rendition_id)
+        )
+    await _ready(pool, rendition_id)
