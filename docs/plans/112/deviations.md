@@ -23,12 +23,14 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - None.
 - conflict: CHANGELOG.md: both phases added a line to the same Unreleased list; kept both lines
 - review: worker could not run tld, so roles were run by the orchestrator (none required); worker prompt named the manifest entry instead of pasting it; p6 must release the lock before its exec in upgrade (worker note)
+- final: fix-1 (final review finding 2): khctl setup pulls with --policy missing when KHCTL_IMAGE is set
 
 ## p5-backup-restore
 
 - retry: first merge was red: test_setup_order in test_khctl.py is flaky (pipeline logs two docker calls in either order); merge undone locally, fix sent back to the worker
 - worker: object store handed to backup and restore_objects is a small wrapper with the bucket built in rather than a raw boto3 client (plan did not specify); runbook.md still describes old backup flow, left for p8
 - review: worker could not run tld, so roles were run by the orchestrator (none required); first merge was red on a flaky test, fixed by the worker in the retry round; full pytest -q passes locally with Postgres
+- scope: scope: docs/guides/runbook.md and tests/unit/test_khctl_upgrade.py changed by fix-1 (final review finding 1, before-restore copy moved to backups/); accepted
 
 ## p6-upgrade
 
@@ -52,6 +54,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - None.
 - review: worker could not run tld, so the orchestrator ran spec archive and validate, sysml archive, render and check, and the docs index check on the feature branch; docs README gets a row for the new distribution reference per the owner decision, the configuration row is unchanged
+- final: fix-1 (final review finding 3): six per-phase CHANGELOG bullets removed, one #112 Added bullet kept
 
 ## Final review
 
