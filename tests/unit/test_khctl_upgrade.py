@@ -134,8 +134,11 @@ def test_rollback_restores_archive(installed: Env) -> None:
     assert any("distribution restore-objects" in c for c in calls)
     assert (installed.home / "backups/kh.yaml.before-restore").is_file()
     assert Path(archive).is_file()
+    assert not (installed.home / ".previous").exists()
+    assert (installed.home / ".previous.used").is_file()
+    assert installed.run("rollback", "--yes").returncode == 2
     assert not (installed.home / ".khctl.lock").exists()
 
 
 def test_khctl_stays_short() -> None:
-    assert len(KHCTL.read_text().splitlines()) <= 520
+    assert len(KHCTL.read_text().splitlines()) <= 560

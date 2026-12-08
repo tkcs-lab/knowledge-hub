@@ -478,6 +478,7 @@ cmd_rollback() {
     die 2 "khctl: release $prev or archive $archive from .previous is missing"
   ln -s "releases/$prev" "$H/current.new"
   mv -T "$H/current.new" "$H/current"
+  mv -f "$H/.previous" "$H/.previous.used"
   unlock
   exec "$H/current/khctl" restore "$archive" --yes
 }
