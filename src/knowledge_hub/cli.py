@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         return panel_main(argv[1:])
     admin_commands = (
         *("label", "group", "person", "repo", "move", "records", "authority"),
-        *("reindex", "reprocess", "renditions"),
+        *("reindex", "reprocess", "renditions", "bench-processing", "eval-search"),
     )
     if argv and argv[0] in admin_commands:
         from knowledge_hub.admin.cli import main as admin_main
