@@ -14,6 +14,7 @@ One row per doc. Open the rows that match your task, nothing else. Plans under `
 - [Feeding a dataset from n8n](guides/feeds.md) - how a workflow keeps a dataset in step with a source system, with the Salesforce recipe; read when you build or change a feed.
 - [Knowledge hub runbook](guides/runbook.md) - routine tasks, alerts, moves, restore, rotation, releasing, the admin panel and the cut-over to the unified model; read when you operate the hub.
 - [Identity runbook](guides/runbook-identity.md) - sign-in, the directory, hub keys and the move to them; read when you work on sign-in or keys.
+- [Document processing](guides/document-processing.md) - formats, the processing pipeline and states, quality, citations, reprocessing and the benchmark; read when you feed originals, review extracted text or upgrade the converter.
 
 ## Reference
 
