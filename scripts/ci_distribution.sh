@@ -46,7 +46,8 @@ khctl status --json
 KEYFILE="$TMP/ci.key"
 dcompose exec -T knowledge-hub kh key create --group all --tools ingest_record,search \
   --name ci --policy ci-records --out /tmp/ci.key >/dev/null
-KEY="$(dcompose exec -T knowledge-hub cat /tmp/ci.key | tr -d '\r\n')"
+KEY="$(dcompose exec -T knowledge-hub cat /tmp/ci.key | sed -n 's/^key: //p' | tr -d '\r\n')"
+[ -n "$KEY" ] || { echo "no key in the key file"; exit 1; }
 echo "::add-mask::$KEY"
 (umask 077; printf '%s\n' "$KEY" >"$KEYFILE")
 unset KEY
