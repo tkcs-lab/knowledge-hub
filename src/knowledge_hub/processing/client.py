@@ -1,0 +1,99 @@
+"""HTTP client for the converter (plan 3.7): the failures it raises decide whether a job retries or fails."""
+
+from __future__ import annotations
+
+import httpx
+from pydantic import ValidationError
+
+from knowledge_hub.processing.config import ProcessingConfig
+from knowledge_hub.processing.contract import ConverterInfo, ConvertResponse
+
+
+class ConverterUnavailable(Exception):
+    """Connection error, HTTP 5xx or 429: the job retries."""
+
+
+class ConverterRejected(Exception):
+    """HTTP 3xx or 4xx (not 429), or an invalid or oversize answer: the rendition fails."""
+
+
+class ConverterTimeout(Exception):
+    """The conversion did not answer in time: the rendition fails with ``timeout_total``."""
+
+
+class ConverterClient:
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        timeout_s: float = 900,
+        max_response_bytes: int = 67108864,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._url = url.rstrip("/")
+        self._token = token
+        self._timeout_s = timeout_s
+        self._max = max_response_bytes
+        self._transport = transport
+
+    async def info(self) -> ConverterInfo:
+        body = await self._request("GET", "/v1/info")
+        try:
+            return ConverterInfo.model_validate_json(body)
+        except ValidationError as exc:
+            raise ConverterRejected("invalid info answer") from exc
+
+    async def convert(self, data: bytes, content_type: str, cfg: ProcessingConfig) -> ConvertResponse:
+        params = {
+            "ocr_lang": cfg.ocr_lang,
+            "max_pages": cfg.max_pages,
+            "timeout": cfg.document_timeout,
+            "max_tokens": cfg.max_tokens,
+        }
+        body = await self._request(
+            "POST", "/v1/convert", params=params, content=data, content_type=content_type
+        )
+        try:
+            return ConvertResponse.model_validate_json(body)
+        except ValidationError as exc:
+            raise ConverterRejected("invalid convert answer") from exc
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, object] | None = None,
+        content: bytes | None = None,
+        content_type: str | None = None,
+    ) -> bytes:
+        headers = {"Authorization": f"Bearer {self._token}"}
+        if content_type:
+            headers["Content-Type"] = content_type
+        try:
+            async with httpx.AsyncClient(
+                follow_redirects=False, timeout=self._timeout_s, transport=self._transport
+            ) as client:
+                async with client.stream(
+                    method, self._url + path, params=params, content=content, headers=headers
+                ) as resp:
+                    status = resp.status_code
+                    if status == 429 or status >= 500:
+                        raise ConverterUnavailable(f"HTTP {status}")
+                    if status != 200:
+                        raise ConverterRejected(f"HTTP {status}")
+                    declared = resp.headers.get("content-length")
+                    if declared is not None and declared.isdigit() and int(declared) > self._max:
+                        raise ConverterRejected("response too large")
+                    buf = bytearray()
+                    async for chunk in resp.aiter_bytes():
+                        buf.extend(chunk)
+                        if len(buf) > self._max:
+                            raise ConverterRejected("response too large")
+                    return bytes(buf)
+        except httpx.ConnectTimeout as exc:
+            raise ConverterUnavailable("connect timeout") from exc
+        except httpx.TimeoutException as exc:
+            raise ConverterTimeout(str(exc) or "timeout") from exc
+        except httpx.TransportError as exc:
+            raise ConverterUnavailable(type(exc).__name__) from exc
