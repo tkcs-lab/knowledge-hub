@@ -4,11 +4,13 @@
 # Environment (none of them is a secret):
 #   KHCTL_HOME   install directory, default /opt/knowledge-hub
 #   KHCTL_IMAGE  hub image reference replacing the release image (CI and tests only)
+#   KHCTL_TEST=1 TEST ONLY: without it the two hooks below are ignored
 #   KHCTL_UID    TEST ONLY: replaces `id -u` in the root check
 #   KHCTL_CHOWN  TEST ONLY: replaces `chown` (default chown)
 set -eu
 
 H="${KHCTL_HOME:-/opt/knowledge-hub}"
+[ "${KHCTL_TEST:-}" = 1 ] || { KHCTL_UID=""; KHCTL_CHOWN=""; }
 CHOWN="${KHCTL_CHOWN:-chown}"
 SELF_DIR="$(cd -P "$(dirname "$0")" && pwd)"
 HUB_UID=10001

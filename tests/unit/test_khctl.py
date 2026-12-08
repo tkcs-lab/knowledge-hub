@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tarfile
@@ -42,8 +43,11 @@ class Env:
         (self.home / "deployment.yaml").write_text("x: 1\n")
         (self.home / "config/kh.yaml").write_text("x: 1\n")
 
-    def run(self, *args: str, uid: str = "0", **env: str) -> subprocess.CompletedProcess[str]:
+    def run(
+        self, *args: str, uid: str = "0", hooks: bool = True, **env: str
+    ) -> subprocess.CompletedProcess[str]:
         full = {
+            **({"KHCTL_TEST": "1"} if hooks else {}),
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "KHCTL_HOME": str(self.home),
             "KHCTL_UID": uid,
@@ -509,3 +513,15 @@ def test_restore_takes_the_work_directory_back_and_refuses_a_planted_source(env:
     assert r.returncode == 1
     assert "config/kh.yaml in the archive is not a regular file" in r.stderr
     assert (env.home / "config/kh.yaml").read_text() == "x: 1\n"
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="the real chown needs root")
+def test_test_hooks_are_ignored_without_khctl_test(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    log = tmp_path / "chown.log"
+    shim = tmp_path / "chown.sh"
+    shim.write_text(f'#!/bin/sh\necho "$*" >>{log}\n')
+    shim.chmod(0o755)
+    r = env.run("backup", hooks=False, KHCTL_CHOWN=str(shim))
+    assert r.returncode == 0, r.stderr
+    assert not log.exists()
