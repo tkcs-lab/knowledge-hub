@@ -76,6 +76,7 @@ This document records the decisions as built, the alternatives that were rejecte
 - `delete_records` overwrites the note of a record that a person had hidden, and a person's later `mark_record_outdated` cancels the purge of a record. A record that named a purged record as its replacement loses that pointer.
 - One converter serves every group. A conversion that escaped its child process could tamper with later conversions of other groups; the child process per conversion and the read-only container are the mitigation. A converter per audience is a later option.
 - Picture text in images is extracted with OCR, so text hidden in a screenshot becomes searchable to the document's audience, exactly as if typed.
+- Whether a group is archived lives in `kh.yaml`, not in the database, so `kh.rendition_ready` cannot re-check it: a processed revision whose group was archived between submission and conversion still publishes under its stored rule. Nobody holds an archived group, so the published revision stays hidden from every caller.
 - An accepted degraded rendition is published with `extraction: degraded` on every hit; it still carries its policy's authority, because quality is not authority.
 - `english` full-text search on Hungarian text: recall relies on the vector list until a configuration change is measured with `kh eval-search`.
 - Uploaded but unused originals stay in S3 for up to `KH_UPLOAD_TTL_HOURS`; the time between a publication or activation and the `index_document` swap keeps the old chunks searchable for seconds.
