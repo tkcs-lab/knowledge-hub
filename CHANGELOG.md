@@ -11,6 +11,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- `kh distribution render`, `gen-secret` and `version`: the deployment configuration (`deployment.yaml`), its rendering into compose and env files, generated secrets and the pinned component versions of the self-contained distribution (#112).
 - Document processing for uploaded originals (PDF, DOCX, PPTX, XLSX, HTML, PNG, JPEG, TIFF) through a separate Docling converter, with renditions and a quality check, citations with page and section, and the commands and metrics below (#111).
 - `kh bench-processing DIR --out FILE` converts a folder once and writes timings, states and chunk counts as JSON lines plus a summary (file names are hashed, no text is written); `kh eval-search QUERIES.yaml --group G --out FILE` reports recall@5, recall@10 and MRR of `search` for a group, overall and by language.
 - Metrics `kh_renditions_total{state}`, `kh_conversion_seconds_sum` and `_count`, and `kh_uploads_total{result}` on `/metrics` for document processing and uploads.
