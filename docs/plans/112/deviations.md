@@ -32,6 +32,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - review: worker could not run tld, so roles were run by the orchestrator (none required); first merge was red on a flaky test, fixed by the worker in the retry round; full pytest -q passes locally with Postgres
 - scope: scope: docs/guides/runbook.md and tests/unit/test_khctl_upgrade.py changed by fix-1 (final review finding 1, before-restore copy moved to backups/); accepted
 - final: before-restore copy moved from config/kh.yaml.before-restore to backups/kh.yaml.before-restore (symlink safety, final review round 1); the plan Design text still names the old path
+- scope: scope: docs/reference/distribution.md changed by fix-2 (GNU coreutils note); accepted
+- final: fix-2 (final review round 2 finding 1): safe_write stages in root-only backups/ with mktemp, then mv -T; before-restore copy skipped with a stderr note when config/kh.yaml is not a regular file
 
 ## p6-upgrade
 
