@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
 import hashlib
 import hmac
 import importlib.metadata
@@ -17,6 +18,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -55,6 +57,9 @@ def _child_main(conn: Connection, fn: ChildFn, args: tuple[Any, ...]) -> None:
     """Entry point of the spawned child: its own process group, one conversion, one answer."""
     with contextlib.suppress(OSError):
         os.setpgrp()  # the parent kills the whole group, including OCR subprocesses
+    # the child never authenticates anything, so it is not told where the token is (it runs as the same
+    # uid and could still read the file: an accepted residual in design.md)
+    os.environ.pop("KHC_TOKEN_FILE", None)
     try:
         try:
             result = fn(*args)
@@ -300,7 +305,23 @@ def create_app(
     )
 
 
+PR_SET_DUMPABLE = 4
+
+
+def not_dumpable() -> bool:
+    """Make this process non-dumpable (Linux), so a same-uid child can neither ptrace it nor read its
+    /proc memory and environment; True when it worked."""
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
 def main() -> None:
+    not_dumpable()  # before the token is read into memory of a server that spawns conversion children
     cfg = load_or_exit()
     import uvicorn
 

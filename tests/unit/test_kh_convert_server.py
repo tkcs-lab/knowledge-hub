@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -59,6 +61,12 @@ def child_raises(data: bytes, content_type: str, options: dict, artifacts_path: 
 def child_echo(data: bytes, content_type: str, options: dict, artifacts_path: str) -> dict:
     answer = worker.failure("other", json.dumps({"ct": content_type, "options": options, "n": len(data)}))
     return answer
+
+
+def child_token_path(data: bytes, content_type: str, options: dict, artifacts_path: str) -> dict:
+    import os
+
+    return worker.failure("other", os.environ.get("KHC_TOKEN_FILE", "unset"))
 
 
 # --- helpers ------------------------------------------------------------------------------------------
@@ -297,3 +305,17 @@ def test_kh_convert_never_imports_knowledge_hub():
     for path in src.glob("*.py"):
         text = path.read_text(encoding="utf-8")
         assert "import knowledge_hub" not in text and "from knowledge_hub" not in text, path
+
+
+def test_child_is_not_told_where_the_token_is(monkeypatch):
+    monkeypatch.setenv("KHC_TOKEN_FILE", "/run/secrets/kh_convert_token")
+    result = server.run_child(child_token_path, (b"", PDF, {}, "/nowhere"), 2**30, 60, 0.05)
+    assert result["errors"][0]["message"] == "unset"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="prctl is Linux only")
+def test_parent_makes_itself_not_dumpable():
+    code = ("import ctypes; from kh_convert import server; ok = server.not_dumpable();"
+            " print(ok, ctypes.CDLL(None).prctl(3, 0, 0, 0, 0))")  # 3 = PR_GET_DUMPABLE
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.split() == ["True", "0"]
