@@ -11,6 +11,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- `kh bench-processing DIR --out FILE` converts a folder once and writes timings, states and chunk counts as JSON lines plus a summary (file names are hashed, no text is written); `kh eval-search QUERIES.yaml --group G --out FILE` reports recall@5, recall@10 and MRR of `search` for a group, overall and by language.
 - Metrics `kh_renditions_total{state}`, `kh_conversion_seconds_sum` and `_count`, and `kh_uploads_total{result}` on `/metrics` for document processing and uploads.
 
 - `search` hits carry `content_type`, `rendition`, `extraction`, `page_from`, `page_to` and `heading_path`, null where they do not apply, so an agent can cite a page of an uploaded original; `get_doc` of a processed document returns the active rendition's extracted Markdown (cut at 1 MiB with `truncated`), `content_type`, `original_sha256`, `original_size` and the `rendition` object. The original's bytes are never returned.

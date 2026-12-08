@@ -25,6 +25,8 @@ COMMAND_MODULES = (
     "reindex_cmd",
     "reprocess_cmd",
     "renditions_cmd",
+    "bench_cmd",
+    "eval_cmd",
 )
 
 
