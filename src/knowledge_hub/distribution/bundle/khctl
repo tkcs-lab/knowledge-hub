@@ -224,14 +224,14 @@ ensure_current() {
 }
 
 # safe_write <src> <dst> <mode> <owner>: root write into a directory the panel (uid 10001) can write.
-# The temp file is created exclusively (never through a symlink) and renamed over dst, so a symlink at dst is replaced, not followed.
+# Staged in $H/backups (root only, 0700) under a mktemp (O_EXCL) name, then renamed over dst: the rename
+# replaces a symlink at dst; nothing but that rename touches dst's directory.
 safe_write() {
-  tmp="$2.tmp.$$"
-  rm -f "$tmp"
-  (set -C && cat "$1" >"$tmp") || die 1 "khctl: cannot create $tmp"
-  chmod "$3" "$tmp"
-  $CHOWN -h "$4" "$tmp"
-  mv -T "$tmp" "$2"
+  mkdir -p "$H/backups" && chmod 700 "$H/backups" && $CHOWN 0:0 "$H/backups"
+  [ "$(stat -c %d "$H/backups")" = "$(stat -c %d "$(dirname "$2")")" ] || die 1 "khctl: $H/backups and $(dirname "$2") are on different filesystems; the atomic rename needs one"
+  tmp="$(mktemp "$H/backups/.stage.XXXXXX")" || die 1 "khctl: cannot create a staging file in $H/backups"
+  { cat "$1" >"$tmp" && chmod "$3" "$tmp" && $CHOWN -h "$4" "$tmp" && mv -T "$tmp" "$2"; } ||
+    { rm -f "$tmp"; die 1 "khctl: cannot write $2"; }
 }
 
 write_example() {
@@ -421,7 +421,9 @@ cmd_restore() {
   compose exec -T postgres pg_restore --exit-on-error --single-transaction -U postgres -d kh <"$WORK/db.dump"
   work_run "$stamp" restore-objects
   # a symlink at config/kh.yaml (the panel can plant one) is replaced by the rename, never written through
-  [ -L "$H/config/kh.yaml" ] || [ ! -f "$H/config/kh.yaml" ] || safe_write "$H/config/kh.yaml" "$H/backups/kh.yaml.before-restore" 0600 0:0
+  if [ -f "$H/config/kh.yaml" ] && [ ! -L "$H/config/kh.yaml" ]; then
+    safe_write "$H/config/kh.yaml" "$H/backups/kh.yaml.before-restore" 0600 0:0
+  else echo "khctl: config/kh.yaml is not a regular file; no before-restore copy kept" >&2; fi
   safe_write "$WORK/config/kh.yaml" "$H/config/kh.yaml" 0640 "$HUB_UID:$HUB_UID"
   render
   setup_tail

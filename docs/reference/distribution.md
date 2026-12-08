@@ -49,7 +49,7 @@ The internal commands of the product, dispatched like `kh setup`; `khctl` runs t
 
 ## khctl
 
-The host command, POSIX `sh`, root only (`khctl: run as root (sudo)`). Docker compose 2.24 or newer; rootless Docker and user-namespace remapping are refused. One run at a time: a held lock is `khctl: another khctl run holds <home>/.khctl.lock (pid <pid>); remove it if no khctl runs`, exit 2.
+The host command, POSIX `sh`, root only (`khctl: run as root (sudo)`). It needs GNU coreutils on the host (`mv -T`, `stat -c`, `mktemp`): Linux with Docker. Docker compose 2.24 or newer; rootless Docker and user-namespace remapping are refused. One run at a time: a held lock is `khctl: another khctl run holds <home>/.khctl.lock (pid <pid>); remove it if no khctl runs`, exit 2.
 
 | Command | What |
 |---|---|

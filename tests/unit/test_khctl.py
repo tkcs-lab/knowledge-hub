@@ -382,3 +382,39 @@ def test_backup_retention_keeps_pre_upgrade(env: Env) -> None:
     assert names[0] not in left and names[1] not in left and names[2] not in left
     assert names[3] in left
     assert len([n for n in left if n != pre]) == 2
+
+
+def test_restore_stages_outside_config(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    cfg_dir = env.home / "config"
+    cfg = cfg_dir / "kh.yaml"
+    cfg.unlink()
+    cfg.symlink_to(victim)
+    (cfg_dir / "kh.yaml.tmp.1").symlink_to(victim)  # a planted predictable name is never used
+    seen = tmp_path / "seen"
+    real_mv = shutil.which("mv")
+    shim = env.bin / "mv"
+    shim.write_text(f'#!/bin/sh\nls -A "{cfg_dir}" >>"{seen}"\nexec "{real_mv}" "$@"\n')
+    shim.chmod(0o755)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes")
+    assert r.returncode == 0, r.stderr
+    assert victim.read_text() == "keep\n"
+    assert cfg.read_text() == "restored: 1\n"
+    assert sorted(p.name for p in cfg_dir.iterdir()) == ["kh.yaml", "kh.yaml.tmp.1"]
+    assert set(seen.read_text().split()) <= {"kh.yaml", "kh.yaml.tmp.1"}  # while running: no staging file
+    assert not list((env.home / "backups").glob(".stage.*"))
+    assert oct((env.home / "backups").stat().st_mode & 0o777) == "0o700"
+
+
+def test_restore_without_regular_config_says_so(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    cfg = env.home / "config/kh.yaml"
+    cfg.unlink()
+    cfg.symlink_to(tmp_path / "elsewhere")
+    (tmp_path / "elsewhere").write_text("x\n")
+    r = env.run("restore", str(_archive(tmp_path)), "--yes")
+    assert r.returncode == 0, r.stderr
+    assert "khctl: config/kh.yaml is not a regular file; no before-restore copy kept" in r.stderr
+    assert not (env.home / "backups/kh.yaml.before-restore").exists()
