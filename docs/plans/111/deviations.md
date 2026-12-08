@@ -21,7 +21,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-submit-gate
 
-- pending
+- worker: kh.revision_make_published was not recreated: it never called kh.revision_digest; only the two calls inside kh.submit_revision needed the new argument.
+- worker: The stop-condition comparison with pg_get_functiondef was done by checking that 0017 holds the latest definition and no later migration redefines it.
+- scope: scope: tests/integration/test_migrate_runner.py, test_migration_0017.py (expected migration lists; allowed by the brief following the owner decision on the board)
+- review: SQL reviewed: the function body differs from 0017 only in the upload step, the stored publish rule, the processing branch and the digest argument; upload is locked and consumed only on insert; no other function calls the dropped digest. tld was unavailable to the worker; no roles are required at this point.
 
 ## p4-rendition-definers
 
