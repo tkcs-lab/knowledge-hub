@@ -41,6 +41,9 @@ class MemoryBlobStore:
     async def delete(self, key: str) -> None:
         self.objects.pop(key, None)
 
+    async def list_keys(self, prefix: str) -> list[str]:
+        return sorted(k for k in self.objects if k.startswith(prefix))
+
 
 def make_s3_store_with_stubber() -> tuple[S3BlobStore, Stubber]:
     """An `S3BlobStore` whose boto3 client is wrapped by an activated `Stubber`."""

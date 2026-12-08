@@ -1,5 +1,7 @@
 """``kh label`` and ``kh person`` commands and the dispatcher (plan 45, 3.1)."""
 
+import argparse
+import importlib
 import json
 
 import pytest
@@ -223,3 +225,30 @@ def test_list_has_no_if_sha256(cfg):
     with pytest.raises(SystemExit) as exc:
         main("label", "list", "--if-sha256", "a" * 64, "--config", str(cfg))
     assert exc.value.code == 2
+
+
+def test_reprocess_and_renditions_parse(cfg):
+    parser = argparse.ArgumentParser(prog="kh")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("reprocess_cmd", "renditions_cmd"):
+        importlib.import_module(f"knowledge_hub.admin.{name}").register(sub)
+    args = parser.parse_args(
+        ["reprocess", "--content-type", "application/pdf", "--limit", "5", "--dry-run", "--retry-failed"]
+    )
+    got = (args.content_type, args.limit, args.dry_run, args.retry_failed)
+    assert got == ("application/pdf", 5, True, True)
+    assert parser.parse_args(["reprocess", "--all"]).limit == 1000
+    assert parser.parse_args(["reprocess", "--cancel-queued"]).cancel_queued is True
+    listed = parser.parse_args(["renditions", "list", "--doc", "doc:x", "--state", "failed", "--limit", "3"])
+    assert (listed.action, listed.doc, listed.state, listed.limit) == ("list", "doc:x", "failed", 3)
+    assert parser.parse_args(["renditions", "show", "abc"]).rendition == "abc"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["renditions", "list", "--state", "bogus"])
+
+
+def test_dispatcher_routes_reprocess_and_renditions(monkeypatch):
+    seen = []
+    monkeypatch.setattr(admin_cli, "main", lambda argv: seen.append(argv) or 7)
+    assert cli.main(["reprocess", "--all"]) == 7
+    assert cli.main(["renditions", "list"]) == 7
+    assert seen == [["reprocess", "--all"], ["renditions", "list"]]
