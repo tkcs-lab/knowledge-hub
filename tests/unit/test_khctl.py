@@ -136,14 +136,18 @@ def test_setup_order(env: Env) -> None:
         "knowledge-hub-directory directory sync --once",
         "distribution setup",
         "up -d --wait --remove-orphans",
-        "ps --all --format json",
-        "distribution status",
+        # one pipeline (`compose ps | init_run status`): its two processes log in either order
+        ("ps --all --format json", "distribution status"),
     ]
     pos = -1
-    for fragment in wanted:
-        found = [i for i, c in enumerate(calls) if i > pos and fragment in c and c.startswith("compose")]
-        assert found, f"{fragment!r} missing after position {pos}: {calls}"
-        pos = found[0]
+    for step in wanted:
+        fragments = step if isinstance(step, tuple) else (step,)
+        ends = []
+        for fragment in fragments:
+            found = [i for i, c in enumerate(calls) if i > pos and fragment in c and c.startswith("compose")]
+            assert found, f"{fragment!r} missing after position {pos}: {calls}"
+            ends.append(found[0])
+        pos = max(ends)
     assert any("distribution render" in c for c in calls[:pos])
 
 
