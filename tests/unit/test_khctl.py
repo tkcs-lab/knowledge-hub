@@ -444,3 +444,15 @@ def test_restore_refuses_archive_with_fifo(env: Env, tmp_path: Path) -> None:
     r = env.run("restore", str(archive), "--yes")
     assert r.returncode == 1
     assert "not a regular file or directory" in r.stderr
+
+
+def test_backup_hands_the_dump_to_the_hub_user(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    chown_log = tmp_path / "chown.log"
+    chown = tmp_path / "chown.sh"
+    chown.write_text(f'#!/bin/sh\necho "$*" >>{chown_log}\n')
+    chown.chmod(0o755)
+    r = env.run("backup", KHCTL_CHOWN=str(chown))
+    assert r.returncode == 0, r.stderr
+    lines = chown_log.read_text().splitlines()
+    assert any(line.startswith("10001:10001") and line.endswith("/db.dump") for line in lines)

@@ -369,6 +369,7 @@ do_backup() {
   stop_writers
   make_work "$stamp"
   compose exec -T postgres pg_dump -Fc -U postgres -d kh >"$WORK/db.dump" </dev/null
+  $CHOWN "$HUB_UID:$HUB_UID" "$WORK/db.dump"
   work_run "$stamp" backup
   mkdir "$WORK/reference"
   cp "$H/deployment.yaml" "$WORK/reference/deployment.yaml"
