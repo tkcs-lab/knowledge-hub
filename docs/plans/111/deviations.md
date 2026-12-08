@@ -104,7 +104,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: p4: kh.rendition_ready published on the stored rule and re-checked too little (policy tightened, submitter key revoked or expired); fixed by fix-1 (migration 0022).
+- final: p10b: the converter requirements had no hashes and one extra index served every pin; the index split was fixed by fix-2; the missing hashes remain and need an owner decision (board ask a-635d9a88d6148fd5).
 
 ## Finishing
 
