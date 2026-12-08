@@ -144,6 +144,21 @@ async def test_converter_503_retries_job(admin, fresh_db, policies, blobs, fake,
                          ).fetchone() == ("done",)
 
 
+async def test_last_unavailable_attempt_fails_the_rendition(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    fake.mode = "convert503"
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 down")
+    admin.execute("UPDATE kh.index_jobs SET attempts = 4 WHERE kind = 'process_revision'")
+    assert await lane(indexer_pool, blobs, fake).run_once() is True
+    ((state, quality, _j),) = renditions(admin, got["document_id"])
+    assert state == "failed" and quality["reasons"] == ["converter_error"]
+    assert admin.execute("SELECT state, attempts FROM kh.index_jobs WHERE kind = 'process_revision'"
+                         ).fetchone() == ("failed", 5)
+    assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s",
+                         (got["revision_id"],)).fetchone() == ("pending",)
+
+
 def other_job(admin, lease: str) -> int:
     return admin.execute(
         "INSERT INTO kh.index_jobs (kind, payload, state, attempts, lease_until)"
