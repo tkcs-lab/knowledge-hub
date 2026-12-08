@@ -55,7 +55,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: 1 blocking (p5-backup-restore): khctl restore and write_example write through symlinks in the panel-writable config/ as root; fix-1 keeps the before-restore copy under backups/ and refuses symlinks
+- final: 2 blocking (p4-khctl-core): khctl setup pulls the local-only image knowledge-hub:ci in the distribution CI job; fix-1 pulls with --policy missing when KHCTL_IMAGE is set
+- final: 3 blocking (p1 to p9): p1 to p6 edited CHANGELOG.md outside touches, leaving seven overlapping #112 bullets; fix-1 reduces them to the single p9 bullet
+- final: the reviewer security AGENT-REPORT lacked at=implement_final, so tld roles verify exited 1; the second review must use the exact report format
 
 ## Finishing
 
