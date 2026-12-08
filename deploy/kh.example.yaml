@@ -29,3 +29,15 @@ labels:
   product:ember: Ember product
   topic:onboarding: Onboarding material
 # archived_labels: [topic:onboarding]   # hides a label; each entry must be a key of labels
+# An ingestion policy that also takes uploaded PDFs (needs the converter: docs/guides/document-processing.md).
+# The extracted text publishes by itself only up to max_authority; anything above waits for an approver.
+# policies:
+#   manuals:
+#     group: all
+#     kind: document
+#     sources: [drive:manuals]
+#     content_types: [text/markdown, application/pdf]
+#     authority: reference
+#     max_authority: reference
+#     publish: auto
+#     on_update: publish
