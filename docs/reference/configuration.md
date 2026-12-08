@@ -1,7 +1,7 @@
 # Knowledge hub configuration
 
 Every `KH_*` environment variable read by `knowledge_hub/settings.py`, every key of the `kh.yaml` file named by `KH_CONFIG_FILE`, the `kh` commands and `kh setup`.
-Secrets are never variables: a `*_FILE` setting names a file that holds the secret.
+Secrets are never variables: a `*_FILE` setting names a file that holds the secret. In the product install `khctl` renders these variables from `deployment.yaml` and `config/kh.yaml`; the `deployment.yaml` keys, the `kh distribution` commands and the `khctl` commands are in [distribution](distribution.md).
 
 ## Environment variables
 
@@ -58,7 +58,7 @@ Read by `kh serve` (the view) and by `kh directory` and `kh setup`. The sync is 
 | `KH_DB_HOST` | `postgres` | Postgres host; a directory path means a unix socket. |
 | `KH_DB_PORT` | `5432` | Postgres port. |
 | `KH_DB_NAME` | `kh` | Database name. |
-| `KH_DB_MIGRATOR_PASSWORD_FILE` | none | Password file for `kh_migrator` (`kh migrate`, `kh setup`, the admin commands, `kh key`, `kh directory plan|people|show`, the panel's `migrations` health check and `deploy/backup-kh.sh`). No file means no password. |
+| `KH_DB_MIGRATOR_PASSWORD_FILE` | none | Password file for `kh_migrator` (`kh migrate`, `kh setup`, the admin commands, `kh key`, `kh directory plan|people|show`, the panel's `migrations` health check). No file means no password. |
 | `KH_DB_APP_PASSWORD_FILE` | none | Password file for `kh_app` (the request path). |
 | `KH_DB_INDEXER_PASSWORD_FILE` | none | Password file for `kh_indexer` (worker, reindex, daily, requeue, `kh audit list`, `kh directory sync` and the panel). |
 | `KH_DB_REVIEW_PASSWORD_FILE` | none | Password file for `kh_review`, the only role that may publish or decide a revision (the review page's pool, at most 4 connections). `kh setup` creates the role from it. Alone it leaves the review page off; see "Review page". |
@@ -85,7 +85,7 @@ The identity provider must register `<KH_PUBLIC_URL>/review/callback` as a redir
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KH_SETUP_PG_ADMIN_DSN_FILE` | none | File with a Postgres superuser (or role-creating) DSN. Optional: without it the `postgres` step only checks. |
+| `KH_SETUP_PG_ADMIN_DSN_FILE` | none | File with a Postgres superuser (or role-creating) DSN. Optional: without it the `postgres` step only checks. The product does not use it. |
 
 The `kh serve` service never mounts these files. The hub never holds admin credentials; `kh setup` does. The directory sync is a separate process with its own secret files (see "Directory").
 
@@ -107,7 +107,7 @@ The `kh serve` service never mounts these files. The hub never holds admin crede
 | `KH_PANEL_HUB_URL` | `http://knowledge-hub:8080` | Where the Health tab calls `/healthz` of the hub. |
 | `KH_PANEL_DEV_ADMIN` | none | An email that is always the administrator, with no sign-in; the other `KH_PANEL_*` sign-in variables become optional. Only with `KH_ENV` `dev` or `test` (`KH_PANEL_DEV_ADMIN is only allowed when KH_ENV is dev or test`). |
 
-The subprocesses of the panel get every `KH_*` variable except `KH_PANEL_*`, so the panel container also carries the credentials `kh check` and `kh setup plan` need; `deploy/compose.example.yaml` lists them.
+The subprocesses of the panel get every `KH_*` variable except `KH_PANEL_*`, so the panel container also carries the credentials `kh check` and `kh setup plan` need; the bundle's `compose.yaml` gives the panel service exactly those.
 
 ### Embeddings
 
@@ -226,14 +226,14 @@ Removed settings (a leftover one is ignored like any unknown `KH_*` variable): e
 | `kh audit list [--since YYYY-MM-DD] [--action A] [--target ID] [--limit N]` | Print audit events as JSON lines, newest first (default `--limit` 1000), as `kh_indexer`. Actions: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`, `rendition_held`, `rendition_failed`, `rendition_activated`. Exit 2 on an error. |
 | `kh reindex [--doc doc:<uuid>] [--check]` | Queue one `index_document` job per published document (or one document), which the hub's worker runs; prints `queued N`. `--check` queues nothing and lists published documents without chunks of their published revision (`doc:<id>: no chunks of its published revision`); exit 1 when it lists any. Replaces `kh rebuild` and `kh check`. |
 | `kh records restore --audience G --source S [--prefix P] [--since ISO] --by EMAIL [--config FILE]` | Undo a wrong removal: make the records that `delete_records` hid in group G and source S live again (only those hidden by `delete_records`, never one that the purge has claimed). `--prefix` limits it to `source_ref` values that start with P, `--since` (ISO 8601 with a time zone) to records hidden at or after that time. `--by` must be in `admins` of `kh.yaml`. Prints `{"restored": N}`. Exit 0 done; 1 refused; 2 bad arguments or config. |
-| `kh daily` | Recompute the `stale` flags, purge expired OAuth rows, delete usage events past `KH_USAGE_RETENTION_DAYS` and dataset history versions past `KH_DATASET_HISTORY_DAYS`, delete the records that `delete_records` hid more than `KH_RECORD_PURGE_DAYS` ago (row, chunks and S3 body), the documents withdrawn more than `KH_DOCUMENT_PURGE_DAYS` ago (rows, revisions, blobs, derived artifacts) and the uploads that no revision consumed within `KH_UPLOAD_TTL_HOURS` (prints `uploads purged: N expired, M consumed`). It prints `stale flags changed: N; identity rows purged: N; usage events purged: N; dataset history rows purged: N; records purged: N` (ending `; records purged: skipped (no blob store)` without an S3 store, and gaining `; record blobs failed: M` when M is above 0) and a second line `documents purged: N` (with `; document blobs failed: M` likewise). |
+| `kh daily [--every SECONDS]` | With `--every` (60 to 604800, else exit 2) it loops: run, wait, run again until SIGTERM or SIGINT (exit 0); a failed run prints `daily: <ExceptionName>: <message>` and the loop continues; the product's jobs service runs `--every 86400`. One run: recompute the `stale` flags, purge expired OAuth rows, delete usage events past `KH_USAGE_RETENTION_DAYS` and dataset history versions past `KH_DATASET_HISTORY_DAYS`, delete the records that `delete_records` hid more than `KH_RECORD_PURGE_DAYS` ago (row, chunks and S3 body), the documents withdrawn more than `KH_DOCUMENT_PURGE_DAYS` ago (rows, revisions, blobs, derived artifacts) and the uploads that no revision consumed within `KH_UPLOAD_TTL_HOURS` (prints `uploads purged: N expired, M consumed`). It prints `stale flags changed: N; identity rows purged: N; usage events purged: N; dataset history rows purged: N; records purged: N` (ending `; records purged: skipped (no blob store)` without an S3 store, and gaining `; record blobs failed: M` when M is above 0) and a second line `documents purged: N` (with `; document blobs failed: M` likewise). |
 | `kh requeue-embeddings` | Queue an `embed_record` job for every record without chunks. |
 | `kh reprocess (--doc doc:<uuid> \| --content-type T \| --all) [--limit N] [--dry-run] [--retry-failed]` and `kh reprocess --cancel-queued` | Queue a conversion for each processed document whose original has no rendition with the current configuration; prints `queued N` (`would queue N` with `--dry-run`; `--limit` default 1000). `--retry-failed` first deletes the failed renditions of the selection. `--cancel-queued` deletes every queued conversion job and prints `cancelled N`. Needs `KH_CONVERTER_URL` (not for `--cancel-queued`). Exit 2 on an error. |
 | `kh renditions list [--doc ID] [--state S] [--limit 100]` and `kh renditions show RENDITION` | Print rendition rows as JSON lines (state, quality, diagnostics, versions, artifact keys; no content). |
 | `kh bench-processing DIR --out FILE` | Convert each processed file of a folder once and write JSON lines plus a summary line: pages, characters, tables, chunks, seconds, peak memory, state, reasons. File names become 12 hex characters of an HMAC-SHA256 under a random key of the run; no content. Needs `KH_CONVERTER_URL`. |
 | `kh eval-search QUERIES.yaml --group G --out FILE` | Run `search` as a development caller of group G for a list of `{query, expect, lang}` and write recall@5, recall@10 and MRR, overall and per language. |
 
-Exit 2 means a settings or config error. Exit 75 of `kh serve` and `kh directory sync --every` is not an error: `kh.yaml` changed validly and the process leaves so that the container restarts it with the new file. The comparison ignores comments, formatting and `admins`, and a change must be seen on two polls in a row. Without a restart policy (`restart: unless-stopped` in the compose example) the process stays down.
+Exit 2 means a settings or config error. Exit 75 of `kh serve` and `kh directory sync --every` is not an error: `kh.yaml` changed validly and the process leaves so that the container restarts it with the new file. The comparison ignores comments, formatting and `admins`, and a change must be seen on two polls in a row. Without a restart policy (`restart: unless-stopped` in the product bundle) the process stays down.
 
 ## kh.yaml
 
