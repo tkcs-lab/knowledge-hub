@@ -67,6 +67,15 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - final: the reviewer security AGENT-REPORT lacked at=implement_final, so tld roles verify exited 1; the second review must use the exact report format
 - final: round 2, 1 blocking (p5-backup-restore): safe_write stages its temp file in panel-writable config/, so a planted symlink can still redirect or chmod a root write; owner decision needed
 - None.
+- scope: scope: docs/guides/runbook.md changed by a fix round (fix-1, fix-2 or fix-3) for a final review or non-blocking finding; accepted
+- scope: scope: tests/unit/test_khctl_upgrade.py changed by a fix round (fix-1, fix-2 or fix-3) for a final review or non-blocking finding; accepted
+- scope: scope: docs/reference/distribution.md changed by a fix round (fix-1, fix-2 or fix-3) for a final review or non-blocking finding; accepted
+- scope: scope: src/knowledge_hub/cli.py changed by a fix round (fix-1, fix-2 or fix-3) for a final review or non-blocking finding; accepted
+- scope: scope: src/knowledge_hub/distribution/bundle/compose.yaml changed by a fix round (fix-1, fix-2 or fix-3) for a final review or non-blocking finding; accepted
+- scope: scope: src/knowledge_hub/distribution/render.py changed by a fix round (fix-1, fix-2 or fix-3) for a final review or non-blocking finding; accepted
+- scope: scope: tests/unit/test_cli_daily_every.py changed by a fix round (fix-1, fix-2 or fix-3) for a final review or non-blocking finding; accepted
+- scope: scope: tests/unit/test_distribution_bundle.py changed by a fix round (fix-1, fix-2 or fix-3) for a final review or non-blocking finding; accepted
+- scope: scope: tests/unit/test_distribution_render.py changed by a fix round (fix-1, fix-2 or fix-3) for a final review or non-blocking finding; accepted
 
 ## Finishing
 
