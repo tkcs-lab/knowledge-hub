@@ -34,7 +34,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5b-converter-client
 
-- pending
+- retry: First attempt stopped on the stop condition because the checkout had no .venv; sent back with an instruction to create it, which the stack guide asks for.
+- worker: Where the plan was silent: a 3xx or a 4xx other than 429 gives ConverterRejected; a connect timeout gives ConverterUnavailable and any other timeout gives ConverterTimeout.
+- review: Diff reviewed against plan 3.7: redirects are not followed, the response size is capped, the contract is strict. Seam noted for the final review: the contract error category is timeout while the quality rules read timeout_total; p6 should map ConverterTimeout to timeout_total. tld was unavailable to the worker; no roles are required at this point.
 
 ## p6-process-job
 
