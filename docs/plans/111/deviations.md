@@ -5,7 +5,12 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-job-lanes
 
-- pending
+- worker: The claim keeps failed jobs retryable (state IN queued, failed) because the retry backoff depends on it; the brief said queued only.
+- worker: processing_worker was added to the Deps dataclass in mcp/server.py, where Deps is defined, not deps.py.
+- scope: scope: src/knowledge_hub/mcp/server.py (Deps lives there)
+- scope: scope: tests/integration/test_migrate_runner.py, test_migration_0017.py (migration count and order tests; owner allowed widening on the board)
+- scope: scope: tests/integration/test_schema_tables.py (also in p2 touches, collision)
+- review: Diff reviewed against the brief: no protected paths, no weakened tests; heartbeat stop is called redundantly but harmless. tld was unavailable to the worker; no roles are required at this point.
 
 ## p2-renditions-schema
 
