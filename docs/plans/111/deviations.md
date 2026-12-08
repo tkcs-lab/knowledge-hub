@@ -82,7 +82,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p12-benchmark-tools
 
-- pending
+- worker: src/knowledge_hub/admin/cli.py (outside touches) lists the two new command modules in COMMAND_MODULES, as p11a did. The benchmark output names a file by 12 hex characters of the sha256 of its relative path and holds numbers, states and reason codes only; kh eval-search and kh bench-processing are covered by the integration tests, and the first run against real documents is the manual step ma2.
 
 ## p13-docs
 
