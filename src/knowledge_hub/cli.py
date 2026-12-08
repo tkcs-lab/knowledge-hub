@@ -136,6 +136,10 @@ def main(argv: list[str] | None = None) -> int:
         from knowledge_hub.setup.cli import main as setup_main
 
         return setup_main(argv[1:])
+    if argv and argv[0] == "distribution":
+        from knowledge_hub.distribution.cli import main as distribution_main
+
+        return distribution_main(argv[1:])
     if argv and argv[0] == "panel":
         from knowledge_hub.panel.cli import main as panel_main
 
@@ -173,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in JOB_COMMANDS:
         sub.add_parser(name)
     sub.add_parser("setup", help="plan or apply the deployment setup (kh setup --help)")
+    sub.add_parser("distribution", help="the product bundle: render, secrets, versions")
     sub.add_parser("panel", help="run the admin panel (kh panel serve)")
     sub.add_parser("audit", help="list audit events (kh audit list --help)")
     sub.add_parser("dataset", help="define datasets and their columns (kh dataset --help)")
