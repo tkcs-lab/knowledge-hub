@@ -190,6 +190,75 @@ def _status(args: argparse.Namespace) -> int:
     return status.exit_code(checks)
 
 
+def _store(settings):
+    import boto3
+    from botocore.config import Config
+
+    from knowledge_hub.distribution.backup import Boto3Store
+
+    if not (settings.s3_endpoint and settings.s3_bucket):
+        raise _NotSet("KH_S3_ENDPOINT and KH_S3_BUCKET are required")
+    client = boto3.client(
+        "s3",
+        endpoint_url=settings.s3_endpoint,
+        aws_access_key_id=_file(settings.s3_access_key_file, "KH_S3_ACCESS_KEY_FILE"),
+        aws_secret_access_key=_file(settings.s3_secret_key_file, "KH_S3_SECRET_KEY_FILE"),
+        region_name=settings.s3_region,
+        config=Config(s3={"addressing_style": "path"}, signature_version="s3v4"),
+    )
+    return Boto3Store(client, settings.s3_bucket)
+
+
+def _backup(args: argparse.Namespace) -> int:
+    from pydantic import ValidationError
+
+    from knowledge_hub.distribution import backup
+    from knowledge_hub.distribution.status import superuser_dsn
+
+    try:
+        settings, _config = _settings_config()
+        dsn = superuser_dsn(settings, _env_file("KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE"))
+        store = _store(settings)
+    except (_NotSet, ValidationError, ValueError, OSError) as exc:
+        return _init_failure(exc)
+    return backup.backup(Path(args.dir), settings, dsn, store)
+
+
+def _verify(args: argparse.Namespace) -> int:
+    from knowledge_hub.distribution import restore
+
+    return restore.verify(Path(args.dir))
+
+
+def _restore_prepare(args: argparse.Namespace) -> int:
+    from pydantic import ValidationError
+
+    from knowledge_hub.distribution import restore
+    from knowledge_hub.distribution.status import superuser_dsn
+
+    try:
+        settings, config = _settings_config()
+        dsn = superuser_dsn(
+            settings, _env_file("KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE"), dbname="postgres"
+        )
+    except (_NotSet, ValidationError, ValueError, OSError) as exc:
+        return _init_failure(exc)
+    return restore.prepare(Path(args.dir), settings, config, dsn)
+
+
+def _restore_objects(args: argparse.Namespace) -> int:
+    from pydantic import ValidationError
+
+    from knowledge_hub.distribution import restore
+
+    try:
+        settings, _config = _settings_config()
+        store = _store(settings)
+    except (_NotSet, ValidationError, ValueError, OSError) as exc:
+        return _init_failure(exc)
+    return restore.restore_objects(Path(args.dir), store)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="kh distribution")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -211,6 +280,15 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("status", help="check the whole stack; `compose ps --format json` on stdin")
     p.add_argument("--json", action="store_true", help="print JSON")
     p.set_defaults(func=_status)
+    for name, func, text in (
+        ("backup", _backup, "copy the objects and write the manifest of a backup work directory"),
+        ("verify", _verify, "check the manifest and checksums of an extracted backup"),
+        ("restore-prepare", _restore_prepare, "recreate roles and an empty database"),
+        ("restore-objects", _restore_objects, "put the objects of an extracted backup back"),
+    ):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--dir", required=True, help="the work directory (/work/<stamp>)")
+        p.set_defaults(func=func)
     sub.add_parser("version", help="print the component versions as JSON").set_defaults(func=_version)
     try:
         args = parser.parse_args(argv)
