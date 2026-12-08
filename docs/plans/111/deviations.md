@@ -90,7 +90,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p14-retire
 
-- pending
+- worker: Phase p14-retire: the worker container had no tld, so the orchestrator ran the tld ops archive, validate, render and check steps itself after the owner allowed it on the board; the spec delta needed one fix round (the MODIFIED approval requirement exceeded 500 characters, so the rendition clause became its own ADDED requirement).
 
 ## Final review
 
