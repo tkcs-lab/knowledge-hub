@@ -37,9 +37,9 @@ The system SHALL answer GET /api/v1/me with the person's email, groups, approver
 - **WHEN** a person who approves no group requests GET /api/v1/reviews
 - **THEN** the answer is 403 with error "forbidden"
 
-#### Scenario: Non-administrator and the admin API
-- **WHEN** a person not in admins requests GET /api/admin/groups
-- **THEN** the answer is 403 with error "forbidden"
+#### Scenario: Administrator link only for administrators
+- **WHEN** a person not in admins requests GET /api/v1/me
+- **THEN** the answer has admin false and no admin_url
 
 ### Requirement: Writes need the origin and a token
 The system SHALL refuse with 403 and error "csrf" any POST to /api/ or /auth/logout whose Origin differs from the hub origin, whose Sec-Fetch-Site is present and not same-origin, whose content type is not application/json (logout excepted), or whose X-KH-CSRF header does not equal the session's token.
@@ -85,24 +85,28 @@ The system SHALL take the application name, colours, default theme, welcome text
 - **THEN** the answer is 404
 
 ### Requirement: Reviews in the application
-The system SHALL list to an approver the pending revisions of the groups they approve, SHALL show one proposal with its facts, metadata diff, text diff and extraction state, and SHALL accept approve, accept_degraded, reject and changes decisions only through the review database role, bound to the revision digest and, for a processed original, the rendition shown.
+The system SHALL list to an approver the pending revisions of the groups they approve, SHALL show one proposal with its facts, metadata diff, text diff and extraction state, and SHALL accept approve, accept_degraded, reject and changes decisions only through the review database role, only from a session signed in within KH_REVIEW_SESSION_MINUTES, bound to the revision digest and, for a processed original, the rendition shown.
+
+#### Scenario: Decision needs a recent sign-in
+- **WHEN** an approver whose sign-in is older than KH_REVIEW_SESSION_MINUTES posts a decision
+- **THEN** the answer is 401 with error "reauth" and nothing changes
 
 #### Scenario: Approval of a changed proposal
 - **WHEN** an approver posts approve with a digest that no longer matches the revision
 - **THEN** the answer is 409 with error "proposal_changed" and nothing is published
 
-### Requirement: Admin API through the hub
-The system SHALL forward requests under /api/admin/ from the public host to the panel process over the internal network, passing the session cookie and the request's origin headers and no other credential, and the hub SHALL hold no administrator database credential.
+### Requirement: Administration stays on the panel's own address
+The system SHALL show administrators a link to the administration application at KH_ADMIN_URL, SHALL hold in `kh serve` no administrator credential and no key that the panel trusts, and SHALL serve no administration API on the hub's public host.
 
-#### Scenario: Panel unreachable
-- **WHEN** the panel process is not running and an administrator opens an admin page
-- **THEN** the answer of /api/admin/health is 502 with error "admin_unavailable"
+#### Scenario: No admin API on the hub
+- **WHEN** a browser requests /api/admin/groups on the hub's public host
+- **THEN** the answer is 404
 
 ### Requirement: Stable document links
-The system SHALL give every published document the link <public URL>/d/<uuid>, a revision the link /d/<uuid>/r/<number>, and SHALL open a link only for a person who may read the document.
+The system SHALL give every published document the link <public URL>/doc/<uuid>, a revision the link /doc/<uuid>/v/<number>, and SHALL open a link only for a person who may read the document.
 
 #### Scenario: Link opened by a non-member
-- **WHEN** a person outside the document's group opens /d/<uuid>
+- **WHEN** a person outside the document's group opens /doc/<uuid>
 - **THEN** the application shows "This document does not exist or you cannot open it."
 
 ### Requirement: Application security headers

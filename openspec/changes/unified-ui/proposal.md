@@ -4,8 +4,8 @@ People reach the hub only through AI assistants, a separate admin panel and an a
 
 ## What Changes
 
-- New capability `web-ui`: one browser application served by `kh serve` at `/`, a browser session after the existing OIDC sign-in, a read-only REST API under `/api/v1` that reads under row-level security, original downloads, reviews, branding and facets from `kh.yaml`, stable document links, and a forwarder that carries `/api/admin/` to the panel process.
-- `admin-panel-and-ops`: the panel loses its own pages and its own sign-in; it becomes the admin API behind the hub's forwarder, trusts the hub's session cookie, re-checks `admins` and audits every operation in `kh.audit_events`.
+- New capability `web-ui`: one browser application served by `kh serve` at `/`, a browser session after the existing OIDC sign-in, a read-only REST API under `/api/v1` that reads under row-level security, original downloads, reviews, branding and facets from `kh.yaml`, stable document links, and a link to the administration application for administrators.
+- `admin-panel-and-ops`: the panel keeps its own address, sign-in and credentials and serves the administration build of the same application instead of its old pages; it audits every operation in `kh.audit_events` and adds processing, key, audit and usage views.
 - `knowledge-governance`: approvers review in the application; the server-rendered `/review` pages redirect there.
 - `mcp-search-and-read`: hits and `get_doc` carry a `url` to the document in the application; search falls back to full text when the embedder fails.
 - `configuration`: the `ui` section of `kh.yaml` and the browser session settings.

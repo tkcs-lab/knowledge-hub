@@ -9,7 +9,7 @@ The system SHALL answer get_doc for a published document with id, authority, sta
 
 #### Scenario: get_doc carries the application link
 - **WHEN** KH_PUBLIC_URL is https://kh.example.com and a caller opens doc:<uuid>
-- **THEN** the answer's url is https://kh.example.com/d/<uuid>
+- **THEN** the answer's url is https://kh.example.com/doc/<uuid>
 
 ### Requirement: Embedding guard
 The system SHALL embed the query only when every group covered by the search permits embedding, SHALL otherwise search by full text alone, and SHALL search by full text alone, marking the answer mode keyword, when the embedder fails or times out.
