@@ -50,7 +50,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p9-retirement
 
-- pending
+- None.
+- review: worker could not run tld, so the orchestrator ran spec archive and validate, sysml archive, render and check, and the docs index check on the feature branch; docs README gets a row for the new distribution reference per the owner decision, the configuration row is unchanged
 
 ## Final review
 
