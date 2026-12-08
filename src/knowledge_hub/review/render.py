@@ -13,9 +13,13 @@ import unicodedata
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from knowledge_hub.processing.formats import NATIVE_TYPES
+
 MAX_DIFF_LINES = 2000
 TRUNCATED = "diff truncated"
 CSS_PATH = "/review/static/review.css"
+RUNNING = "The extraction is still running."
+ACCEPT_DEGRADED = "Accept degraded extraction"
 
 # Cc control, Cf format (bidi controls, zero-width characters), Zl/Zp line and paragraph separators,
 # Co private use, Cs surrogates. Tab and newline are the only ones shown as they are.
@@ -196,8 +200,39 @@ def _facts(rev: Mapping[str, Any]) -> str:
     return f'<dl class="facts">{items}</dl>'
 
 
-def decision_form(rev: Mapping[str, Any], authorities: Sequence[str], csrf: str) -> str:
-    """The form posted to ``/review/<rev>/decision`` (handled from p14); bound to the shown digest."""
+def is_processed(rev: Mapping[str, Any]) -> bool:
+    """True for an original that was converted (not Markdown or plain text): its text is a rendition."""
+    content_type = str(rev.get("content_type") or "")
+    return bool(content_type) and content_type not in NATIVE_TYPES
+
+
+def failed_text(reasons: Any) -> str:
+    return f"The extraction failed: {_join(reasons) or 'no reason recorded'}."
+
+
+def _choices(state: str | None) -> tuple[tuple[str, str], ...]:
+    """The decisions offered: a native or passed text approves; a degraded one is accepted on purpose;
+    a failed or running extraction cannot be approved at all."""
+    reject = (("reject", "Reject"), ("changes", "Request changes"))
+    if state is None or state == "passed":
+        return (("approve", "Approve"), *reject)
+    if state == "degraded":
+        return (("accept_degraded", ACCEPT_DEGRADED), *reject)
+    return reject
+
+
+def decision_form(
+    rev: Mapping[str, Any],
+    authorities: Sequence[str],
+    csrf: str,
+    *,
+    rendition: str = "",
+    state: str | None = None,
+) -> str:
+    """The form posted to ``/review/<rev>/decision``; bound to the shown digest and rendition.
+
+    ``state`` is the rendition's state for a processed original (None for a native one).
+    """
     wanted = str(rev.get("authority") or "")
     options = "".join(
         f'<option value="{esc(name)}"{" selected" if name == wanted else ""}>{esc(name)}</option>'
@@ -205,18 +240,32 @@ def decision_form(rev: Mapping[str, Any], authorities: Sequence[str], csrf: str)
     )
     choices = "".join(
         f'<label><input type="radio" name="decision" value="{value}"'
-        f'{" checked" if value == "approve" else ""}> {label}</label>'
-        for value, label in (("approve", "Approve"), ("reject", "Reject"), ("changes", "Request changes"))
+        f'{" checked" if value == "approve" else ""}> {esc(label)}</label>'
+        for value, label in _choices(state)
     )
     return (
         f'<form class="decision" method="post" action="/review/{esc(rev.get("id"))}/decision">'
         f'<input type="hidden" name="digest" value="{esc(rev.get("digest"))}">'
+        f'<input type="hidden" name="rendition" value="{esc(rendition)}">'
         f'<input type="hidden" name="csrf" value="{esc(csrf)}">'
         f"<fieldset><legend>Decision</legend>{choices}</fieldset>"
         f'<label>Authority <select name="authority">{options}</select></label>'
         '<label>Note <textarea name="note" rows="3" maxlength="2000"></textarea></label>'
         '<button type="submit">Send decision</button></form>'
     )
+
+
+def _extraction(rev: Mapping[str, Any], processing: Mapping[str, Any] | None) -> str:
+    """Original type, rendition id, quality state and reasons of a processed original."""
+    p = processing or {}
+    facts = (
+        ("Original content type", rev.get("content_type")),
+        ("Rendition", p.get("rendition")),
+        ("Extraction", p.get("state") or "queued"),
+        ("Quality reasons", _join(p.get("reasons"))),
+    )
+    items = "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in facts)
+    return f'<h3>Extraction</h3><dl class="facts">{items}</dl>'
 
 
 def detail_page(
@@ -229,18 +278,31 @@ def detail_page(
     authorities: Sequence[str],
     csrf: str,
     logout_csrf: str = "",
+    processing: Mapping[str, Any] | None = None,
 ) -> str:
+    """The proposal page. ``processing`` is the rendition object of ``kh.revision_view`` for a processed
+    original (``{}`` when it has none yet); ``new_text`` is then the extracted Markdown."""
     title = str(rev.get("title") or "(untitled)")
+    processed = is_processed(rev)
+    state = str((processing or {}).get("state") or "queued") if processed else None
     against = "the published revision" if base is not None else "nothing (a new document)"
-    form = (
-        decision_form(rev, authorities, csrf)
-        if rev.get("state") == "pending"
-        else f"<p>This proposal is {esc(rev.get('state'))}; nothing to decide.</p>"
-    )
-    body = (
-        f"<h2>{esc(title)}</h2>{_facts(rev)}"
-        f"<h3>Metadata</h3>{_meta_rows(rev, base)}"
-        f"<h3>Text</h3><p class=\"muted\">Compared with {esc(against)}.</p>"
-        f"{diff_html(old_text, new_text)}{form}"
-    )
+    if rev.get("state") != "pending":
+        form = f"<p>This proposal is {esc(rev.get('state'))}; nothing to decide.</p>"
+    else:
+        form = decision_form(
+            rev, authorities, csrf,
+            rendition=str((processing or {}).get("rendition") or "") if processed else "", state=state,
+        )
+    head = _extraction(rev, processing) if processed else ""
+    if state in ("queued", "running"):
+        text = f"<h3>Text</h3><p>{esc(RUNNING)}</p>"
+        form = "" if rev.get("state") == "pending" else form
+    elif state in ("failed", "superseded"):
+        text = f"<h3>Text</h3><p>{esc(failed_text((processing or {}).get('reasons')))}</p>"
+    else:
+        text = (
+            f"<h3>Text</h3><p class=\"muted\">Compared with {esc(against)}.</p>"
+            f"{diff_html(old_text, new_text)}"
+        )
+    body = f"<h2>{esc(title)}</h2>{_facts(rev)}{head}<h3>Metadata</h3>{_meta_rows(rev, base)}{text}{form}"
     return page(title, body, who=email, logout_csrf=logout_csrf)

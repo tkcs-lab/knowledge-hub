@@ -26,6 +26,7 @@ from knowledge_hub.review.auth import SECURITY_HEADERS, SESSION_COOKIE
 from tests.support.blobs import MemoryBlobStore
 from tests.support.fake_idp import make_fake_idp
 from tests.support.pg import FRESH_DB
+from tests.support.processed import make_upload
 
 pytestmark = pytest.mark.integration
 
@@ -84,6 +85,42 @@ class ReviewStack:
             return conn.execute("SELECT kh.submit_revision(%s::jsonb, %s::jsonb)",
                                 (json.dumps(doc), json.dumps(rev))).fetchone()[0]
 
+    async def submit_pdf(self, data: bytes, *, ref: str = "", title: str = "Scan") -> dict[str, Any]:
+        """A pending PDF revision of ``sales`` (policy ``pdf-docs``) submitted from an upload."""
+        sub = "n8n-token:feed"
+        with self.admin() as conn:
+            upload = make_upload(conn, key_sub=sub, policy="pdf-docs", audience="sales",
+                                 content_type="application/pdf", data=data)
+        rev_id, doc_id = str(uuid.uuid4()), str(uuid.uuid4())
+        rev = dict(id=rev_id, policy="pdf-docs", upload=str(upload), blob_key="", sha256=sha(data),
+                   size=len(data), content_type="application/pdf", title=title, labels=[],
+                   review_by="2027-01-01", supersedes=[], derived_from=[], authority="",
+                   source_revision="r1", source_url="", summary="")
+        doc = {"id": doc_id, "source": "drive", "source_ref": ref or f"drive:{rev_id}"}
+        with psycopg.connect(self.cluster.dsn("kh_app", FRESH_DB), autocommit=True) as conn:
+            conn.execute(
+                "SELECT set_config('kh.audiences', 'sales', false),"
+                " set_config('kh.principal_type', 'n8n_workflow', false),"
+                " set_config('kh.sub', %s, false), set_config('kh.policy', 'pdf-docs', false)", (sub,))
+            return conn.execute("SELECT kh.submit_revision(%s::jsonb, %s::jsonb)",
+                                (json.dumps(doc), json.dumps(rev))).fetchone()[0]
+
+    async def add_rendition(self, pending: dict[str, Any], data: bytes, markdown: str, state: str = "passed",
+                            reasons: list[str] | None = None) -> str:
+        """A finished rendition of the PDF ``data`` of ``pending`` with ``markdown`` as its extracted text."""
+        rid = str(uuid.uuid4())
+        text = markdown.encode()
+        key = f"derived/{pending['document_id']}/{rid}/document.md"
+        await self.blobs.put_new(key, text, "text/markdown")
+        art = {"markdown": {"key": key, "sha256": sha(text), "size": len(text)}} if markdown else {}
+        with self.admin() as conn:
+            conn.execute(
+                "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, quality,"
+                " artifacts) VALUES (%s, %s, %s, %s, 'docling', %s, %s, %s)",
+                (rid, pending["document_id"], sha(data), uuid.uuid4().hex, state,
+                 json.dumps({"reasons": reasons or [], "metrics": {}}), json.dumps(art)))
+        return rid
+
     async def sign_in(self, email: str) -> httpx.Response:
         """/review/login, the fake IdP as ``email``, /review/callback; the session cookie stays in ``hub``."""
         self.hub.cookies.clear()
@@ -116,6 +153,9 @@ async def stack(db_settings, fresh_db, tmp_path):
         add_policy(conn, "sales-docs", "sales", "sales")
         add_policy(conn, "hr-docs", "hr", "hr")
         add_policy(conn, "careful", "sales", "sales")
+        add_policy(conn, "pdf-docs", "sales", "sales")
+        conn.execute("UPDATE kh.policies SET content_types = ARRAY['application/pdf','text/markdown']"
+                     " WHERE name = 'pdf-docs'")
         conn.execute("UPDATE kh.policies SET publish = 'auto' WHERE name = 'careful'")
         conn.execute("INSERT INTO kh.approvers (audience, email) VALUES ('sales', %s), ('hr', %s)",
                      (ANN, CARL))
@@ -323,3 +363,58 @@ async def test_guard_does_not_admit_reviewx(stack):
     # the internal name is not guarded
     internal = await stack.hub.get("/healthz", headers={"host": "kh-internal"})
     assert internal.status_code == 200
+
+
+async def test_processed_revision_shows_extracted_text(stack):
+    data = b"%PDF-1.7 scan"
+    pending = await stack.submit_pdf(data, title="Scanned")
+    rendition = await stack.add_rendition(pending, data, "# Heading\n\n<script>alert(1)</script> body",
+                                          "degraded", ["little_text"])
+    assert (await stack.sign_in(ANN)).status_code == 200
+    page = await stack.hub.get(f"/review/{pending['revision_id']}")
+    assert page.status_code == 200, page.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; body" in page.text and "<script>" not in page.text
+    assert "application/pdf" in page.text and rendition in page.text and "degraded" in page.text
+    assert "little_text" in page.text
+    assert f'name="rendition" value="{rendition}"' in page.text
+    assert 'value="accept_degraded"' in page.text and "Accept degraded extraction" in page.text
+    assert 'value="approve"' not in page.text
+
+
+async def test_running_extraction_has_no_approve_form(stack):
+    data = b"%PDF-1.7 slow"
+    running = await stack.submit_pdf(data, title="Slow")
+    await stack.add_rendition(running, data, "", "running")
+    assert (await stack.sign_in(ANN)).status_code == 200
+    page = await stack.hub.get(f"/review/{running['revision_id']}")
+    assert page.status_code == 200
+    assert "The extraction is still running." in page.text and 'class="decision"' not in page.text
+
+    bad = b"%PDF-1.7 broken"
+    failed = await stack.submit_pdf(bad, title="Broken")
+    await stack.add_rendition(failed, bad, "", "failed", ["corrupt"])
+    page = await stack.hub.get(f"/review/{failed['revision_id']}")
+    assert "The extraction failed: corrupt." in page.text
+    assert 'value="reject"' in page.text and 'value="changes"' in page.text
+    assert 'value="approve"' not in page.text and 'value="accept_degraded"' not in page.text
+
+
+async def test_csrf_binds_rendition(stack):
+    data = b"%PDF-1.7 bound"
+    pending = await stack.submit_pdf(data, title="Bound")
+    rendition = await stack.add_rendition(pending, data, "Extracted")
+    other = await stack.add_rendition(pending, data, "Other extraction")
+    assert (await stack.sign_in(ANN)).status_code == 200
+    rev = pending["revision_id"]
+    page = await stack.hub.get(f"/review/{rev}")
+    shown = re.search(r'name="rendition" value="([0-9a-f-]+)"', page.text).group(1)
+    assert shown == other  # the newest rendition is the one shown
+    digest = re.search(r'name="digest" value="([0-9a-f]+)"', page.text).group(1)
+    csrf = re.search(r'name="csrf" value="([0-9a-f]{64})"', page.text).group(1)
+    assert rendition != shown
+    resp = await stack.hub.post(
+        f"/review/{rev}/decision",
+        data={"digest": digest, "csrf": csrf, "rendition": rendition, "decision": "approve",
+              "authority": "", "note": ""},
+        headers={"origin": PUBLIC_URL, "sec-fetch-site": "same-origin"})
+    assert resp.status_code == 403 and resp.content == b""

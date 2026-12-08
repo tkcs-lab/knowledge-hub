@@ -17,13 +17,13 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
+from knowledge_hub.processing.artifacts import read_artifact
 from knowledge_hub.review import render
-from knowledge_hub.review.actions import build_action_routes, logout_token
+from knowledge_hub.review.actions import build_action_routes, decision_token, logout_token
 from knowledge_hub.review.auth import (
     ReviewContext,
     Reviewer,
     build_auth_routes,
-    csrf_token,
     current_reviewer,
     empty,
     review_tx,
@@ -75,6 +75,23 @@ async def _view(conn: Any, rev: str) -> dict[str, Any] | None:
     return row[0] if row and isinstance(row[0], dict) else None
 
 
+_READABLE = ("passed", "degraded")
+
+
+async def _extracted(blobs: Any, view: dict[str, Any]) -> str:
+    """The Markdown of the rendition a processed revision shows ("" while there is none to read)."""
+    p = view.get("processing") or {}
+    if p.get("state") in _READABLE and p.get("markdown_key") and p.get("markdown_sha256"):
+        return _text(await read_artifact(blobs, {"key": p["markdown_key"], "sha256": p["markdown_sha256"]}))
+    return ""
+
+
+async def _body_text(blobs: Any, view: dict[str, Any]) -> str:
+    if render.is_processed(view):
+        return await _extracted(blobs, view)
+    return _text(await read_verified(blobs, view["blob_key"], view["sha256"]))
+
+
 def _text(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
@@ -117,19 +134,19 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
             return _html(render.message_page("Unavailable", UNAVAILABLE, who=who.email,
                                              logout_csrf=logout_token(ctx, who)), 503)
         try:
-            new_text = _text(await read_verified(ctx.blobs, view["blob_key"], view["sha256"]))
-            old_text = (
-                _text(await read_verified(ctx.blobs, base["blob_key"], base["sha256"])) if base else ""
-            )
+            new_text = await _body_text(ctx.blobs, view)
+            old_text = await _body_text(ctx.blobs, base) if base else ""
         except BlobIntegrityError as exc:
             log.error("review: blob integrity check failed for %s", exc)
             return _html(render.message_page("Integrity check failed", INTEGRITY, who=who.email,
                                              logout_csrf=logout_token(ctx, who)), 500)
-        csrf = csrf_token(ctx.key, who.iat, who.email, rev, str(view.get("digest") or ""))
+        processing = (view.get("processing") or {}) if render.is_processed(view) else None
+        rendition = str((processing or {}).get("rendition") or "")
+        csrf = decision_token(ctx.key, who.iat, who.email, rev, str(view.get("digest") or ""), rendition)
         return _html(
             render.detail_page(
                 who.email, view, base, old_text, new_text, authorities=authorities, csrf=csrf,
-                logout_csrf=logout_token(ctx, who),
+                logout_csrf=logout_token(ctx, who), processing=processing,
             )
         )
 
