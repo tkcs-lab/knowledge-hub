@@ -58,7 +58,7 @@ The system SHALL store each revision's content as an S3 object written only if a
 - **THEN** get_doc fails with an internal error and the indexing job fails without writing chunks
 
 ### Requirement: Approval publishes exactly the reviewed revision
-The system SHALL publish a pending revision only through the review database role, only with the revision's approval digest (SHA-256 over content hash, metadata, base revision, policy and kind), only while the document's published revision equals the revision's base, and only up to the policy maximum; SHALL mark other pending revisions on that base stale. Documents enter the hub only from hub keys, so a submitter is never an approver.
+The system SHALL publish a pending revision only through the review database role, only with the revision's approval digest (SHA-256 over content hash, content type, metadata, base revision, policy and kind), only while the document's published revision equals the revision's base, and only up to the policy maximum; SHALL mark other pending revisions on that base stale. Documents enter the hub only from hub keys, so a submitter is never an approver.
 
 #### Scenario: Approval with a stale base is refused
 - **WHEN** a revision is approved after another revision of the same document was published
@@ -163,3 +163,14 @@ The system SHALL serve on the public host `/review` (pending revisions of the gr
 #### Scenario: Review body shown as text
 - **WHEN** a submitted body contains HTML tags, bidirectional controls or zero-width characters
 - **THEN** the page shows them escaped and marked, never rendered
+
+### Requirement: Processed revisions publish with a usable rendition
+The system SHALL publish a revision whose content is processed only together with a rendition of its content that passed the quality check or that the approver accepted as degraded, and SHALL record that rendition in the audit event.
+
+#### Scenario: Approval of a processed revision without a usable rendition is refused
+- **WHEN** an approver approves a processed revision whose only rendition failed
+- **THEN** nothing is published
+
+#### Scenario: Approver accepts a degraded rendition
+- **WHEN** an approver chooses accept degraded for a processed revision whose rendition is degraded
+- **THEN** the revision is published with that rendition and the audit event records the rendition and the accepted quality
