@@ -38,7 +38,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-ci-e2e
 
-- pending
+- worker: search check matches a hit by title, not source_ref, because search hits carry no source_ref; the distribution job was not run (no Docker in the worker session), acceptance proven statically only
+- review: worker could not run tld, so roles were run by the orchestrator (none required); ci.yml gains a distribution job (no secrets, no permissions, no pull_request_target); risk: khctl setup pulls the local-only image knowledge-hub:ci, first CI run may fail there
 
 ## p8-docs
 
