@@ -132,7 +132,7 @@ def test_rollback_restores_archive(installed: Env) -> None:
     calls = installed.calls()
     assert any("pg_restore" in c for c in calls)
     assert any("distribution restore-objects" in c for c in calls)
-    assert (installed.home / "config/kh.yaml.before-restore").is_file()
+    assert (installed.home / "backups/kh.yaml.before-restore").is_file()
     assert Path(archive).is_file()
     assert not (installed.home / ".khctl.lock").exists()
 
