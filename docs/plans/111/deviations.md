@@ -11,6 +11,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - scope: scope: tests/integration/test_migrate_runner.py, test_migration_0017.py (migration count and order tests; owner allowed widening on the board)
 - scope: scope: tests/integration/test_schema_tables.py (also in p2 touches, collision)
 - review: Diff reviewed against the brief: no protected paths, no weakened tests; heartbeat stop is called redundantly but harmless. tld was unavailable to the worker; no roles are required at this point.
+- scope: tests/integration/test_migration_0017.py (the migration-list assertion changed for the new migration (accepted by the owner for migration tests))
 
 ## p2-renditions-schema
 
@@ -18,6 +19,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - worker: kh_indexer gets SELECT, INSERT, UPDATE, DELETE on kh.renditions instead of ALL, which would also grant TRUNCATE; this follows the grants of every other table.
 - scope: scope: tests/integration/test_migrate_runner.py, test_migration_0017.py, test_rls_policies.py (owner allowed widening on the board)
 - review: Diff reviewed against the brief and plan 3.3: tables, policies and columns match; no protected paths; no tests weakened. tld was unavailable to the worker; no roles are required at this point.
+- scope: tests/integration/test_migration_0017.py (the migration-list assertion changed for the new migration (accepted by the owner for migration tests))
+- scope: tests/integration/test_rls_policies.py (policy list assertion changed for the new tables)
 
 ## p3-submit-gate
 
@@ -25,11 +28,15 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - worker: The stop-condition comparison with pg_get_functiondef was done by checking that 0017 holds the latest definition and no later migration redefines it.
 - scope: scope: tests/integration/test_migrate_runner.py, test_migration_0017.py (expected migration lists; allowed by the brief following the owner decision on the board)
 - review: SQL reviewed: the function body differs from 0017 only in the upload step, the stored publish rule, the processing branch and the digest argument; upload is locked and consumed only on insert; no other function calls the dropped digest. tld was unavailable to the worker; no roles are required at this point.
+- scope: tests/integration/test_migration_0017.py (the migration-list assertion changed for the new migration (accepted by the owner for migration tests))
 
 ## p4-rendition-definers
 
 - worker: The three migration-count tests (test_migrate_runner.py, test_migration_0017.py, test_rls_policies.py) were edited for migration 0021, under the owner's earlier widening for migration phases.
 - review: Open seams for later phases: the policy re-check treats the group as active when kh.groups has a row named like the document audience (kh.groups has no active column); revision_view reads reasons from quality->reasons, so the process job (p6) must store quality as {"reasons":[...],"metrics":{...}}; publishing a different revision does not supersede the old rendition, only a reprocess activation does (as plan 3.4 says); test_publish_definers.py repeats some helpers of test_rendition_definers.py. 
+- scope: tests/integration/test_migrate_runner.py (the migration-list assertion changed for the new migration (accepted by the owner for migration tests))
+- scope: tests/integration/test_migration_0017.py (the migration-list assertion changed for the new migration (accepted by the owner for migration tests))
+- scope: tests/integration/test_rls_policies.py (policy list assertion changed for the new definers)
 
 ## p5a-processing-rules
 
@@ -109,4 +116,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: scope disposition: every out-of-scope touch of a phase was accepted and recorded with its phase; the scope check found nothing left to disposition for the feature branch (exit 0). The fix branches fix-1, fix-2 and fix-3 have no scope-check entries (the check is unavailable for fix branches).
+- final: owner decision on the converter requirements hashes (board ask a-635d9a88d6148fd5, answered accept-residual): the converter requirements stay without hashes and without --require-hashes; the residual is named under Security in the pull request.
+- final: fix round: 24 fixed, 3 declined. F10 asks for no code change (a green convert-image CI run and manual step ma1 stay merge preconditions for the owner); F15 (image digest) and F16 (model revisions and models.sha256) need network access to the registry and the model sources that the worker container lacks; F17 is the protected workflow .github/workflows/ci.yml. The fix round added migration 0023_rendition_hardening.sql (supersede the previous active rendition, key still bound to the policy, workflow subject not a hub key, kh_app upload insert policy) and updated the migration-list assertions in test_migrate_runner.py and test_migration_0017.py; test_rendition_definers and test_process_revision moved to live key:<id> subjects.
+- final: the Final review security finding on the submitter key stays keyed on the key: prefix (fix-1); fix-3 additionally holds a workflow revision whose subject is not a hub key.
