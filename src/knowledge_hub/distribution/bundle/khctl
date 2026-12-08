@@ -411,8 +411,8 @@ cmd_restore() {
   [ -f "$H/generated/compose.env" ] || render
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   make_work "$stamp"
-  tar -C "$WORK" -xzf "$archive"
-  [ -z "$(find "$WORK" -type l)" ] || die 1 "restore: the archive holds a symlink; refusing it"
+  tar --no-same-owner --no-same-permissions -C "$WORK" -xzf "$archive"
+  [ -z "$(find "$WORK" ! -type f ! -type d)" ] || die 1 "restore: the archive holds a member that is not a regular file or directory; refusing it"
   $CHOWN -R "$HUB_UID:$HUB_UID" "$WORK"
   work_run "$stamp" verify
   render

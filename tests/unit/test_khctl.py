@@ -429,5 +429,18 @@ def test_restore_refuses_archive_with_symlink(env: Env, tmp_path: Path) -> None:
         tar.add(work, arcname=".")
     r = env.run("restore", str(archive), "--yes")
     assert r.returncode == 1
-    assert "holds a symlink" in r.stderr
+    assert "holds a member that is not a regular file or directory" in r.stderr
     assert not any("pg_restore" in c or " stop " in c for c in env.calls())
+
+
+def test_restore_refuses_archive_with_fifo(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    archive = _archive(tmp_path)
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(tmp_path / "w", arcname=".")
+        info = tarfile.TarInfo("pipe")
+        info.type = tarfile.FIFOTYPE
+        tar.addfile(info)
+    r = env.run("restore", str(archive), "--yes")
+    assert r.returncode == 1
+    assert "not a regular file or directory" in r.stderr
