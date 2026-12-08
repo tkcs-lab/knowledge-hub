@@ -70,4 +70,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- scope: scope disposition: every recorded out-of-scope path is still in the final diff and accepted; fix-3 also changed src/knowledge_hub/cli.py, compose.yaml, render.py and their tests for the non-blocking findings
+- final: tests/unit/test_khctl_upgrade.py size cap for khctl raised from 520 to 560 lines by fix-3 (khctl is 542 lines; the plan said about 500); accepted
+- final: F10: the Design text of plan.md still names config/kh.yaml.before-restore; the move to backups/ is recorded under p5-backup-restore and plan.md is not edited
+- final: fix round: 14 fixed, 8 declined
