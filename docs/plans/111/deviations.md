@@ -44,7 +44,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p6-process-job
 
-- pending
+- worker: The job resets a rendition to queued on any unexpected exception, not only ConverterUnavailable, so a retry can take it over. The Worker keeps the current job id on itself (self._job_id) instead of passing it through _run, so the p1 heartbeat test stub still works.
+- review: Seams settled here: ConverterTimeout ends the rendition failed with reason timeout_total; the quality column is {"reasons": [...], "metrics": {...}}; deps.py refuses a converter token file that is missing or shorter than 32 bytes (the check p5a left open). tld was unavailable to the worker; no roles are required at this point.
 
 ## p7-upload-ingress
 
