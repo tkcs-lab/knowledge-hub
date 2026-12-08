@@ -60,7 +60,7 @@ cleanup() {
   fi
   [ -z "${WORK:-}" ] || rm -rf "$WORK"
   [ -z "${PARTIAL:-}" ] || rm -f "$PARTIAL"
-  [ -z "${NEW_REL:-}" ] || rm -rf "$NEW_REL" "$H/generated.check" "$H/current.new"
+  [ -z "${NEW_REL:-}" ] || rm -rf "$NEW_REL" "$NEW_REL.tar" "$H/generated.check" "$H/current.new"
   rm -rf "$H/.khctl.lock"
   exit "$rc"
 }
@@ -459,7 +459,11 @@ cmd_upgrade() {
   rm -rf "$NEW_REL"
   mkdir -p "$NEW_REL"
   docker pull "$UPGRADE_IMAGE"
-  docker run --rm --network none "$UPGRADE_IMAGE" distribution export | tar -x -C "$NEW_REL"
+  # a file, not a pipe: POSIX sh has no pipefail, so a failed docker run would go unnoticed
+  docker run --rm --network none "$UPGRADE_IMAGE" distribution export >"$NEW_REL.tar" ||
+    die 1 "upgrade: exporting the release from $UPGRADE_IMAGE failed"
+  tar -x -C "$NEW_REL" -f "$NEW_REL.tar"
+  rm -f "$NEW_REL.tar"
   render_to "$H/generated.check"
   a="$(version_key "$H/current/VERSIONS.json" postgres_major)"
   b="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" postgres_major)"
