@@ -10,10 +10,16 @@ RUN apt-get update \
 
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin khc
 
-# Every package is pinned in convert/requirements.txt. While that file has no hashes, --require-hashes cannot
-# be used; switch it on when the file is regenerated with --generate-hashes (see its header).
-COPY convert/requirements.txt /tmp/requirements.txt
-RUN python -m pip install --no-cache-dir --no-deps -r /tmp/requirements.txt && rm -f /tmp/requirements.txt
+# Two install steps, so the PyTorch CPU index can serve torch and nothing else (no dependency confusion):
+# torch from convert/requirements-torch.txt (CPU index only), everything else from convert/requirements.txt
+# (plain PyPI; --index-url is explicit so a pip.conf cannot add an index). The files have no hashes yet, so
+# --require-hashes is not used: there was no network to the torch index to generate them. Pending follow-up
+# (the owner decides whether it is a merge condition): regenerate both with --generate-hashes (pip-compile or
+# uv pip compile, see the file headers) and install with --require-hashes.
+COPY convert/requirements-torch.txt convert/requirements.txt /tmp/
+RUN python -m pip install --no-cache-dir --no-deps -r /tmp/requirements-torch.txt \
+    && python -m pip install --no-cache-dir --no-deps --index-url https://pypi.org/simple -r /tmp/requirements.txt \
+    && rm -f /tmp/requirements-torch.txt /tmp/requirements.txt
 
 # Models and the embedding tokenizer, fetched once at build into /opt/kh-convert/models. The tokenizer goes
 # where docling-core looks for it (get_tokenizer_folder), which is where kh_convert.chunks loads it from.
