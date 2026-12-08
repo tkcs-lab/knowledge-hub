@@ -1,12 +1,12 @@
 # Knowledge hub runbook
 
-For the operator. Names of variables and keys are in [configuration](../reference/configuration.md); the reasons behind the rules are in [design](../architecture/design.md). Commands run as the `kh` user inside the container (or from the installed wheel), with the `KH_*` environment of the service (see `deploy/compose.example.yaml`). Which container runs which command, and with which secrets, is in the [deployment guide](deployment.md), section "Where each command runs". Identity (sign-in, directory, keys) has its own [runbook](runbook-identity.md); authority, policies and the review page are in the [governance guide](governance.md). Secrets are files, never variables, and nothing in this document is a real secret or host.
+For the operator. Names of variables and keys are in [configuration](../reference/configuration.md); the reasons behind the rules are in [design](../architecture/design.md). Commands run as the `kh` user inside the container of the service that holds what they need, with the `KH_*` environment `khctl` rendered for it (see the [deployment guide](deployment.md)); host work uses `khctl`. Which container runs which command, and with which secrets, is in the [deployment guide](deployment.md), section "Where each command runs". Identity (sign-in, directory, keys) has its own [runbook](runbook-identity.md); authority, policies and the review page are in the [governance guide](governance.md). Secrets are files, never variables, and nothing in this document is a real secret or host.
 
-Not run in the cloud, so yours to do and check by hand: the backup script's `pg_dump` (`deploy/backup-kh.sh`) and the cut-over below. Check both on the first deploy.
+Not run in the cloud, so yours to do and check by hand: sign-in, the reverse proxy, a restore on your own host and the cut-over below. Check them on the first deploy.
 
 ## Install
 
-The install is in the [deployment guide](deployment.md), section "First deploy"; day-two work starts here.
+The install is in the [deployment guide](deployment.md), sections "Bootstrap" and "First setup"; day-two work starts here. The host command is `khctl` (`sudo /opt/knowledge-hub/khctl help`): `up`, `down`, `restart`, `status`, `logs`, `config check`, `backup`, `restore`, `upgrade`, `rollback`, `reset`.
 
 ## Sign-in, directory and keys
 
@@ -14,7 +14,7 @@ Sign-in with OAuth, the directory providers and hub keys for n8n are in [runbook
 
 ## Admin panel
 
-The admin panel is `kh panel serve`, a separate service of the same image (`knowledge-hub-panel` in `deploy/compose.example.yaml`). Administrators sign in with the company account and manage labels, groups, people and datasets, read the policies, watch the indexing pipeline and read the health of the stack, without a shell. It holds the setup Postgres admin credentials, the `kh_indexer` and migrator passwords, its own OIDC client secret and a session key; `kh serve` holds none of the admin credentials, so keep the panel on a private network or behind an access proxy. The reasons are in [design](../architecture/design.md#admin-panel).
+The admin panel is `kh panel serve`, a separate service of the same image (`knowledge-hub-panel`, on with `panel.enabled` in `deployment.yaml`). Administrators sign in with the company account and manage labels, groups, people and datasets, read the policies, watch the indexing pipeline and read the health of the stack, without a shell. It holds the `kh_indexer` and migrator passwords (never the PostgreSQL superuser password), its own OIDC client secret and a session key; `kh serve` holds none of the admin credentials, so keep the panel on a private network or behind an access proxy. The reasons are in [design](../architecture/design.md#admin-panel).
 
 **First start, in this order.**
 
@@ -93,7 +93,7 @@ Two ways. The command form: `kh person add LOGIN EMAIL` for each new person, the
 
 1. Add the group (and any new people) to `kh.yaml`. Every member needs a `people` entry; approvers are a non-empty subset of members.
 2. `kh setup plan`, then `kh setup apply`. It creates the group row; the other groups are untouched.
-3. `kh serve` restarts itself within `KH_CONFIG_WATCH_SECONDS` plus the debounce (a second poll) when the restart policy allows it (`restart: unless-stopped` in the compose example); with `KH_CONFIG_WATCH_SECONDS=0` restart it by hand, because the config is read at start.
+3. `kh serve` restarts itself within `KH_CONFIG_WATCH_SECONDS` plus the debounce (a second poll) when the restart policy allows it (`restart: unless-stopped` in the bundle); with `KH_CONFIG_WATCH_SECONDS=0` restart it by hand, because the config is read at start.
 4. Add a policy for the group under `policies:` and bind the workflow's key to it ([governance guide](governance.md)); until then nothing can be written into the group.
 
 Removing a group is refused while records exist; documents of the group are deleted with it (`kh group remove NAME --yes`).
@@ -143,7 +143,7 @@ An n8n agent reads the usage log to find records worth promoting to documents an
 - The `audience` argument of `view=queries` means that a searcher held the group, not that the content belongs to it.
 - `view=queries` with `record_matches` above 0 marks a promotion candidate (records exist); 0 marks a content gap (nothing exists). `outranked_authoritative` counts the searches in which a record ranked above every authoritative hit.
 - Sensitive text can appear in queries. `KH_USAGE_LOG=false` switches logging off.
-- Usage events are not in the backup (`deploy/backup-kh.sh` does not dump them) and are rebuilt by waiting.
+- Usage events are in the full backup (it dumps the whole database); after a reset without a restore they are rebuilt by waiting.
 - The metric `kh_usage_events_dropped_total` counts events dropped before they were stored (no pooled connection within 0.25 s, or a failed insert). A rising value means lost signal, never a failed tool call.
 
 ### Calibrating the search similarity floor
@@ -198,21 +198,42 @@ A move is not a purge: past usage queries and backups keep the old copy.
 
 ## Backup and restore
 
-**What the backup holds.** `deploy/backup-kh.sh` writes `kh-t2t3-<date>.dump` (custom format, INSERT statements) of `kh.records`, the dataset catalog and saved queries (`kh.datasets`, `kh.columns`, `kh.saved_queries`, `kh.dataset_syncs`, `kh.bi_roles`) and every table of schema `kh_data` (rows and history), and mirrors the blob bucket into `<BACKUP_DIR>/blobs/`; back both up off the box (restic). Groups, labels, authority categories and policies come from `kh.yaml` (`kh setup apply`), the directory snapshot from the next sync.
+**What `khctl backup` holds.** One archive, `backups/kh-<version>-<UTC stamp>.tar.gz` (0600 root), with the whole `kh` database (`pg_dump` custom format: records, documents, revisions, the audit log, hub keys and OAuth state, datasets, usage events), every object of the blob bucket with its checksum, `config/kh.yaml`, the product version and the component versions, and a copy of `deployment.yaml` for reference (never applied). It holds **no secret file**. It does hold all knowledge and the hash of every hub key, so **the archive is sensitive**: copy it off the host to storage you trust (restic, an encrypted bucket) and delete old copies there; encryption at rest is not part of the product.
 
-**It does not hold documents.** `kh.documents`, `kh.document_revisions` and `kh.audit_events` are not in the dump, and chunks are not either. The bucket mirror holds the revision blobs, but without the document rows nothing points at them. After a restore the documents come back by being fed again: the n8n workflow of each source calls `sync_document`, and every document returns as a new revision 1, published or pending again under its policy. **What is lost** is the revision history, who approved what, the withdrawn state and the audit log. If you need them, dump `kh.documents`, `kh.document_revisions` and `kh.audit_events` as well (add them as `-t` arguments to the `pg_dump` call of your copy of the script, keeping the bucket mirror) and restore them before `kh setup apply`; this repository does not test that, so rehearse it on staging. Otherwise accept re-feeding.
+**While it runs** the hub, the panel, the directory service and the jobs service are stopped (writers must not change the data) and started again on every path, also after an error. n8n calls fail in that window and retry. The downtime grows with the corpus; the object copy is the slow part. The backup checks that every object that a record, a document revision, a pending upload or a rendition points to is in the copy, and fails with `backup: object <key> referenced by <table> is missing` otherwise.
 
-**Not in the backup and not rebuildable.** `kh.api_keys`: every hub key is lost; create the keys again with `kh key create --policy ...` and switch every n8n credential. `kh.oauth_*`: every Claude connector signs in again. `kh.record_moves`: do not re-send a record that was moved, because a re-sent record is accepted again. `kh.usage_events`: lost.
+`backup.keep` (default 7) archives are kept; older ones are deleted, except those ending `-pre-upgrade`, which `khctl upgrade` writes and nothing deletes. Schedule it with a host timer (see the [deployment guide](deployment.md), "Scheduled backups"); the product ships none.
 
-1. Start with an empty database: run `kh setup apply --only postgres --config kh.yaml` when `directory.provider` is set (a plain apply ends with `! directory: snapshot missing` and exit 2), which creates the roles (`kh_review` included), the database, the schema and the groups; otherwise `kh setup apply --config kh.yaml` (or create the roles and run `kh migrate`), which also applies the labels, authority categories and policies.
-2. As the Postgres superuser restore the records and datasets: `pg_restore --no-owner -d kh kh-t2t3-<date>.dump` (INSERT format, so RLS does not block it). It brings back the row records of datasets together with their rows, so search finds them again after step 5 without a refresh. A BI login's role itself is not in the dump, but its mapping is: after a restore into a new cluster run `kh dataset bi-role list`, `kh dataset bi-role drop <role> --yes` for each stale mapping (it works when the role no longer exists) and create the logins again with `kh dataset bi-role create`. Because `--no-owner` makes the superuser own the restored data tables, hand them back to the migrator, or later `kh dataset` DDL fails with "must be owner": `psql -d kh -c "DO \$\$ DECLARE t text; BEGIN FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'kh_data' LOOP EXECUTE format('ALTER TABLE kh_data.%I OWNER TO kh_migrator', t); END LOOP; END \$\$"`.
-3. Copy the blobs back: `aws s3 sync "<BACKUP_DIR>/blobs/" s3://<bucket> --endpoint-url <endpoint>`.
-4. If `directory.provider` is set run `kh directory sync --once`, then `kh setup apply --config kh.yaml`.
-5. Run `kh requeue-embeddings`: chunks are not in the dump, so this is required after every restore.
-6. Create the hub keys again, bind them to policies, and let the n8n workflows run: documents return through `sync_document`.
-7. Run `kh reindex --check` and expect exit 0 once the documents are back, then `search` for a restored record.
+**Restore.** `sudo khctl restore backups/<archive> --yes` replaces everything: it verifies the archive (kind, checksums and that its migrations are not newer than this release), stops the writers, drops and recreates the `kh` database with the current role passwords, restores the dump in one transaction, puts every object back, replaces `config/kh.yaml` (the old one stays as `backups/kh.yaml.before-restore`), and runs the setup sequence (migrations forward, governance, start, status). Chunks are in the dump, so no `kh requeue-embeddings` is needed. Without `--yes` nothing happens.
 
-Garage keeps one version of each object, so the mirror is only as old as the last run; history comes from restic.
+- Restore into the same or a newer release; an archive newer than the installed release is refused with `restore: the backup holds migration <m>, newer than this release (<n>); install product <version> or newer first`.
+- The secrets are not in the archive. Restore on the same host, or copy `secrets/` to the new host first. The restore re-sets the role passwords from the current files, but `kh_cursor_key` and `kh_review_key` sign cursors and forms, so new keys invalidate the open ones.
+- A BI login role is a cluster object and is not in the dump. Restore recreates it without login and prints `restore: bi role <r> recreated without login; recreate the login with kh dataset bi-role`.
+- Garage keeps one version of each object, so the archive is only as old as the last backup; history is the archives you keep.
+
+**Reset.** `sudo khctl reset --yes` runs `docker compose down -v --remove-orphans`: it deletes every volume (database, objects, model) and keeps `secrets/`, `config/`, `deployment.yaml` and `backups/`. Use it to start over, or before a restore on a broken host: `khctl reset --yes`, `khctl setup`, `khctl restore <archive> --yes`. `khctl down` never removes volumes.
+
+Rehearse the whole cycle on a staging host once; the CI job `distribution` does it on amd64 with a small data set.
+
+**Not in the backup and not rebuildable:** `deployment.yaml` of a host you lost (the archive holds a reference copy) and the secrets. Keep both off the host.
+
+## Upgrade
+
+`sudo khctl upgrade X.Y.Z` (a version; there is no `latest`):
+
+1. It refuses a version older than the installed one (`khctl rollback` is the way back) and does nothing when it is installed already.
+2. It pulls the image, exports the new release into `releases/` and checks that the new release renders your two files and that the PostgreSQL major version is unchanged. A major change stops with `upgrade: PostgreSQL major changes from <a> to <b>; this upgrade needs a dump and restore (see the release notes)`; follow the release notes then.
+3. It takes `khctl backup --pre-upgrade` with the installed release, records it in `.previous`, switches `current` to the new release and runs `khctl setup`: the migrations, governance and status of the new release. Read the changelog of the release before you run it: a release that needs manual steps says so there.
+
+`kh serve` does not check the schema; the migrations run in setup, before the services restart. Then run `khctl status` (every check `ok`) and `kh reindex --check` in `knowledge-hub`.
+
+**Rollback.** `sudo khctl rollback --yes` switches `current` back to the release in `.previous` and restores the pre-upgrade archive with it. Writes made after the upgrade are lost, and n8n feeds them again. It refuses with `khctl: nothing to roll back` when no upgrade ran. A database that holds a migration the image does not ship is refused by `kh migrate` with `database predates the baseline; a fresh install is required`; the restore is how you return.
+
+**Release notes that still apply.**
+
+- Migration 0007 (datasets) needs the NOLOGIN role `kh_bi`; `khctl setup` creates it with the postgres step. BI logins (`kh dataset bi-role`, off unless `KH_BI_ENABLED=true`) reach PostgreSQL only from the BI network; the product publishes no PostgreSQL port, so a BI login needs a network path you add yourself.
+- The identity release (OIDC sign-in, directory, hub keys): follow the [identity runbook](runbook-identity.md), "Moving from PrivacyFence".
+- The release that removed Git is a reset, not a migration: see "Cut-over to the unified model" below.
 
 ## Cut-over to the unified model
 
@@ -220,7 +241,7 @@ The release that replaces Git, Forgejo and the tiers with authority categories, 
 
 **What migration 0017 deletes.** Every document the Git path stored (with its chunks), every record that is not a dataset row (with its chunks), all move tombstones, queued `git_push` jobs and jobs naming a deleted row, and the `replaced_by` pointers to deleted ids. It writes one `retired` audit event with the counts. **What stays:** datasets, their rows and mirror records, the usage log, hub keys, groups and labels. Then it drops the Git columns, the tier columns, `kh.repo_state` and `kh.index_alerts`.
 
-**If the database holds pilot data, back it up first** (`deploy/backup-kh.sh`, plus the Postgres and bucket backups you already have); the dump holds the old records but not the old documents, so copy the Markdown files out of the Git repositories yourself. Whatever you want to keep is re-fed afterwards by n8n.
+**If the database holds pilot data, back it up first** with the backup of the stack you run now; the new product's `khctl backup` does not exist there. Copy the Markdown files out of the Git repositories yourself. Whatever you want to keep is re-fed afterwards by n8n.
 
 Order on the production host:
 
@@ -236,28 +257,36 @@ Rollback is the backup of step 1 and the old image.
 
 ## Rotating secrets
 
-**Review key.** Replace the content of the `KH_REVIEW_KEY_FILE` file and restart `kh serve`. Every approver signs in again, and open forms stop working.
+Every secret is a file in `/opt/knowledge-hub/secrets/` (0400, owner 10001); replace the content, keep the mode and owner (`sudo install -m 0400 -o 10001 -g 10001 <new> secrets/<name>`), then restart as written. Take a backup first. `khctl setup` never overwrites an existing file, so a rotation is always your act. Keep an off-host copy of `secrets/` afterwards.
 
-**`kh_review` password.** Change the `KH_DB_REVIEW_PASSWORD_FILE` file, run `kh setup apply --only postgres` (passwords are always re-set), then restart `kh serve`.
+**Review key** (`kh_review_key`). Replace the file and `khctl restart`. Every approver signs in again, and open forms stop working.
 
-**Cursor key.** Rotating `KH_CURSOR_KEY_FILE` also resets the distinct-people counts of the usage log, because the searcher hash is derived from it.
+**Cursor key** (`kh_cursor_key`). Rotating it also resets the distinct-people counts of the usage log, because the searcher hash is derived from it.
 
-**Metrics token.** Replace the content of the `KH_METRICS_TOKEN_FILE` file; it is re-read per request, no restart.
+**Metrics token** (`kh_metrics_token`). Replace the file; it is re-read per request, no restart.
 
-**Database passwords.** Change the file, run `kh setup apply --only postgres` (passwords are always re-set), then restart.
+**Database passwords** (`pg_kh_migrator`, `pg_kh_app`, `pg_kh_indexer`, `pg_kh_review`). Replace the file, run `khctl setup` (the postgres step always re-sets the role passwords), which also restarts the services.
 
-**Hub keys and sign-in.** See "Hub keys" and "Sign-in and OAuth" in [runbook-identity](runbook-identity.md): a key is rotated by creating a new one (with the same `--policy`) and revoking the old; the OIDC client secret and the directory credentials are files.
+**PostgreSQL superuser password** (`pg_superuser_password`). The PostgreSQL entrypoint reads it only when it creates a cluster, so replacing the file does not change the role. Change both: first `docker compose exec postgres psql -U postgres -c "ALTER ROLE postgres PASSWORD '<new>'"` (use a `\password postgres` prompt so the value stays out of the shell history), then replace the file, then `khctl setup`. If you replace the file only, `kh-init` fails with an authentication error at the next setup.
+
+**Garage secrets** (`garage_rpc_secret`, `garage_admin_token`). With one node, replace the files and `khctl restart`; the admin token is read at start. The S3 key pair (`kh_s3_access_key`, `kh_s3_secret_key`): replace both files and run `khctl setup`, which imports the new key into Garage; delete the old key from Garage by hand if you want it gone.
+
+**Panel session key and tokens** (`kh_panel_session_key`, `kh_convert_token`). Replace and `khctl restart`; panel sessions end.
+
+**Hub keys and sign-in.** See "Hub keys" and "Sign-in and OAuth" in [runbook-identity](runbook-identity.md): a key is rotated by creating a new one (with the same `--policy`) and revoking the old; the OIDC client secrets and the directory credentials are files you place (`kh_oidc_client_secret`, `kh_panel_oidc_client_secret`, `kh_directory_google_key`, `kh_directory_keycloak_secret`) and `khctl restart` after replacing.
 
 ## Releasing
 
 Releases follow the `/tld:release` skill. The version lives only in `src/knowledge_hub/__init__.py`.
 
+**Wait for the `distribution` CI job on `main` before you start.** It installs, backs up, resets and restores the real stack and can run up to 60 minutes after a push to `main`; `release.yml` refuses while any check is not completed (and while one is red). Start the release only when every check of the merge commit has finished green.
+
 1. Run `/tld:release`. It moves the `## [Unreleased]` changelog entries under a `## [X.Y.Z] - <date>` heading, bumps `__version__` and opens a `chore/release-<X-Y-Z>` pull request. Review and merge it.
 2. The skill dispatches `.github/workflows/release.yml` on `main` with `dry_run` true first, once the `ci` workflow has finished on the merge commit. A dry run checks the changelog heading, that `lint`, `test (3.12)`, `test (3.13)` and `image` are green, builds the arm64 image, the amd64 image (under QEMU) and the wheel and smoke-tests each. It pushes nothing; look under Artifacts for the item `wheel`.
 3. When the dry run is green, the skill dispatches the workflow again with `dry_run` false. The `build` job pushes one image index for linux/arm64 and linux/amd64 to GHCR by digest only, and fails unless the index holds both platforms.
-4. The `publish` job waits for your approval of the `release` environment in GitHub (Actions, the run, "Review deployments"). After you approve, it tags the digest `X.Y.Z`, creates the annotated tag `vX.Y.Z` and a GitHub release whose notes are the changelog section. The release carries the wheel `knowledge_hub-X.Y.Z-py3-none-any.whl`, `SHA256SUMS` and `deploy/kh.example.yaml`.
+4. The `publish` job waits for your approval of the `release` environment in GitHub (Actions, the run, "Review deployments"). After you approve, it tags the digest `X.Y.Z`, creates the annotated tag `vX.Y.Z` and a GitHub release whose notes are the changelog section. The release carries the wheel `knowledge_hub-X.Y.Z-py3-none-any.whl`, `SHA256SUMS` and `deploy/kh.example.yaml`. The product bundle (`compose.yaml`, `khctl`, the example files, `VERSIONS.json`) ships inside the image and is exported with `kh distribution export`; `release.yml` is unchanged and publishes no separate file for it.
 5. The image is `ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z`. There is no `latest` tag. Check the digest with `docker buildx imagetools inspect ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z`. The tag is one index for both platforms; Docker pulls the one that matches the host.
-6. To roll out, follow [deployment guide](deployment.md), section "Upgrade".
+6. To roll out, run `khctl upgrade X.Y.Z` as "Upgrade" above says.
 
 Changes to `.github/workflows/release.yml` (the wheel, the amd64 image) are a protected path: each reaches `main` as a protected-change pull request, reviewed and merged by a person.
 

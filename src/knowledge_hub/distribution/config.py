@@ -1,0 +1,177 @@
+"""``deployment.yaml``: the host settings of the distribution (plan 112, 3.5)."""
+
+from __future__ import annotations
+
+import ipaddress
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from knowledge_hub.settings import check_public_url
+
+GOOGLE_ISSUER_HOST = "accounts.google.com"
+
+
+class DeploymentError(ValueError):
+    """Each line of the message is ``deployment.yaml: <text>``."""
+
+
+def _strict() -> ConfigDict:
+    return ConfigDict(extra="forbid")
+
+
+def _public_url(value: str | None, path: str) -> str | None:
+    if value is not None:
+        check_public_url(value, "prod", f"{path}.public_url")
+    return value
+
+
+def _oidc_errors(oidc: OidcConfig | None, path: str) -> list[str]:
+    if oidc is None:
+        return []
+    errors = []
+    if not oidc.allowed_domains:
+        errors.append(f"{path}.oidc.allowed_domains must not be empty")
+    host = (urlsplit(oidc.issuer).hostname or "").lower()
+    if host == GOOGLE_ISSUER_HOST and not oidc.hosted_domains:
+        errors.append(f"{path}.oidc.hosted_domains is required for a Google issuer")
+    return errors
+
+
+class OidcConfig(BaseModel):
+    model_config = _strict()
+    issuer: str
+    client_id: str
+    allowed_domains: list[str] = []
+    hosted_domains: list[str] = []
+
+
+class HubConfig(BaseModel):
+    model_config = _strict()
+    bind_address: str = "127.0.0.1"
+    port: int = Field(8080, ge=1, le=65535)
+    public_url: str | None = None
+    allowed_hosts: list[str] = []
+    oidc: OidcConfig | None = None
+    review_page: bool = False
+    metrics: bool = False
+
+    @field_validator("bind_address")
+    @classmethod
+    def _bind(cls, value: str) -> str:
+        try:
+            ipaddress.ip_address(value)
+        except ValueError as exc:
+            raise ValueError(f"hub.bind_address {value} is not an IPv4 or IPv6 address") from exc
+        return value
+
+    @field_validator("public_url")
+    @classmethod
+    def _url(cls, value: str | None) -> str | None:
+        return _public_url(value, "hub")
+
+    @model_validator(mode="after")
+    def _rules(self) -> HubConfig:
+        errors = []
+        if self.review_page and not (self.public_url and self.oidc):
+            errors.append("hub.review_page needs hub.public_url and hub.oidc")
+        errors += _oidc_errors(self.oidc, "hub")
+        if errors:
+            raise ValueError("\n".join(errors))
+        return self
+
+
+class PanelConfig(BaseModel):
+    model_config = _strict()
+    enabled: bool = False
+    port: int = Field(8081, ge=1, le=65535)
+    public_url: str | None = None
+    oidc: OidcConfig | None = None
+
+    @field_validator("public_url")
+    @classmethod
+    def _url(cls, value: str | None) -> str | None:
+        return _public_url(value, "panel")
+
+    @model_validator(mode="after")
+    def _rules(self) -> PanelConfig:
+        errors = []
+        if self.enabled and not (self.public_url and self.oidc):
+            errors.append("panel.enabled needs panel.public_url and panel.oidc")
+        errors += _oidc_errors(self.oidc, "panel")
+        if errors:
+            raise ValueError("\n".join(errors))
+        return self
+
+
+class DirectorySettings(BaseModel):
+    model_config = _strict()
+    google_subject: str | None = None
+    keycloak_url: str | None = None
+    keycloak_realm: str | None = None
+    keycloak_client_id: str | None = None
+
+
+class ConverterConfig(BaseModel):
+    model_config = _strict()
+    image: str | None = None
+
+
+class ResourcesConfig(BaseModel):
+    model_config = _strict()
+    ollama_memory: str = Field("3g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
+    converter_memory: str = Field("7g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
+    postgres_shared_buffers: str = Field("256MB", pattern=r"^[1-9][0-9]*(kB|MB|GB|TB)?$")
+
+
+class BackupConfig(BaseModel):
+    model_config = _strict()
+    keep: int = Field(7, ge=1, le=365)
+
+
+class DeploymentConfig(BaseModel):
+    model_config = _strict()
+    version: Literal[1]
+    hub: HubConfig = HubConfig()
+    panel: PanelConfig = PanelConfig()
+    public_bind: bool = False
+    directory: DirectorySettings = DirectorySettings()
+    converter: ConverterConfig = ConverterConfig()
+    resources: ResourcesConfig = ResourcesConfig()
+    backup: BackupConfig = BackupConfig()
+
+    @model_validator(mode="after")
+    def _loopback(self) -> DeploymentConfig:
+        if not self.public_bind and not ipaddress.ip_address(self.hub.bind_address).is_loopback:
+            raise ValueError(
+                f"hub.bind_address {self.hub.bind_address} is not loopback; "
+                "set public_bind: true to publish on it"
+            )
+        return self
+
+
+def _lines(exc: ValidationError) -> list[str]:
+    lines: list[str] = []
+    for err in exc.errors():
+        if err["type"] == "value_error":
+            msg = err["msg"].removeprefix("Value error, ")
+            lines += msg.splitlines()
+        else:
+            where = ".".join(str(p) for p in err["loc"])
+            lines.append(f"{where}: {err['msg']}" if where else err["msg"])
+    return lines
+
+
+def load_deployment(text: str) -> DeploymentConfig:
+    try:
+        data: Any = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise DeploymentError("deployment.yaml: invalid YAML") from exc
+    if not isinstance(data, dict):
+        raise DeploymentError("deployment.yaml: top level must be a mapping")
+    try:
+        return DeploymentConfig.model_validate(data)
+    except ValidationError as exc:
+        raise DeploymentError("\n".join(f"deployment.yaml: {line}" for line in _lines(exc))) from exc

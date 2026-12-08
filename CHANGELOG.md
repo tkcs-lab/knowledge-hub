@@ -8,9 +8,11 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 - One clean break to the unified knowledge model (issue #109), with no compatibility period: tiers T0, T0a and T3 become authority categories, Forgejo is gone, documents enter only through n8n and hub keys are refused until they are bound to a policy. Migration 0017 deletes the pilot documents and every record outside datasets (datasets, mirror records and usage events are kept), so back up first. Run `kh setup apply`, not `kh migrate` alone (migration 0012 needs the `kh_review` role). Follow [the runbook](docs/guides/runbook.md), section "Cut-over to the unified model": `kh setup apply`, `kh key set-policy` for every hub key, then update the n8n workflows and skills (`min_authority`, `authority`, `sync_document`).
 - Existing clients must change in the same rollout: `search` takes `min_authority` instead of `min_tier`, hits and `get_doc` carry `authority` and `revision` instead of `tier`, `repo`, `path` and `blob_sha`, and `usage` fields are renamed.
+- `deploy/compose.example.yaml` and `deploy/backup-kh.sh` are removed (#112). Install the product with khctl (a fresh install, then re-feed through n8n).
 
 ### Added
 
+- The self-contained distribution (#112): `khctl setup`, `up`, `down`, `status`, `backup`, `restore`, `upgrade` and `rollback` run PostgreSQL 16 with pgvector 0.8.7, Garage v2.6.0 and Ollama 0.40.16 with bge-m3:567m pinned, plus `kh distribution`, `kh daily --every` with the jobs service, and full backups with documents, revisions, audit, keys and objects.
 - Document processing for uploaded originals (PDF, DOCX, PPTX, XLSX, HTML, PNG, JPEG, TIFF) through a separate Docling converter, with renditions and a quality check, citations with page and section, and the commands and metrics below (#111).
 - `kh bench-processing DIR --out FILE` converts a folder once and writes timings, states and chunk counts as JSON lines plus a summary (file names are hashed, no text is written); `kh eval-search QUERIES.yaml --group G --out FILE` reports recall@5, recall@10 and MRR of `search` for a group, overall and by language.
 - Metrics `kh_renditions_total{state}`, `kh_conversion_seconds_sum` and `_count`, and `kh_uploads_total{result}` on `/metrics` for document processing and uploads.

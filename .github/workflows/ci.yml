@@ -109,3 +109,29 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest
+
+  distribution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: |
+          set -euo pipefail
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e ".[dev]"
+
+      - name: Install, ingest, back up, reset and restore the real stack
+        run: |
+          set -euo pipefail
+          bash scripts/ci_distribution.sh

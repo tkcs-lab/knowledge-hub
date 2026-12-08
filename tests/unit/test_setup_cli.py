@@ -116,3 +116,17 @@ def test_setup_help_exits_zero():
 
 def test_step_names():
     assert setup_cli.STEP_NAMES == ("postgres", "labels", "governance", "ollama", "s3")
+
+
+def test_build_steps_uses_given_admin_dsn(tmp_path):
+    from knowledge_hub.config import KhConfig
+    from knowledge_hub.settings import Settings
+
+    file_dsn = tmp_path / "dsn"
+    file_dsn.write_text("host=file\n")
+    settings = Settings.model_construct(setup_pg_admin_dsn_file=file_dsn)
+    config = KhConfig(org="kh")
+    given = setup_cli.build_steps(settings, config, False, admin_dsn="host=given")["postgres"]()
+    assert given._admin == "host=given"
+    fallback = setup_cli.build_steps(settings, config, False)["postgres"]()
+    assert fallback._admin == "host=file"

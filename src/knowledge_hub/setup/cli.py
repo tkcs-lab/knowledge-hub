@@ -35,12 +35,16 @@ def _read(path: Path | None, name: str, *, required: bool) -> str | None:
 
 
 def build_steps(
-    settings: Settings, config: KhConfig, create_bucket: bool
+    settings: Settings, config: KhConfig, create_bucket: bool, admin_dsn: str | None = None
 ) -> dict[str, Callable[[], Step]]:
+    """The step builders; ``admin_dsn`` (kh-init only) replaces the admin DSN file of the settings."""
+
     def postgres() -> Step:
         from knowledge_hub.setup.postgres import PostgresStep
 
-        dsn = _read(settings.setup_pg_admin_dsn_file, "KH_SETUP_PG_ADMIN_DSN_FILE", required=False)
+        dsn = admin_dsn
+        if dsn is None:
+            dsn = _read(settings.setup_pg_admin_dsn_file, "KH_SETUP_PG_ADMIN_DSN_FILE", required=False)
         return PostgresStep(config, settings, dsn)
 
     def labels() -> Step:
