@@ -34,6 +34,7 @@ from knowledge_hub.auth.claims import Caller
 from knowledge_hub.auth.hostguard import normalize_host
 from knowledge_hub.auth.keys import verify_key
 from knowledge_hub.db.caller_tx import caller_tx
+from knowledge_hub.metrics import METRICS
 from knowledge_hub.policy.engine import DENIED
 from knowledge_hub.policy.model import SOURCE_RE
 from knowledge_hub.policy.store import load_policy
@@ -67,6 +68,21 @@ class _Answer(Exception):
         self.status = status
         self.error = error
         self.headers = headers or {}
+
+
+def _result(status: int) -> str:
+    """The ``kh_uploads_total`` label of an answer: a closed set, never a key, host or file name."""
+    if status == 200:
+        return "ok"
+    if status == 413:
+        return "too_large"
+    if status in (415, 400):
+        return "unsupported"
+    if status == 429:
+        return "busy"
+    if status >= 500:
+        return "unavailable"
+    return "refused"  # 401, 403, 404, 405, 411
 
 
 class _Disconnected(Exception):
@@ -106,11 +122,16 @@ class UploadEndpoint:
         try:
             body = await self._handle(scope, receive)
         except _Answer as answer:
+            METRICS.upload_result(_result(answer.status))
             error = None if answer.error is None else {"error": answer.error}
             await self._send(send, answer.status, error, answer.headers)
             return
         except _Disconnected:
             return
+        except Exception:
+            METRICS.upload_result("unavailable")
+            raise
+        METRICS.upload_result("ok")
         await self._send(send, 200, body, {})
 
     # -- checks, in the order of the module docstring --

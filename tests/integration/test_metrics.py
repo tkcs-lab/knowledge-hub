@@ -11,6 +11,16 @@ import pytest
 from knowledge_hub.app import build_app
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.metrics import METRICS
+from tests.integration.test_process_revision import (
+    admin,  # noqa: F401  (fixture)
+    blobs,  # noqa: F401  (fixture)
+    drain,
+    fake,  # noqa: F401  (fixture)
+    lane,
+    main_lane,
+    policies,  # noqa: F401  (fixture)
+    submit_pdf,
+)
 from tests.support.bearer import TestBearerResolver
 from tests.support.principals import alice_all
 
@@ -120,3 +130,32 @@ def test_label_values_come_from_fixed_sets():
     text = METRICS.render()
     assert 'code="other"' in text and 'outcome="error"' in text
     assert "alice" not in text and "doc:" not in text
+
+
+async def test_rendition_metrics_exported(
+    mcp_client, admin, fresh_db, policies, blobs, fake, indexer_pool  # noqa: F811
+):
+    submit_pdf(admin, fresh_db, b"%PDF-1.7 metrics")
+    assert await drain(lane(indexer_pool, blobs, fake)) == 1
+    await drain(main_lane(indexer_pool, blobs))
+    text = (await scrape(mcp_client.http)).text
+    assert 'kh_renditions_total{state="passed"} 1' in text
+    assert re.search(r"^kh_conversion_seconds_count 1$", text, re.M)
+    assert re.search(r"^kh_conversion_seconds_sum [0-9.]+$", text, re.M)
+
+
+async def test_upload_metrics_exported(mcp_client):
+    resp = await mcp_client.http.post(
+        "/ingest/upload", content=b"%PDF-1.7", headers={"content-type": "application/pdf"}
+    )
+    assert resp.status_code == 401
+    text = (await scrape(mcp_client.http)).text
+    assert 'kh_uploads_total{result="refused"} 1' in text
+
+
+def test_upload_and_rendition_labels_come_from_fixed_sets():
+    METRICS.upload_result("key:abc")
+    METRICS.rendition_final("weird")
+    text = METRICS.render()
+    assert 'result="other"' in text and 'state="other"' in text
+    assert "abc" not in text
