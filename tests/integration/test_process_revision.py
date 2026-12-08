@@ -17,9 +17,9 @@ from knowledge_hub.mcp.server import Deps
 from knowledge_hub.processing.client import ConverterClient
 from knowledge_hub.processing.config import ProcessingConfig, config_hash
 from tests.integration.test_publish_definers import admin as _admin
-from tests.integration.test_publish_definers import key_conn
+from tests.integration.test_rendition_definers import key_sub, policy_key
 from tests.integration.test_rendition_definers import policies as _policies
-from tests.integration.test_submit_definer import KEY_SUB, submit
+from tests.integration.test_submit_definer import submit
 from tests.support.bearer import TestBearerResolver
 from tests.support.blobs import MemoryBlobStore
 from tests.support.fake_converter import INFO, TOKEN, FakeConverter
@@ -68,8 +68,9 @@ async def drain(w: Worker) -> int:
 
 
 def submit_pdf(admin, cluster, data: bytes, policy: str = "auto", ref: str = "drive:specs/p", **rev) -> dict:
-    upload = make_upload(admin, key_sub=KEY_SUB, policy=policy, audience="all", content_type=PDF, data=data)
-    with key_conn(cluster, policy) as key:
+    upload = make_upload(admin, key_sub=key_sub(policy), policy=policy, audience="all", content_type=PDF,
+                         data=data)
+    with policy_key(cluster, policy) as key:
         return submit(key, ref=ref, policy=policy, upload=str(upload), blob_key="",
                       sha256=hashlib.sha256(data).hexdigest(), size=len(data), content_type=PDF, **rev)
 

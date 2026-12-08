@@ -15,7 +15,7 @@ import pytest
 
 from tests.integration.test_publish_definers import BOSS, _conn, add_policy, error_of, key_conn, review_conn
 from tests.integration.test_publish_definers import admin as _admin
-from tests.integration.test_submit_definer import KEY_SUB, submit
+from tests.integration.test_submit_definer import submit
 from tests.support.pg import FRESH_DB
 from tests.support.processed import add_api_key, make_upload
 
@@ -26,6 +26,20 @@ PDF = "application/pdf"
 TYPES = ["application/pdf", "text/markdown"]
 
 
+# One live hub key per policy submits the processed revisions: kh.rendition_ready holds a workflow
+# revision whose subject is not a live key of its policy (0022, 0023).
+POLICY_KEYS = {"auto": "autokey234", "manual": "manualk234", "reduced": "reducedk23"}
+
+
+def key_sub(policy: str) -> str:
+    return f"key:{POLICY_KEYS[policy]}"
+
+
+def policy_key(cluster, policy: str):
+    """kh_app as the live hub key of ``policy``."""
+    return _conn(cluster, "kh_app", key_sub(policy), "n8n_workflow", policy=policy)
+
+
 @pytest.fixture
 def policies(admin):
     admin.execute("INSERT INTO kh.groups (name) VALUES ('all') ON CONFLICT DO NOTHING")
@@ -33,11 +47,14 @@ def policies(admin):
     add_policy(admin, "manual", content_types=TYPES, publish="approval", on_update="approval")
     add_policy(admin, "reduced", content_types=TYPES, publish="auto", authority="reference",
                on_update="publish_reduced", reduced_authority="unverified", approver_group="mgmt")
+    for policy, key_id in POLICY_KEYS.items():
+        add_api_key(admin, key_id, policy=policy)
 
 
 def submit_pdf(admin, cluster, policy: str, data: bytes, ref: str = "drive:specs/p") -> dict:
-    upload = make_upload(admin, key_sub=KEY_SUB, policy=policy, audience="all", content_type=PDF, data=data)
-    with key_conn(cluster, policy) as key:
+    upload = make_upload(admin, key_sub=key_sub(policy), policy=policy, audience="all", content_type=PDF,
+                         data=data)
+    with policy_key(cluster, policy) as key:
         return submit(key, ref=ref, policy=policy, upload=str(upload), blob_key="",
                       sha256=hashlib.sha256(data).hexdigest(), size=len(data), content_type=PDF)
 
@@ -377,6 +394,12 @@ def test_submitter_key_moved_to_another_policy_holds(admin, fresh_db, live_key):
     data = b"%PDF moved key"
     got = submit_as(admin, fresh_db, "auto", data, live_key)
     admin.execute("UPDATE kh.api_keys SET policy = 'manual' WHERE id = %s", (KEY_ID,))
+    assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "submitter_revoked")
+
+
+def test_workflow_revision_without_a_key_subject_holds(admin, fresh_db, live_key):
+    data = b"%PDF no key"
+    got = submit_as(admin, fresh_db, "auto", data, "n8n-token:feed")
     assert_held(admin, fresh_db, got, add_rendition(admin, got["document_id"], data), "submitter_revoked")
 
 

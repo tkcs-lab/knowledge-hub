@@ -5,7 +5,7 @@
 -- longer counted as passed; the reprocess activation does the same for an accepted degraded rendition.
 --
 -- kh.rendition_ready holds a revision a hub key submitted (reason submitter_revoked) also when that key is
--- no longer bound to the revision's policy.
+-- no longer bound to the revision's policy, and a workflow revision whose subject is not a hub key.
 --
 -- Same signatures, SECURITY DEFINER and grants as 0021 and 0022.
 
@@ -99,8 +99,10 @@ BEGIN
                     <= kh.authority_rank(pol.reduced_authority)) IS NOT TRUE) THEN
             v_held := 'policy_changed';
         -- a revision submitted by a hub key publishes on its own only while that key is live and still
-        -- bound to the revision's policy (kh key set-policy moves a key to another policy)
-        ELSIF n.submitted_by_sub LIKE 'key:%'
+        -- bound to the revision's policy (kh key set-policy moves a key to another policy). A workflow
+        -- revision whose subject is not key:<id> matches no key and is held too (defence in depth: only
+        -- hub keys make workflow callers today).
+        ELSIF (n.submitted_by_sub LIKE 'key:%' OR n.submitted_by_type = 'n8n_workflow')
               AND NOT EXISTS (SELECT 1 FROM kh.api_keys k
                                WHERE 'key:' || k.id = n.submitted_by_sub AND k.revoked_at IS NULL
                                  AND (k.expires_at IS NULL OR k.expires_at > now())
