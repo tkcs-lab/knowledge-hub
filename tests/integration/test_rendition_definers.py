@@ -149,6 +149,41 @@ def test_reprocess_activation_keeps_revision_and_approver(admin, fresh_db, polic
     assert ready(fresh_db, new) == {"action": "none"}
 
 
+def rendition_state(admin, rendition: str) -> str:
+    return admin.execute("SELECT state FROM kh.renditions WHERE id = %s", (rendition,)).fetchone()[0]
+
+
+def digest_of(admin, rev: str) -> str:
+    return admin.execute("SELECT digest FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone()[0]
+
+
+def test_auto_publication_of_a_new_revision_supersedes_the_previous_rendition(admin, fresh_db, policies):
+    first = submit_pdf(admin, fresh_db, "auto", b"%PDF s1")
+    old = add_rendition(admin, first["document_id"], b"%PDF s1")
+    assert ready(fresh_db, old)["action"] == "published"
+    second = submit_pdf(admin, fresh_db, "auto", b"%PDF s2")
+    new = add_rendition(admin, second["document_id"], b"%PDF s2")
+    assert ready(fresh_db, new)["action"] == "published"
+    assert doc_row(admin, first["document_id"])[1:3] == (u(second["revision_id"]), u(new))
+    assert (rendition_state(admin, old), rendition_state(admin, new)) == ("superseded", "passed")
+
+
+def test_approver_publication_supersedes_an_accepted_degraded_rendition(admin, fresh_db, policies):
+    first = submit_pdf(admin, fresh_db, "manual", b"%PDF d1")
+    degraded = add_rendition(admin, first["document_id"], b"%PDF d1", "degraded", reasons=["little_text"])
+    with review_conn(fresh_db) as review:
+        review.execute("SELECT kh.publish_revision(%s, %s, '', %s, true)",
+                       (first["revision_id"], digest_of(admin, first["revision_id"]), degraded))
+    second = submit_pdf(admin, fresh_db, "manual", b"%PDF d2")
+    new = add_rendition(admin, second["document_id"], b"%PDF d2")
+    assert ready(fresh_db, new) == {"action": "none"}
+    with review_conn(fresh_db) as review:
+        review.execute("SELECT kh.publish_revision(%s, %s, '', %s, false)",
+                       (second["revision_id"], digest_of(admin, second["revision_id"]), new))
+    assert doc_row(admin, first["document_id"])[1:3] == (u(second["revision_id"]), u(new))
+    assert (rendition_state(admin, degraded), rendition_state(admin, new)) == ("superseded", "passed")
+
+
 def test_reduced_rule_publishes_reduced_and_queues_restore(admin, fresh_db, policies):
     with key_conn(fresh_db, "reduced") as key:
         first = submit(key, ref="drive:specs/r", policy="reduced", body="v1")
