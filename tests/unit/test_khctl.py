@@ -470,3 +470,27 @@ def test_restore_leaves_writers_stopped_after_the_database_is_touched(env: Env, 
     r = env.run("restore", str(_archive(tmp_path)), "--yes", FAKE_FAIL_MATCH="pg_restore")
     assert r.returncode != 0
     assert not any("up -d --no-recreate" in c for c in env.calls())
+
+
+def _split_mount(env: Env) -> None:
+    shim = env.bin / "stat"
+    body = 'case "$*" in *"{}/config") echo 999 ;; *) exec /usr/bin/stat "$@" ;; esac'
+    shim.write_text("#!/bin/sh\n" + body.format(env.home) + "\n")
+    shim.chmod(0o755)
+
+
+def test_restore_checks_the_filesystem_before_stopping_anything(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    _split_mount(env)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes")
+    assert r.returncode == 1
+    assert "different filesystems" in r.stderr
+    assert not any(" stop " in c or "pg_restore" in c for c in env.calls())
+
+
+def test_setup_checks_the_filesystem_first(env: Env) -> None:
+    _split_mount(env)
+    r = env.run("setup")
+    assert r.returncode == 1
+    assert "different filesystems" in r.stderr
+    assert not any("pull" in c or "distribution" in c for c in env.calls())
