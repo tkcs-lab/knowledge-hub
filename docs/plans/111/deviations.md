@@ -59,7 +59,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p10a-converter-service
 
-- pending
+- worker: The tokenizer folder is KHC_ARTIFACTS_PATH plus the docling-core tokenizer folder name for BAAI/bge-m3; the image phase p10b must bake the tokenizer there.
+- worker: The converter accepts a timeout of 1 to 7200 seconds (the hub still enforces 30 to 7200) so tests can kill a child quickly; bad query parameters answer 400 and an unsupported content type answers a 200 failure with category unsupported, which the plan left open.
+- worker: Beyond the brief: the child runs in its own process group and the parent kills the whole group; pages.ocr comes from assembled cells marked from_ocr; stats.chars counts non-whitespace characters of the Markdown; a child error reports only the exception type.
+- review: Code reviewed: auth is checked before the body is read, size limits hold while streaming, one conversion at a time, the child is killed on memory or time overrun. Open for the security review: the child inherits the token file path and runs as the same user; the memory watch reads only the child process, not its OCR subprocesses; the Docling calls were checked against source, not run, so the p10b self-test is the first real conversion. pyproject.toml changed (packages.find include and pytest pyt
 
 ## p10b-converter-image
 
