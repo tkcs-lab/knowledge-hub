@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -67,6 +69,21 @@ def child_token_path(data: bytes, content_type: str, options: dict, artifacts_pa
     import os
 
     return worker.failure("other", os.environ.get("KHC_TOKEN_FILE", "unset"))
+
+
+def child_temp_file(data: bytes, content_type: str, options: dict, artifacts_path: str) -> dict:
+    import tempfile
+
+    fd, path = tempfile.mkstemp()
+    os.write(fd, b"page image")
+    os.close(fd)
+    return worker.failure("other", path)
+
+
+def child_temp_file_sleeps(data: bytes, content_type: str, options: dict, artifacts_path: str) -> dict:
+    child_temp_file(data, content_type, options, artifacts_path)
+    time.sleep(120)
+    return {}
 
 
 # --- helpers ------------------------------------------------------------------------------------------
@@ -319,3 +336,20 @@ def test_parent_makes_itself_not_dumpable():
             " print(ok, ctypes.CDLL(None).prctl(3, 0, 0, 0, 0))")  # 3 = PR_GET_DUMPABLE
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.split() == ["True", "0"]
+
+
+def test_each_child_has_its_own_temp_dir_removed_after_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    result = server.run_child(child_temp_file, (b"", PDF, {}, "/nowhere"), 2**30, 60, 0.05)
+    path = Path(result["errors"][0]["message"])
+    assert path.parent.parent == tmp_path and path.parent.name.startswith("khc-")
+    assert list(tmp_path.iterdir()) == []  # removed with the file in it
+
+
+def test_temp_dir_of_a_killed_child_is_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))  # what a child would use without a directory of its own
+    result = server.run_child(child_temp_file_sleeps, (b"", PDF, {}, "/nowhere"), 2**30, 2, 0.05)
+    assert result["errors"][0]["category"] == "timeout"
+    assert list(tmp_path.iterdir()) == []

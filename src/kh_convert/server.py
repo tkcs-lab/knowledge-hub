@@ -16,9 +16,11 @@ import json
 import multiprocessing
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -53,10 +55,14 @@ ChildFn = Callable[[bytes, str, dict[str, Any], str], dict[str, Any]]
 # --- the child ---------------------------------------------------------------------------------------
 
 
-def _child_main(conn: Connection, fn: ChildFn, args: tuple[Any, ...]) -> None:
+def _child_main(conn: Connection, fn: ChildFn, args: tuple[Any, ...], tmpdir: str) -> None:
     """Entry point of the spawned child: its own process group, one conversion, one answer."""
     with contextlib.suppress(OSError):
         os.setpgrp()  # the parent kills the whole group, including OCR subprocesses
+    # temporary files (page images, Tesseract input) go to the parent's fresh directory for this child,
+    # which the parent removes after the child ended, also when it killed it; OCR subprocesses inherit it
+    os.environ["TMPDIR"] = tmpdir
+    tempfile.tempdir = tmpdir
     # the child never authenticates anything, so it is not told where the token is (it runs as the same
     # uid and could still read the file: an accepted residual in design.md)
     os.environ.pop("KHC_TOKEN_FILE", None)
@@ -110,8 +116,9 @@ def run_child(
     """Run ``fn(*args)`` in a fresh spawn child under the memory and time limits; return contract v1."""
     ctx = multiprocessing.get_context("spawn")
     started = time.monotonic()
+    tmpdir = tempfile.mkdtemp(prefix="khc-")  # mode 0700, one per conversion
     recv_conn, send_conn = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_child_main, args=(send_conn, fn, args), daemon=True)
+    proc = ctx.Process(target=_child_main, args=(send_conn, fn, args, tmpdir), daemon=True)
     proc.start()
     send_conn.close()  # the child holds the only writer, so its death ends the read with EOF
 
@@ -146,6 +153,7 @@ def run_child(
         proc.join(10)
         reader.join(5)
         recv_conn.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
     seconds = time.monotonic() - started
     if outcome == "memory":
