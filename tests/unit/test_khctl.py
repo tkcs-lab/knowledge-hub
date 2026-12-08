@@ -1,0 +1,243 @@
+"""khctl (plan 112, 3.11) against a fake docker."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+SH = shutil.which("sh")
+if SH is None:  # pragma: no cover
+    pytest.skip("sh is missing", allow_module_level=True)
+
+ROOT = Path(__file__).resolve().parents[2]
+KHCTL = ROOT / "src/knowledge_hub/distribution/bundle/khctl"
+FAKE_DOCKER = ROOT / "tests/support/fake_docker.sh"
+VERSION = "1.2.3"
+
+
+class Env:
+    def __init__(self, tmp_path: Path):
+        self.home = tmp_path / "home"
+        self.release = self.home / "releases" / VERSION
+        self.release.mkdir(parents=True)
+        shutil.copy(KHCTL, self.release / "khctl")
+        for name in ("deployment.example.yaml", "kh.example.yaml"):
+            (self.release / name).write_text("x: 1\n")
+        (self.release / "VERSIONS.json").write_text('{\n "postgres_major": 16,\n "product": "1.2.3"\n}\n')
+        self.bin = tmp_path / "bin"
+        self.bin.mkdir()
+        shutil.copy(FAKE_DOCKER, self.bin / "docker")
+        self.log = tmp_path / "docker.log"
+        self.log.write_text("")
+        self.extra: dict[str, str] = {}
+
+    def configured(self) -> None:
+        (self.home / "config").mkdir(exist_ok=True)
+        (self.home / "deployment.yaml").write_text("x: 1\n")
+        (self.home / "config/kh.yaml").write_text("x: 1\n")
+
+    def run(self, *args: str, uid: str = "0", **env: str) -> subprocess.CompletedProcess[str]:
+        full = {
+            "PATH": f"{self.bin}:/usr/bin:/bin",
+            "KHCTL_HOME": str(self.home),
+            "KHCTL_UID": uid,
+            "KHCTL_CHOWN": "true",
+            "FAKE_DOCKER_LOG": str(self.log),
+            **self.extra,
+            **env,
+        }
+        return subprocess.run(
+            ["env", "-i", *[f"{k}={v}" for k, v in full.items()], SH, str(self.release / "khctl"), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def calls(self) -> list[str]:
+        return self.log.read_text().splitlines()
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> Env:
+    return Env(tmp_path)
+
+
+def test_syntax() -> None:
+    assert subprocess.run([SH, "-n", str(KHCTL)], check=False).returncode == 0
+
+
+def test_not_root_refused(env: Env) -> None:
+    r = env.run("up", uid="1000")
+    assert r.returncode == 2
+    assert "khctl: run as root (sudo)" in r.stderr
+
+
+def test_first_run_writes_examples_and_exits_3(env: Env) -> None:
+    r = env.run("setup")
+    assert r.returncode == 3
+    assert "wrote deployment.yaml and config/kh.yaml from the examples" in r.stderr
+    assert (env.home / "deployment.yaml").is_file()
+    assert (env.home / "config/kh.yaml").is_file()
+    assert oct((env.home / "deployment.yaml").stat().st_mode & 0o777) == "0o600"
+    assert (env.home / "current").resolve() == env.release.resolve()
+    assert not any("gen-secret" in c for c in env.calls())
+
+
+def test_generated_secrets_are_kept(env: Env) -> None:
+    env.configured()
+    (env.home / "secrets").mkdir()
+    (env.home / "secrets/pg_kh_app").write_text("keepme\n")
+    assert env.run("setup").returncode == 0
+    first = [c for c in env.calls() if "gen-secret" in c]
+    assert len(first) == 13
+    assert not (env.home / "secrets/kh_oidc_client_secret").read_text()
+    assert (env.home / "secrets/pg_kh_app").read_text() == "keepme\n"
+    assert (env.home / "secrets/kh_cursor_key").read_text() == "secret-token\n"
+    assert oct((env.home / "secrets/kh_cursor_key").stat().st_mode & 0o777) == "0o400"
+    assert env.run("setup").returncode == 0
+    assert [c for c in env.calls() if "gen-secret" in c] == first
+
+
+def test_lost_secret_with_data_refused(env: Env) -> None:
+    env.configured()
+    r = env.run("setup", FAKE_DOCKER_VOLUMES="knowledge-hub_pgdata")
+    assert r.returncode == 2
+    assert (
+        "khctl: secret pg_superuser_password is missing but volume knowledge-hub_pgdata holds data"
+        in r.stderr
+    )
+    assert not any("gen-secret" in c for c in env.calls())
+
+
+def test_missing_external_secret_named(env: Env) -> None:
+    env.configured()
+    r = env.run("setup", FAKE_REQUIRED_SECRETS="kh_oidc_client_secret hub.oidc")
+    assert r.returncode == 2
+    assert "khctl: secrets/kh_oidc_client_secret is missing or empty (needed by hub.oidc)" in r.stderr
+
+
+def test_setup_order(env: Env) -> None:
+    env.configured()
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="directory").returncode == 0
+    calls = env.calls()
+    wanted = [
+        "--profile tools pull",
+        "stop ollama",
+        "run --rm ollama-pull",
+        "up -d --wait postgres garage ollama",
+        "distribution bootstrap",
+        "distribution setup --only postgres",
+        "knowledge-hub-directory directory sync --once",
+        "distribution setup",
+        "up -d --wait --remove-orphans",
+        "ps --all --format json",
+        "distribution status",
+    ]
+    pos = -1
+    for fragment in wanted:
+        found = [i for i, c in enumerate(calls) if i > pos and fragment in c and c.startswith("compose")]
+        assert found, f"{fragment!r} missing after position {pos}: {calls}"
+        pos = found[0]
+    assert any("distribution render" in c for c in calls[:pos])
+
+
+def test_setup_fails_when_status_fails(env: Env) -> None:
+    env.configured()
+    r = env.run("setup", FAKE_STATUS_EXIT="1")
+    assert r.returncode == 1
+    assert "khctl: setup finished but the status is not ok; see the lines above" in r.stderr
+
+
+def test_lock_refuses_second_run(env: Env) -> None:
+    env.configured()
+    (env.home / ".khctl.lock").mkdir()
+    (env.home / ".khctl.lock/pid").write_text("4242\n")
+    r = env.run("up")
+    assert r.returncode == 2
+    assert "another khctl run holds" in r.stderr
+    assert "(pid 4242)" in r.stderr
+    assert (env.home / ".khctl.lock").is_dir()
+    assert env.run("setup").returncode == 2
+
+
+def test_lock_released_after_run(env: Env) -> None:
+    env.configured()
+    assert env.run("up").returncode == 0
+    assert not (env.home / ".khctl.lock").exists()
+
+
+def test_reset_needs_yes(env: Env) -> None:
+    env.configured()
+    r = env.run("reset")
+    assert r.returncode == 2
+    assert "khctl: reset deletes every volume; repeat with --yes" in r.stderr
+    assert not any("down" in c for c in env.calls())
+    assert env.run("reset", "--yes").returncode == 0
+    assert any(c.endswith("down -v --remove-orphans") for c in env.calls())
+
+
+def test_down_never_removes_volumes(env: Env) -> None:
+    env.configured()
+    assert env.run("down").returncode == 0
+    downs = [c for c in env.calls() if " down " in c or c.endswith(" down")]
+    assert downs
+    assert all(" -v" not in c and "--volumes" not in c for c in downs)
+    assert env.run("restart").returncode == 0
+    assert all(" -v" not in c for c in env.calls() if " down" in c)
+
+
+def test_no_secret_on_command_line(env: Env) -> None:
+    env.configured()
+    assert env.run("setup").returncode == 0
+    for line in env.calls():
+        assert "secret-password" not in line
+        assert "secret-token" not in line
+        assert "secret-hex32" not in line
+
+
+def test_release_image_from_directory(env: Env) -> None:
+    env.configured()
+    assert env.run("setup").returncode == 0
+    gen = [c for c in env.calls() if "gen-secret" in c]
+    assert gen[0].startswith(
+        f"run --rm --network none ghcr.io/tkcs-lab/knowledge-hub:{VERSION} distribution gen-secret"
+    )
+
+
+def test_khctl_image_replaces_release_image(env: Env) -> None:
+    env.configured()
+    r = env.run("config", "check", KHCTL_IMAGE="example/hub:ci")
+    assert r.returncode == 0
+    assert "config: ok" in r.stdout
+    assert "khctl: using image example/hub:ci from KHCTL_IMAGE" in r.stderr
+    render = [c for c in env.calls() if "distribution render" in c][0]
+    assert "example/hub:ci" in render and "--image example/hub:ci" in render
+    assert not (env.home / "generated").exists()
+
+
+def test_unavailable_commands(env: Env) -> None:
+    for command in ("backup", "restore", "upgrade", "rollback"):
+        r = env.run(command)
+        assert r.returncode == 2
+        assert f"khctl: {command} is not available yet" in r.stderr
+
+
+def test_version_key_reads_versions_json(tmp_path: Path) -> None:
+    text = KHCTL.read_text()
+    start = text.index("version_key() {")
+    body = text[start : text.index("\n}\n", start) + 3]
+    versions = tmp_path / "VERSIONS.json"
+    versions.write_text('{\n "embed_dim": 1024,\n "postgres_major": 16,\n "product": "1.2.3"\n}\n')
+    for key, want in (("embed_dim", "1024"), ("postgres_major", "16"), ("product", "1.2.3")):
+        out = subprocess.run(
+            [SH, "-c", f'{body}\nversion_key "$1" "$2"', "sh", str(versions), key],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert out.stdout.strip() == want
