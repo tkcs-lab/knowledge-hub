@@ -5,7 +5,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-deployment-config
 
-- pending
+- worker: none reported; worker added a kh distribution render --image option so khctl can pass the image override (plan 3.6 left the route open)
+- review: worker brief named the manifest entry in the plan instead of pasting it; worker could not run tld, so roles were run by the orchestrator (none required at implement_phase); verify_after_merge -k khctl selects no test until p4
 
 ## p2-bundle
 
