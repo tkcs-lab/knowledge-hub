@@ -26,7 +26,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-backup-restore
 
-- pending
+- retry: first merge was red: test_setup_order in test_khctl.py is flaky (pipeline logs two docker calls in either order); merge undone locally, fix sent back to the worker
 
 ## p6-upgrade
 
