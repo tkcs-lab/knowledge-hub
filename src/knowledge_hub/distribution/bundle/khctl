@@ -1,0 +1,314 @@
+#!/bin/sh
+# khctl: the Knowledge Hub host command (plan 112, 3.11). POSIX sh, run as root.
+#
+# Environment (none of them is a secret):
+#   KHCTL_HOME   install directory, default /opt/knowledge-hub
+#   KHCTL_IMAGE  hub image reference replacing the release image (CI and tests only)
+#   KHCTL_UID    TEST ONLY: replaces `id -u` in the root check
+#   KHCTL_CHOWN  TEST ONLY: replaces `chown` (default chown)
+set -eu
+
+H="${KHCTL_HOME:-/opt/knowledge-hub}"
+CHOWN="${KHCTL_CHOWN:-chown}"
+SELF_DIR="$(cd -P "$(dirname "$0")" && pwd)"
+HUB_UID=10001
+
+GENERATED_SECRETS="pg_superuser_password:password pg_kh_migrator:password pg_kh_app:password
+pg_kh_indexer:password pg_kh_review:password garage_rpc_secret:hex32 garage_admin_token:token
+kh_s3_access_key:garage-key-id kh_s3_secret_key:garage-secret kh_cursor_key:token kh_review_key:token
+kh_panel_session_key:token kh_metrics_token:token kh_convert_token:token"
+EXTERNAL_SECRETS="kh_oidc_client_secret kh_panel_oidc_client_secret kh_directory_google_key kh_directory_keycloak_secret"
+
+die() {
+  code="$1"
+  shift
+  echo "$*" >&2
+  exit "$code"
+}
+
+release_image() {
+  if [ -n "${KHCTL_IMAGE:-}" ]; then
+    printf '%s\n' "$KHCTL_IMAGE"
+  else
+    printf 'ghcr.io/tkcs-lab/knowledge-hub:%s\n' "$(basename "$SELF_DIR")"
+  fi
+}
+
+version_key() {
+  sed -n "s/^ *\"$2\": *\"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$1"
+}
+
+compose() {
+  docker compose --project-directory "$H" -f "$H/current/compose.yaml" --env-file "$H/generated/compose.env" "$@"
+}
+
+init_run() {
+  compose run --rm -T kh-init distribution "$@"
+}
+
+lock() {
+  mkdir -p "$H"
+  if ! mkdir "$H/.khctl.lock" 2>/dev/null; then
+    pid="$(cat "$H/.khctl.lock/pid" 2>/dev/null || echo unknown)"
+    die 2 "khctl: another khctl run holds $H/.khctl.lock (pid $pid); remove it if no khctl runs"
+  fi
+  echo "$$" >"$H/.khctl.lock/pid"
+  trap 'rm -rf "$H/.khctl.lock"' EXIT
+  trap 'exit 1' HUP INT TERM
+}
+
+unlock() {
+  rm -rf "$H/.khctl.lock"
+  trap - EXIT
+}
+
+usage() {
+  cat <<'USAGE'
+usage: khctl <command>
+
+  setup                 render, create secrets, pull, bootstrap, migrate and start; ends with the status
+  up | down | restart   start, stop (volumes stay) or restart the services
+  status [--json]       check every component
+  logs [service]        the last 200 log lines
+  config check          validate deployment.yaml and config/kh.yaml
+  reset --yes           remove every volume (secrets, config and backups stay)
+  version | help
+USAGE
+}
+
+preconditions() {
+  [ "${KHCTL_UID:-$(id -u)}" = 0 ] || die 2 "khctl: run as root (sudo)"
+  v="$(docker compose version --short 2>/dev/null || true)"
+  v="${v#v}"
+  major="${v%%.*}"
+  rest="${v#*.}"
+  minor="${rest%%.*}"
+  case "$major$minor" in
+    '' | *[!0-9]*) die 2 "khctl: docker compose 2.24 or newer is required" ;;
+  esac
+  if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 24 ]; }; then
+    die 2 "khctl: docker compose 2.24 or newer is required"
+  fi
+  sec="$(docker info --format '{{.SecurityOptions}}' 2>/dev/null || true)"
+  case "$sec" in
+    *rootless* | *userns*) die 2 "khctl: rootless Docker and user namespace remapping are not supported" ;;
+  esac
+}
+
+# render_to <directory>: renders deployment.yaml and config/kh.yaml into <directory> (plan 3.6).
+render_to() {
+  [ -f "$H/deployment.yaml" ] && [ -f "$H/config/kh.yaml" ] ||
+    die 2 "khctl: $H/deployment.yaml or $H/config/kh.yaml is missing; run khctl setup"
+  rm -rf "$1" "$1.tar"
+  mkdir -m 700 "$1"
+  if ! tar -C "$H" -cf - deployment.yaml config/kh.yaml |
+    docker run --rm -i --network none "$(release_image)" distribution render \
+      ${KHCTL_IMAGE:+--image "$KHCTL_IMAGE"} >"$1.tar"; then
+    rm -rf "$1" "$1.tar"
+    die 2 "khctl: rendering the configuration failed; see the lines above"
+  fi
+  tar -C "$1" -xf "$1.tar"
+  rm -f "$1.tar"
+  $CHOWN -R 0:0 "$1"
+}
+
+render() {
+  render_to "$H/generated.new"
+  rm -rf "$H/generated.old"
+  if [ -d "$H/generated" ]; then mv "$H/generated" "$H/generated.old"; fi
+  mv "$H/generated.new" "$H/generated"
+  rm -rf "$H/generated.old"
+}
+
+ensure_dirs() {
+  mkdir -p "$H/secrets" "$H/generated" "$H/backups" "$H/config"
+  chmod 700 "$H/secrets" "$H/generated" "$H/backups"
+  chmod 750 "$H/config"
+  $CHOWN "$HUB_UID:$HUB_UID" "$H/config"
+}
+
+# ensure_secret <name> <kind>: creates secrets/<name> when missing; the value never reaches a command line.
+ensure_secret() {
+  [ -e "$H/secrets/$1" ] && return 0
+  tmp="$H/secrets/$1.tmp.$$"
+  value="$(umask 077 && docker run --rm --network none "$(release_image)" distribution gen-secret "$2")" ||
+    die 1 "khctl: generating secret $1 failed"
+  (umask 077 && printf '%s\n' "$value" >"$tmp")
+  value=""
+  $CHOWN "$HUB_UID:$HUB_UID" "$tmp"
+  chmod 0400 "$tmp"
+  mv "$tmp" "$H/secrets/$1"
+}
+
+volume_exists() {
+  docker volume inspect "$1" >/dev/null 2>&1
+}
+
+check_lost_secrets() {
+  for entry in $GENERATED_SECRETS; do
+    name="${entry%%:*}"
+    [ -e "$H/secrets/$name" ] && continue
+    for volume in knowledge-hub_pgdata knowledge-hub_garage-meta; do
+      if volume_exists "$volume"; then
+        die 2 "khctl: secret $name is missing but volume $volume holds data; restore secrets/ from your copy, or run khctl reset --yes and restore a backup"
+      fi
+    done
+  done
+}
+
+setup_secrets() {
+  check_lost_secrets
+  for entry in $GENERATED_SECRETS; do
+    ensure_secret "${entry%%:*}" "${entry#*:}"
+  done
+  required=""
+  if [ -f "$H/generated/required-secrets.txt" ]; then
+    while read -r file setting; do
+      [ -n "$file" ] || continue
+      [ -s "$H/secrets/$file" ] || die 2 "khctl: secrets/$file is missing or empty (needed by $setting)"
+      required="$required $file"
+    done <"$H/generated/required-secrets.txt"
+  fi
+  for name in $EXTERNAL_SECRETS; do
+    case " $required " in *" $name "*) continue ;; esac
+    [ -e "$H/secrets/$name" ] && continue
+    (umask 077 && : >"$H/secrets/$name")
+    $CHOWN "$HUB_UID:$HUB_UID" "$H/secrets/$name"
+    chmod 0400 "$H/secrets/$name"
+  done
+}
+
+profile_on() {
+  case "$(grep '^COMPOSE_PROFILES=' "$H/generated/compose.env" 2>/dev/null || true)" in
+    *"$1"*) return 0 ;;
+  esac
+  return 1
+}
+
+# run_status [--json]: the status of every component (step 12 of setup); returns its exit code.
+run_status() {
+  rc=0
+  compose ps --all --format json | init_run status "$@" || rc=$?
+  return "$rc"
+}
+
+ensure_current() {
+  if [ ! -e "$H/current" ] && [ ! -L "$H/current" ]; then
+    release="$(basename "$SELF_DIR")"
+    [ -d "$H/releases/$release" ] || die 2 "khctl: $H/releases/$release does not exist; unpack the export into $H first"
+    ln -s "releases/$release" "$H/current"
+  fi
+}
+
+write_example() {
+  # write_example <target> <example> <mode> <owner>
+  [ -f "$1" ] && return 1
+  cp "$H/current/$2" "$1"
+  chmod "$3" "$1"
+  $CHOWN "$4" "$1"
+  return 0
+}
+
+cmd_setup() {
+  lock
+  mkdir -p "$H"
+  ensure_current
+  ensure_dirs
+  wrote=0
+  write_example "$H/deployment.yaml" deployment.example.yaml 0600 0:0 && wrote=1
+  write_example "$H/config/kh.yaml" kh.example.yaml 0640 "$HUB_UID:$HUB_UID" && wrote=1
+  if [ "$wrote" = 1 ]; then
+    echo "khctl: wrote deployment.yaml and config/kh.yaml from the examples; edit them, then run khctl setup again" >&2
+    exit 3
+  fi
+  render
+  setup_secrets
+  compose --profile tools pull
+  compose stop ollama
+  compose run --rm ollama-pull
+  compose up -d --wait postgres garage ollama
+  init_run bootstrap </dev/null
+  init_run setup --only postgres </dev/null
+  if profile_on directory; then
+    compose run --rm knowledge-hub-directory directory sync --once </dev/null
+  fi
+  init_run setup </dev/null
+  compose up -d --wait --remove-orphans
+  if ! run_status; then
+    die 1 "khctl: setup finished but the status is not ok; see the lines above"
+  fi
+}
+
+cmd_up() {
+  render
+  compose up -d --wait --remove-orphans
+}
+
+cmd_down() {
+  [ -f "$H/generated/compose.env" ] || render
+  compose down --remove-orphans
+}
+
+cmd_status() {
+  render
+  run_status "$@"
+}
+
+cmd_logs() {
+  [ -f "$H/generated/compose.env" ] || die 2 "khctl: nothing to show; run khctl setup first"
+  compose logs --tail 200 "$@"
+}
+
+cmd_config_check() {
+  [ "${1:-}" = check ] || die 2 "usage: khctl config check"
+  tmp="$H/generated.check"
+  render_to "$tmp"
+  rm -rf "$tmp"
+  echo "config: ok"
+}
+
+cmd_reset() {
+  [ "${1:-}" = "--yes" ] || die 2 "khctl: reset deletes every volume; repeat with --yes"
+  lock
+  [ -f "$H/generated/compose.env" ] || render
+  compose down -v --remove-orphans
+}
+
+cmd_version() {
+  release="$(basename "$(readlink "$H/current" 2>/dev/null || echo "$SELF_DIR")")"
+  if [ -f "$H/current/VERSIONS.json" ]; then
+    release="$(version_key "$H/current/VERSIONS.json" product)"
+  fi
+  echo "khctl release: $release"
+  docker run --rm --network none "$(release_image)" distribution version
+}
+
+main() {
+  [ $# -gt 0 ] || { usage >&2; exit 2; }
+  command="$1"
+  shift
+  case "$command" in
+    help | -h | --help) usage; exit 0 ;;
+    backup | restore | upgrade | rollback) die 2 "khctl: $command is not available yet" ;;
+    setup | up | down | restart | status | logs | config | reset | version) ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  [ -z "${KHCTL_IMAGE:-}" ] || echo "khctl: using image $KHCTL_IMAGE from KHCTL_IMAGE" >&2
+  if [ "$command" = version ]; then
+    cmd_version
+    exit 0
+  fi
+  preconditions
+  case "$command" in
+    setup) cmd_setup ;;
+    up) lock; cmd_up ;;
+    down) lock; cmd_down ;;
+    restart) lock; cmd_down; cmd_up ;;
+    status) cmd_status "$@" ;;
+    logs) cmd_logs "$@" ;;
+    config) cmd_config_check "$@" ;;
+    reset) cmd_reset "$@" ;;
+  esac
+}
+
+main "$@"
