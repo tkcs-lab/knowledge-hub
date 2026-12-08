@@ -433,6 +433,9 @@ cmd_restore() {
   work_run "$stamp" restore-prepare
   compose exec -T postgres pg_restore --exit-on-error --single-transaction -U postgres -d kh <"$WORK/db.dump"
   work_run "$stamp" restore-objects
+  # kh-init could write the work directory: take it back and accept only a regular, non-symlink source
+  $CHOWN -R 0:0 "$WORK"
+  [ -f "$WORK/config/kh.yaml" ] && [ ! -L "$WORK/config/kh.yaml" ] || die 1 "restore: config/kh.yaml in the archive is not a regular file"
   # a symlink at config/kh.yaml (the panel can plant one) is replaced by the rename, never written through
   if [ -f "$H/config/kh.yaml" ] && [ ! -L "$H/config/kh.yaml" ]; then
     safe_write "$H/config/kh.yaml" "$H/backups/kh.yaml.before-restore" 0600 0:0

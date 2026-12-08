@@ -494,3 +494,18 @@ def test_setup_checks_the_filesystem_first(env: Env) -> None:
     assert r.returncode == 1
     assert "different filesystems" in r.stderr
     assert not any("pull" in c or "distribution" in c for c in env.calls())
+
+
+def test_restore_takes_the_work_directory_back_and_refuses_a_planted_source(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    victim = tmp_path / "victim"
+    victim.write_text("host secret\n")
+    shim = tmp_path / "chown.sh"
+    plant = 'rm -f "$3/config/kh.yaml"; ln -s {} "$3/config/kh.yaml"'
+    body = 'if [ "$1" = -R ] && [ "$2" = 0:0 ] && [ -d "$3/config" ]; then ' + plant + "; fi"
+    shim.write_text("#!/bin/sh\n" + body.format(victim) + "\n")
+    shim.chmod(0o755)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes", KHCTL_CHOWN=str(shim))
+    assert r.returncode == 1
+    assert "config/kh.yaml in the archive is not a regular file" in r.stderr
+    assert (env.home / "config/kh.yaml").read_text() == "x: 1\n"
