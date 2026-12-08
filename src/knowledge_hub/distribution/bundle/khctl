@@ -223,12 +223,22 @@ ensure_current() {
   fi
 }
 
+# safe_write <src> <dst> <mode> <owner>: root write into a directory the panel (uid 10001) can write.
+# The temp file is created exclusively (never through a symlink) and renamed over dst, so a symlink at dst is replaced, not followed.
+safe_write() {
+  tmp="$2.tmp.$$"
+  rm -f "$tmp"
+  (set -C && cat "$1" >"$tmp") || die 1 "khctl: cannot create $tmp"
+  chmod "$3" "$tmp"
+  $CHOWN -h "$4" "$tmp"
+  mv -T "$tmp" "$2"
+}
+
 write_example() {
   # write_example <target> <example> <mode> <owner>
-  [ -f "$1" ] && return 1
-  cp "$H/current/$2" "$1"
-  chmod "$3" "$1"
-  $CHOWN "$4" "$1"
+  [ -L "$1" ] && die 2 "khctl: $1 is a symlink; remove it and run khctl setup again"
+  [ -e "$1" ] && return 1
+  safe_write "$H/current/$2" "$1" "$3" "$4"
   return 0
 }
 
@@ -260,7 +270,11 @@ cmd_setup() {
   fi
   render
   setup_secrets
-  compose --profile tools pull
+  if [ -n "${KHCTL_IMAGE:-}" ]; then
+    compose --profile tools pull --policy missing
+  else
+    compose --profile tools pull
+  fi
   compose stop ollama
   compose run --rm ollama-pull
   compose up -d --wait postgres garage ollama
@@ -406,10 +420,9 @@ cmd_restore() {
   work_run "$stamp" restore-prepare
   compose exec -T postgres pg_restore --exit-on-error --single-transaction -U postgres -d kh <"$WORK/db.dump"
   work_run "$stamp" restore-objects
-  cp "$H/config/kh.yaml" "$H/config/kh.yaml.before-restore"
-  cp "$WORK/config/kh.yaml" "$H/config/kh.yaml"
-  $CHOWN "$HUB_UID:$HUB_UID" "$H/config/kh.yaml"
-  chmod 0640 "$H/config/kh.yaml"
+  # a symlink at config/kh.yaml (the panel can plant one) is replaced by the rename, never written through
+  [ -L "$H/config/kh.yaml" ] || [ ! -f "$H/config/kh.yaml" ] || safe_write "$H/config/kh.yaml" "$H/backups/kh.yaml.before-restore" 0600 0:0
+  safe_write "$WORK/config/kh.yaml" "$H/config/kh.yaml" 0640 "$HUB_UID:$HUB_UID"
   render
   setup_tail
 }

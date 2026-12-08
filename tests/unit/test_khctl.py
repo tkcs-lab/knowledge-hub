@@ -122,6 +122,17 @@ def test_missing_external_secret_named(env: Env) -> None:
     assert "khctl: secrets/kh_oidc_client_secret is missing or empty (needed by hub.oidc)" in r.stderr
 
 
+def test_setup_pull_policy(env: Env) -> None:
+    env.configured()
+    assert env.run("setup").returncode == 0
+    pulls = [c for c in env.calls() if "--profile tools pull" in c]
+    assert pulls and all("--policy" not in c for c in pulls)
+    env.log.write_text("")
+    assert env.run("setup", KHCTL_IMAGE="knowledge-hub:ci").returncode == 0
+    pulls = [c for c in env.calls() if "--profile tools pull" in c]
+    assert pulls and all("pull --policy missing" in c for c in pulls)
+
+
 def test_setup_order(env: Env) -> None:
     env.configured()
     assert env.run("setup", FAKE_COMPOSE_PROFILES="directory").returncode == 0
@@ -304,7 +315,57 @@ def test_restore_order(env: Env, tmp_path: Path) -> None:
     idx = [next(i for i, c in enumerate(calls) if o in c) for o in order]
     assert idx == sorted(idx)
     assert (env.home / "config/kh.yaml").read_text() == "restored: 1\n"
-    assert (env.home / "config/kh.yaml.before-restore").read_text() == "x: 1\n"
+    assert (env.home / "backups/kh.yaml.before-restore").read_text() == "x: 1\n"
+
+
+def _archive(tmp_path: Path) -> Path:
+    work = tmp_path / "w"
+    (work / "config").mkdir(parents=True)
+    (work / "db.dump").write_text("dump")
+    (work / "config/kh.yaml").write_text("restored: 1\n")
+    archive = tmp_path / "a.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(work, arcname=".")
+    return archive
+
+
+def test_restore_replaces_symlinked_config(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    cfg = env.home / "config/kh.yaml"
+    cfg.unlink()
+    cfg.symlink_to(victim)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes")
+    assert r.returncode == 0, r.stderr
+    assert victim.read_text() == "keep\n"
+    assert not cfg.is_symlink()
+    assert cfg.read_text() == "restored: 1\n"
+
+
+def test_restore_replaces_symlinked_before_restore(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    victim = tmp_path / "victim"
+    victim.write_text("keep\n")
+    (env.home / "backups").mkdir()
+    link = env.home / "backups/kh.yaml.before-restore"
+    link.symlink_to(victim)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes")
+    assert r.returncode == 0, r.stderr
+    assert victim.read_text() == "keep\n"
+    assert not link.is_symlink()
+    assert link.read_text() == "x: 1\n"
+
+
+def test_setup_refuses_symlinked_example_target(env: Env, tmp_path: Path) -> None:
+    (env.home / "config").mkdir()
+    victim = tmp_path / "victim"
+    (env.home / "config/kh.yaml").symlink_to(victim)  # dangling
+    (env.home / "deployment.yaml").write_text("x: 1\n")
+    r = env.run("setup")
+    assert r.returncode == 2
+    assert "is a symlink" in r.stderr
+    assert not victim.exists()
 
 
 def test_backup_retention_keeps_pre_upgrade(env: Env) -> None:
