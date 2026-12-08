@@ -7,7 +7,7 @@ caller's groups inside Postgres. Python package `knowledge_hub`, command line `k
 
 - `src/knowledge_hub/`: the hub (`mcp/`, `tools/`, `search/`, `indexer/`, `datasets/`, `panel/`, `setup/`, `cli.py`)
 - `tests/unit/`, `tests/integration/`: pytest suites (`-m unit` is the fast one)
-- `deploy/`: compose example and backup script
+- `deploy/`: the example governance config and a rollback script; the product bundle is in `src/knowledge_hub/distribution/bundle/`
 - `docs/`: documentation, see below; `sysml/`, `openspec/`: architecture model and specs
 - `.tld/toolkit.yaml`: the tld project profile
 
