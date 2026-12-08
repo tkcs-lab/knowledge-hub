@@ -1,0 +1,9 @@
+# Defaults for the CI distribution job: panel disabled, no OIDC, no converter.
+version: 1
+hub:
+  bind_address: 127.0.0.1
+  port: 8080
+panel:
+  enabled: false
+converter:
+  image: null

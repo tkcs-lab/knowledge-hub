@@ -1,0 +1,49 @@
+# Example kh.yaml (mounted from a directory at the path in KH_CONFIG_FILE and read by `kh setup`).
+org: kh
+hub_url: http://knowledge-hub:8080   # the hub's own address; only `kh setup` needs it
+# Login -> the email the sign-in verifies for that person. Every group member needs an entry.
+# Directory groups (Google or Keycloak): people who sign in with a domain address get their
+# groups from a snapshot written by `kh directory sync`. Everything here stays commented out.
+# directory:
+#   provider: google          # none | google | keycloak
+#   domains: [example.com]    # lower-case email domains a person may have
+#   refresh_seconds: 300
+# Only these lower-case emails may sign in to the admin panel; the panel does not edit this key.
+admins:
+  - admin@example.com
+people:
+  alice: alice@example.com
+  bob: bob@example.com
+groups:
+  all:
+    members: [alice, bob]
+    approvers: [alice]        # subset of members; may be empty only when the group has directory approvers
+#     directory:              # references per provider; switching is `directory.provider` only
+#       google:   {members: [kh-all@example.com], approvers: [kh-all-approvers@example.com]}
+#       keycloak: {members: [kh-all], approvers: [kh-all-approvers]}
+  mgmt:
+    members: [alice]
+    approvers: [alice]
+#     archived: true          # hides the group; nothing is deleted
+labels:
+  product:ember: Ember product
+  topic:onboarding: Onboarding material
+# archived_labels: [topic:onboarding]   # hides a label; each entry must be a key of labels
+# An ingestion policy that also takes uploaded PDFs (needs the converter: docs/guides/document-processing.md).
+# The extracted text publishes by itself only up to max_authority; anything above waits for an approver.
+# policies:
+#   manuals:
+#     group: all
+#     kind: document
+#     sources: [drive:manuals]
+#     content_types: [text/markdown, application/pdf]
+#     authority: reference
+#     max_authority: reference
+#     publish: auto
+#     on_update: publish
+policies:
+  ci-records:
+    group: all
+    kind: record
+    sources: [ci]
+    authority: unverified
