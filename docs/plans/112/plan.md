@@ -8,7 +8,7 @@
 
 **Scope:** New package `knowledge_hub.distribution` (configuration, rendering, secrets, Garage bootstrap, status, backup, restore) with the compose bundle and the POSIX `khctl` as package data of the hub image; `kh daily --every` and a jobs service, so scheduled maintenance is inside the product; a CI job that installs, backs up, resets and restores the real stack. The reverse proxy, the OIDC provider, n8n and the converter image build stay outside. `deploy/compose.example.yaml` and `deploy/backup-kh.sh` are removed; a hand-off doc tells the compose repository what to drop. No migration of an existing stack (owner: fresh install).
 
-**Security:** `khctl` runs as root and writes generated secrets as files (0400, uid 10001); no secret is ever a variable. The PostgreSQL superuser password and the Garage admin token are mounted only into the one-off `kh-init` tool, never into the hub or the panel. Backups hold all knowledge and key hashes but no secret; they are 0600 root. Published ports default to loopback; any other address needs `public_bind: true`.
+**Security:** `khctl` runs as root and writes generated secrets as files (0400, uid 10001); no secret is ever a variable. The PostgreSQL superuser password and the Garage admin token are mounted only into the one-off `kh-init` tool and their own component (PostgreSQL, Garage), never into the hub or the panel. Backups hold all knowledge and key hashes but no secret; they are 0600 root. Published ports default to loopback; any other address needs `public_bind: true`.
 
 **Performance:** A backup stops the writers (hub, panel, directory, jobs) for its duration. Setup downloads the images and the 1.2 GB model once.
 
@@ -183,7 +183,7 @@ Values written into env files must not contain `$`, a quote, a backslash or a co
 
 `generated/compose.env` (compose interpolation): `KH_IMAGE`, `KH_POSTGRES_IMAGE`, `KH_GARAGE_IMAGE`, `KH_OLLAMA_IMAGE`, `KH_CONVERTER_IMAGE` (empty without converter), `KH_EMBED_MODEL`, `KH_BIND_ADDRESS`, `KH_HUB_PORT`, `KH_PANEL_PORT`, `KH_OLLAMA_MEMORY`, `KH_CONVERTER_MEMORY`, `KH_PG_SHARED_BUFFERS`, `KH_BACKUP_KEEP` (read by `khctl` from its own generated file, not by compose), `COMPOSE_PROFILES` (comma list of `panel` when panel enabled, `directory` when `kh.yaml` `directory.provider` is not `none`, `convert` when `converter.image` is set; empty otherwise). `KHCTL_IMAGE` in the environment of `khctl` replaces `KH_IMAGE` (CI and tests only; `khctl` then prints `khctl: using image <ref> from KHCTL_IMAGE` to stderr on every run).
 
-`generated/hub.env`: `KH_ENV=prod`, `KH_DB_HOST=postgres`, `KH_DB_NAME=kh`, `KH_DB_*_PASSWORD_FILE` (migrator, app, indexer; review only with `review_page`), `KH_CONFIG_FILE=/etc/kh/kh.yaml`, `KH_EMBED_PROVIDER=ollama`, `KH_OLLAMA_URL=http://ollama:11434`, `KH_EMBED_MODEL=bge-m3:567m`, `KH_S3_ENDPOINT=http://garage:3900`, `KH_S3_BUCKET=kh-blobs`, `KH_S3_REGION=garage`, `KH_S3_ACCESS_KEY_FILE`, `KH_S3_SECRET_KEY_FILE`, `KH_CURSOR_KEY_FILE`, `KH_ALLOWED_HOSTS` (`knowledge-hub:8080`, `<bind_address>:<port>`, `localhost:<port>`, the public URL's host, then `hub.allowed_hosts`, comma-joined), and only when configured: `KH_PUBLIC_URL`, `KH_OIDC_ISSUER`, `KH_OIDC_CLIENT_ID`, `KH_OIDC_CLIENT_SECRET_FILE`, `KH_OIDC_ALLOWED_DOMAINS`, `KH_OIDC_HOSTED_DOMAINS`, `KH_REVIEW_KEY_FILE`, `KH_METRICS_TOKEN_FILE`, `KH_CONVERTER_URL=http://kh-convert:8090`, `KH_CONVERTER_TOKEN_FILE`. `panel.env`: the panel variables of today's compose example (`KH_PANEL_*`, `KH_PANEL_HUB_URL=http://knowledge-hub:8080`) plus the hub DB, S3, Ollama, config and cursor variables, no `KH_SETUP_*`. `directory.env`: `KH_ENV`, DB indexer, config, the `KH_DIRECTORY_*` settings of `deployment.yaml` and both credential file variables. `jobs.env`: DB (app not needed: indexer and migrator), config, S3, cursor. `init.env`: everything of `hub.env` without OIDC and review, plus `KH_DB_REVIEW_PASSWORD_FILE` always, `KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE=/run/secrets/pg_superuser_password`, `KH_DISTRIBUTION_GARAGE_ADMIN_URL=http://garage:3903`, `KH_DISTRIBUTION_GARAGE_ADMIN_TOKEN_FILE=/run/secrets/garage_admin_token`, `KH_DISTRIBUTION_PANEL=<true|false>`, `KH_DISTRIBUTION_CONVERTER=<true|false>`, `KH_DISTRIBUTION_PUBLIC_BIND=<true|false>`. `convert.env`: the `KHC_*` values of today's compose example with `KHC_TOKEN_FILE=/run/secrets/kh_convert_token`.
+`generated/hub.env`: `KH_ENV=prod`, `KH_DB_HOST=postgres`, `KH_DB_NAME=kh`, `KH_DB_*_PASSWORD_FILE` (migrator, app, indexer; review only with `review_page`), `KH_CONFIG_FILE=/etc/kh/kh.yaml`, `KH_EMBED_PROVIDER=ollama`, `KH_OLLAMA_URL=http://ollama:11434`, `KH_EMBED_MODEL=bge-m3:567m`, `KH_S3_ENDPOINT=http://garage:3900`, `KH_S3_BUCKET=kh-blobs`, `KH_S3_REGION=garage`, `KH_S3_ACCESS_KEY_FILE`, `KH_S3_SECRET_KEY_FILE`, `KH_CURSOR_KEY_FILE`, `KH_ALLOWED_HOSTS` (`knowledge-hub:8080`, `<bind_address>:<port>`, `localhost:<port>`, the public URL's host, then `hub.allowed_hosts`, comma-joined), and only when configured: `KH_PUBLIC_URL`, `KH_OIDC_ISSUER`, `KH_OIDC_CLIENT_ID`, `KH_OIDC_CLIENT_SECRET_FILE`, `KH_OIDC_ALLOWED_DOMAINS`, `KH_OIDC_HOSTED_DOMAINS`, `KH_REVIEW_KEY_FILE`, `KH_METRICS_TOKEN_FILE`, `KH_CONVERTER_URL=http://kh-convert:8090`, `KH_CONVERTER_TOKEN_FILE`. `panel.env`: the panel variables of today's compose example (`KH_PANEL_*`, `KH_PANEL_HUB_URL=http://knowledge-hub:8080`) plus the hub DB, S3, Ollama, config and cursor variables, no `KH_SETUP_*`. `directory.env`: `KH_ENV`, DB indexer, config, the `KH_DIRECTORY_*` settings of `deployment.yaml` and both credential file variables. `jobs.env`: DB (migrator, app and indexer password files: `kh daily` builds the full dependencies through `deps.build_deps`, which opens the app pool), config, S3, cursor. `init.env`: everything of `hub.env` without OIDC and review, plus `KH_DB_REVIEW_PASSWORD_FILE` always, `KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE=/run/secrets/pg_superuser_password`, `KH_DISTRIBUTION_GARAGE_ADMIN_URL=http://garage:3903`, `KH_DISTRIBUTION_GARAGE_ADMIN_TOKEN_FILE=/run/secrets/garage_admin_token`, `KH_DISTRIBUTION_PANEL=<true|false>`, `KH_DISTRIBUTION_CONVERTER=<true|false>`, `KH_DISTRIBUTION_PUBLIC_BIND=<true|false>`, `KH_DISTRIBUTION_IMAGE=<the KH_IMAGE of compose.env, or the image_override>`. `convert.env`: the `KHC_*` values of today's compose example with `KHC_TOKEN_FILE=/run/secrets/kh_convert_token`.
 
 `generated/garage.toml` (no secret values):
 
@@ -218,16 +218,16 @@ admin_token_file = "/run/secrets/garage_admin_token"
 | `knowledge-hub` | `${KH_IMAGE}` | | `db`, `s3`, `kh`, `convert`, `egress` | `${KH_BIND_ADDRESS}:${KH_HUB_PORT}:8080` | DB, S3, cursor, review, metrics, oidc, convert token | `./config:/etc/kh:ro` |
 | `knowledge-hub-panel` | `${KH_IMAGE}`, `command: ["panel","serve","--port","8081"]` | `panel` | `db`, `s3`, `kh`, `egress` | `${KH_BIND_ADDRESS}:${KH_PANEL_PORT}:8081` | DB, S3, cursor, panel oidc, panel session | `./config:/etc/kh` (read-write, as today) |
 | `knowledge-hub-directory` | `${KH_IMAGE}`, `command: ["directory","sync","--every","300"]` | `directory` | `db`, `egress` | | indexer, both directory credentials | `./config:/etc/kh:ro` |
-| `knowledge-hub-jobs` | `${KH_IMAGE}`, `command: ["daily","--every","86400"]` | | `db`, `s3` | | migrator, indexer, S3, cursor | `./config:/etc/kh:ro` |
+| `knowledge-hub-jobs` | `${KH_IMAGE}`, `command: ["daily","--every","86400"]` | | `db`, `s3` | | migrator, app, indexer, S3, cursor | `./config:/etc/kh:ro` |
 | `kh-convert` | `${KH_CONVERTER_IMAGE}` | `convert` | `convert` | | `kh_convert_token` | `mem_limit: ${KH_CONVERTER_MEMORY}`, `pids_limit: 256`, `cpus: 6`, `tmpfs: ["/tmp:size=1g,mode=1777"]` |
-| `kh-init` | `${KH_IMAGE}`, `entrypoint: ["kh"]`, no `restart` | `tools` | `db`, `s3`, `kh` | | every generated secret | `./config:/etc/kh:ro`, `kh-work:/work` |
+| `kh-init` | `${KH_IMAGE}`, `entrypoint: ["kh"]`, no `restart` | `tools` | `db`, `s3`, `kh` | | every generated secret | `./config:/etc/kh:ro`; backup and restore add a bind mount of `backups/.work-<stamp>` at `/work/<stamp>` |
 | `ollama-pull` | `${KH_OLLAMA_IMAGE}`, `entrypoint: ["sh","-c"]`, command `ollama serve >/dev/null 2>&1 & until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull "$KH_EMBED_MODEL"`, `environment: {KH_EMBED_MODEL: ${KH_EMBED_MODEL}}`, no `restart` | `tools` | `egress` | | | `ollama-models:/root/.ollama` |
 
 Healthchecks: `postgres` `["CMD-SHELL","pg_isready -U postgres -d postgres"]` (10s, 5s, 12, start 30s); `ollama` `["CMD","ollama","list"]`; `knowledge-hub` and the panel as in today's compose example; Garage has no shell, so it has no healthcheck and `kh-init` waits for it through the admin API. `knowledge-hub`, the panel and the directory `depends_on` `postgres: {condition: service_healthy}`; the hub also `garage: {condition: service_started}` and `ollama: {condition: service_healthy}`.
 
-Networks: `db`, `s3`, `kh`, `convert` with `internal: true`; `egress` not internal (the hub and the panel publish their ports there: Docker publishes only on a non-internal network). Volumes: `pgdata`, `garage-meta`, `garage-data`, `ollama-models`, `kh-work` (compose prefixes them with `knowledge-hub_`). Secrets: one top-level entry per file, `file: ./secrets/<name>`.
+Networks: `db`, `s3`, `kh`, `convert` with `internal: true`; `egress` not internal (the hub and the panel publish their ports there: Docker publishes only on a non-internal network). Volumes: `pgdata`, `garage-meta`, `garage-data`, `ollama-models` (compose prefixes them with `knowledge-hub_`). Secrets: one top-level entry per file, `file: ./secrets/<name>`.
 
-`Dockerfile`: add before `USER kh` the line `RUN mkdir -p /work && chown 10001:10001 /work` so the new named volume `kh-work` starts owned by the hub user.
+The `Dockerfile` is unchanged: the work directories are host bind mounts that `khctl` creates and chowns to 10001.
 
 ### 3.7 Garage bootstrap
 
@@ -266,7 +266,7 @@ Dispatched from `src/knowledge_hub/cli.py` like `setup` (`if argv and argv[0] ==
 `khctl backup [--pre-upgrade]`:
 
 1. Lock; render; stop the writers: `docker compose stop knowledge-hub knowledge-hub-panel knowledge-hub-directory knowledge-hub-jobs` (a service of a disabled profile is skipped by compose). A shell `trap` on EXIT starts them again (`docker compose up -d --no-recreate <the four that are enabled>`) on every path.
-2. `work=/opt/knowledge-hub/backups/.work-<stamp>`; `mkdir`, `chown 10001:10001`, `chmod 0700`. It is bind-mounted into `kh-init` at `/work/<stamp>` (the run adds `-v "$work:/work/<stamp>"`; the `kh-work` volume is not used by backup).
+2. `work=/opt/knowledge-hub/backups/.work-<stamp>`; `mkdir`, `chown 10001:10001`, `chmod 0700`. It is bind-mounted into `kh-init` at `/work/<stamp>` (the run adds `-v "$work:/work/<stamp>"`).
 3. `docker compose exec -T postgres pg_dump -Fc -U postgres -d kh > "$work/db.dump"` (the dump runs inside the PostgreSQL container, so client and server versions match; local socket, as superuser, so row-level security does not hide rows).
 4. `kh-init distribution backup --dir /work/<stamp>`: connects as superuser to `kh`; lists every object of the bucket (paginated `list_objects_v2`) and writes each to `objects/<6-digit index>` with `objects.json` = list of `{key, file, sha256, size, content_type}`; copies `/etc/kh/kh.yaml` to `config/kh.yaml`; checks references (below); records the `kh_bi_*` login roles (`SELECT rolname FROM pg_roles WHERE rolname ~ '^kh_bi_[a-z2-7]{10}$'`); writes `manifest.json`:
 
@@ -286,7 +286,7 @@ Scheduled backups are a host timer calling `khctl backup` (documented; the produ
 
 `khctl restore <archive> --yes` (without `--yes`: `khctl: restore replaces every document, record and key; repeat with --yes`, exit 2):
 
-1. Lock; extract the archive into `backups/.work-<stamp>` (chown 10001); `kh-init distribution verify --dir …`: `manifest.json` `kind` must be `knowledge-hub-backup` (`restore: not a knowledge-hub backup`), every member's sha256 must match (`restore: checksum mismatch for <member>`), `migration_head` must not be newer than the newest shipped migration (`restore: the backup holds migration <m>, newer than this release (<n>); install product <version> or newer first`). Exit 1 on any.
+1. Lock; extract the archive into `backups/.work-<stamp>` (chown 10001); `kh-init distribution verify --dir …`: `manifest.json` `kind` must be `knowledge-hub-backup` (`restore: not a knowledge-hub backup`), every member's sha256 must match (`restore: checksum mismatch for <member>`), `migration_head` must not be newer than the newest shipped migration (`restore: the backup holds migration <m>, newer than this release (<n>); install product <version> or newer first`, where `<version>` is the archive's `manifest.product_version`). Exit 1 on any.
 2. Render; stop the four writers; `docker compose up -d --wait postgres garage`.
 3. `kh-init distribution restore-prepare`: as superuser on database `postgres`: `DROP DATABASE IF EXISTS kh WITH (FORCE)`; then `PostgresStep.apply_server(create_extension=False)` (the public form of today's `_apply_server`, 3.13) recreates the roles with the current passwords and an empty database owned by `kh_migrator`; then `CREATE ROLE <r> NOLOGIN NOSUPERUSER NOBYPASSRLS` for every `manifest.bi_roles` entry that does not exist, printing `restore: bi role <r> recreated without login; recreate the login with kh dataset bi-role`.
 4. `docker compose exec -T postgres pg_restore --exit-on-error --single-transaction -U postgres -d kh < "$work/db.dump"` (ownership kept: no `--no-owner`).
@@ -298,7 +298,7 @@ Scheduled backups are a host timer calling `khctl backup` (documented; the produ
 
 ### 3.11 `khctl`
 
-POSIX `sh` (`#!/bin/sh`, `set -eu`), no bash features, at most about 500 lines, no secret value ever on a command line or in a variable that is printed. Helpers: `die` (message to stderr, exit code), `compose` (the invocation of 3.6), `lock`/`unlock` (`mkdir "$HOME/.khctl.lock"`, pid file, removed by `trap` on EXIT; a held lock: `khctl: another khctl run holds <home>/.khctl.lock (pid <pid>); remove it if no khctl runs`, exit 2), `ensure_secret <name> <kind>`, `render`, `init_run` (`compose run --rm -T kh-init distribution …`).
+POSIX `sh` (`#!/bin/sh`, `set -eu`), no bash features, at most about 500 lines, no secret value ever on a command line or in a variable that is printed. Helpers: `release_image` (prints `$KHCTL_IMAGE` when set, else `ghcr.io/tkcs-lab/knowledge-hub:<v>` where `<v>` is the base name of the directory that holds the running script, `basename "$(cd -P "$(dirname "$0")" && pwd)"`; this is the `<hub image>` of 3.4 and 3.6 and works before `generated/` exists), `version_key <file> <key>` (reads an integer or string value from a `VERSIONS.json` with `sed -n 's/^ *"<key>": *"\{0,1\}\([^",]*\)"\{0,1\},\{0,1\}$/\1/p'`; `VERSIONS.json` is written by `json.dumps(versions.as_dict(), indent=1, sort_keys=True)`, so every key is on its own line), `die` (message to stderr, exit code), `compose` (the invocation of 3.6), `lock`/`unlock` (`mkdir "$HOME/.khctl.lock"`, pid file, removed by `trap` on EXIT; a held lock: `khctl: another khctl run holds <home>/.khctl.lock (pid <pid>); remove it if no khctl runs`, exit 2), `ensure_secret <name> <kind>`, `render`, `init_run` (`compose run --rm -T kh-init distribution …`).
 
 Preconditions of every command but `version` and `help`: root (`khctl: run as root (sudo)`, exit 2); `docker compose version --short` at least 2.24 (`khctl: docker compose 2.24 or newer is required`, exit 2); not rootless and no userns remap (`khctl: rootless Docker and user namespace remapping are not supported`, exit 2).
 
@@ -319,8 +319,8 @@ Preconditions of every command but `version` and `help`: root (`khctl: run as ro
 `upgrade <X.Y.Z>` (target must match `^[0-9]+\.[0-9]+\.[0-9]+$`, else `khctl: <arg> is not a version`, exit 2):
 
 1. Lock. Refuse a target older than the current release (`upgrade: <target> is older than the installed <current>; downgrades go through khctl rollback`, exit 2) and the same version (`upgrade: <target> is already installed`, exit 0).
-2. `docker pull ghcr.io/tkcs-lab/knowledge-hub:<target>` (or `KHCTL_IMAGE`); export into `releases/.new-<target>`, then `mv` to `releases/<target>` (keeping the wrapper from the export as `khctl.new`, then `mv` over `khctl`).
-3. Render with the new image into `generated.check`; on failure remove `releases/<target>` and exit 2 with the render output. Compare `postgres_major` of both `VERSIONS.json`; different: `upgrade: PostgreSQL major changes from <a> to <b>; this upgrade needs a dump and restore (see the release notes)`, exit 2.
+2. `docker pull ghcr.io/tkcs-lab/knowledge-hub:<target>` (or `KHCTL_IMAGE`); `rm -rf releases/.new-<target>`; extract the export into `releases/.new-<target>` (its members carry the prefixes `khctl` and `releases/<target>/`). Nothing outside `releases/.new-<target>` changes yet.
+3. Render with the new image into `generated.check`; on failure remove `releases/.new-<target>` and `generated.check` and exit 2 with the render output. Compare `postgres_major` (`version_key`) of `current/VERSIONS.json` and `releases/.new-<target>/releases/<target>/VERSIONS.json`; different: remove both, `upgrade: PostgreSQL major changes from <a> to <b>; this upgrade needs a dump and restore (see the release notes)`, exit 2. Passed: `mv releases/.new-<target>/releases/<target> releases/<target>`, `mv releases/.new-<target>/khctl khctl` (the wrapper), `rm -rf releases/.new-<target> generated.check`.
 4. `khctl backup --pre-upgrade` with the current release (archive `kh-<current>-<stamp>-pre-upgrade.tar.gz`).
 5. Write `.previous` (two lines: current version, archive path). Switch `current` atomically: `ln -s releases/<target> current.new && mv -T current.new current`.
 6. `exec "$HOME/current/khctl" setup` (the new script runs the setup sequence from step 4 on; `exec`, so the old script is no longer read).
@@ -334,10 +334,11 @@ Preconditions of every command but `version` and `help`: root (`khctl: run as ro
 | id | ok when | else |
 |---|---|---|
 | `containers` | every service of the enabled profiles (from stdin `compose ps` JSON, one object per line or a list) is `running`, and `healthy` where it has a healthcheck | `fail`: `<service> <state>` list |
-| `images` | every running kh service's `Image` equals `KH_IMAGE` | `fail`: `<service> runs <image>` |
+| `images` | every running kh service's `Image` equals `KH_DISTRIBUTION_IMAGE` (init.env) | `fail`: `<service> runs <image>` |
 | `database` | superuser connects to `kh`, extension `vector` exists | `fail` |
 | `migrations` | `knowledge_hub.db.migrate.pending(migrator dsn)` is empty | `fail`: `<n> pending` |
 | `setup` | `plan()` of the steps postgres (without admin DSN), labels, governance, ollama, s3 returns no `+ ~ - !` line | `fail`: the first three drift lines |
+| `embedding` | `POST <KH_OLLAMA_URL>/api/embed` with model `KH_EMBED_MODEL` and input `status` answers one vector of length `versions.EMBED_DIM` (1024) | `fail`: `model <m> answers <n> dimensions, expected 1024` or the HTTP error |
 | `garage` | `GarageBootstrap.plan()` returns no line and `GET /v2/GetClusterHealth` field `status` is `healthy` | `fail` |
 | `hub` | `GET http://knowledge-hub:8080/healthz` answers `ok` | `fail` |
 | `panel` | panel enabled: `GET http://knowledge-hub-panel:8081/healthz` answers `ok`; disabled: `n/a` (printed as `ok panel: disabled`) | `fail` |
@@ -349,9 +350,8 @@ Implementation: `knowledge_hub.distribution.status.run_status(settings, config, 
 
 - `src/knowledge_hub/setup/postgres.py`: rename `_apply_server` to `apply_server(self, *, create_extension: bool = True) -> None` (public), keep the body; with `create_extension=False` skip the final `CREATE EXTENSION`. `apply` calls `apply_server()`.
 - `src/knowledge_hub/setup/cli.py`: `build_steps(..., admin_dsn: str | None = None)` (3.8).
-- `src/knowledge_hub/cli.py`: dispatch `distribution`; `daily` gains `--every SECONDS` (60 to 604800; outside: argparse error, exit 2). With `--every` the command builds the dependencies once and loops: run `_daily`, print its lines, sleep `SECONDS`; SIGTERM and SIGINT end the loop with exit 0. A failed run prints `daily: <ExceptionName>: <message>` and the loop continues.
+- `src/knowledge_hub/cli.py`: dispatch `distribution`; `daily` gains `--every SECONDS` (60 to 604800; outside: argparse error, exit 2). With `--every` the command builds the dependencies once and loops: run `_daily`, print its lines, then wait `SECONDS`; SIGTERM and SIGINT end the loop with exit 0. Mechanism (nothing in `src/` handles signals today): `loop.add_signal_handler(signal.SIGTERM, stop.set)` and the same for SIGINT on an `asyncio.Event` `stop`; the wait is `asyncio.wait_for(stop.wait(), SECONDS)` with `TimeoutError` meaning the next run. The jobs service has no config watcher and never exits 75: a `kh.yaml` change reaches it at `khctl restart`. A failed run prints `daily: <ExceptionName>: <message>` and the loop continues.
 - `pyproject.toml` package-data: add `"distribution/bundle/*"`.
-- `Dockerfile`: 3.6.
 - `tests/unit/test_import_boundary.py`: `knowledge_hub.app` and `knowledge_hub.panel.app` do not import `knowledge_hub.distribution`.
 
 ### 3.14 Removed
@@ -390,12 +390,12 @@ None.
 ### After implementation
 
 1. **ma1-staging-install** (about 45 minutes) on the arm64 staging host, from the feature branch:
-   1. Build the image on the host: `docker build -t knowledge-hub:pr-112 .` in a checkout of `feature/self-contained-distribution`.
+   1. On the host: `git clone https://github.com/tkcs-lab/knowledge-hub.git && cd knowledge-hub && git checkout feature/self-contained-distribution`, then `docker build -t knowledge-hub:pr-112 .`. Every `khctl` command below carries `KHCTL_IMAGE=knowledge-hub:pr-112`, because the ghcr tag of this version is not published.
    2. `sudo mkdir -p /opt/knowledge-hub && docker run --rm knowledge-hub:pr-112 distribution export | sudo tar -x -C /opt/knowledge-hub`.
-   3. `sudo KHCTL_IMAGE=knowledge-hub:pr-112 /opt/knowledge-hub/khctl setup`: it writes the two files and exits 3. Edit `deployment.yaml` (hub public URL, OIDC client id and domains, panel enabled with its own OIDC client) and `config/kh.yaml` (your groups, one document policy with `publish: approval`); put the client secrets into `/opt/knowledge-hub/secrets/kh_oidc_client_secret` and `kh_panel_oidc_client_secret` (`sudo install -m 0400 -o 10001 -g 10001 <file> <target>`); register `<public_url>/review/callback` and the panel callback at the identity provider ([identity runbook](https://github.com/tkcs-lab/knowledge-hub/blob/feature/self-contained-distribution/docs/guides/runbook-identity.md)).
-   4. Run setup again; it must end with every status line `ok`.
+   3. `sudo KHCTL_IMAGE=knowledge-hub:pr-112 /opt/knowledge-hub/khctl setup`: it writes the two files and exits 3. Edit `deployment.yaml` (hub public URL, OIDC client id and domains, panel enabled with its own OIDC client) and `config/kh.yaml` (your groups, one document policy with `publish: approval`); put the client secrets into `/opt/knowledge-hub/secrets/kh_oidc_client_secret` and `kh_panel_oidc_client_secret` (`sudo install -m 0400 -o 10001 -g 10001 <file> <target>`); register `<public_url>/review/callback` and the panel callback `<panel public_url>/auth/callback` at the identity provider ([identity runbook](https://github.com/tkcs-lab/knowledge-hub/blob/feature/self-contained-distribution/docs/guides/runbook-identity.md)).
+   4. Run `sudo KHCTL_IMAGE=knowledge-hub:pr-112 /opt/knowledge-hub/khctl setup` again; it must end with every status line `ok`.
    5. Point the staging nginx at `127.0.0.1:8080` and `127.0.0.1:8081`; sign in to the panel and to the review page.
-   6. `sudo khctl backup`, `sudo khctl reset --yes`, `sudo khctl setup`, `sudo khctl restore <archive> --yes`: the approved document is back with its approval history.
+   6. With `K='sudo KHCTL_IMAGE=knowledge-hub:pr-112 /opt/knowledge-hub/khctl'`: `$K backup`, `$K reset --yes`, `$K setup`, `$K restore <archive> --yes`: the approved document is back with its approval history.
    Report: `ma1-staging-install: pass|fail <step>`.
 2. **ma2-compose-handoff** (about 15 minutes): read `docs/plans/112/compose-handoff.md` on the branch ([link](https://github.com/tkcs-lab/knowledge-hub/blob/feature/self-contained-distribution/docs/plans/112/compose-handoff.md)) and confirm the order fits `andras-tkcs/tkcs-work-compose`. Report: `ma2-compose-handoff: pass|fail <what is wrong>`.
 
@@ -409,7 +409,7 @@ None.
 - **Backup downtime** grows with the corpus (the object copy is the slow part). Above about 10 minutes an online mode is a new decision.
 - **Backups are sensitive**: all knowledge, personal data, hub-key and token hashes. 0600 root; encryption at rest is not in scope.
 - **The converter image is not published by the release** (release.yml is guarded): `converter.image` names an image the administrator builds as today. Publishing it is a follow-up for the owner (a release.yml change).
-- **CI cost**: the p7 job downloads about 2 GB (images and model) on each run and is not in release.yml's required list; a failure still blocks a release through the "Checks not green" step.
+- **CI cost and release timing**: the p7 job downloads about 2 GB (images and model) on each run and is not in release.yml's required list; a failure still blocks a release through the "Checks not green" step, and while it runs (up to 60 minutes after a push to main) release.yml refuses because the check is not completed. The runbook's "Releasing" section (p8) says to wait for the `distribution` job before starting a release.
 - **Hosts with SELinux** may need `:z` on bind mounts; not handled; `khctl status` shows the container failing.
 - **A worker cannot run Docker** in its session: phases p4 to p6 test `khctl` with a fake `docker` on `PATH`; the real run is p7's CI job, which runs on the pull request. If the PR's `distribution` job fails, the fix round fixes it.
 
@@ -488,7 +488,9 @@ phases:
          test_panel_enabled_needs_oidc, test_unsafe_characters_refused. test_distribution_render.py:
          test_compose_env_images_come_from_versions, test_profiles_follow_config (panel, directory from kh.yaml,
          convert), test_optional_oidc_keys_absent_when_off, test_required_secrets_lists_external_files,
-         test_allowed_hosts, test_garage_toml_has_no_secret_values, test_render_tar_round_trip,
+         test_allowed_hosts, test_garage_toml_has_no_secret_values, test_jobs_env_has_app_password (jobs.env names
+         KH_DB_MIGRATOR_PASSWORD_FILE, KH_DB_APP_PASSWORD_FILE and KH_DB_INDEXER_PASSWORD_FILE),
+         test_init_env_names_distribution_image, test_render_tar_round_trip,
          test_render_tar_rejects_extra_member. test_distribution_secrets.py: formats and lengths per kind,
          test_garage_key_id_format (`^GK[0-9a-f]{24}$`). test_import_boundary.py: add
          test_app_import_leaves_distribution_out and test_panel_app_import_leaves_distribution_out (copy the
@@ -515,7 +517,6 @@ phases:
       - src/knowledge_hub/distribution/cli.py
       - src/knowledge_hub/cli.py
       - pyproject.toml
-      - Dockerfile
       - tests/unit/test_distribution_bundle.py
       - tests/unit/test_cli_daily_every.py
     brief: |
@@ -526,12 +527,13 @@ phases:
          deploy/compose.example.yaml; services read their variables only through `env_file: ./generated/<x>.env`.
       2. bundle/deployment.example.yaml: every key of plan 3.5 with its default and a short comment.
          bundle/kh.example.yaml: `cp deploy/kh.example.yaml` byte for byte.
-      3. pyproject.toml: add "distribution/bundle/*" to package-data. Dockerfile: the /work line of plan 3.6.
+      3. pyproject.toml: add "distribution/bundle/*" to package-data. The Dockerfile stays unchanged.
       4. distribution/cli.py: `export` writes the tar of plan 3.2 to stdout (bundle files read with
          importlib.resources; the `khctl` member of releases/<version>/ is added by p4: until then export skips a
          missing bundle/khctl silently, and the wrapper text is a module constant). `version` already exists.
-      5. src/knowledge_hub/cli.py: `daily --every SECONDS` per plan 3.13 (copy the loop and signal handling of
-         `kh directory sync --every` in src/knowledge_hub/directory/cli.py).
+      5. src/knowledge_hub/cli.py: `daily --every SECONDS` per plan 3.13, with the signal mechanism written there
+         (the loop shape of `run_every` in src/knowledge_hub/directory/sync.py is a guide; it has no signal handling
+         and its config watcher is not copied).
       6. tests/unit/test_distribution_bundle.py: test_internal_networks (every network but egress internal),
          test_no_secret_values (copy the pattern of test_compose_example_has_no_secret_values in
          tests/unit/test_deploy_files.py), test_compose_has_no_version_literal (no `:` followed by a digit in any
@@ -541,7 +543,7 @@ phases:
          test_every_secret_declared, test_kh_example_copy_identical, test_export_tar_members (members and modes of
          plan 3.2), test_bundle_is_package_data (importlib.resources finds compose.yaml).
          tests/unit/test_cli_daily_every.py: test_daily_every_range (59 and 604801 exit 2), test_daily_every_loops
-         (monkeypatch the daily run and the sleep; two iterations then a stop).
+         (monkeypatch the daily run; SECONDS patched short; two iterations then `stop` set; exit 0).
       7. `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit`.
       Stop with status=blocked if compose interpolation of `${KH_BIND_ADDRESS}` inside `ports:` cannot be
       expressed in the long or short port syntax as written in plan 3.6.
@@ -584,6 +586,7 @@ phases:
          test_missing_field_fails_closed (`garage: unexpected response from /v2/GetClusterStatus: missing nodes`),
          test_two_nodes_refused, test_plan_is_read_only (no POST). tests/unit/test_distribution_status.py:
          test_all_ok_exit_0, test_failing_container_exit_1, test_json_output_shape, test_public_bind_warns,
+         test_embedding_dimension_checked (MockTransport answering 768 dimensions gives `fail embedding`),
          test_exception_becomes_fail_with_redacted_detail (fake checks; no database).
       6. `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit`.
       Stop with status=blocked if `knowledge_hub.db.migrate.pending` does not exist under that name.
@@ -592,6 +595,7 @@ phases:
       - "Scenario 'Unexpected admin answer fails closed': test_missing_field_fails_closed passes"
       - "Scenario 'Failing component sets exit 1': test_failing_container_exit_1 passes"
       - "Scenario 'Machine-readable status': test_json_output_shape passes"
+      - "`.venv/bin/python -m pytest -q tests/unit/test_distribution_status.py -k test_embedding_dimension_checked` passes"
       - "`.venv/bin/python -m pytest -q -m unit` passes"
 
   - id: p4-khctl-core
@@ -604,7 +608,8 @@ phases:
       - tests/support/fake_docker.sh
     brief: |
       Read first: README.md, docs/plans/112/plan.md sections 3.2, 3.4, 3.6, 3.10 (reset only) and 3.11
-      1. bundle/khctl: POSIX sh per plan 3.11 with the commands setup, up, down, restart, status, logs,
+      1. bundle/khctl: POSIX sh per plan 3.11 with the helpers `release_image` and `version_key` exactly as written there (every
+         `docker run <hub image>` uses `release_image`), the commands setup, up, down, restart, status, logs,
          config check, reset, version, help, the preconditions, lock, ensure_secret, the lost-secret check, the
          external secret check and placeholders, render (plan 3.6 invocation) and every message of plan 3.11 and
          3.4 verbatim. backup, restore, upgrade and rollback print `khctl: <command> is not available yet` and exit
@@ -625,7 +630,9 @@ phases:
          test_lost_secret_with_data_refused, test_missing_external_secret_named, test_setup_order (the logged
          docker calls follow plan 3.11 steps 6 to 12 in order), test_setup_fails_when_status_fails,
          test_lock_refuses_second_run, test_reset_needs_yes, test_down_never_removes_volumes (no `-v`),
-         test_no_secret_on_command_line (no logged line contains a generated value).
+         test_no_secret_on_command_line (no logged line contains a generated value),
+         test_release_image_from_directory (no KHCTL_IMAGE: gen-secret runs `ghcr.io/tkcs-lab/knowledge-hub:<dir name>`),
+         test_version_key_reads_versions_json.
       4. `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit`.
       Stop with status=blocked if a step of plan 3.11 needs a bash feature.
     acceptance:
@@ -666,13 +673,14 @@ phases:
          retention keeps the `KH_BACKUP_KEEP` newest regular archives, read with
          `sed -n "s/^KH_BACKUP_KEEP='\([0-9]*\)'$/\1/p" "$KHCTL_HOME/generated/compose.env"`; pre-upgrade archives are never deleted).
          Extend tests/support/fake_docker.sh for `exec -T postgres pg_dump` (writes `dump`) and `pg_restore`.
-      6. Tests: tests/unit/test_distribution_backup.py (S3 stub object with list/get/put, a fake connection or the
-         test Postgres via the integration marker when the query is needed): test_manifest_lists_every_member,
+      6. Tests: tests/unit/test_distribution_backup.py (S3 stub object with list/get/put and a fake connection
+         class that answers the reference and role queries from fixed rows; no database): test_manifest_lists_every_member,
          test_missing_object_fails_backup, test_verify_rejects_checksum_mismatch,
          test_verify_rejects_newer_migration, test_verify_rejects_foreign_archive.
          tests/integration/test_distribution_restore.py (copy fixtures of tests/integration/test_setup_postgres.py):
          test_prepare_recreates_empty_database_and_roles, test_bi_roles_recreated_without_login,
-         test_restore_round_trip (pg_dump -Fc of a database with a document, a revision, a hub key and an audit
+         test_reference_check_on_real_schema (the four reference queries of plan 3.9 run against the migrated test
+         database and find a missing object), test_restore_round_trip (pg_dump -Fc of a database with a document, a revision, a hub key and an audit
          event via `pg_dump` and `pg_restore` binaries when present, else skip with reason "pg tools missing").
          tests/unit/test_khctl.py: test_backup_restarts_writers_after_failure, test_restore_needs_yes,
          test_backup_retention_keeps_pre_upgrade.
@@ -704,7 +712,8 @@ phases:
          `$FAKE_EXPORT_VERSION` (khctl copy of the repository file, compose.yaml, examples, VERSIONS.json with
          `postgres_major` from `$FAKE_PG_MAJOR`, default 16).
       3. tests/unit/test_khctl_upgrade.py: test_downgrade_refused, test_same_version_is_noop,
-         test_invalid_config_aborts_before_change (render exit 2: `current` unchanged, no backup call),
+         test_invalid_config_aborts_before_change (render exit 2: `current`, the wrapper `khctl` and `releases/`
+         unchanged, no backup call),
          test_postgres_major_change_refused, test_pre_upgrade_backup_before_switch (log order),
          test_current_switched_and_setup_run, test_rollback_without_previous, test_rollback_restores_archive.
       4. `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit`.
@@ -780,15 +789,20 @@ phases:
       2. docs/guides/runbook.md: rewrite "Backup and restore" (khctl backup/restore/reset, full backup, the
          archive is sensitive), add "Upgrade" (khctl upgrade, rollback), update "Rotating secrets" (the generated
          files; PostgreSQL superuser rotation needs ALTER ROLE as well) and "Releasing" (the bundle ships in the
-         image; release.yml unchanged). docs/guides/document-processing.md: only the lines that name
+         image; release.yml unchanged; wait until the `distribution` CI job on main has finished, because release.yml
+         refuses while a check is not completed). docs/guides/document-processing.md: only the lines that name
          compose.example.yaml.
       3. docs/reference/configuration.md: a deployment.yaml section (every key of plan 3.5), `kh distribution`
          commands (plan 3.8), `kh daily --every`, khctl commands (plan 3.11).
       4. README.md: the deployment sentence and the Documentation list point at the product install.
       5. docs/plans/112/compose-handoff.md per plan 3.17 (start with the historical-record line of
          docs/plans/58/compose-handoff.md).
-      6. `git rm deploy/compose.example.yaml deploy/backup-kh.sh`; in tests/unit/test_deploy_files.py delete the
-         tests of those two files only.
+      6. `git rm deploy/compose.example.yaml deploy/backup-kh.sh`; in tests/unit/test_deploy_files.py delete exactly
+         `SCRIPT`, `TABLES`, `COMPOSE`, `_compose`, test_backup_script_syntax, test_backup_script_content,
+         test_compose_example_has_no_secret_values, test_compose_example_networks,
+         test_compose_example_directory_service, test_compose_example_ollama_and_image,
+         test_compose_example_convert_service, test_compose_example_config_passes and test_panel_service_is_wired;
+         keep the others and drop imports that become unused.
       7. Report `docs-changed: added docs/plans/112/compose-handoff.md`. Do not edit docs/README.md.
       8. `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit`;
          `grep -rn "compose.example.yaml\|backup-kh.sh" docs README.md src tests` prints only lines under docs/plans/.
@@ -808,6 +822,7 @@ phases:
       - docs/architecture.svg
       - CHANGELOG.md
       - docs/README.md
+      - CLAUDE.md
     brief: |
       Read first: README.md, docs/README.md, docs/plans/112/plan.md sections 3.15 and 3.16, docs/plans/112/deviations.md
       1. Reconcile openspec/changes/self-contained-distribution/ with docs/plans/112/deviations.md so the deltas
@@ -832,7 +847,13 @@ phases:
          `- [Compose hand-off for plan 112](plans/112/compose-handoff.md) - what the compose repository drops and adds to run the self-contained product; read when you converge the compose repo onto khctl.`
          and change the Deployment guide row's text to
          `- [Deployment guide](guides/deployment.md) - the self-contained product: install layout, khctl setup, deployment.yaml, secrets, ports, status and verify; read when you install or change the distribution.`
-      7. `tld ops docs-index check --profile .tld/toolkit.yaml` exits 0; commit.
+         Change the runbook row's text to
+         `- [Knowledge hub runbook](guides/runbook.md) - routine tasks, alerts, moves, backup, restore and upgrade with khctl, rotation, releasing, the admin panel and the cut-over to the unified model; read when you operate the hub.`
+         and the configuration row's text to
+         `- [Knowledge hub configuration](reference/configuration.md) - every \`KH_*\` variable, every \`kh.yaml\` key, deployment.yaml, the \`kh\` commands, \`kh setup\`, \`kh distribution\` and the khctl commands; read when you add or look up a setting.`
+      7. CLAUDE.md: replace the line `- \`deploy/\`: compose example and backup script` with
+         `- \`deploy/\`: the example governance config and a rollback script; the product bundle is in \`src/knowledge_hub/distribution/bundle/\``.
+      8. `tld ops docs-index check --profile .tld/toolkit.yaml` exits 0; commit.
     acceptance:
       - "`tld ops spec validate --profile .tld/toolkit.yaml` exits 0 and `test ! -e openspec/changes/self-contained-distribution` exits 0"
       - "`tld ops sysml check --profile .tld/toolkit.yaml` and `tld ops sysml render --check --profile .tld/toolkit.yaml` exit 0"
