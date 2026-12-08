@@ -1,168 +1,195 @@
 # Deployment guide
 
-What the hub needs, which secret goes into which container, where each `kh` command runs, which jobs you schedule, and the order of the first deploy, the checks and the upgrade.
-Day-two work is in the [runbook](runbook.md); sign-in, directory and hub keys are in the [identity runbook](runbook-identity.md); every variable is in [configuration](../reference/configuration.md).
+How to install Knowledge Hub as one product: what is inside and what you bring, the install layout, the three bootstrap commands, the two configuration files, secrets, networks and published ports, the first setup, status, scheduled backups, the optional converter and the checks.
+Day-two work (backup, restore, upgrade, rotation) is in the [runbook](runbook.md); sign-in, directory and hub keys are in the [identity runbook](runbook-identity.md); every setting is in [configuration](../reference/configuration.md).
 
-## What you deploy and what you bring
+## What is inside and what you bring
 
-`deploy/compose.example.yaml` has five services:
+The release image `ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z` carries the hub and a compose bundle with the host command `khctl`. One product version pins every component:
 
 - `knowledge-hub`: `kh serve`, the HTTP app (MCP, OAuth, the review page, `/healthz`) and the job worker.
-- `knowledge-hub-directory`: `kh directory sync --every 300`, the only container that holds a directory credential. Start it only when `directory.provider` is set.
-- `knowledge-hub-panel`: `kh panel serve`, the admin panel.
-- `ollama`: embeddings with the model `bge-m3`.
-- `kh-convert`: the document converter (Docling and Tesseract), only when you process originals; see "The converter".
+- `knowledge-hub-jobs`: `kh daily --every 86400`, the scheduled maintenance, so you need no timer for it.
+- `knowledge-hub-panel`: `kh panel serve`, the admin panel (`panel.enabled`).
+- `knowledge-hub-directory`: `kh directory sync --every 300`, the only container that holds a directory credential (on when `directory.provider` in `kh.yaml` is not `none`).
+- `postgres` (PostgreSQL 16 with pgvector), `garage` (the S3 store) and `ollama` (embeddings with `bge-m3`), pinned by tag and digest.
+- `kh-convert`, the document converter, only when you set `converter.image` (see "The converter").
+- Two one-off tools, `kh-init` and `ollama-pull`, which `khctl` runs and `up` never starts.
 
-You bring: PostgreSQL, an S3-compatible store, a reverse proxy or edge, and timers (see "Scheduled jobs"). The hub needs PostgreSQL, S3, Ollama and the OIDC provider only: it has no Git server, no Git code and no webhook.
+You bring: Docker with the compose plugin (2.24 or newer, not rootless, no user-namespace remapping), an OIDC provider, a reverse proxy or edge in front of the public paths, and n8n as the only ingress. The hub has no Git server, no Git code and no webhook.
 
-This guide is a contract with that stack: this repository cannot test how you run Postgres, the store, the proxy or the timers. It states what the hub needs from each and how to see whether it is there.
+The host needs nothing else: the logic of setup, status, backup and restore runs in containers. This repository tests `khctl` with a fake `docker` and, in the CI job `distribution`, with the real stack on amd64 without sign-in; sign-in, the reverse proxy and arm64 are yours to check (see "Verify").
 
 ```
- internet --> [proxy / edge] --> knowledge-hub --+--> postgres      (db, internal)
-   n8n (hub key), Claude           |  |            +--> s3 store      (kh, internal)
- private net / access proxy        |  +------------+--> ollama        (kh, internal)
-        |                          |
-        +--> knowledge-hub-panel --+
-
- knowledge-hub-directory --> postgres (db) and the directory provider (egress)
+ internet --> [your proxy] --> 127.0.0.1:8080 knowledge-hub --+--> postgres   (db, internal)
+   n8n (hub key), Claude        127.0.0.1:8081 panel ---------+--> garage     (s3, internal)
+                                                              +--> ollama     (kh, internal)
+ knowledge-hub-jobs --> postgres, garage
+ knowledge-hub-directory --> postgres and the directory provider (egress)
  sign-in issuer (OIDC) <-- egress -- knowledge-hub, knowledge-hub-panel
- timers (yours): kh daily, kh setup plan, backup
 ```
 
-## Dependencies
+## Install layout
 
-| Component | Version | Where pinned | How verified |
-|---|---|---|---|
-| Python | `>=3.12`; image base `python:3.13-slim`; the release image is `linux/arm64` and `linux/amd64` under one tag | `pyproject.toml` `requires-python`, `Dockerfile`, `.github/workflows/release.yml` | CI runs 3.12 and 3.13 (`.github/workflows/ci.yml`) |
-| Python libraries | `mcp==2.3.0`, `ruamel.yaml>=0.18,<0.19`; the others are not pinned and there is no lockfile | `pyproject.toml` | CI installs current versions on each run |
-| PostgreSQL | 16 with pgvector (extension `vector`); roles `kh_migrator`, `kh_app`, `kh_indexer`, `kh_review`, none superuser, none `BYPASSRLS`; vector search is exact, no index. Other majors: not verified | `scripts/ensure_test_pg.sh`, `.github/workflows/ci.yml` | CI tests against it; `kh setup plan` (postgres and governance steps) |
-| Ollama | `0.40.16`, model `bge-m3`, 1024 dimensions, `mem_limit: 3g` (`KH_EMBED_PROVIDER=http` is the alternative) | `deploy/compose.example.yaml` | the setup `ollama` step |
-| S3-compatible store | path-style requests, region default `garage` (`KH_S3_REGION`); Garage in the reference deployment, version not pinned | not pinned | the setup `s3` step (put, get, delete probe) |
-| OIDC provider | Google (`KH_OIDC_HOSTED_DOMAINS` is mandatory; the directory needs the Admin SDK and domain-wide delegation) or Keycloak; ID tokens must be RS256 or ES256 | not pinned | by hand, see the [identity runbook](runbook-identity.md) |
-| Reverse proxy or edge | operator-provided, in front of the public paths; the panel sits on a private network or behind an access proxy | not pinned | by hand, not verified |
-| n8n (the only ingress) | feeds records, documents and datasets with a hub key (`Authorization: Bearer khk_<id>.<secret>`); version not pinned; support for the hub's streamable HTTP endpoint is not confirmed | not pinned | by hand |
-| Backup tools | `pg_dump`, `pg_restore`, the `aws` CLI and restic, used by `deploy/backup-kh.sh` | not pinned | not verified: the script is not run in CI |
-| Converter image | `kh-convert`, built from `Dockerfile.convert` (`python:3.13-slim`, Docling 2.156.0 pinned in `convert/requirements.txt`, torch and torchvision alone from the PyTorch CPU index via `convert/requirements-torch.txt`, Tesseract `eng` and `hun`, models baked in); the hub image does not contain it | `Dockerfile.convert`, `convert/requirements.txt`, `convert/requirements-torch.txt` | the CI job `convert-image` runs its self-test; no hashes in the requirements yet |
-| GHCR | `ghcr.io/tkcs-lab/knowledge-hub`, tags `X.Y.Z`, no `latest` | `deploy/compose.example.yaml` | `docker buildx imagetools inspect` (see "Upgrade") |
+The default home is `/opt/knowledge-hub`; `KHCTL_HOME` overrides it for one `khctl` run.
 
-The admin panel adds no component and no Python dependency. Its container needs Postgres, the hub at `KH_PANEL_HUB_URL` (`/healthz`), Ollama and the S3 store (for `setup plan`), and egress to the OIDC issuer.
+```
+/opt/knowledge-hub/
+  khctl                  wrapper that runs current/khctl
+  current -> releases/X.Y.Z
+  releases/X.Y.Z/        compose.yaml, khctl, deployment.example.yaml, kh.example.yaml, VERSIONS.json
+  deployment.yaml        host settings (0600 root)
+  config/kh.yaml         governance (owner 10001, 0640)
+  secrets/               one file per secret (0400, owner 10001)
+  generated/             rendered env files, garage.toml; never edit
+  backups/               kh-<version>-<UTC stamp>[-pre-upgrade].tar.gz (0600 root)
+```
 
-The image is the supported artefact. A wheel install takes the current versions of every dependency that `pyproject.toml` does not pin.
+`VERSIONS.json` lists every component version of the release; `khctl version` prints it.
 
-## Networks, hosts and public paths
+## Bootstrap
 
-The compose example has four networks: `db`, `kh` and `convert` are internal (no internet), `egress` is not internal.
+Three commands, on the host, as a user that may use `sudo`:
 
-| Service | Networks |
-|---|---|
-| `knowledge-hub` | `db`, `kh`, `egress` (only for the sign-in), `convert` |
-| `knowledge-hub-directory` | `db`, `egress` |
-| `knowledge-hub-panel` | `db`, `kh`, `egress` (only for the sign-in issuer) |
-| `ollama` | `kh` |
-| `kh-convert` | `convert` only: no database, no blob store, no internet |
+```bash
+sudo mkdir -p /opt/knowledge-hub
+docker run --rm ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z distribution export | sudo tar -x -C /opt/knowledge-hub
+sudo /opt/knowledge-hub/khctl setup
+```
 
-`egress` is not filtered by the example: allow only the hosts below at a proxy or firewall.
+The first `khctl setup` finds no `deployment.yaml` and no `config/kh.yaml`, writes both from the examples and exits 3. Edit them (next section), place the external secrets, and run `khctl setup` again.
 
-- Hub sign-in with Google: `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com`.
-- Directory sync with Google: `oauth2.googleapis.com` and `admin.googleapis.com`. With Keycloak: only the internal admin URL.
-- The panel needs egress to the issuer of its own sign-in (`KH_PANEL_OIDC_ISSUER`).
+`khctl` needs root (Docker access is root-equivalent and secret files are chowned). It stops with a one-line message when Docker is rootless or remaps user namespaces.
 
-The paths that may be reachable from the internet are listed in the [identity runbook](runbook-identity.md), "Public paths". Do not copy that list into a proxy rule set from here. The panel is never published on the internet: put it on a private network or behind an access proxy.
+## The two configuration files
+
+**`deployment.yaml`** holds host settings: the published address and ports, the public URLs and OIDC settings of the hub and the panel, whether the review page, the metrics endpoint, the panel and the converter are on, resource limits and how many backups to keep. Every key and its default is in [configuration](../reference/configuration.md), "deployment.yaml"; `khctl config check` validates it and `config/kh.yaml` together and prints `config: ok`. Unknown keys are refused, so a typo is an error, not a silent default.
+
+**`config/kh.yaml`** is the governance file of the [governance guide](governance.md): groups, people, authority categories and policies. Start from `kh.example.yaml` of the release (the same file as `deploy/kh.example.yaml`). The hub restarts itself within `KH_CONFIG_WATCH_SECONDS` after a valid change; the jobs service re-reads it at `khctl restart`.
+
+Settings that used to be `KH_*` variables of your compose file (`KH_PUBLIC_URL`, `KH_OIDC_*`, `KH_ALLOWED_HOSTS`, the ports) now come from `deployment.yaml`; `khctl` renders them into `generated/`. Never edit those files and never put a secret into a variable.
 
 ## Secrets
 
-Every secret is a file; the compose example mounts it at `/run/secrets/<name>` and names it in a `*_FILE` variable. What each variable means is in [configuration](../reference/configuration.md).
+Every secret is a file in `secrets/`, mounted at `/run/secrets/<name>`. `khctl setup` creates the internal ones when they are missing and never overwrites one: the five PostgreSQL passwords (`pg_superuser_password`, `pg_kh_migrator`, `pg_kh_app`, `pg_kh_indexer`, `pg_kh_review`), `garage_rpc_secret`, `garage_admin_token`, the S3 key pair (`kh_s3_access_key`, `kh_s3_secret_key`), `kh_cursor_key`, `kh_review_key`, `kh_panel_session_key`, `kh_metrics_token` and `kh_convert_token`. Each file is 0400, owned by uid 10001.
 
-| Secret file | Variable | Mounted by | Needed for |
+You place the external secrets yourself (`sudo install -m 0400 -o 10001 -g 10001 <file> /opt/knowledge-hub/secrets/<name>`); `khctl` names the one it misses and the setting that needs it, for example `khctl: secrets/kh_oidc_client_secret is missing or empty (needed by hub.oidc)`:
+
+| File | Needed when | For |
+|---|---|---|
+| `kh_oidc_client_secret` | `hub.oidc` is set | the hub's OAuth sign-in and the review page |
+| `kh_panel_oidc_client_secret` | `panel.enabled` | the panel's sign-in |
+| `kh_directory_google_key` | `directory.provider: google` | the Google directory provider |
+| `kh_directory_keycloak_secret` | `directory.provider: keycloak` | the Keycloak directory provider |
+
+For an external secret that is not needed, `khctl` creates an empty placeholder so that compose can mount every declared secret.
+
+**Who mounts what.** The PostgreSQL superuser password and the Garage admin token are mounted only into the one-off `kh-init` tool and their own component (PostgreSQL, Garage); the hub and the panel never see them. `kh-init` builds the superuser connection in memory, so no admin DSN file exists. The panel's `kh setup plan` uses the migrator password only.
+
+**The review page is one way on.** `hub.review_page: true` needs `hub.public_url` and `hub.oidc`; it turns on `kh_review_key` and `pg_kh_review`, and `khctl setup` checks the pair. Register `<hub.public_url>/review/callback` at the identity provider by hand (see the [governance guide](governance.md), "The review page").
+
+**Lost secrets.** If a generated secret is missing but the PostgreSQL or Garage volume holds data, `khctl setup` stops with `khctl: secret <name> is missing but volume <volume> holds data; restore secrets/ from your copy, or run khctl reset --yes and restore a backup`. Keep a copy of `secrets/` off the host: a backup holds no secret.
+
+## Networks and published ports
+
+The bundle has five networks: `db`, `s3`, `kh` and `convert` are internal (no internet), `egress` is not internal.
+
+| Service | Networks |
+|---|---|
+| `knowledge-hub` | `db`, `s3`, `kh`, `convert`, `egress` (sign-in) |
+| `knowledge-hub-panel` | `db`, `s3`, `kh`, `egress` (the sign-in issuer) |
+| `knowledge-hub-directory` | `db`, `egress` |
+| `knowledge-hub-jobs` | `db`, `s3` |
+| `postgres` / `garage` / `ollama` | `db` / `s3` / `kh` |
+| `kh-convert` | `convert` only: no database, no blob store, no internet |
+
+The hub and the panel are published on `hub.bind_address` at `hub.port` (default `127.0.0.1:8080`) and `panel.port` (default `127.0.0.1:8081`); point your reverse proxy at those. A bind address that is not loopback needs `public_bind: true`, and `khctl status` then shows `warn exposure`. The panel is never published on the internet: put it on a private network or behind an access proxy.
+
+`egress` is not filtered by the product: allow only the hosts below at a proxy or firewall.
+
+- Hub sign-in with Google: `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com`.
+- Directory sync with Google: `oauth2.googleapis.com` and `admin.googleapis.com`. With Keycloak: only the internal admin URL.
+- The panel needs egress to the issuer of its own sign-in.
+- Setup pulls the images and the 1.2 GB model once (`ghcr.io`, `docker.io`, `registry.ollama.ai` and their blob hosts).
+
+The paths that may be reachable from the internet are listed in the [identity runbook](runbook-identity.md), "Public paths". Do not copy that list into a proxy rule set from here.
+
+## Components
+
+| Component | Version | Where pinned | How verified |
 |---|---|---|---|
-| `pg_kh_migrator` | `KH_DB_MIGRATOR_PASSWORD_FILE` | hub, panel | `kh migrate`, `kh setup`, admin commands, `kh key`, `kh directory plan\|people\|show` |
-| `pg_kh_app` | `KH_DB_APP_PASSWORD_FILE` | hub, panel | the search and tool queries |
-| `pg_kh_indexer` | `KH_DB_INDEXER_PASSWORD_FILE` | hub, directory, panel | worker, reindex, daily, audit, directory sync |
-| `pg_kh_review` | `KH_DB_REVIEW_PASSWORD_FILE` | hub | the password of the database role `kh_review`, the only role that may publish a revision |
-| `kh_convert_token` | `KH_CONVERTER_TOKEN_FILE` (hub) and `KHC_TOKEN_FILE` (converter) | hub, kh-convert | the bearer token between hub and converter, at least 32 bytes; one file, both sides |
-| `kh_review_key` | `KH_REVIEW_KEY_FILE` | hub | signing the review page's cookies and form tokens, at least 32 bytes; turns the review page on |
-| `kh_s3_access_key` | `KH_S3_ACCESS_KEY_FILE` | hub, panel | record bodies and document revisions in the S3 store |
-| `kh_s3_secret_key` | `KH_S3_SECRET_KEY_FILE` | hub, panel | record bodies and document revisions in the S3 store |
-| `kh_cursor_key` | `KH_CURSOR_KEY_FILE` | hub, panel | signing result cursors |
-| `kh_metrics_token` | `KH_METRICS_TOKEN_FILE` | hub | `/metrics` (on only when set) |
-| `kh_oidc_client_secret` | `KH_OIDC_CLIENT_SECRET_FILE` | hub | the hub's OAuth sign-in |
-| `kh_directory_google_key` | `KH_DIRECTORY_GOOGLE_CREDENTIALS_FILE` | directory | the Google directory provider |
-| `kh_directory_keycloak_secret` | `KH_DIRECTORY_KEYCLOAK_CLIENT_SECRET_FILE` | directory | the Keycloak directory provider |
-| `kh_setup_pg_admin_dsn` | `KH_SETUP_PG_ADMIN_DSN_FILE` | panel | `kh setup`: roles, database, extension (without it the postgres step only checks) |
-| `kh_panel_oidc_client_secret` | `KH_PANEL_OIDC_CLIENT_SECRET_FILE` | panel | the panel's sign-in |
-| `kh_panel_session_key` | `KH_PANEL_SESSION_KEY_FILE` | panel | signing panel sessions |
+| Hub image | `ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z` for `linux/arm64` and `linux/amd64`, Python 3.13, no `latest` tag | `src/knowledge_hub/__init__.py`, `Dockerfile`, `.github/workflows/release.yml` | the release workflow smoke-tests both platforms |
+| PostgreSQL | 16 with pgvector; roles `kh_migrator`, `kh_app`, `kh_indexer`, `kh_review`, none superuser, none `BYPASSRLS`; vector search is exact, no index | `versions.py` (tag and digest) | `khctl status`: `database`, `migrations`, `setup` |
+| Garage | one node, layout, key and bucket `kh-blobs` created by setup, region `garage` | `versions.py` (tag and digest) | `khctl status`: `garage` |
+| Ollama | model `bge-m3:567m`, 1024 dimensions, `resources.ollama_memory` (default 3g) | `versions.py` (tag and digest; the model by tag) | `khctl status`: `embedding` |
+| OIDC provider | Google (`hosted_domains` is mandatory; the directory needs the Admin SDK and domain-wide delegation) or Keycloak; ID tokens must be RS256 or ES256 | yours | by hand, see the [identity runbook](runbook-identity.md) |
+| Reverse proxy or edge | yours, in front of the public paths | yours | by hand |
+| n8n (the only ingress) | feeds records, documents and datasets with a hub key (`Authorization: Bearer khk_<id>.<secret>`); support for the hub's streamable HTTP endpoint is not confirmed | yours | by hand |
+| Converter image | `kh-convert`, built from `Dockerfile.convert` (Docling 2.156.0 pinned in `convert/requirements.txt`, Tesseract `eng` and `hun`, models baked in); the release does not publish it | `Dockerfile.convert`, `convert/requirements.txt` | the CI job `convert-image` runs its self-test |
 
-**The review page is one way on.** Setting `KH_REVIEW_KEY_FILE` (page on) needs `KH_DB_REVIEW_PASSWORD_FILE` too and is checked at start: `KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together`, exit 2. The page and the `kh_review` connection pool exist only when both files, `KH_PUBLIC_URL` and the `KH_OIDC_*` settings are set. The password file alone is allowed (`kh setup` creates the role from it) and leaves the page off. In `deploy/compose.example.yaml` the two review entries are commented out; enable them when you want the page, and register `<KH_PUBLIC_URL>/review/callback` as a redirect URI at the identity provider by hand (see the [governance guide](governance.md), "The review page").
-
-A mounted secret file must exist, or compose fails to start the service. For the directory provider you do not use, an empty file is enough: only `directory.provider` decides which credential is read (`build_provider` in `src/knowledge_hub/directory/provider.py` builds only the provider it is given).
+The image is the supported artefact. A wheel install takes the current versions of every dependency that `pyproject.toml` does not pin and is not part of the product.
 
 ## Where each command runs
 
-| Command | Container | Database role | Extra secrets |
-|---|---|---|---|
-| `kh serve`, `kh reindex`, `kh daily`, `kh requeue-embeddings`, `kh audit list` | `knowledge-hub` | app and indexer (`kh serve` also review when the page is on) | none; needs `KH_OLLAMA_URL` (with `KH_EMBED_PROVIDER=ollama`) for `kh serve` |
-| `kh migrate`, `kh label` | one with the migrator password | migrator | none |
-| `kh group\|person` | one-off container or the panel container (like `kh setup`) | migrator | none (they run the postgres and governance steps) |
-| `kh setup` | one-off container or the panel container | migrator | setup Postgres admin DSN (optional) |
-| `kh reprocess`, `kh renditions`, `kh bench-processing` | `knowledge-hub` (needs `KH_CONVERTER_URL`, except `kh renditions` and `reprocess --cancel-queued`) | indexer | the converter token file |
-| `kh eval-search` | `knowledge-hub` | indexer | none |
-| `kh move`, `kh authority set`, `kh records restore` | `knowledge-hub`, or the panel container | migrator | the S3 secrets for `kh move`; `--by` must be in `admins` |
-| `kh key create\|list\|revoke\|set-policy`, `kh directory plan\|people\|show` | `knowledge-hub` (it has the migrator password) | migrator | none |
-| `kh directory sync` | `knowledge-hub-directory` | indexer | the directory credential; needs migration 0006 and the role `kh_indexer` |
-| `kh panel serve` | `knowledge-hub-panel` | indexer (statistics, health reads, pipeline operations) and migrator (the `migrations` health check); its subprocesses use migrator | the example mounts the setup Postgres admin DSN |
+Run a `kh` command in the service that holds what it needs, from the install directory:
 
-`kh setup` and `kh group|person` create roles and edit `kh.yaml`; the `knowledge-hub` service never mounts the setup secret, so they run in a one-off container or in the panel container.
+```bash
+cd /opt/knowledge-hub
+sudo docker compose --project-directory . -f current/compose.yaml --env-file generated/compose.env \
+  exec knowledge-hub kh key list
+```
+
+| Command | Service | Database role |
+|---|---|---|
+| `kh serve`, `kh reindex`, `kh requeue-embeddings`, `kh audit list` | `knowledge-hub` | app and indexer |
+| `kh daily` | `knowledge-hub-jobs` (every 86400 s) | app and indexer |
+| `kh key ...`, `kh directory plan\|people\|show`, `kh group\|person\|label ...`, `kh setup plan` | `knowledge-hub` (it has the migrator password) | migrator |
+| `kh reprocess`, `kh renditions`, `kh bench-processing` | `knowledge-hub` (needs the converter, except `kh renditions` and `reprocess --cancel-queued`) | indexer |
+| `kh move`, `kh authority set`, `kh records restore` | `knowledge-hub` or the panel; `--by` must be in `admins` | migrator |
+| `kh directory sync` | `knowledge-hub-directory` | indexer |
+| `kh panel serve` | `knowledge-hub-panel` | indexer and migrator |
+| `kh setup apply`, `kh migrate` | `khctl setup` runs them for you in the one-off `kh-init` tool; run them by hand only to repair, from `knowledge-hub` | migrator |
 
 ## The converter
 
-Processing of PDFs, Office files, HTML and images is optional ([document processing](document-processing.md)). Without `KH_CONVERTER_URL` the upload answers 503 and nothing else changes.
+Processing of PDFs, Office files, HTML and images is optional ([document processing](document-processing.md)). Without a converter the upload answers 503 and nothing else changes. The release does not publish the converter image; you build it.
 
-1. **Build the image** from a checkout of the tag you run, on the host that will run it (arm64 on the Mac mini; the first build takes 10 to 20 minutes): `docker build -f Dockerfile.convert -t kh-convert:X.Y.Z .`. The build downloads the Docling layout and table models and the `BAAI/bge-m3` tokenizer into `/opt/kh-convert/models`, writes their checksums to `models.sha256`, and sets `HF_HUB_OFFLINE=1`, so **the model download happens at build time and never at run time**. Check it without the network: `docker run --rm --network none --entrypoint python kh-convert:X.Y.Z -m kh_convert.selftest` (it needs no token: it converts one bundled PDF with Hungarian text and prints `selftest: ok`, the versions and the peak resident memory).
-2. **Secret.** Create `kh_convert_token` (for example `openssl rand -hex 32`), at least 32 bytes, and mount it in `kh-convert` (`KHC_TOKEN_FILE`) and in `knowledge-hub` (`KH_CONVERTER_TOKEN_FILE`). Rotate it by replacing the file and restarting both.
-3. **Network and limits.** `kh-convert` sits only on the internal network `convert`, which only `knowledge-hub` shares: it has no database, S3 or internet access. It runs read-only with all capabilities dropped, `mem_limit: 7g`, `pids_limit: 256` and `cpus: 6`; one conversion at a time, each in a child process that is killed above `KHC_MEMORY_BYTES` (6 GiB resident). Size `mem_limit` to your host next to Ollama's 3 GB.
-4. **Hub settings.** Uncomment `KH_CONVERTER_URL: http://kh-convert:8090`, `KH_CONVERTER_TOKEN_FILE` and the secret in `knowledge-hub`, set `KH_ALLOWED_HOSTS` to the internal host n8n uses (uploads are refused on the public host and when `KH_ALLOWED_HOSTS` is empty), and restart. `kh serve` then runs the processing lane.
-5. **Policy and key.** Add a processed content type to a document policy ([governance](governance.md)), `kh setup apply`, and give the workflow's key the tool `upload` (`kh key create ... --tools upload,sync_document,...`).
+1. **Build the image** from a checkout of the tag you run, on the host that will run it (the first build takes 10 to 20 minutes): `docker build -f Dockerfile.convert -t kh-convert:X.Y.Z .`. The build downloads the Docling layout and table models and the `BAAI/bge-m3` tokenizer into `/opt/kh-convert/models` and sets `HF_HUB_OFFLINE=1`, so **the model download happens at build time and never at run time**. Check it without the network: `docker run --rm --network none --entrypoint python kh-convert:X.Y.Z -m kh_convert.selftest` (it prints `selftest: ok`, the versions and the peak resident memory).
+2. **Turn it on.** Set `converter.image: kh-convert:X.Y.Z` in `deployment.yaml` (and `resources.converter_memory` for your host next to Ollama's), then `khctl setup` or `khctl up`. `khctl` renders `KH_CONVERTER_URL`, the token and the compose profile `convert`; the token is the generated `kh_convert_token`, shared by both sides. Rotate it by replacing the file and `khctl restart`.
+3. **Network and limits.** `kh-convert` sits only on the internal network `convert`, which only `knowledge-hub` shares. It runs read-only with all capabilities dropped, `pids_limit: 256` and `cpus: 6`; one conversion at a time, each in a child process killed above 6 GiB resident.
+4. **Hub settings.** Uploads are refused on the public host and when `KH_ALLOWED_HOSTS` is empty; add the internal host n8n uses to `hub.allowed_hosts`.
+5. **Policy and key.** Add a processed content type to a document policy ([governance](governance.md)), apply it, and give the workflow's key the tool `upload` (`kh key create ... --tools upload,sync_document,...`).
 
 Upgrade of the converter: [runbook](runbook.md), "Document processing".
 
-## Scheduled jobs
+## First setup
 
-This repository ships none of these timers; your stack provides them.
+`khctl setup` runs, in order: render and validate the two files; create the generated secrets and check the external ones; pull the pinned images; pull the embedding model once (Ollama sits on an internal network, so a one-off container does it); start PostgreSQL, Garage and Ollama; create the Garage layout, key and bucket; create the database roles and the `vector` extension and apply the migrations; with a directory provider run `kh directory sync --once` and then the rest of `kh setup apply` (the governance step needs the snapshot); start every service; print the status. It is idempotent: a second run on a running product changes nothing and ends `ok`.
 
-- `kh daily`: once a day. It also deletes withdrawn documents older than `KH_DOCUMENT_PURGE_DAYS`, with their revisions, blobs and derived artifacts, and uploads that were never used (`KH_UPLOAD_TTL_HOURS`).
-- `kh setup plan`: as a drift alarm, alert on exit 1 or 2 (it reports `governance:` lines when `kh.yaml` and the database copy of authority, policies and approvers differ).
-- The `knowledge-hub-directory` service (`kh directory sync --every 300`), when a provider is set. It also refreshes the approvers the review page checks.
-- `deploy/backup-kh.sh` and the backup of documents (see "Backup and restore").
+Exit codes: 0 done, 1 finished but the status is not ok (read the lines above it), 2 a precondition or configuration error, 3 the example files were written. After it:
 
-**Restarts.** `kh serve` exits with code 75 within `KH_CONFIG_WATCH_SECONDS` plus a debounce after a valid change of `kh.yaml` (not of `admins` or comments); `restart: unless-stopped` brings it back. `kh directory sync --every` exits with code 75 as well, but it polls the file once per sleep and debounces over two polls, so it restarts one to two sync intervals after the change (5 to 10 minutes at 300). `KH_CONFIG_WATCH_SECONDS` only switches that watch on (above 0). With `directory.provider: none` the sync exits 0 with a note and `unless-stopped` restarts it in a loop: start the service only when a provider is set.
+1. `khctl status` prints one line per check; every line must be `ok` (the `exposure` line is `warn` only when you published on a non-loopback address).
+2. Create the hub keys, `kh key create ... --policy P` for every workflow, as the [governance guide](governance.md) says.
+3. Set up sign-in, the directory and the keys as the [identity runbook](runbook-identity.md) says. For the review page also register `<hub.public_url>/review/callback` at the identity provider. For the panel see [runbook](runbook.md), "Admin panel".
 
-## First deploy
+## Status
 
-On an empty database `kh directory sync --once` cannot run first: the role `kh_indexer`, the database and the function `kh.directory_snapshot_put` (migration 0006) do not exist yet. The order is:
+`khctl status [--json]` checks `containers`, `images` (every kh service runs the release image), `database`, `migrations`, `setup` (the drift alarm of `kh setup plan`), `embedding` (the model answers 1024 dimensions), `garage`, `hub`, `panel` and `exposure`, and exits 1 when any is `fail`. Use it as the alarm of a monitor; `khctl logs [service]` shows the last 200 lines.
 
-1. **Prepare.**
-   - Have Postgres, the S3 store and Ollama running.
-   - Write the secret files of "Secrets", including `pg_kh_review` (the `kh_review` password).
-   - Copy `deploy/kh.example.yaml` to `./config/kh.yaml` next to the compose file and edit it: groups, people, and the `authority:` and `policies:` sections of the [governance guide](governance.md).
-   - Pull the Ollama model with a one-off container that shares the volume `kh-ollama-models`:
+## Scheduled backups
 
-   ```bash
-   docker run --rm -v kh-ollama-models:/root/.ollama --entrypoint sh ollama/ollama:0.40.16 \
-     -c 'ollama serve >/dev/null 2>&1 & until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull bge-m3'
-   ```
+The product ships no host timer. Run `khctl backup` from root's cron or a systemd timer, for example daily:
 
-   This runs before the first setup because Ollama sits on the internal `kh` network and cannot download the model. Otherwise the setup `ollama` step fails, the later steps are skipped and `kh setup apply` exits 2. Until the model is available embedding fails; run `kh reindex` and `kh requeue-embeddings` afterwards. To measure speed: `docker compose exec -T knowledge-hub python - --count 200 < scripts/bench_embed.py` prints chunks per second.
-2. **Plan the database.** `kh setup plan --only postgres --config config/kh.yaml`. This step assumes the setup Postgres admin DSN (`KH_SETUP_PG_ADMIN_DSN_FILE`), which a first deploy needs unless the roles and the database already exist. With it, expect `+` lines for the roles (`kh_review` included) and the database, exit 1; without it the step prints `!` lines and exits 2. A full `kh setup plan` on an empty server exits 2 and prints `setup: labels: <error>`, because the labels step cannot connect to the missing database.
-3. **Apply.** With a directory provider: `kh setup apply --only postgres --config config/kh.yaml`, then `kh directory sync --once`, then `kh setup apply --config config/kh.yaml`. Without a provider: `kh setup apply --config config/kh.yaml`. The postgres step creates the four roles and applies the migrations (migration 0012 grants to `kh_review`, so the role must exist before `kh migrate` runs alone); the governance step writes the authority categories, the policies and the effective approvers. A plain `kh setup apply` with a provider set and no snapshot ends with `! directory: snapshot missing` and exit 2, and directory-only approvers are missing until the next apply or sync.
-4. **Plan again.** `kh setup plan --config config/kh.yaml`: only `i` lines, exit 0.
-5. **Start the services.** `kh serve` (the image does it; the worker always runs: it indexes documents and embeds records. `/healthz` answers `ok` once the server is up), the sync service when a provider is set, and the panel when you want it (first start: [runbook](runbook.md), "Admin panel").
-6. **Keys.** `kh key create ... --policy P` for every workflow, as the [governance guide](governance.md) says.
-7. **Identity.** Set up sign-in, the directory and hub keys as the [identity runbook](runbook-identity.md) says. For the review page also register `<KH_PUBLIC_URL>/review/callback` at the identity provider.
+```
+17 2 * * * root /opt/knowledge-hub/khctl backup
+```
+
+A backup stops the hub, the panel, the directory service and the jobs service while it runs and starts them again afterwards, so pick a quiet hour. `backup.keep` (default 7) archives are kept in `backups/`. The archive holds all knowledge and the hash of every hub key; copy it off the host and treat it as sensitive. What it holds and how to restore it: [runbook](runbook.md), "Backup and restore".
 
 ## Verify
 
-After the first deploy:
+After the first setup:
 
+- `khctl status` shows every check `ok`, and a second `khctl setup` changes nothing.
 - A second `kh setup plan` shows only `i` lines.
 - Run a workflow that calls `sync_document` under a policy with `publish: approval`; its answer carries a `review_url`. Open it, sign in as an approver, approve, and find the document with `search`.
 - Send a changed version, reject it, and check that `search` still shows the first version.
@@ -170,25 +197,14 @@ After the first deploy:
 - A listed person reads only their groups, and a person whose sign-in email is in neither `people` nor the directory reads nothing.
 - A key without a policy is refused with `no ingestion policy permits this write`.
 - Any `+`, `~` or `!` line after apply is a bug.
+- Take a backup, `khctl reset --yes`, `khctl setup`, `khctl restore <archive> --yes` on a staging host once: the approved document is back with its approval history.
 
-The search similarity floor is calibrated once after the first deploy: see [runbook](runbook.md), "Calibrating the search similarity floor".
+The search similarity floor is calibrated once after the first setup: see [runbook](runbook.md), "Calibrating the search similarity floor".
 
 ## Upgrade
 
-1. All kh services (`knowledge-hub`, `knowledge-hub-directory`, `knowledge-hub-panel`, one-off commands) run the same image tag. Pin the digest: `docker buildx imagetools inspect ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z`. There is no `latest` tag.
-2. Migration 0007 (datasets) needs the NOLOGIN role `kh_bi` first: run `kh setup apply --only postgres` with `KH_SETUP_PG_ADMIN_DSN_FILE` set (it creates `kh_bi`), or create it as a Postgres administrator with `CREATE ROLE kh_bi NOLOGIN`. There is no rollback script for 0007 (it is for a fresh deploy). BI logins (`kh dataset bi-role`, off unless `KH_BI_ENABLED=true`) reach Postgres only from the BI network: allow that network in `pg_hba` and keep it closed to the rest.
-3. `kh serve` does not check the schema. Run `kh setup apply --only postgres` (or `kh migrate`) with the new image before you restart anything.
-4. Restart `kh serve`, the sync service and the panel.
-5. `kh setup plan` expects exit 0; then run `kh reindex --check`.
-6. `kh migrate` and the postgres step refuse a database that holds a migration the image does not ship, with `database predates the baseline; a fresh install is required` (`kh serve` itself checks nothing). An older image says the same after migration 0006; the rollback is in the [identity runbook](runbook-identity.md), "Moving from PrivacyFence".
-7. The identity release (OIDC sign-in, directory, hub keys): follow the [identity runbook](runbook-identity.md), "Moving from PrivacyFence".
-8. **The release that removed Git is a reset, not a migration.** Migration 0017 deletes the pilot documents (every document the Git path stored) and every record that is not a dataset row, with their chunks, plus the move tombstones; datasets, their rows and the usage log stay. **On a database with pilot data, back up first** (see "Backup and restore"), copy any document you still need out of the old Git repositories, and follow the [runbook](runbook.md), "Cut-over to the unified model". Hub keys without a policy are refused from the moment the release runs.
-9. Without Docker: `pip install knowledge_hub-X.Y.Z-py3-none-any.whl`, then `kh setup plan --config kh.yaml`. The wheel does not pin its dependencies.
+`khctl upgrade X.Y.Z` backs up, switches to the new release and runs setup; `khctl rollback --yes` returns. The steps, the checks and the notes of earlier releases are in the [runbook](runbook.md), "Upgrade". There is no `latest` tag.
 
-## Backup and restore
+## Moving from the old compose example
 
-The backup is `deploy/backup-kh.sh`. The restore is in the [runbook](runbook.md), section "Backup and restore".
-
-**What the script dumps.** `kh.records`, the dataset catalog (`kh.datasets`, `kh.columns`, `kh.saved_queries`, `kh.dataset_syncs`, `kh.bi_roles`) and every table of schema `kh_data`, plus a mirror of the S3 bucket. **It does not dump documents, their revisions or the audit log** (`kh.documents`, `kh.document_revisions`, `kh.audit_events`), and not hub keys, OAuth state, the policy tables (they come from `kh.yaml`) or the usage log.
-
-**What an operator must do for documents.** Documents are re-fed: every document comes from an n8n workflow, so after a restore the workflows call `sync_document` again, and the documents come back as new revisions, published or waiting for approval again under their policy. What a restore therefore loses is the approval history (who approved which revision), the older revisions and the audit log. If that history matters, add `-t kh.documents -t kh.document_revisions -t kh.audit_events` to the `pg_dump` call of your copy of the script; the blob bucket is mirrored already, and the revision rows point at objects in it. This repository does not test that restore, so try it on a staging copy first. Otherwise accept re-feeding. Withdrawn documents are not re-fed.
+This product replaces the compose example and the backup script of earlier releases, which are removed. There is no migration of an existing stack: install fresh and let n8n feed again. The hand-off for the compose repository is in [the plan 112 hand-off](../plans/112/compose-handoff.md).

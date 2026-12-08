@@ -2,7 +2,7 @@
 
 The trusted core of the company knowledge layer: one MCP interface over knowledge of different authority. Every result carries its authority category and is filtered by the caller's groups inside Postgres (row-level security), not in Python. Agents reach it with OAuth (Claude connectors) or a hub key (n8n), and its tools are `search`, `get_doc`, `ingest_record`, `sync_document` and so on. It also owns structured datasets: typed tables that a workflow keeps in step with a source system (see the [feed guide](docs/guides/feeds.md)), that people find through `search` and that dashboards read with `query`.
 
-It needs PostgreSQL 16 with pgvector, an S3-compatible store, Ollama and an OIDC provider; see the [deployment guide](docs/guides/deployment.md). There is no Git server and no Git code: n8n is the only way knowledge enters.
+It ships as one self-contained product: the release image carries the hub and a compose bundle with PostgreSQL 16 and pgvector, Garage (the S3 store) and Ollama, installed with `khctl setup` (see the [deployment guide](docs/guides/deployment.md)); you bring an OIDC provider, a reverse proxy and n8n. There is no Git server and no Git code: n8n is the only way knowledge enters.
 
 ## Authority categories
 
@@ -83,7 +83,7 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 
 ## Documentation
 
-- [Deployment guide](docs/guides/deployment.md): components and dependencies, secrets, where each command runs, scheduled jobs, first deploy, verify and upgrade.
+- [Deployment guide](docs/guides/deployment.md): the product install with `khctl`: what is inside, the install layout, `deployment.yaml`, secrets, ports, first setup, status, scheduled backups, the converter and verify.
 - [Governance guide](docs/guides/governance.md): authority categories, ingestion policies with one example per publication mode, the review page and the audit log.
 - [Feed guide](docs/guides/feeds.md): feed datasets, records and documents from n8n, with the Git repository pattern and the Salesforce reference recipe.
 - [Design](docs/architecture/design.md): authority and policies, revisions, the access model, schema, search and rejected alternatives.
