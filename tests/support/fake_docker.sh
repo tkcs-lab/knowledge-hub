@@ -6,6 +6,8 @@
 # FAKE_EXPORT_VERSION, FAKE_PG_MAJOR (default 16) and FAKE_KHCTL_SRC (the khctl copied into the export) for
 # `distribution export`; pg_dump and pull log the target of $KHCTL_HOME/current.
 echo "$*" >>"$FAKE_DOCKER_LOG"
+# FAKE_FAIL_MATCH: a substring of the argv; a call that holds it exits 1.
+[ -z "${FAKE_FAIL_MATCH:-}" ] || case " $* " in *"$FAKE_FAIL_MATCH"*) exit 1 ;; esac
 case "$1" in
   pull)
     echo "current-at-pull $(readlink "$KHCTL_HOME/current")" >>"$FAKE_DOCKER_LOG"

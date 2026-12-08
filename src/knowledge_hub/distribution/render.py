@@ -56,8 +56,12 @@ def _bool(value: bool) -> str:
     return "true" if value else "false"
 
 
+def _host_address(address: str) -> str:
+    return f"[{address}]" if ":" in address else address
+
+
 def _host_port(address: str, port: int) -> str:
-    return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
+    return f"{_host_address(address)}:{port}"
 
 
 def _oidc(prefix: str, path: str, oidc: OidcConfig, secret: str) -> dict[str, str]:
@@ -113,7 +117,7 @@ def render(
         "KH_OLLAMA_IMAGE": versions.OLLAMA_IMAGE,
         "KH_CONVERTER_IMAGE": _safe("converter.image", converter or ""),
         "KH_EMBED_MODEL": versions.EMBED_MODEL,
-        "KH_BIND_ADDRESS": _safe("hub.bind_address", hub.bind_address),
+        "KH_BIND_ADDRESS": _host_address(_safe("hub.bind_address", hub.bind_address)),
         "KH_HUB_PORT": str(hub.port),
         "KH_PANEL_PORT": str(panel.port),
         "KH_OLLAMA_MEMORY": _safe("resources.ollama_memory", deployment.resources.ollama_memory),

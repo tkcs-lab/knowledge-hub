@@ -4,11 +4,13 @@
 # Environment (none of them is a secret):
 #   KHCTL_HOME   install directory, default /opt/knowledge-hub
 #   KHCTL_IMAGE  hub image reference replacing the release image (CI and tests only)
+#   KHCTL_TEST=1 TEST ONLY: without it the two hooks below are ignored
 #   KHCTL_UID    TEST ONLY: replaces `id -u` in the root check
 #   KHCTL_CHOWN  TEST ONLY: replaces `chown` (default chown)
 set -eu
 
 H="${KHCTL_HOME:-/opt/knowledge-hub}"
+[ "${KHCTL_TEST:-}" = 1 ] || { KHCTL_UID=""; KHCTL_CHOWN=""; }
 CHOWN="${KHCTL_CHOWN:-chown}"
 SELF_DIR="$(cd -P "$(dirname "$0")" && pwd)"
 HUB_UID=10001
@@ -60,7 +62,7 @@ cleanup() {
   fi
   [ -z "${WORK:-}" ] || rm -rf "$WORK"
   [ -z "${PARTIAL:-}" ] || rm -f "$PARTIAL"
-  [ -z "${NEW_REL:-}" ] || rm -rf "$NEW_REL" "$H/generated.check" "$H/current.new"
+  [ -z "${NEW_REL:-}" ] || rm -rf "$NEW_REL" "$NEW_REL.tar" "$H/generated.check" "$H/current.new"
   rm -rf "$H/.khctl.lock"
   exit "$rc"
 }
@@ -223,12 +225,17 @@ ensure_current() {
   fi
 }
 
+# same_fs <directory>: $H/backups (root only, 0700) must share a filesystem with <directory> for the rename.
+same_fs() {
+  mkdir -p "$H/backups" && chmod 700 "$H/backups" && $CHOWN 0:0 "$H/backups"
+  [ "$(stat -c %d "$H/backups")" = "$(stat -c %d "$1")" ] || die 1 "khctl: $H/backups and $1 are on different filesystems; the atomic rename needs one"
+}
+
 # safe_write <src> <dst> <mode> <owner>: root write into a directory the panel (uid 10001) can write.
 # Staged in $H/backups (root only, 0700) under a mktemp (O_EXCL) name, then renamed over dst: the rename
 # replaces a symlink at dst; nothing but that rename touches dst's directory.
 safe_write() {
-  mkdir -p "$H/backups" && chmod 700 "$H/backups" && $CHOWN 0:0 "$H/backups"
-  [ "$(stat -c %d "$H/backups")" = "$(stat -c %d "$(dirname "$2")")" ] || die 1 "khctl: $H/backups and $(dirname "$2") are on different filesystems; the atomic rename needs one"
+  same_fs "$(dirname "$2")"
   tmp="$(mktemp "$H/backups/.stage.XXXXXX")" || die 1 "khctl: cannot create a staging file in $H/backups"
   { cat "$1" >"$tmp" && chmod "$3" "$tmp" && $CHOWN -h "$4" "$tmp" && mv -T "$tmp" "$2"; } ||
     { rm -f "$tmp"; die 1 "khctl: cannot write $2"; }
@@ -261,6 +268,7 @@ cmd_setup() {
   mkdir -p "$H"
   ensure_current
   ensure_dirs
+  same_fs "$H/config"
   wrote=0
   write_example "$H/deployment.yaml" deployment.example.yaml 0600 0:0 && wrote=1
   write_example "$H/config/kh.yaml" kh.example.yaml 0640 "$HUB_UID:$HUB_UID" && wrote=1
@@ -369,6 +377,7 @@ do_backup() {
   stop_writers
   make_work "$stamp"
   compose exec -T postgres pg_dump -Fc -U postgres -d kh >"$WORK/db.dump" </dev/null
+  $CHOWN "$HUB_UID:$HUB_UID" "$WORK/db.dump"
   work_run "$stamp" backup
   mkdir "$WORK/reference"
   cp "$H/deployment.yaml" "$WORK/reference/deployment.yaml"
@@ -408,18 +417,27 @@ cmd_restore() {
   [ "$yes" = 1 ] || die 2 "khctl: restore replaces every document, record and key; repeat with --yes"
   [ -f "$archive" ] || die 2 "usage: khctl restore <archive> --yes"
   lock
+  same_fs "$H/config"
   [ -f "$H/generated/compose.env" ] || render
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   make_work "$stamp"
-  tar -C "$WORK" -xzf "$archive"
+  tar --no-same-owner --no-same-permissions -C "$WORK" -xzf "$archive"
+  [ -z "$(find "$WORK" ! -type f ! -type d)" ] || die 1 "restore: the archive holds a member that is not a regular file or directory; refusing it"
   $CHOWN -R "$HUB_UID:$HUB_UID" "$WORK"
   work_run "$stamp" verify
   render
+  # the writers come back if a failure happens before the database is replaced; after restore-prepare
+  # the data is half replaced, so the hub stays stopped and the operator reruns khctl restore
+  WRITERS="$(writers)"
   stop_writers
   compose up -d --wait postgres garage
+  WRITERS=""
   work_run "$stamp" restore-prepare
   compose exec -T postgres pg_restore --exit-on-error --single-transaction -U postgres -d kh <"$WORK/db.dump"
   work_run "$stamp" restore-objects
+  # kh-init could write the work directory: take it back and accept only a regular, non-symlink source
+  $CHOWN -R 0:0 "$WORK"
+  [ -f "$WORK/config/kh.yaml" ] && [ ! -L "$WORK/config/kh.yaml" ] || die 1 "restore: config/kh.yaml in the archive is not a regular file"
   # a symlink at config/kh.yaml (the panel can plant one) is replaced by the rename, never written through
   if [ -f "$H/config/kh.yaml" ] && [ ! -L "$H/config/kh.yaml" ]; then
     safe_write "$H/config/kh.yaml" "$H/backups/kh.yaml.before-restore" 0600 0:0
@@ -443,7 +461,11 @@ cmd_upgrade() {
   rm -rf "$NEW_REL"
   mkdir -p "$NEW_REL"
   docker pull "$UPGRADE_IMAGE"
-  docker run --rm --network none "$UPGRADE_IMAGE" distribution export | tar -x -C "$NEW_REL"
+  # a file, not a pipe: POSIX sh has no pipefail, so a failed docker run would go unnoticed
+  docker run --rm --network none "$UPGRADE_IMAGE" distribution export >"$NEW_REL.tar" ||
+    die 1 "upgrade: exporting the release from $UPGRADE_IMAGE failed"
+  tar -x -C "$NEW_REL" -f "$NEW_REL.tar"
+  rm -f "$NEW_REL.tar"
   render_to "$H/generated.check"
   a="$(version_key "$H/current/VERSIONS.json" postgres_major)"
   b="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" postgres_major)"
@@ -472,6 +494,7 @@ cmd_rollback() {
     die 2 "khctl: release $prev or archive $archive from .previous is missing"
   ln -s "releases/$prev" "$H/current.new"
   mv -T "$H/current.new" "$H/current"
+  mv -f "$H/.previous" "$H/.previous.used"
   unlock
   exec "$H/current/khctl" restore "$archive" --yes
 }

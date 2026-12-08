@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from knowledge_hub.config import KhConfig, load_config
 from knowledge_hub.config_watch import EXIT_RESTART, watch
 from knowledge_hub.settings import Settings, load_settings
+from knowledge_hub.setup.steps import _message
 
 COMMANDS = ("serve", "migrate")
 JOB_COMMANDS = ("daily", "requeue-embeddings")
@@ -134,7 +135,7 @@ async def _daily_every(deps: Any, seconds: float) -> int:
             try:
                 await _daily(deps)
             except Exception as exc:
-                print(f"daily: {type(exc).__name__}: {exc}", flush=True)
+                print(f"daily: {type(exc).__name__}: {_message(exc)}", flush=True)
             try:
                 await asyncio.wait_for(stop.wait(), seconds)
             except TimeoutError:

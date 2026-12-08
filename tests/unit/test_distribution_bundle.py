@@ -145,3 +145,12 @@ def test_export_tar_members():
         assert all(n == "khctl" or n.startswith(prefix) for n in members)
         text = tar.extractfile(prefix + "VERSIONS.json").read().decode()
         assert f'"product": "{versions.PRODUCT}"' in text
+
+
+def test_tool_services_are_hardened():
+    services = _compose()["services"]
+    for name in ("kh-init", "ollama-pull"):
+        assert services[name]["cap_drop"] == ["ALL"], name
+        assert services[name]["security_opt"] == ["no-new-privileges:true"], name
+    assert services["kh-init"]["read_only"] is True
+    assert services["kh-init"]["tmpfs"] == ["/tmp"]

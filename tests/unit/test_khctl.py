@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tarfile
@@ -42,8 +43,11 @@ class Env:
         (self.home / "deployment.yaml").write_text("x: 1\n")
         (self.home / "config/kh.yaml").write_text("x: 1\n")
 
-    def run(self, *args: str, uid: str = "0", **env: str) -> subprocess.CompletedProcess[str]:
+    def run(
+        self, *args: str, uid: str = "0", hooks: bool = True, **env: str
+    ) -> subprocess.CompletedProcess[str]:
         full = {
+            **({"KHCTL_TEST": "1"} if hooks else {}),
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "KHCTL_HOME": str(self.home),
             "KHCTL_UID": uid,
@@ -418,3 +422,106 @@ def test_restore_without_regular_config_says_so(env: Env, tmp_path: Path) -> Non
     assert r.returncode == 0, r.stderr
     assert "khctl: config/kh.yaml is not a regular file; no before-restore copy kept" in r.stderr
     assert not (env.home / "backups/kh.yaml.before-restore").exists()
+
+
+def test_restore_refuses_archive_with_symlink(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    archive = _archive(tmp_path)
+    work = tmp_path / "w"
+    (work / "link").symlink_to("/etc/passwd")
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(work, arcname=".")
+    r = env.run("restore", str(archive), "--yes")
+    assert r.returncode == 1
+    assert "holds a member that is not a regular file or directory" in r.stderr
+    assert not any("pg_restore" in c or " stop " in c for c in env.calls())
+
+
+def test_restore_refuses_archive_with_fifo(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    archive = _archive(tmp_path)
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(tmp_path / "w", arcname=".")
+        info = tarfile.TarInfo("pipe")
+        info.type = tarfile.FIFOTYPE
+        tar.addfile(info)
+    r = env.run("restore", str(archive), "--yes")
+    assert r.returncode == 1
+    assert "not a regular file or directory" in r.stderr
+
+
+def test_backup_hands_the_dump_to_the_hub_user(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    chown_log = tmp_path / "chown.log"
+    chown = tmp_path / "chown.sh"
+    chown.write_text(f'#!/bin/sh\necho "$*" >>{chown_log}\n')
+    chown.chmod(0o755)
+    r = env.run("backup", KHCTL_CHOWN=str(chown))
+    assert r.returncode == 0, r.stderr
+    lines = chown_log.read_text().splitlines()
+    assert any(line.startswith("10001:10001") and line.endswith("/db.dump") for line in lines)
+
+
+def test_restore_restarts_writers_on_early_failure(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes", FAKE_FAIL_MATCH="up -d --wait postgres garage")
+    assert r.returncode != 0
+    assert env.calls()[-1].endswith("up -d --no-recreate knowledge-hub knowledge-hub-jobs")
+
+
+def test_restore_leaves_writers_stopped_after_the_database_is_touched(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes", FAKE_FAIL_MATCH="pg_restore")
+    assert r.returncode != 0
+    assert not any("up -d --no-recreate" in c for c in env.calls())
+
+
+def _split_mount(env: Env) -> None:
+    shim = env.bin / "stat"
+    body = 'case "$*" in *"{}/config") echo 999 ;; *) exec /usr/bin/stat "$@" ;; esac'
+    shim.write_text("#!/bin/sh\n" + body.format(env.home) + "\n")
+    shim.chmod(0o755)
+
+
+def test_restore_checks_the_filesystem_before_stopping_anything(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    _split_mount(env)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes")
+    assert r.returncode == 1
+    assert "different filesystems" in r.stderr
+    assert not any(" stop " in c or "pg_restore" in c for c in env.calls())
+
+
+def test_setup_checks_the_filesystem_first(env: Env) -> None:
+    _split_mount(env)
+    r = env.run("setup")
+    assert r.returncode == 1
+    assert "different filesystems" in r.stderr
+    assert not any("pull" in c or "distribution" in c for c in env.calls())
+
+
+def test_restore_takes_the_work_directory_back_and_refuses_a_planted_source(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    victim = tmp_path / "victim"
+    victim.write_text("host secret\n")
+    shim = tmp_path / "chown.sh"
+    plant = 'rm -f "$3/config/kh.yaml"; ln -s {} "$3/config/kh.yaml"'
+    body = 'if [ "$1" = -R ] && [ "$2" = 0:0 ] && [ -d "$3/config" ]; then ' + plant + "; fi"
+    shim.write_text("#!/bin/sh\n" + body.format(victim) + "\n")
+    shim.chmod(0o755)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes", KHCTL_CHOWN=str(shim))
+    assert r.returncode == 1
+    assert "config/kh.yaml in the archive is not a regular file" in r.stderr
+    assert (env.home / "config/kh.yaml").read_text() == "x: 1\n"
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="the real chown needs root")
+def test_test_hooks_are_ignored_without_khctl_test(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    log = tmp_path / "chown.log"
+    shim = tmp_path / "chown.sh"
+    shim.write_text(f'#!/bin/sh\necho "$*" >>{log}\n')
+    shim.chmod(0o755)
+    r = env.run("backup", hooks=False, KHCTL_CHOWN=str(shim))
+    assert r.returncode == 0, r.stderr
+    assert not log.exists()

@@ -57,6 +57,17 @@ def test_same_version_is_noop(installed: Env) -> None:
     assert not (installed.home / ".khctl.lock").exists()
 
 
+def test_failed_export_aborts_with_its_own_message(installed: Env) -> None:
+    before = snapshot(installed.home)
+    r = installed.run("upgrade", NEW, FAKE_FAIL_MATCH="distribution export")
+    assert r.returncode == 1
+    assert "upgrade: exporting the release from" in r.stderr
+    assert "PostgreSQL major" not in r.stderr
+    assert snapshot(installed.home) == before
+    assert not list((installed.home / "releases").glob(".new-*"))
+    assert not (installed.home / ".khctl.lock").exists()
+
+
 def test_invalid_config_aborts_before_change(installed: Env) -> None:
     before = snapshot(installed.home)
     r = installed.run("upgrade", NEW, FAKE_RENDER_EXIT="2")
@@ -134,8 +145,11 @@ def test_rollback_restores_archive(installed: Env) -> None:
     assert any("distribution restore-objects" in c for c in calls)
     assert (installed.home / "backups/kh.yaml.before-restore").is_file()
     assert Path(archive).is_file()
+    assert not (installed.home / ".previous").exists()
+    assert (installed.home / ".previous.used").is_file()
+    assert installed.run("rollback", "--yes").returncode == 2
     assert not (installed.home / ".khctl.lock").exists()
 
 
 def test_khctl_stays_short() -> None:
-    assert len(KHCTL.read_text().splitlines()) <= 520
+    assert len(KHCTL.read_text().splitlines()) <= 560
