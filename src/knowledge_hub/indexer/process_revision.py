@@ -7,9 +7,11 @@ import binascii
 import gzip
 import json
 import logging
+import time
 from dataclasses import asdict
 from typing import Any
 
+from knowledge_hub.metrics import METRICS
 from knowledge_hub.processing.artifacts import artifact_key, write_artifact
 from knowledge_hub.processing.client import ConverterRejected, ConverterTimeout
 from knowledge_hub.processing.config import config_hash
@@ -68,6 +70,7 @@ async def _fail(pool: Any, rendition_id: Any, reason: str, detail: str) -> None:
     quality = {"reasons": [reason], "metrics": {}}
     async with pool.connection() as conn, conn.transaction():
         await conn.execute(_FINISH, ("failed", _dump(quality), _dump({"error": detail}), "{}", rendition_id))
+    METRICS.rendition_final("failed")
 
 
 async def process_revision(
@@ -111,14 +114,18 @@ async def process_revision(
         await _ready(pool, rendition_id)  # idempotent: publishes or activates what an earlier run left
         return
 
+    started = time.monotonic()
     try:
         data = await read_verified(blobs, blob_key, sha256)
+        started = time.monotonic()
         resp = await client.convert(data, content_type, cfg)
     except ConverterTimeout as exc:
+        METRICS.conversion_seconds(time.monotonic() - started)
         await _fail(pool, rendition_id, "timeout_total", str(exc)[:200])
         await _ready(pool, rendition_id)
         return
     except ConverterRejected as exc:
+        METRICS.conversion_seconds(time.monotonic() - started)
         await _fail(pool, rendition_id, "converter_error", str(exc)[:200])
         await _ready(pool, rendition_id)
         return
@@ -126,6 +133,7 @@ async def process_revision(
         await _requeue(pool, rendition_id)
         raise
 
+    METRICS.conversion_seconds(time.monotonic() - started)
     markdown = normalize_extracted(resp.markdown)
     chunks = [
         {
@@ -172,3 +180,4 @@ async def process_revision(
             _FINISH, (state_out, _dump(quality), _dump(diagnostics), _dump(artifacts), rendition_id)
         )
     await _ready(pool, rendition_id)
+    METRICS.rendition_final(state_out)

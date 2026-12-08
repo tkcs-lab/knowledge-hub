@@ -16,6 +16,8 @@ REJECTION_CODES = frozenset(
     }
 )  # fmt: skip
 WRITE_FAILURE_REASONS = frozenset({"refused"})
+RENDITION_STATES = frozenset({"passed", "degraded", "failed"})
+UPLOAD_RESULTS = frozenset({"ok", "refused", "too_large", "unsupported", "busy", "unavailable"})
 JOB_STATES = ("queued", "running", "done", "failed")
 
 
@@ -36,6 +38,9 @@ class Metrics:
             self._usage_dropped = 0
             self._directory_age: float | None = None
             self._seconds: dict[str, list[float]] = {}  # tool -> [sum, count]
+            self._renditions: dict[str, int] = {}
+            self._conversion = [0.0, 0]  # [sum, count]
+            self._uploads: dict[str, int] = {}
 
     def tool_call(self, tool: str, outcome: str, seconds: float) -> None:
         outcome = outcome if outcome in TOOL_OUTCOMES else "error"
@@ -54,6 +59,21 @@ class Metrics:
         reason = reason if reason in WRITE_FAILURE_REASONS else "other"
         with self._lock:
             self._write_failures[(tool, reason)] = self._write_failures.get((tool, reason), 0) + 1
+
+    def rendition_final(self, state: str) -> None:
+        state = state if state in RENDITION_STATES else "other"
+        with self._lock:
+            self._renditions[state] = self._renditions.get(state, 0) + 1
+
+    def conversion_seconds(self, seconds: float) -> None:
+        with self._lock:
+            self._conversion[0] += max(0.0, float(seconds))
+            self._conversion[1] += 1
+
+    def upload_result(self, result: str) -> None:
+        result = result if result in UPLOAD_RESULTS else "other"
+        with self._lock:
+            self._uploads[result] = self._uploads.get(result, 0) + 1
 
     def usage_dropped(self, n: int) -> None:
         with self._lock:
@@ -76,6 +96,9 @@ class Metrics:
             rejections = sorted(self._rejections.items())
             seconds = sorted(self._seconds.items())
             failures = sorted(self._write_failures.items())
+            renditions = sorted(self._renditions.items())
+            conv_sum, conv_count = self._conversion
+            uploads = sorted(self._uploads.items())
             dropped = self._usage_dropped
             directory_age = self._directory_age
         block(
@@ -116,6 +139,30 @@ class Metrics:
             "counter",
             "Timed tool calls.",
             [(f'kh_tool_seconds_count{{tool="{_escape(t)}"}}', int(a[1])) for t, a in seconds],
+        )
+        block(
+            "kh_renditions_total",
+            "counter",
+            "Finished renditions by final state.",
+            [(f'kh_renditions_total{{state="{s}"}}', n) for s, n in renditions],
+        )
+        block(
+            "kh_conversion_seconds_sum",
+            "counter",
+            "Seconds spent in converter calls.",
+            [("kh_conversion_seconds_sum", round(conv_sum, 6))],
+        )
+        block(
+            "kh_conversion_seconds_count",
+            "counter",
+            "Converter calls timed.",
+            [("kh_conversion_seconds_count", int(conv_count))],
+        )
+        block(
+            "kh_uploads_total",
+            "counter",
+            "Upload requests by result.",
+            [(f'kh_uploads_total{{result="{r}"}}', n) for r, n in uploads],
         )
         if directory_age is not None:
             block(
