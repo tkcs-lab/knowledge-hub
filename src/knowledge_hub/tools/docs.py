@@ -23,10 +23,13 @@ from knowledge_hub.datasets.model import DATASET_RE, Dataset, to_json_value
 from knowledge_hub.mcp import errors
 from knowledge_hub.mcp.errors import ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
+from knowledge_hub.processing.artifacts import read_artifact
 from knowledge_hub.revisions.store import read_verified
 from knowledge_hub.usage import UsageEvent
 
 MAX_LIST_LIMIT = 50
+MAX_BODY_BYTES = 1048576
+NATIVE_TYPES = ("text/markdown", "text/plain")
 
 _DOC_SQL = """
 SELECT id, authority, state, audience, labels, title, review_by, stale, source, source_ref, source_url,
@@ -171,6 +174,47 @@ async def _visible_links(call: ToolCall, targets: Iterable[str]) -> list[str]:
     return [t for t in targets if t in seen]
 
 
+def _cut(text: str) -> tuple[str, bool]:
+    """``text`` cut to ``MAX_BODY_BYTES`` of UTF-8 on a character boundary, and whether it was cut."""
+    raw = text.encode()
+    if len(raw) <= MAX_BODY_BYTES:
+        return text, False
+    return raw[:MAX_BODY_BYTES].decode("utf-8", errors="ignore"), True
+
+
+async def _extracted(call: ToolCall, rev: dict[str, Any]) -> dict[str, Any]:
+    """The extracted-text fields of a processed document: the active rendition's Markdown and provenance."""
+    rendition = rev.get("rendition")
+    blobs = call.deps.blobs
+    if blobs is None:
+        raise RuntimeError("no blob store configured")
+    if rendition is None or not rendition["markdown_key"]:
+        raise kh_error("not_found", errors.NOT_FOUND)
+    async with call.conn.cursor() as cur:
+        await cur.execute("SELECT created_at FROM kh.renditions WHERE id = %s", (rendition["id"],))
+        got = await cur.fetchone()
+    ref = {"key": rendition["markdown_key"], "sha256": rendition["markdown_sha256"]}
+    markdown = await read_artifact(blobs, ref)
+    body, truncated = _cut(markdown.decode("utf-8", errors="replace"))
+    out: dict[str, Any] = {
+        "body": body,
+        "content_type": rev["content_type"],
+        "original_sha256": rev["sha256"],
+        "original_size": rev["size"],
+        "rendition": {
+            "id": rendition["id"],
+            "state": rendition["state"],
+            "quality": rendition["quality"],
+            "versions": rendition["versions"],
+            "accepted_by": rendition["accepted_by"],
+            "created_at": _iso(got[0] if got is not None else None),
+        },
+    }
+    if truncated:
+        out["truncated"] = True
+    return out
+
+
 async def _get_document(call: ToolCall, key: uuid.UUID) -> dict[str, Any]:
     row = await _one(call, _DOC_SQL, key)
     call.events.append(UsageEvent.opened(f"doc:{row['id']}"))
@@ -185,7 +229,12 @@ async def _get_document(call: ToolCall, key: uuid.UUID) -> dict[str, Any]:
     blobs = call.deps.blobs
     if blobs is None:
         raise RuntimeError("no blob store configured")
-    body = (await read_verified(blobs, rev["blob_key"], rev["sha256"])).decode("utf-8", errors="replace")
+    if rev["content_type"] in NATIVE_TYPES:
+        extra: dict[str, Any] = {"content_type": rev["content_type"]}
+        body = (await read_verified(blobs, rev["blob_key"], rev["sha256"])).decode("utf-8", errors="replace")
+    else:  # the original's bytes are never returned: the body is the extracted Markdown
+        extra = await _extracted(call, rev)
+        body = extra.pop("body")
     derived = await _visible_links(call, rev["derived_from"])
     return {
         "id": f"doc:{row['id']}",
@@ -209,6 +258,7 @@ async def _get_document(call: ToolCall, key: uuid.UUID) -> dict[str, Any]:
         "supersedes": list(row["supersedes"] or []),
         "superseded_by": f"doc:{row['superseded_by']}" if row["superseded_by"] is not None else "",
         "derived_from": derived,
+        **extra,
     }
 
 

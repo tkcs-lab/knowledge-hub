@@ -95,3 +95,23 @@ async def test_a_foreign_record_does_not_trigger_the_below_minimum_error(mcp_cli
     assert not res.is_error, res.text
     assert "only items below" not in res.text
     assert all(h["audience"] == "all" for h in res.data["hits"])
+
+
+async def test_citation_fields_of_unreadable_document_never_returned(mcp_client, seeded_db, fresh_db):
+    import psycopg
+
+    from tests.support.pg import FRESH_DB
+    from tests.support.processed import add_processed_doc
+
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        doc, rendition = add_processed_doc(conn, audience="hr", chunk_text="secretive hr scan", page_from=7)
+    for caller in (alice_all, dave_none):
+        res = await mcp_client.call(caller, "search", {"query": "secretive hr scan", "limit": 50})
+        assert not res.is_error, res.text
+        assert res.data["hits"] == [] or all(h["id"] != f"doc:{doc}" for h in res.data["hits"])
+        for needle in (rendition, "application/pdf", "Heading", doc):
+            assert needle not in res.text
+        got = await mcp_client.call(caller, "get_doc", {"id": f"doc:{doc}"})
+        assert got.is_error and rendition not in got.text and "application/pdf" not in got.text
+    res = await mcp_client.call(carol_hr, "search", {"query": "secretive hr scan"})
+    assert res.data["hits"][0]["rendition"] == rendition  # the reader does get them

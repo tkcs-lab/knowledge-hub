@@ -11,6 +11,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- `search` hits carry `content_type`, `rendition`, `extraction`, `page_from`, `page_to` and `heading_path`, null where they do not apply, so an agent can cite a page of an uploaded original; `get_doc` of a processed document returns the active rendition's extracted Markdown (cut at 1 MiB with `truncated`), `content_type`, `original_sha256`, `original_size` and the `rendition` object. The original's bytes are never returned.
 - The review page shows the extracted Markdown of an uploaded original (PDF, Office and the like) with its content type, rendition and quality reasons, and approves it with that rendition; a degraded extraction is accepted only by the explicit decision "Accept degraded extraction", and a running or failed extraction cannot be approved. The decision's CSRF token binds the rendition.
 - The `kh-convert` image (`Dockerfile.convert`, pins in `convert/requirements.txt`) with a self-test (`python -m kh_convert.selftest`) that CI runs offline in the new `convert-image` job.
 - Authority categories: the `authority:` section of `kh.yaml` (name, rank, weight, description; defaults `authoritative` 1.0, `reference` 0.7, `unverified` 0.4) copied to `kh.authority` by `kh setup apply`; documents, records and chunks carry one. New tool `list_authority` (rank, weight, description of each category). `kh authority set ID CATEGORY --by EMAIL` changes the authority of a document or record (audited).
