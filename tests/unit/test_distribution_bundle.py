@@ -154,3 +154,22 @@ def test_tool_services_are_hardened():
         assert services[name]["security_opt"] == ["no-new-privileges:true"], name
     assert services["kh-init"]["read_only"] is True
     assert services["kh-init"]["tmpfs"] == ["/tmp"]
+
+
+def test_wrapper_runs_the_release_before_current_exists(tmp_path):
+    import subprocess
+
+    out = io.BytesIO()
+    export_tar(out)
+    out.seek(0)
+    with tarfile.open(fileobj=out) as tar:
+        tar.extractall(tmp_path, filter="data")
+    stub = tmp_path / "releases" / versions.PRODUCT / "khctl"
+    stub.write_text('#!/bin/sh\necho "ran $*"\n')
+    stub.chmod(0o755)
+    assert not (tmp_path / "current").exists()
+    r = subprocess.run([str(tmp_path / "khctl"), "setup"], capture_output=True, text=True)
+    assert (r.returncode, r.stdout) == (0, "ran setup\n"), r.stderr
+    (tmp_path / "current").symlink_to(f"releases/{versions.PRODUCT}")
+    r = subprocess.run([str(tmp_path / "khctl"), "status"], capture_output=True, text=True)
+    assert (r.returncode, r.stdout) == (0, "ran status\n"), r.stderr

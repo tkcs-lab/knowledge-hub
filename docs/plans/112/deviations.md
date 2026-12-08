@@ -12,6 +12,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - None.
 - review: worker could not run tld, so roles were run by the orchestrator (none required); worker prompt named the manifest entry instead of pasting it
+- gate: CI job distribution failed on the first run: the exported wrapper khctl exec current/khctl, which does not exist before the first setup. The wrapper now runs the unpacked release when current is missing (the plan 3.2 wrapper text changed; the export still never writes current); test_wrapper_runs_the_release_before_current_exists added
 
 ## p3-garage-status
 

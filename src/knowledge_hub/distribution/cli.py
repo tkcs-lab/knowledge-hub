@@ -17,7 +17,12 @@ from knowledge_hub.distribution.secrets import KINDS, generate
 
 WRAPPER = """#!/bin/sh
 # Knowledge Hub host command; the release in use is the target of current/.
-exec "$(dirname "$0")/current/khctl" "$@"
+# Before the first setup there is no current/: run the unpacked release, which creates it.
+d="$(dirname "$0")"
+if [ ! -e "$d/current" ] && [ ! -L "$d/current" ]; then
+  for r in "$d"/releases/*/; do exec "${r}khctl" "$@"; done
+fi
+exec "$d/current/khctl" "$@"
 """
 
 # (member name relative to releases/<version>/, bundle file, mode); khctl is added by a later phase.
