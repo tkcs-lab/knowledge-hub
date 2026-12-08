@@ -51,7 +51,17 @@ def verify(dir: Path) -> int:
     manifest = _manifest(dir)
     if manifest is None:
         return _fail("restore: not a knowledge-hub backup")
-    for member, digest in manifest["members"].items():
+    members = manifest["members"]
+    required = {"db.dump", "objects.json", "config/kh.yaml"}
+    try:
+        listing = (dir / "objects.json").read_text(encoding="utf-8") if "objects.json" in members else "[]"
+        entries = json.loads(listing)
+        required |= {str(entry["file"]) for entry in entries}
+    except (OSError, ValueError, TypeError, KeyError):
+        return _fail("restore: not a knowledge-hub backup")
+    for member in sorted(required - set(members)):
+        return _fail(f"restore: the manifest does not list {member}")
+    for member, digest in members.items():
         path = _inside(dir, str(member))
         if path is None or not path.is_file() or sha256_file(path) != digest:
             return _fail(f"restore: checksum mismatch for {member}")

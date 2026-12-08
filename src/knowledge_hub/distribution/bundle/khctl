@@ -412,6 +412,7 @@ cmd_restore() {
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   make_work "$stamp"
   tar -C "$WORK" -xzf "$archive"
+  [ -z "$(find "$WORK" -type l)" ] || die 1 "restore: the archive holds a symlink; refusing it"
   $CHOWN -R "$HUB_UID:$HUB_UID" "$WORK"
   work_run "$stamp" verify
   render

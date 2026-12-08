@@ -418,3 +418,16 @@ def test_restore_without_regular_config_says_so(env: Env, tmp_path: Path) -> Non
     assert r.returncode == 0, r.stderr
     assert "khctl: config/kh.yaml is not a regular file; no before-restore copy kept" in r.stderr
     assert not (env.home / "backups/kh.yaml.before-restore").exists()
+
+
+def test_restore_refuses_archive_with_symlink(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    archive = _archive(tmp_path)
+    work = tmp_path / "w"
+    (work / "link").symlink_to("/etc/passwd")
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(work, arcname=".")
+    r = env.run("restore", str(archive), "--yes")
+    assert r.returncode == 1
+    assert "holds a symlink" in r.stderr
+    assert not any("pg_restore" in c or " stop " in c for c in env.calls())
