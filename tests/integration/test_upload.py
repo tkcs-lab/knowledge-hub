@@ -153,6 +153,17 @@ async def test_upload_of_a_pdf_under_a_policy_that_lists_it(http, mcp_client, ad
     assert again.is_error and again.text.endswith(f": {UNKNOWN_UPLOAD}")  # single use
 
 
+async def test_unchanged_upload_is_not_processing(http, mcp_client, make_key):
+    key, caller = await make_key()
+    upload = (await _post(http, key)).json()["upload"]
+    first = await mcp_client.call(caller, "sync_document", _sync_args(upload))
+    assert not first.is_error and first.data["processing"] is True, first.text
+    upload = (await _post(http, key)).json()["upload"]  # the same bytes again
+    again = await mcp_client.call(caller, "sync_document", _sync_args(upload))
+    assert not again.is_error, again.text
+    assert again.data["unchanged"] is True and again.data["processing"] is False
+
+
 async def test_upload_of_another_key_is_refused(http, mcp_client, admin, make_key):
     key, _ = await make_key()
     _, other = await make_key()
