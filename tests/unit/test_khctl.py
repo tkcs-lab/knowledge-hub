@@ -456,3 +456,17 @@ def test_backup_hands_the_dump_to_the_hub_user(env: Env, tmp_path: Path) -> None
     assert r.returncode == 0, r.stderr
     lines = chown_log.read_text().splitlines()
     assert any(line.startswith("10001:10001") and line.endswith("/db.dump") for line in lines)
+
+
+def test_restore_restarts_writers_on_early_failure(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes", FAKE_FAIL_MATCH="up -d --wait postgres garage")
+    assert r.returncode != 0
+    assert env.calls()[-1].endswith("up -d --no-recreate knowledge-hub knowledge-hub-jobs")
+
+
+def test_restore_leaves_writers_stopped_after_the_database_is_touched(env: Env, tmp_path: Path) -> None:
+    _ready(env)
+    r = env.run("restore", str(_archive(tmp_path)), "--yes", FAKE_FAIL_MATCH="pg_restore")
+    assert r.returncode != 0
+    assert not any("up -d --no-recreate" in c for c in env.calls())

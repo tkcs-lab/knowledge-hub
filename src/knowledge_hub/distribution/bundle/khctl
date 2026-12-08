@@ -417,8 +417,12 @@ cmd_restore() {
   $CHOWN -R "$HUB_UID:$HUB_UID" "$WORK"
   work_run "$stamp" verify
   render
+  # the writers come back if a failure happens before the database is replaced; after restore-prepare
+  # the data is half replaced, so the hub stays stopped and the operator reruns khctl restore
+  WRITERS="$(writers)"
   stop_writers
   compose up -d --wait postgres garage
+  WRITERS=""
   work_run "$stamp" restore-prepare
   compose exec -T postgres pg_restore --exit-on-error --single-transaction -U postgres -d kh <"$WORK/db.dump"
   work_run "$stamp" restore-objects
