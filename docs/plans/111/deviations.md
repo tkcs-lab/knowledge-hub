@@ -58,7 +58,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p9-read-citations
 
-- pending
+- worker: tests/support/processed.py (outside touches) gained the shared helper add_processed_doc so the three new test files do not each carry a copy. A native hit has heading_path "" when empty, not null; extraction is null unless the rendition state is passed or degraded.
 
 ## p10a-converter-service
 
