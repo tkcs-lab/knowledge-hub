@@ -86,7 +86,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p13-docs
 
-- pending
+- worker: Phase p13-docs: none reported by the worker. Orchestrator notes: the worker ran ruff and the unit suite only (the full suite passed after the merge, 2176 passed); the compose example pins the converter image as kh-convert:0.6.0 built locally, no registry image exists yet; the converter secret kh_convert_token is a file secret read by both services.
 
 ## p14-retire
 
