@@ -8,9 +8,11 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 - One clean break to the unified knowledge model (issue #109), with no compatibility period: tiers T0, T0a and T3 become authority categories, Forgejo is gone, documents enter only through n8n and hub keys are refused until they are bound to a policy. Migration 0017 deletes the pilot documents and every record outside datasets (datasets, mirror records and usage events are kept), so back up first. Run `kh setup apply`, not `kh migrate` alone (migration 0012 needs the `kh_review` role). Follow [the runbook](docs/guides/runbook.md), section "Cut-over to the unified model": `kh setup apply`, `kh key set-policy` for every hub key, then update the n8n workflows and skills (`min_authority`, `authority`, `sync_document`).
 - Existing clients must change in the same rollout: `search` takes `min_authority` instead of `min_tier`, hits and `get_doc` carry `authority` and `revision` instead of `tier`, `repo`, `path` and `blob_sha`, and `usage` fields are renamed.
+- `deploy/compose.example.yaml` and `deploy/backup-kh.sh` are removed (#112). Install the product with khctl (a fresh install, then re-feed through n8n).
 
 ### Added
 
+- The self-contained distribution (#112): `khctl setup`, `up`, `down`, `status`, `backup`, `restore`, `upgrade` and `rollback` run PostgreSQL 16 with pgvector 0.8.7, Garage v2.6.0 and Ollama 0.40.16 with bge-m3:567m pinned, plus `kh distribution`, `kh daily --every` with the jobs service, and full backups with documents, revisions, audit, keys and objects.
 - `kh distribution export` writes the install layout (compose bundle, examples, `VERSIONS.json`) as a tar, and `kh daily --every SECONDS` (60 to 604800) repeats the daily jobs until SIGTERM, for the new `knowledge-hub-jobs` service of the bundle (#112).
 - `kh distribution render`, `gen-secret` and `version`: the deployment configuration (`deployment.yaml`), its rendering into compose and env files, generated secrets and the pinned component versions of the self-contained distribution (#112).
 - `kh distribution bootstrap`, `setup` and `status`: the Garage layout, key and bucket are created through the admin API, the setup steps run as the PostgreSQL superuser inside `kh-init`, and `status [--json]` prints one `ok|warn|fail` line per check of the whole stack (exit 1 on any `fail`).
