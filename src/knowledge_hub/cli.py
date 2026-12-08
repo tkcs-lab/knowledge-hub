@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import signal
 import sys
 from typing import Any
 
@@ -122,6 +123,35 @@ async def _daily(deps: Any) -> int:
     return 0
 
 
+async def _daily_every(deps: Any, seconds: float) -> int:
+    """Run ``_daily`` every ``seconds`` until SIGTERM or SIGINT; a failed run does not end the loop."""
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop.set)
+    try:
+        while not stop.is_set():
+            try:
+                await _daily(deps)
+            except Exception as exc:
+                print(f"daily: {type(exc).__name__}: {exc}", flush=True)
+            try:
+                await asyncio.wait_for(stop.wait(), seconds)
+            except TimeoutError:
+                pass
+    finally:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.remove_signal_handler(sig)
+    return 0
+
+
+def _every_seconds(value: str) -> int:
+    seconds = int(value)
+    if not 60 <= seconds <= 604800:
+        raise argparse.ArgumentTypeError("must be between 60 and 604800")
+    return seconds
+
+
 async def _requeue(deps: Any) -> int:
     from knowledge_hub.jobs.requeue import requeue_embeddings
 
@@ -175,7 +205,14 @@ def main(argv: list[str] | None = None) -> int:
         if name == "serve":
             p.add_argument("--port", type=int, default=8080)
     for name in JOB_COMMANDS:
-        sub.add_parser(name)
+        p = sub.add_parser(name)
+        if name == "daily":
+            p.add_argument(
+                "--every",
+                type=_every_seconds,
+                metavar="SECONDS",
+                help="repeat every SECONDS (60 to 604800) until SIGTERM",
+            )
     sub.add_parser("setup", help="plan or apply the deployment setup (kh setup --help)")
     sub.add_parser("distribution", help="the product bundle: render, secrets, versions")
     sub.add_parser("panel", help="run the admin panel (kh panel serve)")
@@ -195,8 +232,15 @@ def main(argv: list[str] | None = None) -> int:
         "requeue-embeddings": _requeue,
     }
     if args.command in jobs:
+        run = jobs[args.command]
+        if args.command == "daily" and args.every:
+            seconds = args.every
+
+            async def run(deps: Any) -> int:
+                return await _daily_every(deps, seconds)
+
         try:
-            return asyncio.run(_with_deps(settings, config, jobs[args.command]))
+            return asyncio.run(_with_deps(settings, config, run))
         except ValueError as exc:
             print(exc, file=sys.stderr)
             return 2

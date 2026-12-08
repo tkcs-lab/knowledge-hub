@@ -11,6 +11,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- `kh distribution export` writes the install layout (compose bundle, examples, `VERSIONS.json`) as a tar, and `kh daily --every SECONDS` (60 to 604800) repeats the daily jobs until SIGTERM, for the new `knowledge-hub-jobs` service of the bundle (#112).
 - `kh distribution render`, `gen-secret` and `version`: the deployment configuration (`deployment.yaml`), its rendering into compose and env files, generated secrets and the pinned component versions of the self-contained distribution (#112).
 - Document processing for uploaded originals (PDF, DOCX, PPTX, XLSX, HTML, PNG, JPEG, TIFF) through a separate Docling converter, with renditions and a quality check, citations with page and section, and the commands and metrics below (#111).
 - `kh bench-processing DIR --out FILE` converts a folder once and writes timings, states and chunk counts as JSON lines plus a summary (file names are hashed, no text is written); `kh eval-search QUERIES.yaml --group G --out FILE` reports recall@5, recall@10 and MRR of `search` for a group, overall and by language.
