@@ -211,3 +211,8 @@ def test_render_tar_reports_config_errors(capsys):
     assert "deployment.yaml: foo: Extra inputs are not permitted" in capsys.readouterr().err
     assert render_tar(make_tar({"deployment.yaml": "version: 1\n", "config/kh.yaml": "- 1\n"}), out) == 2
     assert "config: top level must be a mapping" in capsys.readouterr().err
+
+
+def test_ipv6_bind_address_is_bracketed_for_compose_ports():
+    d = dep("hub: {bind_address: '::1', port: 9000}\n")
+    assert env(render(d, kh()), "compose.env")["KH_BIND_ADDRESS"] == "[::1]"
