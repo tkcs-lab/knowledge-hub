@@ -80,6 +80,7 @@ async def _daily(deps: Any) -> int:
         purge_documents,
         purge_identity,
         purge_records,
+        purge_uploads,
         run_daily,
     )
     from knowledge_hub.jobs.usage import purge_usage
@@ -104,6 +105,7 @@ async def _daily(deps: Any) -> int:
     print(line)
     if deps.blobs is None:
         print("documents purged: skipped (no blob store)")
+        print("uploads purged: skipped (no blob store)")
     else:
         documents, document_failures = await purge_documents(
             deps.indexer_pool, deps.blobs, deps.settings.document_purge_days
@@ -111,6 +113,11 @@ async def _daily(deps: Any) -> int:
         line = f"documents purged: {documents}"
         if document_failures:
             line += f"; document blobs failed: {document_failures}"
+        print(line)
+        expired, consumed, upload_failures = await purge_uploads(deps.indexer_pool, deps.blobs)
+        line = f"uploads purged: {expired} expired, {consumed} consumed"
+        if upload_failures:
+            line += f"; upload blobs failed: {upload_failures}"
         print(line)
     return 0
 

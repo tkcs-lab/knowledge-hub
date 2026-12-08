@@ -91,8 +91,16 @@ def test_daily_and_requeue(monkeypatch, capsys, stubs):
         return 0, 0
 
     monkeypatch.setattr(daily_mod, "purge_documents", purge_documents)
+
+    async def purge_uploads(pool, blobs):
+        assert pool == "pool" and blobs is stubs.deps.blobs
+        return 2, 1, 0
+
+    monkeypatch.setattr(daily_mod, "purge_uploads", purge_uploads)
     assert cli.main(["daily"]) == 0
-    assert capsys.readouterr().out.splitlines()[0].endswith("; records purged: 3")
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].endswith("; records purged: 3")
+    assert lines[2] == "uploads purged: 2 expired, 1 consumed"
 
 
 def test_settings_error_exits_2(monkeypatch, capsys):

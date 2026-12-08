@@ -107,11 +107,12 @@ async def test_source_sync_tools_are_flat_and_keep_their_arguments():
     sync = tools["sync_document"].input_schema
     assert set(sync["properties"]) == {
         "source", "source_ref", "title", "body", "content_type", "labels", "source_revision", "source_url",
-        "review_by", "supersedes", "derived_from", "authority",
+        "review_by", "supersedes", "derived_from", "authority", "upload",
     }
     assert set(sync["required"]) == {"source", "source_ref", "title", "body"}
     assert sync["properties"]["content_type"]["default"] == "text/markdown"
     assert sync["properties"]["authority"]["default"] == ""
+    assert sync["properties"]["upload"]["default"] == ""
     assert set(tools["withdraw_documents"].input_schema["required"]) == {"source", "source_refs"}
     listing = tools["list_source_documents"].input_schema
     assert listing["properties"]["limit"]["default"] == 500

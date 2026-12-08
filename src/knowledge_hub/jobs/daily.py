@@ -1,4 +1,4 @@
-"""``kh daily``: recompute ``stale`` on documents."""
+"""``kh daily``: recompute ``stale`` on documents and purge what has expired."""
 
 from __future__ import annotations
 
@@ -97,3 +97,31 @@ async def purge_documents(indexer_pool: Any, blobs: Any, days: int) -> tuple[int
             log.warning("document blob delete failed for %s", key)
             failed += 1
     return purged, failed
+
+
+async def purge_uploads(indexer_pool: Any, blobs: Any, days: int = 7) -> tuple[int, int, int]:
+    """Purge uploads (plan 111, 3.6); return ``(expired, consumed, blob_failures)``.
+
+    Expired, unconsumed uploads go with their blobs: the rows in one transaction, the blobs after the
+    commit. A consumption locks the row and needs ``expires_at > now()``, so a row deleted here was never
+    used by a revision. Consumed rows older than ``days`` days go without their blobs, which are now
+    revision blobs.
+    """
+    async with indexer_pool.connection() as conn, conn.transaction():
+        cur = await conn.execute(
+            "DELETE FROM kh.uploads WHERE consumed_at IS NULL AND expires_at < now() RETURNING blob_key"
+        )
+        keys = [row[0] for row in await cur.fetchall()]
+        consumed = await conn.execute(
+            "DELETE FROM kh.uploads WHERE consumed_at IS NOT NULL"
+            " AND consumed_at < now() - make_interval(days => %s::int)",
+            (days,),
+        )
+    failed = 0
+    for key in keys:
+        try:
+            await blobs.delete(key)
+        except Exception:
+            log.warning("upload blob delete failed for %s", key)
+            failed += 1
+    return len(keys), consumed.rowcount, failed
