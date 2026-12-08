@@ -293,6 +293,15 @@ async def test_upload_needs_allowed_host(app_settings, deps, make_key):
     assert deps.blobs.objects == {}
 
 
+async def test_get_on_a_wrong_host_is_404_before_the_method_check(app_settings, deps):
+    assert app_settings.public_url is None
+    async with _client(app_settings, deps) as http:
+        resp = await http.get("/ingest/upload", headers={"host": "evil.example"})
+        assert resp.status_code == 404 and resp.content == b""
+        resp = await http.get("/ingest/upload")  # the internal host: the endpoint's own 405
+        assert resp.status_code == 405 and resp.headers["allow"] == "POST"
+
+
 async def test_open_upload_cap_per_key(app_settings, deps, admin, make_key):
     key, caller = await make_key()
     other, _ = await make_key()
