@@ -52,6 +52,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p10-admin-operations
 
 - worker: The worker added web/src/admin/components/QueryState.tsx (a small loading/error helper, outside touches; scope check lists it as colliding with p4-web-shell; accepted) and a CHANGELOG.md entry (outside touches, accepted). The worker had no tld plugin, so the orchestrator ran the tld steps.
+- review: The merge had a CHANGELOG.md conflict with p6 (both added a line under Added); the orchestrator kept both lines. The issue comment 'Phase p10 merged' was posted a minute before the conflict was resolved (the merge commit followed).
 
 ## p11-admin-directory-pages
 
