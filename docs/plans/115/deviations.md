@@ -47,7 +47,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p9-search-datasets
 
-- pending
+- worker: The worker added a CHANGELOG.md entry outside touches (accepted). The worker had no tld plugin, so the orchestrator ran the tld steps.
 
 ## p10-admin-operations
 
