@@ -51,7 +51,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p10-admin-operations
 
-- pending
+- worker: The worker added web/src/admin/components/QueryState.tsx (a small loading/error helper, outside touches; scope check lists it as colliding with p4-web-shell; accepted) and a CHANGELOG.md entry (outside touches, accepted). The worker had no tld plugin, so the orchestrator ran the tld steps.
 
 ## p11-admin-directory-pages
 
