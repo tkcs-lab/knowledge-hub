@@ -1,0 +1,84 @@
+import "../../shared/theme/jsdomPolyfills";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { server } from "../../shared/mocks/server";
+import { uiConfig } from "../../shared/mocks/hub/session";
+import { BrandingProvider } from "../../shared/theme/BrandingProvider";
+
+// The hub client captures `fetch` when it is imported, so Library loads after msw patched it.
+let Library: typeof import("./Library").default;
+beforeAll(async () => {
+  server.listen();
+  Library = (await import("./Library")).default;
+});
+afterEach(() => {
+  server.resetHandlers();
+  server.events.removeAllListeners();
+});
+afterAll(() => server.close());
+
+function renderLibrary(path = "/library") {
+  const requests: URL[] = [];
+  server.events.on("request:start", ({ request }) => {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/v1/documents") requests.push(url);
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <BrandingProvider config={uiConfig}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/library/*" element={<Library />} />
+          </Routes>
+        </MemoryRouter>
+      </BrandingProvider>
+    </QueryClientProvider>,
+  );
+  return requests;
+}
+
+describe("Library", () => {
+  it("hides superseded documents by default and shows them with the switch", async () => {
+    const requests = renderLibrary();
+    await screen.findByText("Document 01 Pricing");
+    expect(screen.queryByText("Document 08 Security")).toBeNull();
+    expect(requests[0].searchParams.get("include_superseded")).toBeNull();
+    click(screen.getByLabelText("Include superseded"));
+    await waitFor(() => expect(requests.at(-1)?.searchParams.get("include_superseded")).toBe("true"));
+    await screen.findByText("Document 08 Security");
+  });
+
+  it("filters by a facet when its node is clicked", async () => {
+    const requests = renderLibrary();
+    const tree = await screen.findByRole("navigation", { name: "Library facets" });
+    click(within(tree).getByText(/Topics/));
+    click(await within(tree).findByText(/^hr \(/));
+    await waitFor(() => {
+      const q = requests.at(-1)?.searchParams;
+      expect(q?.get("prefix")).toBe("topic:");
+      expect(q?.get("label")).toBe("hr");
+    });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("topic:hr");
+  });
+
+  it("changes the request when the sort changes", async () => {
+    const requests = renderLibrary();
+    await screen.findByText("Document 01 Pricing");
+    expect(requests[0].searchParams.get("sort")).toBe("updated_desc");
+    click(screen.getByRole("button", { name: /^Sort:/ }));
+    click(await screen.findByRole("menuitem", { name: "Title, A to Z" }));
+    await waitFor(() => expect(requests.at(-1)?.searchParams.get("sort")).toBe("title_asc"));
+  });
+
+  it("parses the source route", async () => {
+    const requests = renderLibrary("/library/source/drive");
+    await screen.findByRole("heading", { level: 1, name: "drive" });
+    await waitFor(() => expect(requests[0].searchParams.get("source")).toBe("drive"));
+  });
+});
+
+const click = (el: Element) => fireEvent.click(el);

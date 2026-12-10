@@ -12,6 +12,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- Reader Home and Library in the new web application: facet tree, document table with filters and sorting, and a document panel (unified UI, p6).
+
 - Web application shell (plan 115, p4): theme from the branding config, application frame, Trusted Types default policy, mock handlers, and every reader and admin route and navigation entry as a stub.
 - Web application reading components (plan 115, p5): shared data table, authority, lifecycle and extraction badges, sanitized Markdown view, PDF.js preview and escaped diff view.
 
