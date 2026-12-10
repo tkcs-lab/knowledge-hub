@@ -12,6 +12,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- Admin application: the Overview, Pipeline, Processing and Hub keys pages with a shared operation form (preview, then apply, polling the job); keys are revoked there and created with `kh key create` (plan 115, phase p10).
 - Web application shell (plan 115, p4): theme from the branding config, application frame, Trusted Types default policy, mock handlers, and every reader and admin route and navigation entry as a stub.
 - Web application reading components (plan 115, p5): shared data table, authority, lifecycle and extraction badges, sanitized Markdown view, PDF.js preview and escaped diff view.
 - Web application Reviews (plan 115, p8): the Reviews list and review page with the escaped source diff, the metadata table, a "Show formatted" toggle and the decision form (digest, CSRF, 409 reload).
