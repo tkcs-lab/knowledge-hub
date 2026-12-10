@@ -1,0 +1,2489 @@
+{
+  "components": {
+    "schemas": {
+      "AdminMe": {
+        "additionalProperties": false,
+        "description": "``GET /api/me``.",
+        "properties": {
+          "config_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Sha256"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          }
+        },
+        "required": [
+          "email",
+          "config_sha256"
+        ],
+        "title": "AdminMe",
+        "type": "object"
+      },
+      "AuditPage": {
+        "additionalProperties": false,
+        "description": "``GET /api/audit``.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "AuditPage",
+        "type": "object"
+      },
+      "AuditParams": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Action"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "base64url of '<at ISO>|<id>'",
+            "title": "Before"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Since"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target"
+          }
+        },
+        "title": "AuditParams",
+        "type": "object"
+      },
+      "AuditRow": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_sub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Sub"
+          },
+          "actor_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Type"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor_sub",
+          "actor_type",
+          "action",
+          "target",
+          "policy",
+          "detail"
+        ],
+        "title": "AuditRow",
+        "type": "object"
+      },
+      "AuthorityAnswer": {
+        "additionalProperties": false,
+        "description": "``GET /api/authority``.",
+        "properties": {
+          "authority": {
+            "items": {
+              "$ref": "#/components/schemas/AuthorityRow"
+            },
+            "title": "Authority",
+            "type": "array"
+          }
+        },
+        "required": [
+          "authority"
+        ],
+        "title": "AuthorityAnswer",
+        "type": "object"
+      },
+      "AuthorityRow": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "rank",
+          "weight",
+          "description"
+        ],
+        "title": "AuthorityRow",
+        "type": "object"
+      },
+      "DatasetAdminList": {
+        "additionalProperties": false,
+        "description": "``GET /api/datasets``.",
+        "properties": {
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetAdminRow"
+            },
+            "title": "Datasets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "datasets"
+        ],
+        "title": "DatasetAdminList",
+        "type": "object"
+      },
+      "DatasetAdminRow": {
+        "additionalProperties": false,
+        "properties": {
+          "audiences": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Audiences",
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "history": {
+            "title": "History"
+          },
+          "max_outdated_percent": {
+            "title": "Max Outdated Percent"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rows_estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Estimate"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "title_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Column"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "description",
+          "audiences",
+          "title_column",
+          "history",
+          "max_outdated_percent",
+          "columns",
+          "rows_estimate"
+        ],
+        "title": "DatasetAdminRow",
+        "type": "object"
+      },
+      "DatasetColumn": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "embed": {
+            "title": "Embed",
+            "type": "boolean"
+          },
+          "filterable": {
+            "title": "Filterable",
+            "type": "boolean"
+          },
+          "indexed": {
+            "title": "Indexed",
+            "type": "boolean"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ref_dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref Dataset"
+          },
+          "sensitive": {
+            "title": "Sensitive",
+            "type": "boolean"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "label",
+          "choices",
+          "ref_dataset",
+          "source_name",
+          "filterable",
+          "embed",
+          "sensitive",
+          "indexed"
+        ],
+        "title": "DatasetColumn",
+        "type": "object"
+      },
+      "DirectoryRef": {
+        "additionalProperties": false,
+        "properties": {
+          "approvers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Approvers",
+            "type": "array"
+          },
+          "members": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Members",
+            "type": "array"
+          }
+        },
+        "required": [
+          "members",
+          "approvers"
+        ],
+        "title": "DirectoryRef",
+        "type": "object"
+      },
+      "ErrorAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "enum": [
+              "unauthorized",
+              "reauth",
+              "csrf",
+              "forbidden",
+              "not_found",
+              "bad_request",
+              "proposal_changed",
+              "rate_limited",
+              "internal"
+            ],
+            "title": "Error",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ],
+        "title": "ErrorAnswer",
+        "type": "object"
+      },
+      "GroupList": {
+        "additionalProperties": false,
+        "description": "``GET /api/groups``.",
+        "properties": {
+          "config_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Sha256"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GroupRow"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/PersonRow"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups",
+          "people",
+          "config_sha256"
+        ],
+        "title": "GroupList",
+        "type": "object"
+      },
+      "GroupRow": {
+        "additionalProperties": false,
+        "properties": {
+          "approvers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Approvers",
+            "type": "array"
+          },
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "directory": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DirectoryRef"
+            },
+            "title": "Directory",
+            "type": "object"
+          },
+          "members": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/GroupStats"
+          }
+        },
+        "required": [
+          "name",
+          "archived",
+          "members",
+          "approvers",
+          "directory",
+          "stats"
+        ],
+        "title": "GroupRow",
+        "type": "object"
+      },
+      "GroupStats": {
+        "additionalProperties": false,
+        "description": "``stats._empty_stats`` and ``group_stats``.",
+        "properties": {
+          "chunks": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Chunks",
+            "type": "object"
+          },
+          "document_chars": {
+            "title": "Document Chars",
+            "type": "integer"
+          },
+          "documents": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Documents",
+            "type": "object"
+          },
+          "embedded_chunks": {
+            "title": "Embedded Chunks",
+            "type": "integer"
+          },
+          "last_indexed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Indexed At"
+          },
+          "last_ingested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ingested At"
+          },
+          "outdated_records": {
+            "title": "Outdated Records",
+            "type": "integer"
+          },
+          "records": {
+            "title": "Records",
+            "type": "integer"
+          },
+          "stale_documents": {
+            "title": "Stale Documents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "documents",
+          "stale_documents",
+          "records",
+          "outdated_records",
+          "chunks",
+          "embedded_chunks",
+          "document_chars",
+          "last_indexed_at",
+          "last_ingested_at"
+        ],
+        "title": "GroupStats",
+        "type": "object"
+      },
+      "HealthAnswer": {
+        "additionalProperties": false,
+        "description": "``GET /api/health``.",
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/HealthCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "generated_at",
+          "checks"
+        ],
+        "title": "HealthAnswer",
+        "type": "object"
+      },
+      "HealthCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warn",
+              "fail",
+              "n/a"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "detail"
+        ],
+        "title": "HealthCheck",
+        "type": "object"
+      },
+      "KeyList": {
+        "additionalProperties": false,
+        "description": "``GET /api/keys``.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KeyRow"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "KeyList",
+        "type": "object"
+      },
+      "KeyRow": {
+        "additionalProperties": false,
+        "description": "A ``kh.api_keys`` row; the secret hash is never part of it.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "group",
+          "tools",
+          "policy",
+          "created_by",
+          "created_at",
+          "expires_at",
+          "last_used_at",
+          "revoked_at"
+        ],
+        "title": "KeyRow",
+        "type": "object"
+      },
+      "LabelList": {
+        "additionalProperties": false,
+        "description": "``GET /api/labels``.",
+        "properties": {
+          "config_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Sha256"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelRow"
+            },
+            "title": "Labels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "labels",
+          "config_sha256"
+        ],
+        "title": "LabelList",
+        "type": "object"
+      },
+      "LabelRow": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "documents": {
+            "title": "Documents",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "records": {
+            "title": "Records",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "archived",
+          "documents",
+          "records"
+        ],
+        "title": "LabelRow",
+        "type": "object"
+      },
+      "OpAccepted": {
+        "additionalProperties": false,
+        "description": "The 202 answer of ``POST /api/ops``.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "const": "running",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "OpAccepted",
+        "type": "object"
+      },
+      "OpJob": {
+        "additionalProperties": false,
+        "description": "``GET /api/ops/{id}`` (``runner.Runner``).",
+        "properties": {
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "output": {
+            "title": "Output",
+            "type": "string"
+          },
+          "restart_expected": {
+            "title": "Restart Expected",
+            "type": "boolean"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "done"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "op",
+          "state",
+          "ok",
+          "exit_code",
+          "dry_run",
+          "output",
+          "restart_expected",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "OpJob",
+        "type": "object"
+      },
+      "OpRequest": {
+        "additionalProperties": false,
+        "description": "``POST /api/ops``; the keys ``panel/api_ops.py`` reads today (``BODY_KEYS``).",
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "config_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Config Sha256"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "args"
+        ],
+        "title": "OpRequest",
+        "type": "object"
+      },
+      "PersonRow": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          }
+        },
+        "required": [
+          "login",
+          "email"
+        ],
+        "title": "PersonRow",
+        "type": "object"
+      },
+      "PipelineAnswer": {
+        "additionalProperties": false,
+        "description": "``GET /api/pipeline`` (``stats.pipeline``).",
+        "properties": {
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineFailedJob"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "jobs": {
+            "$ref": "#/components/schemas/PipelineJobs"
+          },
+          "oldest_queued_age_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Queued Age S"
+          },
+          "records_without_chunks": {
+            "title": "Records Without Chunks",
+            "type": "integer"
+          },
+          "stuck_running": {
+            "title": "Stuck Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "jobs",
+          "oldest_queued_age_s",
+          "stuck_running",
+          "failed",
+          "records_without_chunks"
+        ],
+        "title": "PipelineAnswer",
+        "type": "object"
+      },
+      "PipelineFailedJob": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "dead": {
+            "title": "Dead",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_error": {
+            "title": "Last Error",
+            "type": "string"
+          },
+          "run_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run After"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "attempts",
+          "last_error",
+          "created_at",
+          "run_after",
+          "dead"
+        ],
+        "title": "PipelineFailedJob",
+        "type": "object"
+      },
+      "PipelineJobs": {
+        "additionalProperties": false,
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "failed_dead": {
+            "title": "Failed Dead",
+            "type": "integer"
+          },
+          "failed_retrying": {
+            "title": "Failed Retrying",
+            "type": "integer"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queued",
+          "running",
+          "done",
+          "failed_retrying",
+          "failed_dead"
+        ],
+        "title": "PipelineJobs",
+        "type": "object"
+      },
+      "PolicyList": {
+        "additionalProperties": false,
+        "description": "``GET /api/policies``.",
+        "properties": {
+          "applied_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
+          "applied_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied Digest"
+          },
+          "config_digest": {
+            "title": "Config Digest",
+            "type": "string"
+          },
+          "in_sync": {
+            "title": "In Sync",
+            "type": "boolean"
+          },
+          "policies": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyRow"
+            },
+            "title": "Policies",
+            "type": "array"
+          }
+        },
+        "required": [
+          "policies",
+          "applied_digest",
+          "applied_at",
+          "config_digest",
+          "in_sync"
+        ],
+        "title": "PolicyList",
+        "type": "object"
+      },
+      "PolicyRow": {
+        "additionalProperties": false,
+        "description": "A ``kh.policies`` row (``api_read.POLICY_COLUMNS``).",
+        "properties": {
+          "approver_group": {
+            "title": "Approver Group",
+            "type": "string"
+          },
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "authority": {
+            "title": "Authority",
+            "type": "string"
+          },
+          "content_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Content Types",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "record",
+              "document"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "max_authority": {
+            "title": "Max Authority",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "on_source_delete": {
+            "enum": [
+              "withdraw",
+              "keep"
+            ],
+            "title": "On Source Delete",
+            "type": "string"
+          },
+          "on_update": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Update"
+          },
+          "operations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "publish": {
+            "enum": [
+              "auto",
+              "approval"
+            ],
+            "title": "Publish",
+            "type": "string"
+          },
+          "reduced_authority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reduced Authority"
+          },
+          "scope": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scope",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "audience",
+          "kind",
+          "sources",
+          "scope",
+          "content_types",
+          "authority",
+          "max_authority",
+          "labels",
+          "operations",
+          "publish",
+          "on_update",
+          "reduced_authority",
+          "on_source_delete",
+          "approver_group"
+        ],
+        "title": "PolicyRow",
+        "type": "object"
+      },
+      "RenditionListParams": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "base64url of '<created_at ISO>|<id>'",
+            "title": "Before"
+          },
+          "doc": {
+            "anyOf": [
+              {
+                "pattern": "^doc:[0-9a-f-]{36}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Doc"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "queued",
+                  "running",
+                  "passed",
+                  "degraded",
+                  "failed",
+                  "superseded"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State"
+          }
+        },
+        "title": "RenditionListParams",
+        "type": "object"
+      },
+      "RenditionPage": {
+        "additionalProperties": false,
+        "description": "``GET /api/renditions``: keyset on ``created_at, id``.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RenditionRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "RenditionPage",
+        "type": "object"
+      },
+      "RenditionRow": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted By"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "diagnostics_errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Diagnostics Errors",
+            "type": "array"
+          },
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metrics": {
+            "additionalProperties": true,
+            "title": "Metrics",
+            "type": "object"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "passed",
+              "degraded",
+              "failed",
+              "superseded"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "versions": {
+            "additionalProperties": true,
+            "title": "Versions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "document",
+          "title",
+          "group",
+          "state",
+          "content_type",
+          "created_at",
+          "finished_at",
+          "reasons",
+          "metrics",
+          "diagnostics_errors",
+          "versions",
+          "accepted_by"
+        ],
+        "title": "RenditionRow",
+        "type": "object"
+      },
+      "UiConfigAnswer": {
+        "additionalProperties": false,
+        "properties": {
+          "default_theme": {
+            "enum": [
+              "light",
+              "dark",
+              "auto"
+            ],
+            "title": "Default Theme",
+            "type": "string"
+          },
+          "facets": {
+            "items": {
+              "$ref": "#/components/schemas/UiFacetConfig"
+            },
+            "title": "Facets",
+            "type": "array"
+          },
+          "favicon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Favicon Url"
+          },
+          "font_family": {
+            "title": "Font Family",
+            "type": "string"
+          },
+          "font_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Font Url"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "primary_color": {
+            "title": "Primary Color",
+            "type": "string"
+          },
+          "secondary_color": {
+            "title": "Secondary Color",
+            "type": "string"
+          },
+          "short_name": {
+            "title": "Short Name",
+            "type": "string"
+          },
+          "welcome_text": {
+            "title": "Welcome Text",
+            "type": "string"
+          },
+          "welcome_title": {
+            "title": "Welcome Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "short_name",
+          "primary_color",
+          "secondary_color",
+          "default_theme",
+          "welcome_title",
+          "welcome_text",
+          "logo_url",
+          "icon_url",
+          "favicon_url",
+          "font_family",
+          "font_url",
+          "facets"
+        ],
+        "title": "UiConfigAnswer",
+        "type": "object"
+      },
+      "UiFacetConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "prefix": {
+            "title": "Prefix",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prefix",
+          "title"
+        ],
+        "title": "UiFacetConfig",
+        "type": "object"
+      },
+      "UsageAnswer": {
+        "additionalProperties": false,
+        "description": "``GET /api/usage``: counts only, no query text and no hash.",
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "top_documents": {
+            "items": {
+              "$ref": "#/components/schemas/UsageTop"
+            },
+            "title": "Top Documents",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "top_documents"
+        ],
+        "title": "UsageAnswer",
+        "type": "object"
+      },
+      "UsageDay": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "searches": {
+            "title": "Searches",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "searches",
+          "opens",
+          "people"
+        ],
+        "title": "UsageDay",
+        "type": "object"
+      },
+      "UsageParams": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "default": 30,
+            "maximum": 180,
+            "minimum": 1,
+            "title": "Days",
+            "type": "integer"
+          }
+        },
+        "title": "UsageParams",
+        "type": "object"
+      },
+      "UsageTop": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "opens": {
+            "title": "Opens",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "opens"
+        ],
+        "title": "UsageTop",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Knowledge Hub admin API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/audit": {
+      "get": {
+        "operationId": "get_api_audit",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Target"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "base64url of '<at ISO>|<id>'",
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Audit events"
+      }
+    },
+    "/api/authority": {
+      "get": {
+        "operationId": "get_api_authority",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorityAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Authority levels"
+      }
+    },
+    "/api/datasets": {
+      "get": {
+        "operationId": "get_api_datasets",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetAdminList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Datasets with columns"
+      }
+    },
+    "/api/groups": {
+      "get": {
+        "operationId": "get_api_groups",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Groups, people and statistics"
+      }
+    },
+    "/api/health": {
+      "get": {
+        "operationId": "get_api_health",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Health checks"
+      }
+    },
+    "/api/keys": {
+      "get": {
+        "operationId": "get_api_keys",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeyList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "API keys (no secrets)"
+      }
+    },
+    "/api/labels": {
+      "get": {
+        "operationId": "get_api_labels",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Labels with usage"
+      }
+    },
+    "/api/me": {
+      "get": {
+        "operationId": "get_api_me",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMe"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "The signed-in administrator"
+      }
+    },
+    "/api/ops": {
+      "post": {
+        "operationId": "post_api_ops",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpAccepted"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Start an operation"
+      }
+    },
+    "/api/ops/{id}": {
+      "get": {
+        "operationId": "get_api_ops_by_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpJob"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "State of an operation"
+      }
+    },
+    "/api/pipeline": {
+      "get": {
+        "operationId": "get_api_pipeline",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Indexing pipeline"
+      }
+    },
+    "/api/policies": {
+      "get": {
+        "operationId": "get_api_policies",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Stored policies"
+      }
+    },
+    "/api/renditions": {
+      "get": {
+        "operationId": "get_api_renditions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "queued",
+                    "running",
+                    "passed",
+                    "degraded",
+                    "failed",
+                    "superseded"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "doc",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^doc:[0-9a-f-]{36}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Doc"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "base64url of '<created_at ISO>|<id>'",
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenditionPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Renditions, newest first"
+      }
+    },
+    "/api/renditions/{id}": {
+      "get": {
+        "operationId": "get_api_renditions_by_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenditionRow"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "One rendition"
+      }
+    },
+    "/api/ui/config": {
+      "get": {
+        "operationId": "get_api_ui_config",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiConfigAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Branding and facets"
+      }
+    },
+    "/api/usage": {
+      "get": {
+        "operationId": "get_api_usage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 180,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Usage counts"
+      }
+    }
+  }
+}

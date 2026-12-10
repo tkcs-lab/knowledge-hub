@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from knowledge_hub.api import models
-from knowledge_hub.api.contract import ROUTES_HUB
+from knowledge_hub.api.contract import ROUTES_ADMIN, ROUTES_HUB
 from knowledge_hub.api.openapi import build_openapi
 
 pytestmark = pytest.mark.unit
@@ -26,6 +26,10 @@ def test_committed_openapi_is_current():
     committed = (ROOT / "web" / "openapi.json").read_text(encoding="utf-8")
     assert committed == _render(build_openapi(ROUTES_HUB, TITLE)), (
         "web/openapi.json is stale: run `kh api openapi --which hub --out web/openapi.json`"
+    )
+    admin = (ROOT / "web" / "openapi-admin.json").read_text(encoding="utf-8")
+    assert admin == _render(build_openapi(ROUTES_ADMIN, "Knowledge Hub admin API")), (
+        "web/openapi-admin.json is stale: run `kh api openapi --which admin --out web/openapi-admin.json`"
     )
 
 

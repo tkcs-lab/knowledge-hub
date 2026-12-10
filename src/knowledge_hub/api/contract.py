@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
+from knowledge_hub.api import admin_models as a
 from knowledge_hub.api import models as m
 
 
@@ -50,4 +51,23 @@ ROUTES_HUB: list[ApiRoute] = [
     ),
 ]
 
-ROUTES_ADMIN: list[ApiRoute] = []  # p2 fills it
+ROUTES_ADMIN: list[ApiRoute] = [
+    ApiRoute("GET", "/api/me", None, None, a.AdminMe, "The signed-in administrator"),
+    ApiRoute("GET", "/api/ui/config", None, None, m.UiConfigAnswer, "Branding and facets"),
+    ApiRoute("GET", "/api/labels", None, None, a.LabelList, "Labels with usage"),
+    ApiRoute("GET", "/api/groups", None, None, a.GroupList, "Groups, people and statistics"),
+    ApiRoute("GET", "/api/authority", None, None, a.AuthorityAnswer, "Authority levels"),
+    ApiRoute("GET", "/api/policies", None, None, a.PolicyList, "Stored policies"),
+    ApiRoute("GET", "/api/datasets", None, None, a.DatasetAdminList, "Datasets with columns"),
+    ApiRoute("GET", "/api/pipeline", None, None, a.PipelineAnswer, "Indexing pipeline"),
+    ApiRoute("GET", "/api/health", None, None, a.HealthAnswer, "Health checks"),
+    ApiRoute("POST", "/api/ops", None, a.OpRequest, a.OpAccepted, "Start an operation"),
+    ApiRoute("GET", "/api/ops/{id}", None, None, a.OpJob, "State of an operation"),
+    ApiRoute(
+        "GET", "/api/renditions", a.RenditionListParams, None, a.RenditionPage, "Renditions, newest first"
+    ),
+    ApiRoute("GET", "/api/renditions/{id}", None, None, a.RenditionRow, "One rendition"),
+    ApiRoute("GET", "/api/keys", None, None, a.KeyList, "API keys (no secrets)"),
+    ApiRoute("GET", "/api/audit", a.AuditParams, None, a.AuditPage, "Audit events"),
+    ApiRoute("GET", "/api/usage", a.UsageParams, None, a.UsageAnswer, "Usage counts"),
+]
