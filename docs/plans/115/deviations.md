@@ -56,7 +56,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p11-admin-directory-pages
 
-- pending
+- worker: The worker added a CHANGELOG.md entry outside touches (accepted); it conflicted with an earlier line and the orchestrator kept both. The worker had no tld plugin, so the orchestrator ran the tld steps.
 
 ## p12-admin-read-pages
 
