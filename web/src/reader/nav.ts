@@ -11,6 +11,8 @@ export interface NavEntry {
   /** External link (Administration). */
   href?: string;
   children?: NavEntry[];
+  /** A count badge the navigation list shows next to the label (`reviews`: the pending count, ReviewBadge). */
+  badge?: "reviews";
 }
 
 /** The reader navigation of 3.3 for one person. */
@@ -35,7 +37,7 @@ export function readerNav(me: Me, config: Pick<UiConfig, "facets">): NavEntry[] 
     { key: "search", label: "Search", to: "/search" },
   ];
   if (me.datasets.length > 0) entries.push({ key: "datasets", label: "Datasets", to: "/datasets" });
-  if (me.approver_groups.length > 0) entries.push({ key: "reviews", label: "Reviews", to: "/reviews" });
+  if (me.approver_groups.length > 0) entries.push({ key: "reviews", label: "Reviews", to: "/reviews", badge: "reviews" });
   if (me.admin && me.admin_url) entries.push({ key: "admin", label: "Administration", href: me.admin_url });
   return entries;
 }
