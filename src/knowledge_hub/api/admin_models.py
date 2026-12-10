@@ -1,0 +1,339 @@
+"""Pydantic models of the panel (admin) API (plan 115, 3.8, 3.14).
+
+The answers of the existing routes copy the keys their handlers return today (``panel/api_read.py``,
+``panel/api_health.py``, ``panel/api_ops.py``, ``panel/stats.py``); the new reads are those of 3.14. Requests
+forbid unknown fields. A value whose type the producing code does not fix is ``Any`` with a comment.
+Timestamps are ISO strings.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import Field
+
+from knowledge_hub.api.models import Answer, RenditionState, Request, UiConfigAnswer
+
+__all__ = ["UiConfigAnswer"]  # re-exported: GET /api/ui/config has the hub's body
+
+OpState = Literal["running", "done"]
+CheckStatus = Literal["ok", "warn", "fail", "n/a"]
+
+
+# --- existing reads -------------------------------------------------------------------------------------
+
+
+class AdminMe(Answer):
+    """``GET /api/me``."""
+
+    email: str | None  # the signed-in administrator (None only outside a session)
+    config_sha256: str | None
+
+
+class LabelRow(Answer):
+    name: str
+    description: str
+    archived: bool
+    documents: int
+    records: int
+
+
+class LabelList(Answer):
+    """``GET /api/labels``."""
+
+    labels: list[LabelRow]
+    config_sha256: str | None
+
+
+class DirectoryRef(Answer):
+    members: list[str]
+    approvers: list[str]
+
+
+class GroupStats(Answer):
+    """``stats._empty_stats`` and ``group_stats``."""
+
+    documents: dict[str, int]  # per authority
+    stale_documents: int
+    records: int
+    outdated_records: int
+    chunks: dict[str, int]  # per authority
+    embedded_chunks: int
+    document_chars: int
+    last_indexed_at: str | None
+    last_ingested_at: str | None
+
+
+class GroupRow(Answer):
+    name: str
+    archived: bool
+    members: list[str]
+    approvers: list[str]
+    directory: dict[str, DirectoryRef]  # per directory provider
+    stats: GroupStats
+
+
+class PersonRow(Answer):
+    login: str
+    email: str
+
+
+class GroupList(Answer):
+    """``GET /api/groups``."""
+
+    groups: list[GroupRow]
+    people: list[PersonRow]
+    config_sha256: str | None
+
+
+class AuthorityRow(Answer):
+    name: str
+    rank: int
+    weight: float
+    description: str | None
+
+
+class AuthorityAnswer(Answer):
+    """``GET /api/authority``."""
+
+    authority: list[AuthorityRow]
+
+
+class PolicyRow(Answer):
+    """A ``kh.policies`` row (``api_read.POLICY_COLUMNS``)."""
+
+    name: str
+    audience: str
+    kind: Literal["record", "document"]
+    sources: list[str]
+    scope: list[str]
+    content_types: list[str]
+    authority: str
+    max_authority: str
+    labels: list[str]
+    operations: list[str]
+    publish: Literal["auto", "approval"]
+    on_update: str | None
+    reduced_authority: str | None
+    on_source_delete: Literal["withdraw", "keep"]
+    approver_group: str
+
+
+class PolicyList(Answer):
+    """``GET /api/policies``."""
+
+    policies: list[PolicyRow]
+    applied_digest: str | None
+    applied_at: str | None
+    config_digest: str
+    in_sync: bool
+
+
+class DatasetColumn(Answer):
+    name: str
+    type: str
+    label: str | None
+    choices: list[str]
+    ref_dataset: str | None
+    source_name: str | None
+    filterable: bool
+    embed: bool
+    sensitive: bool
+    indexed: bool
+
+
+class DatasetAdminRow(Answer):
+    name: str
+    title: str | None
+    description: str | None
+    audiences: list[str]
+    title_column: str | None
+    history: Any  # kh.datasets.history, passed through by stats.dataset_catalog
+    max_outdated_percent: Any  # kh.datasets.max_outdated_percent, passed through
+    columns: list[DatasetColumn]
+    rows_estimate: int | None  # the planner's estimate, None when never analysed
+
+
+class DatasetAdminList(Answer):
+    """``GET /api/datasets``."""
+
+    datasets: list[DatasetAdminRow]
+
+
+class PipelineJobs(Answer):
+    queued: int
+    running: int
+    done: int
+    failed_retrying: int
+    failed_dead: int
+
+
+class PipelineFailedJob(Answer):
+    id: int
+    kind: str
+    attempts: int
+    last_error: str
+    created_at: str | None
+    run_after: str | None
+    dead: bool
+
+
+class PipelineAnswer(Answer):
+    """``GET /api/pipeline`` (``stats.pipeline``)."""
+
+    jobs: PipelineJobs
+    oldest_queued_age_s: int | None
+    stuck_running: int
+    failed: list[PipelineFailedJob]
+    records_without_chunks: int
+
+
+class HealthCheck(Answer):
+    id: str
+    status: CheckStatus
+    detail: str
+
+
+class HealthAnswer(Answer):
+    """``GET /api/health``."""
+
+    generated_at: str
+    checks: list[HealthCheck]
+
+
+# --- operations -------------------------------------------------------------------------------------------
+
+
+class OpRequest(Request):
+    """``POST /api/ops``; the keys ``panel/api_ops.py`` reads today (``BODY_KEYS``)."""
+
+    op: str
+    args: dict[str, Any]  # validated per operation by panel/ops.py
+    dry_run: bool = False  # the preview
+    config_sha256: str | None = None
+
+
+class OpAccepted(Answer):
+    """The 202 answer of ``POST /api/ops``."""
+
+    id: str
+    state: Literal["running"]
+
+
+class OpJob(Answer):
+    """``GET /api/ops/{id}`` (``runner.Runner``)."""
+
+    id: str
+    op: str
+    state: OpState
+    ok: bool | None
+    exit_code: int | None
+    dry_run: bool
+    output: str
+    restart_expected: bool
+    started_at: str
+    finished_at: str | None
+
+
+# --- new reads (3.14) -------------------------------------------------------------------------------------
+
+
+class RenditionListParams(Request):
+    state: RenditionState | None = None
+    doc: str | None = Field(None, pattern=r"^doc:[0-9a-f-]{36}$")
+    limit: int = Field(50, ge=1, le=200)
+    before: str | None = Field(None, description="base64url of '<created_at ISO>|<id>'")
+
+
+class RenditionRow(Answer):
+    id: str
+    document: str
+    title: str | None
+    group: str
+    state: RenditionState
+    content_type: str | None
+    created_at: str
+    finished_at: str | None
+    reasons: list[str]
+    metrics: dict[str, Any]  # kh.renditions.quality, numbers only
+    diagnostics_errors: list[str]
+    versions: dict[str, Any]  # the converter's /v1/info
+    accepted_by: str | None  # approver email when a degraded rendition was accepted
+
+
+class RenditionPage(Answer):
+    """``GET /api/renditions``: keyset on ``created_at, id``."""
+
+    items: list[RenditionRow]
+    next: str | None
+
+
+class KeyRow(Answer):
+    """A ``kh.api_keys`` row; the secret hash is never part of it."""
+
+    id: str
+    name: str
+    group: str
+    tools: list[str]
+    policy: str | None
+    created_by: str
+    created_at: str
+    expires_at: str | None
+    last_used_at: str | None
+    revoked_at: str | None
+
+
+class KeyList(Answer):
+    """``GET /api/keys``."""
+
+    items: list[KeyRow]
+
+
+class AuditParams(Request):
+    since: str | None = None
+    action: str | None = None
+    target: str | None = None
+    before: str | None = Field(None, description="base64url of '<at ISO>|<id>'")
+    limit: int = Field(50, ge=1, le=200)
+
+
+class AuditRow(Answer):
+    id: int
+    at: str
+    actor_sub: str | None
+    actor_type: str | None
+    action: str
+    target: str | None
+    policy: str | None
+    detail: dict[str, Any]  # kh.audit_events.detail
+
+
+class AuditPage(Answer):
+    """``GET /api/audit``."""
+
+    items: list[AuditRow]
+    next: str | None
+
+
+class UsageParams(Request):
+    days: int = Field(30, ge=1, le=180)
+
+
+class UsageDay(Answer):
+    day: str
+    searches: int
+    opens: int
+    people: int  # distinct people that day, a number only
+
+
+class UsageTop(Answer):
+    id: str
+    title: str | None
+    opens: int
+
+
+class UsageAnswer(Answer):
+    """``GET /api/usage``: counts only, no query text and no hash."""
+
+    days: list[UsageDay]
+    top_documents: list[UsageTop]
