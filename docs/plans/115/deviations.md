@@ -29,7 +29,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-reading-components
 
-- pending
+- worker: pdfjs-dist 6.5.438 dropped isEvalSupported from its types and has no eval path; PdfPreview passes isEvalSupported false through a widened type; heading ids keep Unicode letters and digits; PdfPreview has no test yet, a render check is needed in p7 or the e2e phase
+- retry: the worker first committed web/node_modules and web/dist by mistake (no ignore file exists); it declined a force-push of its phase branch, so the orchestrator merged a clean local commit with the identical tree (13 files) instead of the phase branch history; the phase branch stays on origin with the large blobs and must not be merged
+- review: diff inside touches, no protected path, scope check ok (12 in scope); the worker had no tld, so the orchestrator checked roles (none required)
 
 ## p6-home-library
 
