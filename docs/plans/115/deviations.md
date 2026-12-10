@@ -60,7 +60,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p12-admin-read-pages
 
-- pending
+- worker: The worker added a CHANGELOG.md entry outside touches (accepted). The worker had no tld plugin and no .venv, so it did not run ruff or pytest; the orchestrator ran them after the merge (green).
 
 ## p13-prototype-e2e
 
