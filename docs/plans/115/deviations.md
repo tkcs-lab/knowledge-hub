@@ -5,7 +5,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-hub-api-contract
 
-- pending
+- worker: none reported; the worker named the ReviewDetail facts keys and DecisionAnswer.state itself (the plan fixes no names), p21 confirms them
+- review: diff inside touches (plus the changelog line); no protected path; scope check ran after the merge and was skipped
+- retry: the worker had no tld in its container, so the orchestrator ran the roles check (no role required at implement_phase)
 
 ## p2-admin-api-contract
 
