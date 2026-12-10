@@ -12,6 +12,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- `kh api openapi --which hub|admin --out PATH` writes the OpenAPI 3.1 document of the REST API contract (`knowledge_hub.api`: pydantic models and route lists); the hub's file is committed as `web/openapi.json` (plan 115).
 - The self-contained distribution (#112): `khctl setup`, `up`, `down`, `status`, `backup`, `restore`, `upgrade` and `rollback` run PostgreSQL 16 with pgvector 0.8.7, Garage v2.6.0 and Ollama 0.40.16 with bge-m3:567m pinned, plus `kh distribution`, `kh daily --every` with the jobs service, and full backups with documents, revisions, audit, keys and objects.
 - Document processing for uploaded originals (PDF, DOCX, PPTX, XLSX, HTML, PNG, JPEG, TIFF) through a separate Docling converter, with renditions and a quality check, citations with page and section, and the commands and metrics below (#111).
 - `kh bench-processing DIR --out FILE` converts a folder once and writes timings, states and chunk counts as JSON lines plus a summary (file names are hashed, no text is written); `kh eval-search QUERIES.yaml --group G --out FILE` reports recall@5, recall@10 and MRR of `search` for a group, overall and by language.

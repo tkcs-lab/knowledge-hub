@@ -1,0 +1,84 @@
+"""The REST API contract: models, route list and the committed OpenAPI file (plan 115, 3.8)."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from knowledge_hub.api import models
+from knowledge_hub.api.contract import ROUTES_HUB
+from knowledge_hub.api.openapi import build_openapi
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
+TITLE = "Knowledge Hub API"
+
+
+def _render(doc: dict) -> str:
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+
+
+def test_committed_openapi_is_current():
+    committed = (ROOT / "web" / "openapi.json").read_text(encoding="utf-8")
+    assert committed == _render(build_openapi(ROUTES_HUB, TITLE)), (
+        "web/openapi.json is stale: run `kh api openapi --which hub --out web/openapi.json`"
+    )
+
+
+def test_every_hub_route_has_models():
+    seen = set()
+    for route in ROUTES_HUB:
+        key = (route.method, route.path)
+        assert key not in seen
+        seen.add(key)
+        assert route.summary
+        if route.method == "POST":
+            assert route.body_model is not None
+        if route.path.endswith("/original"):
+            assert route.answer_model is None
+        else:
+            assert route.answer_model is not None
+    assert ("GET", "/api/v1/records/{id}") in seen
+    assert ("POST", "/api/v1/reviews/{rev}/decision") in seen
+
+
+def test_requests_forbid_extra_fields():
+    request_models = [r.params_model for r in ROUTES_HUB if r.params_model] + [
+        r.body_model for r in ROUTES_HUB if r.body_model
+    ]
+    assert request_models
+    for model in request_models:
+        assert model.model_config.get("extra") == "forbid", model.__name__
+        assert model.model_json_schema().get("additionalProperties") is False
+    with pytest.raises(ValueError):
+        models.DecisionRequest.model_validate({"decision": "approve", "digest": "d", "extra": 1})
+    with pytest.raises(ValueError):
+        models.DocumentListParams.model_validate({"limit": 101})
+    with pytest.raises(ValueError):
+        models.SearchParams.model_validate({"q": "x", "limit": 51})
+
+
+def test_openapi_is_deterministic():
+    first = _render(build_openapi(ROUTES_HUB, TITLE))
+    second = _render(build_openapi(list(reversed(ROUTES_HUB)), TITLE))
+    assert first == second
+    doc = json.loads(first)
+    assert doc["openapi"] == "3.1.0"
+    binary = doc["paths"]["/api/v1/documents/{id}/original"]["get"]["responses"]["200"]["content"]
+    assert list(binary) == ["application/octet-stream"]
+
+
+def test_paths_use_bare_uuid_parameters():
+    doc = build_openapi(ROUTES_HUB, TITLE)
+    for path, item in doc["paths"].items():
+        assert path.startswith("/api/v1/")
+        for operation in item.values():
+            by_name = {p["name"]: p for p in operation["parameters"] if p["in"] == "path"}
+            assert set(by_name) == set(re.findall(r"\{([^}]+)\}", path))
+            for name, param in by_name.items():
+                if name in ("id", "rev"):
+                    assert param["schema"] == {"format": "uuid", "type": "string"}

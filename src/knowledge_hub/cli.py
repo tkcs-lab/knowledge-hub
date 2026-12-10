@@ -160,6 +160,27 @@ async def _requeue(deps: Any) -> int:
     return 0
 
 
+def _api(argv: list[str]) -> int:
+    """``kh api openapi --which hub|admin --out PATH``: write the OpenAPI document of a route list."""
+    parser = argparse.ArgumentParser(prog="kh api")
+    sub = parser.add_subparsers(dest="api_command", required=True)
+    p = sub.add_parser("openapi", help="write the OpenAPI document of the hub or admin API")
+    p.add_argument("--which", choices=("hub", "admin"), required=True)
+    p.add_argument("--out", required=True, metavar="PATH")
+    args = parser.parse_args(argv)
+    import json
+
+    from knowledge_hub.api.contract import ROUTES_ADMIN, ROUTES_HUB
+    from knowledge_hub.api.openapi import build_openapi
+
+    hub = args.which == "hub"
+    routes, title = (ROUTES_HUB, "Knowledge Hub API") if hub else (ROUTES_ADMIN, "Knowledge Hub admin API")
+    doc = build_openapi(routes, title)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
@@ -175,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
         from knowledge_hub.panel.cli import main as panel_main
 
         return panel_main(argv[1:])
+    if argv and argv[0] == "api":
+        return _api(argv[1:])
     admin_commands = (
         *("label", "group", "person", "repo", "move", "records", "authority"),
         *("reindex", "reprocess", "renditions", "bench-processing", "eval-search"),
