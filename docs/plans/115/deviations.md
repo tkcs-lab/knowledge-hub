@@ -17,7 +17,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-web-tooling
 
-- pending
+- worker: none reported by the worker
+- review: diff inside touches, no protected path, scope check ok (16 in scope); the worker had no tld, so the orchestrator checked roles (none required)
+- gate: owner decision: merged although the verify_after_merge build step fails after this phase, because web/index.html names src/reader/main.tsx which p4 creates; lint, typecheck and the 6 tests pass; the build check is expected red until p4
 
 ## p4-web-shell
 
