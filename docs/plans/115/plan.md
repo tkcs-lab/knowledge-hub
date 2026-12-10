@@ -4,19 +4,19 @@
 
 ## Summary
 
-**Use it:** An employee opens the hub's own address (for example `https://knowledge.company.com`), signs in with the corporate Google or Keycloak account and lands in a branded application. They browse the Knowledge Library by product, region or topic, search by keyword or meaning, open a document to read its extracted text or PDF, see its authority, lifecycle, revisions and processing state, and download the original. Approvers review pending revisions in the same application. Administrators follow an Administration link to the same application served by the panel on its own address.
+**Use it:** An employee opens the hub's address (for example `https://knowledge.company.com`), signs in with the corporate Google or Keycloak account and lands in a branded application. They browse the Library by product, region or topic, search, open a document to read its extracted text or PDF, see authority, lifecycle, revisions and processing state, and download the original. Approvers review pending revisions there. Administrators follow an Administration link to the same application served by the panel on its own address.
 
-**Scope:** A new `web/` frontend (React, TypeScript, Vite, Mantine, TanStack Table, PDF.js, react-markdown), built at image build time; a browser session, a read-only REST API, the review API and the branded page in `kh serve`; the panel serves the administration build, audits every operation and gains processing, key, audit and usage views; `ui` branding and facets in `kh.yaml`; links to documents from MCP results; full-text fallback when the embedder fails. The server-rendered review page and the old panel pages are retired. Uploads, authored articles and change proposals by people are not built: n8n stays the only way knowledge enters. No Docling interface exists or is added.
+**Scope:** A new `web/` frontend (React, TypeScript, Vite, Mantine, TanStack Table, PDF.js, react-markdown) built into the image; a browser session, REST API and branded page in `kh serve`; the panel serves the admin build, audits every operation and gains processing, key, audit and usage views; `ui` branding and facets in `kh.yaml`. MCP answers gain document links and search gains `mode` with a keyword fallback; `review_url` points to `/reviews/<uuid>`. The review page and old panel pages are retired, `KH_REVIEW_KEY_FILE` is dropped, `hub.review_page` becomes `hub.web_app`, and operators register `/auth/callback` at the IdP. Uploads and authored articles are not built; no Docling interface is added.
 
-**Security:** The public process gains a session cookie, a REST API and a page with scripts that display untrusted document content. Every read runs in a caller transaction under row-level security, writes need the hub origin and a session-bound token, review decisions need a sign-in younger than an hour, the page allows no inline or evaluated script, and admin power stays in the panel on its own address with its own key (sections 3.4, 3.6, 3.12).
+**Security:** The public process gains a session cookie, a REST API and a page showing untrusted content. Reads run under row-level security, writes need the hub origin and a session-bound token, decisions need a sign-in younger than an hour, the page allows no inline or evaluated script, and admin power stays in the panel on its own address (3.4, 3.6, 3.12).
 
-**Performance:** Lists and search are paged on the server (at most 100 rows a page); downloads stream at most 4 at a time per process.
+**Performance:** Lists and search are paged on the server (at most 100 rows); at most 4 original downloads run at a time per process.
 
-**Review focus:** the separate admin origin and its sign-in (3.4); the session, CSRF and fresh sign-in rule for decisions (3.6); the page's content security policy with Mantine's style nonce (3.12); revision history visibility after a group move (3.9).
+**Review focus:** the separate admin origin and its sign-in (3.4); the session, CSRF and fresh sign-in rule (3.6); the content security policy with Mantine's style nonce (3.12); revision history after a group move (3.9); the keyset cursor of the Library (3.7).
 
 ## 1. Goal
 
-Issue: https://github.com/tkcs-lab/knowledge-hub/issues/115. Today people reach the hub only through AI assistants, the approver page `/review` and, for administrators, the panel on a loopback port. After this plan every employee has one branded browser application on the hub's address that is useful without an AI model: browse, filter, search, read and download what they may read, see authority and lifecycle, and follow stable links that MCP answers now carry. Approvers review there. Administrators use the same application, served by the panel on its own address, for everything the panel did plus processing, hub keys, audit and usage counts. The prototype stage (phases p1 to p11) ends with a human gate so the owner approves the structure before the production phases start.
+Issue: https://github.com/tkcs-lab/knowledge-hub/issues/115. Today people reach the hub only through AI assistants, the approver page `/review` and, for administrators, the panel on a loopback port. After this plan every employee has one branded browser application on the hub's address that is useful without an AI model: browse, filter, search, read and download what they may read, see authority and lifecycle, and follow stable links that MCP answers now carry. Approvers review there. Administrators use the same application, served by the panel on its own address, for everything the panel did plus processing, hub keys, audit and usage counts. The prototype stage (phases p1 to p13) ends with a human gate so the owner approves the structure before the production phases start.
 
 ### Owner decisions (2026-12-08, board asks a-c3ffa7cf461f8759 and a-7e5baed1ad793b4d)
 
@@ -55,10 +55,10 @@ Panel operations (`panel/ops.py` `OPS` at :500): `label.add|describe|archive|una
 
 - `kh serve` routes: `/mcp`, the OAuth paths, `/oauth/callback`, `/oauth/consent`, `/review*`, `/ingest/upload` (internal only), `/healthz`, `/metrics` (`src/knowledge_hub/app.py:34-48`, `PUBLIC_PATHS`; `auth/hostguard.py` answers 404 on the public host for anything else). There is no REST API for people and no download route.
 - Tools hold their logic: `async def fn(call: ToolCall, **args)` in `tools/*.py`; `ToolCall(conn, caller, deps, events)` and `tool_guard` live in `mcp/errors.py:90` and `:122`; `tool_guard` reads the MCP request scope.
-- `caller_tx(pool, caller)` (`db/caller_tx.py:15`) sets `kh.audiences`, `kh.sub`, `kh.principal_type`, `kh.policy` transaction-locally on `kh_app`. `Caller` is `auth/claims.py:19`. A person's groups come from `MembershipCache.audiences_for_email` (`directory/store.py`); approver groups from `review/auth.py` `approver_groups` (:124).
+- `caller_tx(pool, caller)` (`db/caller_tx.py:15`) sets `kh.audiences`, `kh.sub`, `kh.principal_type`, `kh.policy` transaction-locally on `kh_app`. `Caller` is `auth/claims.py:19`. A person's groups come from `MembershipCache.audiences_for_email` (`directory/store.py`); approver groups from `review/auth.py` `approver_groups` (:127).
 - `kh_app` sees documents only when `state = 'published'` and the audience is held (migration 0011:97); it cannot read `kh.document_revisions` (definers `kh.published_revision` 0012/0021) or `kh.audit_events`; it reads `kh.renditions` through document visibility (0019:44) and may call `kh.audit_put`.
 - Search (`tools/search.py:114`, `search/sql.py:151`) is hybrid RRF; an `EmbeddingError` is not caught (the call fails); hits carry `id, title, audience, labels, authority, source, source_url, snippet, content_type, heading_path, page_from, page_to, rendition, extraction, stale, outdated, replaced_by, score, similarity`. Filters: `min_authority`, `authority`, `labels` (all), `audience`, `include_outdated`; no date filter.
-- `get_doc` (`tools/docs.py:265`) returns the published revision; for a processed original the body is the active rendition's Markdown (`processing/artifacts.read_artifact`), cut at 1 MiB. Originals are never returned by MCP. `revisions/store.read_verified` (:41) buffers a blob and checks its SHA-256.
+- `get_doc` (`tools/docs.py:265`) returns the published revision; for a processed original the body is the active rendition's Markdown (`processing/artifacts.read_artifact`), cut at 1 MiB. Originals are never returned by MCP. `revisions/store.read_verified` (:39) buffers a blob and checks its SHA-256.
 - Labels are flat (`^[a-z0-9][a-z0-9_.:-]{0,62}$`); `product:ember` is a naming convention only (`deploy/kh.example.yaml:28-31`). There is no product, region or collection table.
 - Lifecycle values: document `draft | published | withdrawn`; revision `pending | changes_requested | rejected | stale | published | retired`; rendition `queued | running | passed | degraded | failed | superseded`.
 - Derived artifacts: `derived/<doc>/<sha256>/<config hash>/content.md`, `document.json.gz`, `chunks.json.gz` (`processing/artifacts.py:12`); no page or picture images are produced (`kh_convert/worker.py:174-186`).
@@ -70,27 +70,27 @@ Panel operations (`panel/ops.py` `OPS` at :500): `label.add|describe|archive|una
 
 | Existing function | Current implementation | Current authorization | Target location | Backend kept | Frontend rewritten | Consolidate or remove | Acceptance |
 |---|---|---|---|---|---|---|---|
-| System overview and health | Panel Health tab, `/api/health` | admins | Admin app: Overview | `panel/health.py`, `/api/health` | yes | merge Health into Overview with the pipeline counters | p9 vitest, p11 e2e `admin-overview` |
-| Catalog statistics | Groups tab stats (`panel/stats.py`) | admins | Admin app: Groups and Overview | `stats.py` | yes | keep | p10 vitest |
-| Users and groups, people | Groups tab, ops group/member/approver/person | admins | Admin app: Groups, People | ops allowlist, CLI | yes | split People into its own page | p10 vitest, e2e `admin-groups` |
-| Directory synchronization | read-only directory refs, health `directory` | admins | Admin app: Groups (refs), Overview (check) | unchanged | yes | keep read-only; sync stays `kh directory sync` | p9 vitest |
-| Labels and taxonomy | Labels tab, ops label.* | admins | Admin app: Labels, with the facet prefixes shown | ops, `/api/labels` | yes | keep | p10 vitest |
-| Authority categories | `/api/authority` (no UI) | admins | Admin app: Authority and policies (read) | `/api/authority` | new | read-only; editing stays in `kh.yaml` | p10 vitest |
-| Ingestion policies | `/api/policies` (no UI), `in_sync` | admins | Admin app: Authority and policies (read, drift) | `/api/policies` | new | read-only | p10 vitest |
-| Retrieval weights | in authority categories | admins | Authority and policies | same | new | read-only | p10 |
-| Service credentials (hub keys) | CLI `kh key` only | operator | Admin app: Hub keys (list, revoke) | new `/api/keys`, op `key.revoke` | new | creation stays CLI (the secret never passes a browser) | p22 integration, p9 vitest |
-| Sources and connectors | none (n8n owns connectors) | n/a | Library facet "Sources" (from `documents.source`) and the document's source panel | read API | new | no connector management (scope boundary) | p16 integration |
-| Document processing status | review page extraction block; CLI `kh renditions` | approvers; operator | Document page (readers), Admin app: Processing (admins) | renditions under RLS; new `/api/renditions` | new | keep | p17, p22 |
-| Background jobs, failed job recovery | Pipeline tab, ops jobs.retry/reclaim, embeddings.requeue | admins | Admin app: Pipeline | unchanged | yes | keep | p9 vitest |
-| Reindexing and reprocessing | op documents.reindex; CLI `kh reprocess` | admins; operator | Admin app: Pipeline (reindex), Processing (reprocess with dry run) | op `documents.reprocess` (new) | new | keep bulk reprocess behind a dry run | p22 |
-| Structured dataset admin | Datasets tab, ops dataset.* | admins | Admin app: Datasets | unchanged | yes | add the hidden `set_choices`, `history`, `max_outdated_percent` fields | p10 vitest |
-| Structured data for readers | MCP `list_datasets`, `query` | groups | Reader app: Datasets (list, browse rows, filter) | tools reused | new | keep typed tables | p17 |
-| Item move | Pipeline tab op item.move | admins | Admin app: Pipeline | unchanged | yes | keep | p9 |
-| Usage statistics | MCP `usage` (people) | `kh:read` subset rule | Admin app: Usage (counts per day and kind only) | new `/api/usage` | new | no query text, no hashes | p22 |
-| Audit events | CLI `kh audit list` | operator | Admin app: Audit | new `/api/audit` | new | keep | p22 |
+| System overview and health | Panel Health tab, `/api/health` | admins | Admin app: Overview | `panel/health.py`, `/api/health` | yes | merge Health into Overview with the pipeline counters | p10 vitest, p13 e2e `admin-overview` |
+| Catalog statistics | Groups tab stats (`panel/stats.py`) | admins | Admin app: Groups and Overview | `stats.py` | yes | keep | p11 vitest |
+| Users and groups, people | Groups tab, ops group/member/approver/person | admins | Admin app: Groups, People | ops allowlist, CLI | yes | split People into its own page | p11 vitest, e2e `admin-groups` |
+| Directory synchronization | read-only directory refs, health `directory` | admins | Admin app: Groups (refs), Overview (check) | unchanged | yes | keep read-only; sync stays `kh directory sync` | p10 vitest |
+| Labels and taxonomy | Labels tab, ops label.* | admins | Admin app: Labels, with the facet prefixes shown | ops, `/api/labels` | yes | keep | p11 vitest |
+| Authority categories | `/api/authority` (no UI) | admins | Admin app: Authority and policies (read) | `/api/authority` | new | read-only; editing stays in `kh.yaml` | p12 vitest |
+| Ingestion policies | `/api/policies` (no UI), `in_sync` | admins | Admin app: Authority and policies (read, drift) | `/api/policies` | new | read-only | p12 vitest |
+| Retrieval weights | in authority categories | admins | Authority and policies | same | new | read-only | p12 |
+| Service credentials (hub keys) | CLI `kh key` only | operator | Admin app: Hub keys (list, revoke) | new `/api/keys`, op `key.revoke` | new | creation stays CLI (the secret never passes a browser) | p26 integration, p10 vitest |
+| Sources and connectors | none (n8n owns connectors) | n/a | Library facet "Sources" (from `documents.source`) and the document's source panel | read API | new | no connector management (scope boundary) | p18 integration |
+| Document processing status | review page extraction block; CLI `kh renditions` | approvers; operator | Document page (readers), Admin app: Processing (admins) | renditions under RLS; new `/api/renditions` | new | keep | p20, p26 |
+| Background jobs, failed job recovery | Pipeline tab, ops jobs.retry/reclaim, embeddings.requeue | admins | Admin app: Pipeline | unchanged | yes | keep | p10 vitest |
+| Reindexing and reprocessing | op documents.reindex; CLI `kh reprocess` | admins; operator | Admin app: Pipeline (reindex), Processing (reprocess with dry run) | op `documents.reprocess` (new) | new | keep bulk reprocess behind a dry run | p26 |
+| Structured dataset admin | Datasets tab, ops dataset.* | admins | Admin app: Datasets | unchanged | yes | add the hidden `set_choices`, `history`, `max_outdated_percent` fields | p11 vitest |
+| Structured data for readers | MCP `list_datasets`, `query` | groups | Reader app: Datasets (list, browse rows, filter) | tools reused | new | keep typed tables | p20 |
+| Item move | Pipeline tab op item.move | admins | Admin app: Pipeline | unchanged | yes | keep | p10 |
+| Usage statistics | MCP `usage` (people) | `kh:read` subset rule | Admin app: Usage (counts per day and kind only) | new `/api/usage` | new | no query text, no hashes | p12 vitest, p26 integration |
+| Audit events | CLI `kh audit list` | operator | Admin app: Audit | new `/api/audit` | new | keep | p12 vitest, p26 integration |
 | System configuration | `kh.yaml` by hand, `kh setup` | operator | unchanged; Overview shows the config digest and drift | unchanged | n/a | no config editor | n/a |
-| Review list and decision | `/review` HTML | approvers | Reader app: Reviews | definers, `kh_review` pool | yes | `/review*` redirects | p18, p24 |
-| Sign-in, sign-out | review and panel each their own | per UI | one hub session; the panel keeps its own (silent SSO) | `UpstreamClient` | new | review cookie and key removed | p14, p24 |
+| Review list and decision | `/review` HTML | approvers | Reader app: Reviews | definers, `kh_review` pool | yes | `/review*` redirects | p22, p28 |
+| Sign-in, sign-out | review and panel each their own | per UI | one hub session; the panel keeps its own (silent SSO) | `UpstreamClient` | new | review cookie and key removed | p16, p28 |
 | Git and Forgejo admin | none left (`repo.rebuild` removed, design.md) | n/a | n/a | n/a | n/a | nothing to remove | n/a |
 
 The panel's dead branch (`pipeline.js:582` reads `config_sha256` that `/api/pipeline` never returns) disappears with the old pages.
@@ -110,7 +110,7 @@ browser ── https://knowledge.company.com ──> reverse proxy ──> kh se
              /api/v1/*      REST for people (new), reads under RLS
              /branding/*    files named in kh.yaml ui.branding
              /mcp, OAuth    unchanged
-             /review*       redirect to /reviews* (after p24)
+             /review*       redirect to /reviews* (after p28)
 
 browser ── https://kh-admin.company.com (VPN or allowlist) ──> kh panel serve (privileged process)
              /              admin build of web/ (admin.html, /assets/*)         holds: panel OIDC client, panel session key,
@@ -238,7 +238,7 @@ Conceptual roles map onto the existing model, with no new role table:
 | Domain reviewer | approver of a policy's approver group (`kh.approvers`) | Reviews for those groups only |
 | Administrator | email in `admins` of `kh.yaml` | Administration link; the admin application |
 
-Representative journeys (each one an e2e test in p11, on mock data, and a `manual_after` check on a real deployment):
+Representative journeys (each one an e2e test in p13, on mock data, and a `manual_after` check on a real deployment):
 1. **Employee finds a policy**: sign in, Library, Topics, "hr", sort by updated, open the document, read the extracted text, download the original.
 2. **Employee checks authority**: Search "travel expenses", filter authority "authoritative", see a superseded document with "Superseded by" linking to the newer one.
 3. **Employee opens a link from Claude**: open `/doc/<uuid>#page=7` from an MCP citation; land on the PDF at page 7; a non-member sees "This document does not exist or you cannot open it."
@@ -249,7 +249,7 @@ Representative journeys (each one an e2e test in p11, on mock data, and a `manua
 ### 3.4 Administration on its own address
 
 - The panel keeps its process, credentials, OIDC client (`KH_PANEL_OIDC_*`), session key (`KH_PANEL_SESSION_KEY_FILE`), Host check, Origin check and `admins` rule unchanged. The owner chose this so the public process never holds anything an administrator session can be minted with.
-- The panel serves the admin build: `GET /` and every admin client route answer `admin.html` with the CSP of 3.12 (a signed-in administrator; otherwise the existing 302 to `/auth/login`), `GET /assets/<file>` answers the hashed build files without a session (the realpath guard of `panel/app.py:147` reused), and the old `panel/static/` files are deleted in p25. Admin client routes: `/`, `/groups`, `/people`, `/labels`, `/datasets`, `/authority`, `/processing`, `/pipeline`, `/keys`, `/audit`, `/usage`.
+- The panel serves the admin build: `GET /` and every admin client route answer `admin.html` with the CSP of 3.12 (a signed-in administrator; otherwise the existing 302 to `/auth/login`), `GET /assets/<file>` answers the hashed build files without a session (the realpath guard of `panel/app.py:147` reused), and the old `panel/static/` files are deleted in p29. Admin client routes: `/`, `/groups`, `/people`, `/labels`, `/datasets`, `/authority`, `/processing`, `/pipeline`, `/keys`, `/audit`, `/usage`.
 - The admin build reads branding from a new panel route `GET /api/ui/config` (same body as the hub's `/api/v1/ui/config`, from the same `kh.yaml`) and `GET /branding/<file>` (same rules as 3.5).
 - Deployment: `deployment.yaml` `panel.public_url` is already required when `panel.enabled`; the runbook tells the operator to publish it on a separate host name reachable only from the VPN or an allowlist. The hub gets `KH_ADMIN_URL` (rendered from `panel.public_url`) only to draw the link.
 
@@ -282,7 +282,7 @@ ui:
 - Branding directory: `KH_BRANDING_DIR` (hub and panel setting), default `<directory of KH_CONFIG_FILE>/branding`. `GET /branding/<name>` answers only a name that `ui.branding` lists, after `realpath` stays inside the directory and is a regular file of at most 512 KiB whose first bytes match its type (`<svg` or `<?xml` for svg, PNG signature, ICO `00 00 01 00`, `wOF2`). Headers: the type's content type, `X-Content-Type-Options: nosniff`, `Cache-Control: public, max-age=300`, `ETag` = SHA-256 of the bytes, and for svg `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'`. The SVG is only ever used in `<img>`. Anything else answers 404 with an empty body.
 - `GET /api/v1/ui/config` (no sign-in needed, it feeds the login page): `{name, short_name, primary_color, secondary_color, default_theme, welcome_title, welcome_text, logo_url, icon_url, favicon_url, font_family, font_url, facets: [{prefix, title}]}` (URLs are `/branding/<name>` or null). The page title and favicon link of `index.html` are filled in by the server (3.12).
 - A change to `ui` is a change of the validated config, so `kh serve` restarts with exit 75 as for any `kh.yaml` edit; a changed branding file needs no restart (ETag). All containers must run one image tag because older images refuse the `ui` key (`extra="forbid"`).
-- The IdP's own login page is branded at the IdP (Google Workspace or the Keycloak theme), not here; the runbook says so. Open-source notices: `web/scripts/licenses.mjs` (p23) writes `dist/licenses.txt` during the build, with the name, version, licence and licence text of every production dependency read from `node_modules/<name>/package.json` and its `LICENSE*` file; it is served at `/assets/licenses.txt` and linked from the profile menu "Open-source licences".
+- The IdP's own login page is branded at the IdP (Google Workspace or the Keycloak theme), not here; the runbook says so. Open-source notices: `web/scripts/licenses.mjs` (p27) writes `dist/licenses.txt` during the build, with the name, version, licence and licence text of every production dependency read from `node_modules/<name>/package.json` and its `LICENSE*` file; it is served at `/assets/licenses.txt` and linked from the profile menu "Open-source licences".
 
 ### 3.6 Browser session, sign-in and CSRF (hub)
 
@@ -291,7 +291,9 @@ New package `src/knowledge_hub/web/`:
 - `web/session.py`: routes `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, built with the existing `UpstreamClient` (`oauth/upstream.py`) and the hub's `KH_OIDC_*` client, redirect URI `<KH_PUBLIC_URL>/auth/callback` (the operator registers it: ma1). Flow cookie `__Host-kh_web_flow` (600 s, HttpOnly, Secure, SameSite Lax, `Signer` purpose `web-flow`) holding state, nonce and PKCE verifier; the callback answers 200 with a meta refresh to `/` (a Strict cookie is not reliably sent on the redirect that ends a cross-site navigation, design.md "Admin panel"). No `next` parameter. The login page itself is the application's route `/signin` (branded); its button links to `/auth/login`.
 - Session cookie `__Host-kh_session`: `Signer` (`websession.py:23`) purpose `web-session`, key `KH_SESSION_KEY_FILE` (at least 32 bytes, a new file, never the review or panel key), payload `{"email", "iat", "exp"}`, HttpOnly, Secure, SameSite Strict, Path `/`, lifetime `KH_SESSION_MINUTES` (15-720, default 480). An `iat` more than 60 s in the future is refused.
 - Callback refusals (fixed texts, HTML page with the application's styles): provider error or missing code: 403 "sign-in refused"; bad state: 400 "invalid request"; the person holds no group and is not in `admins`: 403 "you have no access to the knowledge hub". Each successful sign-in writes `kh.audit_put('signed_in', 'u:<email>', '', '{}')` in a `caller_tx` with the person's caller.
-- `web/people.py`: `WebUser(email: str, groups: frozenset[str], approver_groups: frozenset[str], admin: bool, iat: int)`, built on every request from the verified cookie: groups `deps.membership.audiences_for_email(email)` restricted to active groups, approver groups by moving `approver_groups` from `review/auth.py:124` here (review imports it), admin from `admins` of a freshly loaded `kh.yaml` (the panel's rule). A valid cookie of a person who now holds no group and is not an admin is treated as signed out (401 "unauthorized").
+- `web/people.py`: `WebUser(email: str, groups: frozenset[str], approver_groups: frozenset[str], admin: bool, iat: int)`, built on every request from the verified cookie: groups `web.membership.current().audiences_for_email(email, web.config.is_active)` (`directory/model.py:44`), approver groups from `approver_groups(membership: Membership, config: KhConfig, email: str) -> frozenset[str]`, the body of `review/auth.py:127` moved here (`review/auth.py` keeps `approver_groups(ctx, email)` as a one-line wrapper calling it with `_membership(ctx), ctx.config`), admin from `admins` of a freshly loaded `kh.yaml` (the panel's rule). A valid cookie of a person who now holds no group and is not an admin is treated as signed out (401 "unauthorized").
+- `WebContext` (frozen dataclass in `web/session.py`): `settings, config, signer (Signer(session key)), key, upstream (UpstreamClient for /auth/callback), app_pool, review_pool, membership (MembershipCache), blobs`. `deps.py` builds it next to the review context (`deps.py:146`), with `upstream_for("/auth/callback")`, when `settings.web_enabled`, and stores it as `Deps.web: WebContext | None` (p18).
+- The `kh_review` pool: `Settings.review_enabled` becomes `oauth_enabled and db_review_password_file is not None and (review_key_file is not None or web_enabled)` (p18), so REST reviews work without the old key; after p28 it is `web_enabled and db_review_password_file is not None`.
 - `web/csrf.py`: token `HMAC-SHA256(session key, "web-csrf|<iat>|<email>")` hex, returned by `/api/v1/me`, sent as `X-KH-CSRF`. Every `POST` under `/api/` and `/auth/logout` needs `Origin` equal to the origin of `KH_PUBLIC_URL`, `Sec-Fetch-Site` absent or `same-origin`, `Content-Type: application/json` (logout: any), and the header compared with `hmac.compare_digest`; otherwise 403 `{"error":"csrf"}`.
 - Review decisions also need `now - iat <= KH_REVIEW_SESSION_MINUTES * 60` (setting kept, 5-60, default 60); otherwise 401 `{"error":"reauth"}`, and the application sends the person through `/auth/login` again (a silent IdP round trip when the IdP session is alive).
 - REST accepts the session cookie only: an `Authorization` header on `/api/v1/` answers 401 (an OAuth `kha_` token is bound to `/mcp`).
@@ -300,7 +302,7 @@ New package `src/knowledge_hub/web/`:
 
 ### 3.7 REST API v1 (hub)
 
-Conventions: JSON only; errors `{"error": "<code>", "message": "<fixed text>"}` with codes `unauthorized` 401, `reauth` 401, `csrf` 403, `forbidden` 403, `not_found` 404, `bad_request` 400 (message names the field), `proposal_changed` 409, `rate_limited` 429, `internal` 500 (`ref` uuid logged). Every answer `Cache-Control: no-store` except original downloads (`private, max-age=0, must-revalidate` with ETag). Paging: `limit` (1-100, default 50) and an opaque HMAC-bound `cursor` (the existing `search/cursor.py` with `KH_CURSOR_KEY_FILE`), answer `{items, next_cursor}`. Ids in paths are bare UUIDs. Every handler runs inside `rest_guard` (`web/guard.py`): resolve `WebUser` (401), rate limit with the existing per-caller limiter, open `caller_tx` with `Caller(sub="u:<email>", principal_type="claude_client", email, audiences=groups, tools=None, policy=None)`, build `ToolCall`, map `KhError` to the fixed texts.
+Conventions: JSON only; errors `{"error": "<code>", "message": "<fixed text>"}` with codes `unauthorized` 401, `reauth` 401, `csrf` 403, `forbidden` 403, `not_found` 404, `bad_request` 400 (message names the field), `proposal_changed` 409, `rate_limited` 429, `internal` 500 (`ref` uuid logged). Every answer `Cache-Control: no-store` except original downloads (`private, max-age=0, must-revalidate` with ETag). Paging: `limit` (1-100, default 50) and an opaque `cursor`, answer `{items, next_cursor}`. Search keeps `search/cursor.py` (offset, capped by `KH_SEARCH_MAX_OFFSET`). The Library list uses a keyset cursor in `web/cursor.py`: payload `{"s": <sort>, "k": [<last sort value or null>, <last uuid>], "f": <sha256 hex of the canonical filter query string>}` as compact JSON, token = base64url(HMAC-SHA256(cursor key, `web-list|<email>|<payload>`) + payload) without padding, key from `KH_CURSOR_KEY_FILE`; keysets `(updated_at, id)` for the updated sorts, `(lower(title), id)` for the title sorts, `(review_by NULLS LAST, id)` for `review_by_asc`; a cursor that fails the MAC, belongs to another sort or filter, or does not decode answers 400 `bad_request` "cursor: invalid". Ids in paths are bare UUIDs. Every handler runs inside `rest_guard` (`web/guard.py`): resolve `WebUser` (401), rate limit with the existing per-caller limiter, open `caller_tx` with `Caller(sub="u:<email>", principal_type="claude_client", email=email, audiences=groups, token_id=None, tools=None, policy=None)`, build `ToolCall`, map `KhError` to the fixed texts, and after the handler call `usage.write_events(deps, caller, call.events)` as the MCP path does.
 
 | Method and path | Answer | Source |
 |---|---|---|
@@ -338,7 +340,7 @@ Migration `src/knowledge_hub/migrations/0024_reader_views.sql`:
 - `kh.document_history(p_doc uuid) RETURNS SETOF jsonb`, SECURITY DEFINER, `SET search_path = kh, pg_temp`, granted to `kh_app` only. It returns nothing unless `EXISTS (SELECT 1 FROM kh.documents d WHERE d.id = p_doc AND d.state = 'published' AND kh.can_read(d.audience))`. Rows: revisions of the document with `state IN ('published','retired')` and `decided_at IS NOT NULL`, only those created after the document's last move: `created_at > coalesce((SELECT max(at) FROM kh.audit_events WHERE action = 'moved' AND target = 'doc:' || p_doc), '-infinity')`. Fields: `number, title, authority, published_authority, state, decided_by AS approved_by, decided_at AS published_at, summary, source_revision, sha256, content_type, size`, ordered by `number DESC`. Rationale: a retired revision was once published to this same group, so readers of the group have seen it; content from before a move belonged to another group and stays hidden.
 - `kh.reader_revision(p_doc uuid, p_number int) RETURNS jsonb`: the same visibility and history rule for one revision, returning `{blob_key, sha256, content_type, size, number, revision_id}` or NULL.
 - `CREATE INDEX documents_updated_idx ON kh.documents (updated_at DESC, id)` for the Library's default sort and `CREATE INDEX documents_labels_idx ON kh.documents USING gin (labels)` for label filters and facet counts (3.20).
-- Tests in `tests/integration/test_reader_definers.py` (p15): pending, rejected, stale and changes-requested revisions are never returned; a hidden document returns nothing; a document moved from group a to b returns only revisions created after the move; `kh_app` cannot SELECT `kh.document_revisions` still.
+- Tests in `tests/integration/test_reader_definers.py` (p17): pending, rejected, stale and changes-requested revisions are never returned; a hidden document returns nothing; a document moved from group a to b returns only revisions created after the move; `kh_app` cannot SELECT `kh.document_revisions` still.
 
 ### 3.10 Search for people and the keyword fallback
 
@@ -356,23 +358,24 @@ Migration `src/knowledge_hub/migrations/0024_reader_views.sql`:
 | Records | text view of the body | none |
 
 - Labels on every preview: "Original" (PDF.js), "Extracted text" with the quality (passed, degraded with reasons), "Document text" for authored Markdown. There are no AI-generated summaries in the hub; nothing is labelled as one.
-- An HTML original is never rendered: extracted text only. A degraded extraction shows a yellow notice "Extraction is incomplete: <reasons in words>" with the reason texts of `processing/quality.py`. "Processing succeeded" is never shown as authority: the authority badge and the extraction badge are separate components.
+- An HTML original is never rendered: extracted text only. A degraded extraction shows a yellow notice "Extraction is incomplete: <reasons in words>" with the reason texts below (`processing/quality.py` emits only codes): `partial` "some pages could not be converted", `pages_without_text` "some pages have no text (scanned without OCR)", `little_text` "very little text was extracted", `table_errors` "some tables could not be read", `password_protected` "the file is password protected", `corrupt` "the file is damaged", `unsupported` "the format is not supported", `too_many_pages` "the file has too many pages", `timeout_total` "processing took too long", `converter_error` "the converter failed"; an unknown code is shown as itself. "Processing succeeded" is never shown as authority: the authority badge and the extraction badge are separate components.
 - Headings: the Markdown view gives every heading an `id` from its text (`slug`), so a hit's `heading_path` opens `/doc/<uuid>#h-<slug>`.
 
 ### 3.12 Serving the page, security headers and public paths (hub)
 
 - `web/static.py`: the reader build is package data at `src/knowledge_hub/webui/dist/` (copied by the image build, 3.17; absent in a plain checkout, then `/` answers 503 "the web application is not built"). Routes: `GET /assets/{path}` (hashed files, `Cache-Control: public, max-age=31536000, immutable`, realpath guard, content type from the extension, 404 otherwise) and the client routes `/`, `/signin`, `/library{rest}`, `/search`, `/datasets{rest}`, `/reviews{rest}`, `/doc/{rest}`, `/rec/{rest}`, `/profile` (explicit list) answering `index.html` with: `<title>` replaced by the escaped `branding.name`, the favicon link set, a `<meta name="kh-style-nonce" content="<nonce>">`, and headers `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'nonce-<nonce>'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types pdfjs default` (nonce: 16 random bytes, base64, per response), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cache-Control: no-store`. The application passes `getStyleNonce={() => nonce}` to `MantineProvider`. The panel uses the same function for `admin.html`.
-- Trusted Types: the application registers a `default` policy that throws on any HTML string, and a `pdfjs` policy only if PDF.js asks for one; a test in p11 fails if the browser reports a CSP or Trusted Types violation on any journey.
-- `PUBLIC_PATHS` stays an explicit set; `hostguard.py` gains the explicit prefixes `/assets/`, `/auth/`, `/api/v1/`, `/branding/`, `/library`, `/doc/`, `/rec/`, `/reviews`, `/datasets`, and the exact paths `/`, `/signin`, `/search`, `/profile`. Tests in p19 assert that `/ingest/upload`, `/metrics`, `/healthz`, `/api/admin/groups`, `/v1/info` and `/ui` stay 404 on the public host.
+- `src/knowledge_hub/webpage.py` (p14, no import of `knowledge_hub.mcp`, so the panel may use it): `page_csp(nonce: str) -> str` (the policy above), `page_headers(nonce: str) -> dict[str, str]` (every header above) and `render_page(html: str, title: str, favicon_url: str | None, nonce: str) -> str`, which replaces exactly the three literal strings `<title>Knowledge Hub</title>`, `<link rel="icon" href="/favicon.ico">` and `<meta name="kh-style-nonce" content="">` of the built page (the head p3 writes) with the escaped title, the favicon link (unchanged when None) and the nonce; a page without each string exactly once raises `ValueError("page head changed: <string>")`. `web/static.py` (p23) and the panel (p25) call it.
+- Trusted Types: the application registers a `default` policy that throws on any HTML string (`web/src/shared/security/trustedTypes.ts`, imported first in both `main.tsx`, p4), and a `pdfjs` policy only if PDF.js asks for one; a test in p13 fails if the browser reports a CSP or Trusted Types violation on any journey.
+- `PUBLIC_PATHS` stays an explicit set; `hostguard.py` gains the explicit prefixes `/assets/`, `/auth/`, `/api/v1/`, `/branding/`, `/library`, `/doc/`, `/rec/`, `/reviews`, `/datasets`, and the exact paths `/`, `/signin`, `/search`, `/profile`. Tests in p23 assert that `/ingest/upload`, `/metrics`, `/healthz`, `/api/admin/groups`, `/v1/info` and `/ui` stay 404 on the public host.
 - Frontend rules enforced by lint (`web/eslint.config.js`): `no-restricted-syntax` on `JSXAttribute[name.name='dangerouslySetInnerHTML']`, on `MemberExpression[property.name=/^(innerHTML|outerHTML)$/]` and on `CallExpression[callee.property.name='insertAdjacentHTML']`; `no-restricted-imports` of `rehype-raw`; `no-eval`, `no-implied-eval`, `no-new-func`.
 
 ### 3.13 Reviews in the application
 
-- `src/knowledge_hub/review/service.py` (new): the data functions now inside `review/app.py` and `review/actions.py` (`pending_for(reviewer)`, `proposal(reviewer, rev)`, `decide(reviewer, rev, form)`), returning dataclasses instead of HTML, on the `kh_review` pool through `review_tx`. The HTML page keeps working on top of it until p24.
+- `src/knowledge_hub/review/service.py` (new, p21): the data functions now inside `review/app.py`, `review/actions.py` and `review/render.py` (`pending_for(ctx, email) -> list[ReviewItem]`, `proposal(ctx, email, rev) -> ReviewProposal`, `decide(ctx, email, rev, decision: Decision) -> DecisionOutcome`; frozen dataclasses with the fields of ReviewRow, ReviewDetail and DecisionAnswer; `Decision(decision, digest, rendition, authority, note)`), plus `diff_lines`, the `⟨U+XXXX⟩` marker helper, `facts` and `meta_rows` moved from `review/render.py` (which imports them back), on the `kh_review` pool through `review_tx`. The HTML page keeps working on top of it until p28.
 - `ReviewRow`: `{revision, document, title, group, approver_group, policy, number, submitted_at, submitter, content_type, extraction}`. `ReviewDetail`: the facts of `render._facts`, `meta: [{field, published, proposed, changed}]` (the same fields as `_meta_rows`), `diff: {lines: [{kind: "context"|"add"|"del"|"hunk", text}], truncated}` from the existing `diff_lines` (2000 lines, control and format characters replaced by `⟨U+XXXX⟩` on the server), `extraction: {rendition, state, reasons} | null`, `decisions: [allowed values]` (approve or accept_degraded, reject, changes, as the HTML form decides today), `authorities: [names up to the policy maximum]`, `digest`.
 - The application shows the escaped source diff first (DiffView with `diff` line kinds as text nodes), the metadata diff table second, and a rendered preview of the proposed text only behind a "Show formatted" toggle, rendered with the same sanitized Markdown component.
 - Decisions go through `POST /api/v1/reviews/{rev}/decision` with `X-KH-CSRF`, the digest and the rendition shown; the fresh sign-in rule of 3.6 applies; the database errors map as today (P0K12 → 409 `proposal_changed` "This proposal changed since you opened it. Reload to see the new version.", P0K13 → 404, P0K10 → 400 `bad_request` "authority above the policy maximum", P0K15 → 400 `bad_request` "the extraction is not usable").
-- `review_url` in `sync_document` answers becomes `<KH_PUBLIC_URL>/reviews/<revision uuid>` when the web application is on (p20).
+- `review_url` in `sync_document` answers becomes `<KH_PUBLIC_URL>/reviews/<revision uuid>` when the web application is on (p24).
 
 ### 3.14 The admin API additions (panel)
 
@@ -380,9 +383,9 @@ New read routes (admin only, read-only transactions, 5 s timeout, `Cache-Control
 
 | Route | Answer | Source and role |
 |---|---|---|
-| `GET /api/renditions?state=&doc=&limit=&before=` | `{items: [{id, document, title, group, state, content_type, created_at, finished_at, reasons, metrics, diagnostics_errors, versions, accepted_by}], next}` (keyset on `created_at, id`, limit 1-200) | `kh.renditions` join `kh.documents` as `kh_indexer` |
+| `GET /api/renditions?state=&doc=&limit=&before=` | `{items: [{id, document, title, group, state, content_type, created_at, finished_at, reasons, metrics, diagnostics_errors, versions, accepted_by}], next}` (keyset on `created_at, id`; `next` and `before` are base64url of `<created_at ISO>|<id>`, a bad value answers 400; limit 1-200) | `kh.renditions` join `kh.documents` as `kh_indexer` |
 | `GET /api/renditions/{id}` | one rendition, no artifact key | same |
-| `GET /api/keys` | `{items: [{id, name, group, tools, policy, created_by, created_at, expires_at, last_used_at, revoked_at}]}` | `kh.api_keys` as the migrator (the panel already holds that credential); never `secret_sha256` |
+| `GET /api/keys` | `{items: [{id, name, group, tools, policy, created_by, created_at, expires_at, last_used_at, revoked_at}]}` | `kh.api_keys` over a short connection to `ctx.hub_settings.dsn("migrator")` (as `panel/health.py:78` does); never `secret_sha256` |
 | `GET /api/audit?since=&action=&target=&before=&limit=` | `{items: [{id, at, actor_sub, actor_type, action, target, policy, detail}], next}` | `audit.list_events` as `kh_indexer` |
 | `GET /api/usage?days=` (1-180, default 30) | `{days: [{day, searches, opens, people}], top_documents: [{id, title, opens}]}`: counts only; `people` = distinct `who` per day as a number; no query text, no hash | `kh.usage_events` as `kh_indexer` |
 | `GET /api/ui/config`, `GET /branding/<file>` | 3.4, 3.5 | config |
@@ -393,7 +396,7 @@ Audit: `panel/audit.py` `record_op(pool, email, op, arg_names, dry_run, exit_cod
 
 ### 3.15 Links from MCP and the stable URL scheme
 
-- `src/knowledge_hub/links.py`: `doc_url(settings, uuid, page=None, revision=None) -> str | None`: `None` without `KH_PUBLIC_URL` or when the web application is off; else `<public>/doc/<uuid>`, `/v/<n>` for a revision, `#page=<n>` for a page.
+- `src/knowledge_hub/links.py`: `doc_url(settings, uuid, page=None, revision=None) -> str | None`: `None` without `KH_PUBLIC_URL` or when the browser application is off (`web_enabled` false, the spec says the same); else `<public>/doc/<uuid>`, `/v/<n>` for a revision, `#page=<n>` for a page.
 - `get_doc` adds `url` for documents; search hits of documents add `url` with `#page=<page_from>` when a page is known; `list_stale` items add `url`. Records and dataset rows get no `url` in this plan.
 - Links grant nothing: opening one goes through sign-in and RLS like any page.
 
@@ -405,7 +408,7 @@ web/
   openapi.json, openapi-admin.json       (p1, p2, generated)
   index.html, admin.html, vite.config.ts, tsconfig.json, eslint.config.js, playwright.config.ts, vitest.setup.ts
   public/mockServiceWorker.js            (msw init, p3)
-  scripts/licenses.mjs                   (p23)
+  scripts/licenses.mjs                   (p27)
   src/shared/api/       schema.d.ts, admin-schema.d.ts, client.ts (openapi-fetch, credentials same-origin, X-KH-CSRF, 401 → /signin, reauth → /auth/login), errors.ts, queries.ts (TanStack Query keys)
   src/shared/theme/     theme.ts (from ui config), BrandingProvider.tsx
   src/shared/components/ AppFrame.tsx (AppShell, header, navbar slot), DataTable.tsx (TanStack Table, server paging, column visibility), AuthorityBadge.tsx, LifecycleBadge.tsx, ExtractionBadge.tsx, StatusPage.tsx (403/404/500/empty), Simulated.tsx
@@ -431,17 +434,17 @@ web/
 
 | Threat | Control | Proved by |
 |---|---|---|
-| A stolen or forged browser session | HttpOnly, Secure, `__Host-` cookie, SameSite Strict, HMAC with a key only `kh serve` holds, 8 h at most, membership re-read per request | p14 unit tests, `Removed member loses access` |
-| Cross-site request forgery | Origin + `Sec-Fetch-Site` + JSON content type + session-bound `X-KH-CSRF` on every POST | p14, `Missing token`, `Cross-site approval is refused` |
+| A stolen or forged browser session | HttpOnly, Secure, `__Host-` cookie, SameSite Strict, HMAC with a key only `kh serve` holds, 8 h at most, membership re-read per request | p16 unit tests, `Removed member loses access` |
+| Cross-site request forgery | Origin + `Sec-Fetch-Site` + JSON content type + session-bound `X-KH-CSRF` on every POST | p16, `Missing token`, `Cross-site approval is refused` |
 | An old session approving | fresh sign-in within `KH_REVIEW_SESSION_MINUTES` for decisions | `Decision needs a recent sign-in` |
-| Cross-site scripting through document content | no `dangerouslySetInnerHTML` (lint), `rehype-sanitize`, no `rehype-raw`, Trusted Types `default` policy that throws, CSP without inline or eval script, source diff as text nodes, HTML originals never rendered, PDF.js with `isEvalSupported: false` | p4 and p7 lint and vitest, p11 e2e violation check, `Inline script refused`, `Review body shown as text` |
-| Reading what the person may not read | every query in `caller_tx` under RLS, definers check `kh.can_read`, history only after the last move, facets counted under RLS | p15, p16, `Hidden document`, `Facet counts leak nothing`, `Pending revision not shown` |
-| A public process minting admin power | admin stays in the panel with its own OIDC client, key and host; the hub has no admin route | `No admin API on the hub`, p19 hostguard tests |
-| Serving active content from the hub origin | originals as attachments with `sandbox` CSP and `nosniff`; branding files by allowlist, magic bytes, SVG only in `<img>` with a sandbox CSP | `Download of a PDF original`, `Unlisted branding file`, p12 tests |
+| Cross-site scripting through document content | no `dangerouslySetInnerHTML` (lint), `rehype-sanitize`, no `rehype-raw`, Trusted Types `default` policy that throws, CSP without inline or eval script, source diff as text nodes, HTML originals never rendered, PDF.js with `isEvalSupported: false` | p5 and p8 lint and vitest, p13 e2e violation check, `Inline script refused`, `Review body shown as text` |
+| Reading what the person may not read | every query in `caller_tx` under RLS, definers check `kh.can_read`, history only after the last move, facets counted under RLS | p17, p18, p19, `Hidden document`, `Facet counts leak nothing`, `Pending revision not shown` |
+| A public process minting admin power | admin stays in the panel with its own OIDC client, key and host; the hub has no admin route | `No admin API on the hub`, p23 hostguard tests |
+| Serving active content from the hub origin | originals as attachments with `sandbox` CSP and `nosniff`; branding files by allowlist, magic bytes, SVG only in `<img>` with a sandbox CSP | `Download of a PDF original`, `Unlisted branding file`, p14 tests |
 | Converter reached from a browser | `kh-convert` stays on the internal network; no route proxies it | `No converter interface reachable` |
-| Tokens in the browser | no access or refresh token reaches the browser; OAuth `kha_` tokens refused on `/api/v1/` | p16 test |
-| Download abuse | per-caller rate limit, `download_concurrency` slots, 429 beyond, audit per download | p17 tests |
-| Supply chain of the frontend | exact versions, lockfile created by the owner (mb1), `npm ci --ignore-scripts`, no phase adds a package, Node only at build | p23 CI job; risk R2 |
+| Tokens in the browser | no access or refresh token reaches the browser; OAuth `kha_` tokens refused on `/api/v1/` | p18 test |
+| Download abuse | per-caller rate limit, `download_concurrency` slots, 429 beyond, audit per download | p20 tests |
+| Supply chain of the frontend | exact versions, lockfile created by the owner (mb1), `npm ci --ignore-scripts`, no phase adds a package, Node only at build | p27 CI job; risk R2 |
 | Privacy of usage | admin usage view is counts only, no query text or searcher hash | `Usage without query text` |
 
 ### 3.19 Audit and operational visibility
@@ -452,18 +455,18 @@ web/
 
 ### 3.20 Performance and accessibility acceptance
 
-- `GET /api/v1/documents` with 10 000 published documents in the test database answers within 300 ms at the 95th percentile over 50 calls on the CI runner (p16 integration test `test_document_list_p95`, marked `slow`); it uses the new indexes of migration 0024, `documents_updated_idx` and `documents_labels_idx` (3.9).
+- `GET /api/v1/documents` with 10 000 published documents in the test database answers within 300 ms at the 95th percentile over 50 calls on the CI runner (p18 integration test `test_document_list_p95`, marked `slow`); it uses the new indexes of migration 0024, `documents_updated_idx` and `documents_labels_idx` (3.9).
 - `GET /api/v1/facets` over the same data within 300 ms at the 95th percentile (`test_facets_p95`).
-- The reader build's initial JavaScript (the entry chunk and its static imports, gzip) is at most 350 KiB; PDF.js and the PDF worker load only on a PDF preview (dynamic import). Checked by `web/scripts/size-check.mjs` (p23), which CI's `web` job runs after `npm run verify` and which exits 1 above the limit.
-- Accessibility: WCAG 2.2 AA. `@axe-core/playwright` on every page of the journeys (reader and admin, light and dark theme) reports zero violations of the `wcag2a`, `wcag2aa`, `wcag21aa` and `wcag22aa` tags (`e2e/a11y.spec.ts`, p11); keyboard only: every journey of 3.3 is completed in a Playwright test using only `Tab`, `Shift+Tab`, `Enter`, `Space` and arrow keys (`e2e/keyboard.spec.ts`, p11). A screen reader spot check is `manual_after` ma4.
+- The reader build's initial JavaScript (the entry chunk and its static imports, gzip) is at most 350 KiB; PDF.js and the PDF worker load only on a PDF preview (dynamic import). Checked by `web/scripts/size-check.mjs` (p27), which CI's `web` job runs after `npm run verify` and which exits 1 above the limit.
+- Accessibility: WCAG 2.2 AA. `@axe-core/playwright` on every page of the journeys (reader and admin, light and dark theme) reports zero violations of the `wcag2a`, `wcag2aa`, `wcag21aa` and `wcag22aa` tags (`e2e/a11y.spec.ts`, p13); keyboard only: every journey of 3.3 is completed in a Playwright test using only `Tab`, `Shift+Tab`, `Enter`, `Space` and arrow keys (`e2e/keyboard.spec.ts`, p13). A screen reader spot check is `manual_after` ma4.
 - Responsive: the journeys pass at 1280×800 and at 390×844 (Playwright projects `desktop` and `phone`).
 
 ### 3.21 Migration, retirement and rollback
 
-- Order: the prototype (p1-p11) changes nothing in production code; the human gate after p11 is the owner's approval of structure and look. Production phases p12-p23 add the new paths next to the old ones. p24 replaces `/review*` with redirects (`/review` → `/reviews`, `/review/<uuid>` → `/reviews/<uuid>`, 308 for GET, 404 for POST), p25 deletes `panel/static/`, p26 changes the distribution. Everything lands on `feature/unified-ui` and reaches `main` in one pull request, after the `manual_after` checks on a real deployment.
-- Settings retired by p24: `KH_REVIEW_KEY_FILE` (the review session cookie is gone; `KH_REVIEW_SESSION_MINUTES` stays for the fresh sign-in rule). `kh serve` with `KH_REVIEW_KEY_FILE` still set logs once at warning level "KH_REVIEW_KEY_FILE is no longer used" and starts. The distribution stops rendering it (p26); `khctl upgrade` keeps the old secret file (harmless) and generates `session.key`.
+- Order: the prototype (p1-p13) changes nothing in production code; the human gate after p13 is the owner's approval of structure and look. Production phases p14-p27 add the new paths next to the old ones. p28 replaces `/review*` with redirects (`/review` → `/reviews`, `/review/<uuid>` → `/reviews/<uuid>`, 308 for GET, 404 for POST), p29 deletes `panel/static/`, p30 changes the distribution. Everything lands on `feature/unified-ui` and reaches `main` in one pull request, after the `manual_after` checks on a real deployment.
+- Settings retired by p28: `KH_REVIEW_KEY_FILE` (the review session cookie is gone; `KH_REVIEW_SESSION_MINUTES` stays for the fresh sign-in rule). `kh serve` with `KH_REVIEW_KEY_FILE` still set logs once at warning level "KH_REVIEW_KEY_FILE is no longer used" and starts. The distribution stops rendering it (p30); `khctl upgrade` keeps the old secret file (harmless) and generates `secrets/kh_session_key`.
 - The `/review/callback` redirect URI registered at the IdP is no longer used; ma1 replaces it with `/auth/callback`.
-- Rollback: before merge, do not merge. After merge, roll the image back with `khctl rollback` (the runbook's path); migration 0024 adds only functions and an index, which the older image ignores; the `ui` section must be removed from `kh.yaml` before an older image starts (it refuses unknown keys), which the runbook's rollback section will say (p27).
+- Rollback: before merge, do not merge. After merge, roll the image back with `khctl rollback` (the runbook's path); migration 0024 adds only functions and an index, which the older image ignores; the `ui` section must be removed from `kh.yaml` before an older image starts (it refuses unknown keys), which the runbook's rollback section will say (p31).
 
 ### 3.22 Tests
 
@@ -480,7 +483,7 @@ A Playwright run against a live `kh serve` is not part of CI (it would need the 
 ### 3.23 Rejected alternatives
 
 - **One session for hub and panel, admin pages in `kh serve`**: the public process would hold a key that mints admin sessions; rejected by the architect review and by the owner (separate admin origin).
-- **Keep the review page server-rendered next to the new application**: two review UIs and two sessions; the change request wants one application. The HTML page stays only until p24.
+- **Keep the review page server-rendered next to the new application**: two review UIs and two sessions; the change request wants one application. The HTML page stays only until p28.
 - **Bearer tokens in the browser (OAuth PKCE in the SPA)**: tokens in JavaScript reach any injected script; a backend session with an HttpOnly cookie keeps them out.
 - **react-diff-viewer-continued**: injects styles without a nonce (3.2).
 - **A taxonomy table for products and regions**: the owner chose label prefixes in `kh.yaml`; no schema change.
@@ -520,7 +523,7 @@ added dependency WebClient::dependency(UnifiedApplication->HubRuntime::WebApi)
 added dependency WebClient::dependency(UnifiedApplication->Operations::AdminPanel)
 ```
 
-`WebSession` is built by p14, `WebApi` by p16 to p19, `WebClient::UnifiedApplication` by p3 to p11, the changed `ReviewPage` by p18 and p24, the changed `AdminPanel` by p21 and p22.
+`WebSession` is built by p16, `WebApi` by p18 to p23, `WebClient::UnifiedApplication` by p3 to p13, the changed `ReviewPage` by p21, p22 and p28, the changed `AdminPanel` by p25 and p26.
 
 ## 4. Manual steps
 
@@ -546,7 +549,7 @@ All four run on a staging host with the product installed ([deployment guide](ht
 
 1. Google: open https://console.cloud.google.com/apis/credentials, the hub's OAuth client, "Authorized redirect URIs": add `<hub public_url>/auth/callback`, remove `<hub public_url>/review/callback`, Save. Keycloak: Administration console, realm, Clients, the hub's client, "Valid redirect URIs": the same change, Save.
 2. Check that the panel's client lists `<panel public_url>/auth/callback` (unchanged from today).
-3. In `deployment.yaml` set `hub.web_app: true` (renamed from `review_page` by p26) and `panel.public_url` to the admin host name that only the VPN or an allowlist reaches; `khctl config check` prints `ok`.
+3. In `deployment.yaml` set `hub.web_app: true` (renamed from `review_page` by p30) and `panel.public_url` to the admin host name that only the VPN or an allowlist reaches; `khctl config check` prints `ok`.
 4. `khctl upgrade`; it creates `secrets/kh_session_key` (32 random bytes) itself. `khctl status` shows every service healthy.
 5. Open `<hub public_url>` in a private window. You see the branded sign-in page; sign in with a member account. You land on Home with your name in the profile menu.
 6. Sign in with an account that holds no group: you see "you have no access to the knowledge hub".
@@ -580,7 +583,7 @@ Report: `ma4 screen reader: pass` or `fail: <page and what was not announced>`.
 
 ## 5. Risks and open questions
 
-- **R1 Mantine nonce coverage.** If a Mantine component inserts a `<style>` element without the nonce, the browser refuses it and the e2e CSP check of p11 fails. A worker who sees a `style-src` violation stops with `status=blocked` and names the component; the fix is a plan revision, never `'unsafe-inline'`.
+- **R1 Mantine nonce coverage.** If a Mantine component inserts a `<style>` element without the nonce, the browser refuses it and the e2e CSP check of p13 fails. A worker who sees a `style-src` violation stops with `status=blocked` and names the component; the fix is a plan revision, never `'unsafe-inline'`.
 - **R2 Package set.** The lockfile is made from exactly the versions of 3.2. A phase that needs another package, or finds a version that does not install, stops with `status=blocked` and names the package; no phase edits `web/package.json` dependencies or `web/package-lock.json`.
 - **R3 PDF.js and Trusted Types.** pdfjs-dist 6.5 may assign HTML to the text layer. If the e2e run reports a Trusted Types violation from `pdf.mjs`, the `pdfjs` policy of 3.12 is the allowed fix (an identity `createHTML` scoped to the PDF viewer element, listed in the CSP); anything wider stops with `status=blocked`.
 - **R4 Mock and server drift.** The prototype is built from the contracts of p1 and p2. Production phases implement those models unchanged and never touch `web/`; the handler tests validate every answer against its model, and `test_committed_openapi_is_current` fails on drift. A phase that finds a model of 3.7 or 3.14 wrong stops with `status=blocked` and names the field.
@@ -591,9 +594,9 @@ Report: `ma4 screen reader: pass` or `fail: <page and what was not announced>`.
 
 ## Implementation manifest
 
-Wave order (at most two phases at a time): p1 to p11 build the contract and the prototype on mock data (only `src/knowledge_hub/api/`, the CLI entry and `web/`); p11 carries the human gate. After the owner approves, the hub chain p12 to p20 and the panel chain p21, p22, p25 run side by side, then p23 (build and CI), p24 (review retirement), p26 (distribution) and p27 (retirement).
+Wave order (at most two phases at a time): p1 to p13 build the contract and the prototype on mock data (only `src/knowledge_hub/api/`, the CLI entry and `web/`); p13 carries the human gate. After the owner approves, the hub chain p14 to p24 (with p21 beside p18 to p20) and the panel chain p25, p26 run side by side, then p27 (build and CI), p28 (review retirement), p29 (old panel pages), p30 (distribution) and p31 (retirement). Phases p14, p15 and p17 do not need the prototype; they wait for the gate only so the owner can still change the contract.
 
-File ownership inside `web/`: p3 writes every route, every navigation entry and one stub file per page (`export default function <Name>() { return <StatusPage kind="empty" title="<Name>" />; }`), so later phases only replace their own page, component and mock files. Production phases (p12 to p26) never edit `web/` except p23 (`web/scripts/`). Only p16 edits `tests/integration/conftest.py`; every other phase keeps new fixtures in its own test file.
+File ownership inside `web/`: p4 writes every route, every navigation entry and one stub file per page (`export default function <Name>() { return <StatusPage kind="empty" title="<Name>" />; }`), so later phases only replace their own page, component and mock files. Production phases (p14 to p30) never edit `web/` except p27 (`web/scripts/`). Only p18 edits `tests/integration/conftest.py`; every other phase keeps new fixtures in its own test file.
 
 ```yaml
 plan_slug: unified-ui
@@ -605,7 +608,7 @@ max_parallel: 2
 manual_before:
   - id: mb1-web-lockfile
     title: Create web/package.json and web/package-lock.json on feature/unified-ui
-    why: p3 to p11 and p23 run npm --prefix web ci --ignore-scripts; the lockfile is a protected path no worker may create
+    why: p3 to p13 and p27 run npm --prefix web ci --ignore-scripts; the lockfile is a protected path no worker may create
     done_when: git show origin/feature/unified-ui:web/package-lock.json prints the lockfile and npm --prefix web ci --ignore-scripts exits 0 in a fresh clone
 manual_after:
   - id: ma1-sign-in
@@ -627,8 +630,8 @@ verify_after_merge:
   - .venv/bin/python -m pytest -q -k panel
   - .venv/bin/python -m pytest -q -k search
   - .venv/bin/python -m pytest -q -k review
-  - npm --prefix web ci --ignore-scripts && npm --prefix web run verify
-screenshots_after_merge: npm --prefix web ci --ignore-scripts && npm --prefix web run e2e -- --grep @screenshot
+  - test ! -e web/vite.config.ts || (npm --prefix web ci --ignore-scripts && npm --prefix web run verify)
+screenshots_after_merge: test ! -e web/e2e/screens.spec.ts || (npm --prefix web ci --ignore-scripts && npm --prefix web run e2e -- --grep @screenshot)
 final_checks:
   - "`tld plan deviations check --file docs/plans/115/deviations.md --plan docs/plans/115/plan.md --all` exits 0"
   - "CHANGELOG.md has entries under `## [Unreleased]` and no new version heading"
@@ -700,7 +703,9 @@ phases:
       Read first: README.md, docs/plans/115/plan.md sections 2.1, 3.4, 3.8 and 3.14
       1. src/knowledge_hub/api/admin_models.py: pydantic models for the answers of the existing panel API
          (`/api/me`, `/api/labels`, `/api/groups`, `/api/authority`, `/api/policies`, `/api/datasets`,
-         `/api/pipeline`, `/api/health`, `POST /api/ops`, `GET /api/ops/{id}`): copy the keys their handlers
+         `/api/pipeline`, `/api/health`, `POST /api/ops`, `GET /api/ops/{id}`) named `AdminMe`, `LabelList`,
+         `GroupList`, `AuthorityAnswer`, `PolicyList`, `DatasetAdminList`, `PipelineAnswer`, `HealthAnswer`,
+         `OpRequest` and `OpJob` (p10 to p12 use these generated type names): copy the keys their handlers
          return today (panel/api_read.py, panel/api_health.py, panel/api_ops.py, panel/stats.py), and the new
          reads of 3.14 (RenditionRow, RenditionPage, KeyRow, KeyList, AuditRow, AuditPage, UsageDay, UsageTop,
          UsageAnswer) and `/api/ui/config` (reuse UiConfigAnswer from api/models.py). Op request
@@ -719,8 +724,8 @@ phases:
       - ".venv/bin/python -m pytest tests/unit/test_api_contract.py tests/unit/test_admin_api_contract.py -q passes"
       - "grep -n '/api/renditions' web/openapi-admin.json matches"
       - "git diff --name-only origin/feature/unified-ui...HEAD -- src/knowledge_hub/panel prints nothing"
-  - id: p3-web-scaffold
-    title: "web/ scaffold: Vite, TypeScript, lint, API client, theme, application frame, mocks, every route as a stub"
+  - id: p3-web-tooling
+    title: "web/ tooling: Vite modes, TypeScript, lint, Playwright config, page heads, generated API types and client"
     depends_on: [p2-admin-api-contract]
     complexity: M
     touches:
@@ -732,73 +737,107 @@ phases:
       - web/playwright.config.ts
       - web/vitest.setup.ts
       - web/public/mockServiceWorker.js
-      - web/src/shared/**
+      - web/src/vite-env.d.ts
+      - web/src/shared/api/**
+      - web/src/shared/mocks/mode.ts
+    brief: |
+      Read first: README.md, docs/plans/115/plan.md sections 3.2, 3.8, 3.12, 3.16 and 3.17
+      0. `npm --prefix web ci --ignore-scripts`. Never edit web/package.json or web/package-lock.json.
+      1. web/index.html and web/admin.html, exactly this head (the server of p23 and p25 replaces the three
+         marked strings, so keep them literal): `<!doctype html><html lang="en"><head><meta charset="utf-8">
+         <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="kh-style-nonce"
+         content=""><link rel="icon" href="/favicon.ico"><title>Knowledge Hub</title></head><body><div
+         id="root"></div><script type="module" src="/src/reader/main.tsx"></script></body></html>`
+         (admin.html: `/src/admin/main.tsx`). No inline script or style anywhere.
+      2. vite.config.ts: React plugin; `build.assetsDir: "assets"`, `build.manifest: true`. Modes:
+         `admin` builds input `admin.html` into `dist/admin/`; `mock` builds `index.html` into `dist/mock/`;
+         `admin-mock` builds `admin.html` into `dist/mock-admin/`; every other mode builds `index.html` into
+         `dist/reader/`. For the admin modes a plugin with `configureServer` and `configurePreviewServer`
+         rewrites every request path without a file extension to `/admin.html`. vitest: `environment: "jsdom"`,
+         `setupFiles: ["./vitest.setup.ts"]`, `include: ["src/**/*.test.tsx", "src/**/*.test.ts"]`.
+         src/shared/mocks/mode.ts: `export const isMock = () => import.meta.env.MODE === "mock" ||
+         import.meta.env.MODE === "admin-mock" || import.meta.env.MODE === "test";`.
+      3. tsconfig.json: strict, `jsx: "react-jsx"`, `moduleResolution: "bundler"`, target ES2022.
+         eslint.config.js: @eslint/js recommended, typescript-eslint recommended, and the rules of 3.12 exactly.
+      4. playwright.config.ts: testDir `e2e`; two `webServer` entries that serve production-like builds (no
+         dev server, whose inline preamble a CSP refuses): `npx vite build --mode mock && npx vite preview
+         --mode mock --outDir dist/mock --port 5199 --strictPort` and the same with `admin-mock`,
+         `dist/mock-admin` and port 5198; projects `desktop` (1280x800) and `phone` (390x844) on
+         `http://localhost:5199` with `testIgnore: /admin.*\.spec\.ts$/`, and `desktop-admin` and `phone-admin`
+         on `http://localhost:5198` with `testMatch: /admin.*\.spec\.ts$/`.
+      5. `npx msw init public --save=false` writes public/mockServiceWorker.js. `npm run gen:api` writes
+         src/shared/api/schema.d.ts and admin-schema.d.ts (commit them).
+      6. src/shared/api/client.ts, errors.ts, queries.ts as 3.16: two openapi-fetch clients (`hubApi`,
+         `adminApi`), `credentials: "same-origin"`, a middleware adding `X-KH-CSRF` from the cached
+         `/api/v1/me` answer on POST, 401 `unauthorized` to `location.assign("/signin")`, 401 `reauth` to
+         `location.assign("/auth/login")`; `ApiError` with code and message; TanStack Query keys and stale times.
+      7. Tests: src/shared/api/client.test.ts (CSRF header on POST, the two 401 redirects).
+      8. `npm --prefix web run lint`, `npm --prefix web run typecheck`, `npm --prefix web run test`.
+      Stop with status=blocked if `npm ci` fails or a package of 3.2 lacks an API this brief names (name it).
+    acceptance:
+      - "cd web && npx vitest run src/shared/api/client.test.ts passes"
+      - "npm --prefix web run lint and npm --prefix web run typecheck exit 0"
+      - "git diff --exit-code web/src/shared/api/ after npm --prefix web run gen:api"
+      - "grep -c 'kh-style-nonce' web/index.html web/admin.html prints 1 for each"
+  - id: p4-web-shell
+    title: "Application shell: theme, frame, Trusted Types, mocks, every route and navigation entry as stubs"
+    depends_on: [p3-web-tooling]
+    complexity: M
+    touches:
+      - web/src/shared/theme/**
+      - web/src/shared/security/**
+      - web/src/shared/components/AppFrame.tsx
+      - web/src/shared/components/StatusPage.tsx
+      - web/src/shared/components/Simulated.tsx
+      - web/src/shared/components/AppFrame.test.tsx
+      - web/src/shared/mocks/browser.ts
+      - web/src/shared/mocks/server.ts
+      - web/src/shared/mocks/handlers.ts
+      - web/src/shared/mocks/admin-handlers.ts
+      - web/src/shared/mocks/hub/session.ts
+      - web/src/shared/mocks/admin/session.ts
       - web/src/reader/**
       - web/src/admin/**
-      - web/src/vite-env.d.ts
     brief: |
-      Read first: README.md, docs/plans/115/plan.md sections 3.2, 3.3, 3.5, 3.12 and 3.16
-      0. `npm --prefix web ci --ignore-scripts`. Never edit web/package.json or web/package-lock.json.
-      1. vite.config.ts: React plugin; `mode === "admin"` builds input `admin.html` into `dist/admin/`, every
-         other mode builds `index.html` into `dist/reader/`; `build.assetsDir: "assets"`, `build.manifest: true`;
-         mode `admin-mock` (dev server only) rewrites every request path without a file extension to
-         `/admin.html` in a `configureServer` middleware, so the admin routes work in development; mock mode
-         means `MODE === "mock" || MODE === "admin-mock"` everywhere (one helper `isMock()` in
-         src/shared/mocks/mode.ts); vitest `environment:
-         "jsdom"`, `setupFiles: ["./vitest.setup.ts"]`, `include: ["src/**/*.test.tsx", "src/**/*.test.ts"]`.
-         tsconfig.json: strict, `jsx: "react-jsx"`, `moduleResolution: "bundler"`, target ES2022.
-         eslint.config.js: @eslint/js recommended, typescript-eslint recommended, and the rules of 3.12 exactly
-         (dangerouslySetInnerHTML, innerHTML/outerHTML, insertAdjacentHTML, rehype-raw, no-eval,
-         no-implied-eval, no-new-func). playwright.config.ts: projects `desktop` (1280x800) and `phone`
-         (390x844), two `webServer` entries (`npm run dev:mock -- --port 5199` on port 5199 and
-         `npx vite --mode admin-mock --port 5198` on port 5198), testDir `e2e`; reader tests use base URL
-         `http://localhost:5199`, admin tests `http://localhost:5198` (projects `desktop-admin` and `phone-admin`
-         match `admin*.spec.ts`).
-      2. `npx msw init public --save=false` writes public/mockServiceWorker.js. `npm run gen:api` writes
-         src/shared/api/schema.d.ts and admin-schema.d.ts (commit them).
-      3. src/shared/api/client.ts: two openapi-fetch clients (`hubApi` on paths of schema.d.ts, `adminApi` on
-         admin-schema.d.ts), `credentials: "same-origin"`, a middleware adding `X-KH-CSRF` from the cached
-         `/api/v1/me` answer on POST, mapping 401 `unauthorized` to `location.assign("/signin")` and 401
-         `reauth` to `location.assign("/auth/login")`; errors.ts (`ApiError` with code and message);
-         queries.ts (TanStack Query keys and the stale times of 3.16).
-      4. src/shared/theme/theme.ts and BrandingProvider.tsx: Mantine theme from UiConfigAnswer (primary and
-         secondary colour as 10-shade palettes generated from the hex, `fontFamily` with the system stack
-         fallback, contrast pick of 3.16), `getStyleNonce` reading `<meta name="kh-style-nonce">`, colour scheme
-         from `default_theme` and the profile choice in localStorage `kh-theme`.
-      5. src/shared/components: AppFrame.tsx (AppShell with header logo, name, search box slot, profile menu
-         with theme switch, "Open-source licences" link to `/assets/licenses.txt` and Sign out, navbar slot, skip
-         link, focus to the `h1` on route change), StatusPage.tsx (kinds 403, 404, 500, empty, with the texts
-         "You cannot open this page.", "This document does not exist or you cannot open it.", "Something went
-         wrong. Reference: <ref>", and an empty title), Simulated.tsx (badge "Sample data" when
-         `import.meta.env.MODE === "mock"` or in tests).
-      6. src/shared/mocks: browser.ts, server.ts, handlers.ts, admin-handlers.ts as 3.16, plus hub/session.ts
-         (`/api/v1/me` for three fixture people selected by localStorage `kh-mock-person`: `reader`
-         (groups sales), `approver` (groups sales, approver_groups sales) and `admin` (admin true, admin_url
-         `https://kh-admin.example.com`), and `/api/v1/ui/config` with name "Example Knowledge" and facets
-         Products `product:`, Regions `region:`, Topics `topic:`) and admin/session.ts (`/api/me`,
-         `/api/ui/config`). Every fixture value is typed by the generated schema types.
-      7. src/reader: main.tsx (starts msw only when MODE is "mock", by dynamic import), routes.tsx with every
-         reader route of 3.3 and 3.7 (`/`, `/signin`, `/library/*`, `/search`, `/datasets`, `/datasets/:name`,
-         `/reviews`, `/reviews/:rev`, `/doc/:uuid`, `/doc/:uuid/v/:number`, `/rec/:uuid`, `/profile`, `*`),
-         nav.ts (entries and visibility rules of 3.3), and one stub page file per page of 3.16. SignIn.tsx is
-         complete: logo, name, welcome title and text, a button "Sign in" linking to `/auth/login`.
-         NotFound.tsx is complete (StatusPage 404). src/admin: the same for the admin routes of 3.4, stubs for
-         every admin page, navigation of 3.3.
-      8. Tests: src/shared/theme/theme.test.ts (contrast pick, palette has 10 shades),
-         src/shared/api/client.test.ts (CSRF header on POST, 401 unauthorized goes to /signin, reauth goes to
-         /auth/login), src/reader/nav.test.tsx (Reviews hidden for `reader`, Administration link only for
-         `admin`, Datasets hidden with an empty list), src/reader/pages/SignIn.test.tsx.
-      9. `npm --prefix web run verify` and `npx --prefix web vite build --mode admin` exit 0.
-      Stop with status=blocked if `npm ci` fails, if a package of 3.2 lacks an API this brief names (name it), or
-      if Mantine 9.9.0 has no `getStyleNonce` prop.
+      Read first: README.md, docs/plans/115/plan.md sections 3.3, 3.4, 3.5, 3.12 and 3.16
+      0. `npm --prefix web ci --ignore-scripts`.
+      1. src/shared/security/trustedTypes.ts: when `window.trustedTypes` exists, create the `default` policy
+         whose `createHTML`, `createScript` and `createScriptURL` throw `Error("Trusted Types: blocked")`;
+         exported `installTrustedTypes()`; the first import of both main.tsx files calls it. Test
+         trustedTypes.test.ts with a fake `window.trustedTypes`.
+      2. src/shared/theme/theme.ts and BrandingProvider.tsx as 3.16: Mantine theme from UiConfigAnswer
+         (10-shade palettes from the hex colours, font family with the system stack, contrast pick),
+         `getStyleNonce` reading `<meta name="kh-style-nonce">`, colour scheme from `default_theme` and
+         localStorage `kh-theme`. Test theme.test.ts (contrast pick, 10 shades).
+      3. AppFrame.tsx, StatusPage.tsx, Simulated.tsx exactly as step 5 of 3.16 and these texts: AppFrame has the
+         header logo and name, search box slot, profile menu (theme switch, "Open-source licences" linking
+         `/assets/licenses.txt`, "Sign out" posting `/auth/logout`), navbar slot, skip link "Skip to content",
+         focus to the `h1` on route change. StatusPage kinds 403 "You cannot open this page.", 404 "This
+         document does not exist or you cannot open it.", 500 "Something went wrong. Reference: <ref>", empty
+         (title prop only). Simulated: badge "Sample data" when `isMock()`.
+      4. mocks: browser.ts, server.ts, handlers.ts, admin-handlers.ts as 3.16; hub/session.ts (`/api/v1/me` for
+         the fixture people chosen by localStorage `kh-mock-person`: `reader` (groups sales), `approver` (groups
+         sales, approver_groups sales), `admin` (admin true, admin_url `https://kh-admin.example.com`); and
+         `/api/v1/ui/config` with name "Example Knowledge", facets Products `product:`, Regions `region:`,
+         Topics `topic:`); admin/session.ts (`/api/me`, `/api/ui/config`). Fixtures typed by the schema types.
+      5. src/reader: main.tsx (installTrustedTypes first, msw only when `isMock()` by dynamic import),
+         routes.tsx with every route of 3.3 and 3.7 (`/`, `/signin`, `/library/*`, `/search`, `/datasets`,
+         `/datasets/:name`, `/reviews`, `/reviews/:rev`, `/doc/:uuid`, `/doc/:uuid/v/:number`, `/rec/:uuid`,
+         `/profile`, `*`), nav.ts (entries and visibility of 3.3), one stub per page of 3.16 (`export default
+         function <Name>() { return <StatusPage kind="empty" title="<Name>" />; }`). SignIn.tsx complete (logo,
+         name, welcome title and text, button "Sign in" linking `/auth/login`); NotFound.tsx (StatusPage 404);
+         Profile.tsx complete (email, groups, approver groups, theme choice). src/admin: the same for the admin
+         routes of 3.4, stubs for every admin page, the navigation of 3.3.
+      6. Tests: src/reader/nav.test.tsx (Reviews hidden for `reader`, Administration link only for `admin`,
+         Datasets hidden with an empty list), src/reader/pages/SignIn.test.tsx, AppFrame.test.tsx (skip link).
+      7. `npm --prefix web run verify` and `cd web && npx vite build --mode admin`.
+      Stop with status=blocked if Mantine 9.9.0 has no `getStyleNonce` prop.
     acceptance:
-      - "npm --prefix web run verify exits 0"
-      - "cd web && npx vite build --mode admin exits 0 and writes dist/admin/admin.html"
-      - "cd web && npx vitest run src/reader/nav.test.tsx src/shared/api/client.test.ts passes"
-      - "git diff --exit-code web/src/shared/api/ after npm --prefix web run gen:api"
-  - id: p4-reading-components
+      - "npm --prefix web run verify exits 0 and cd web && npx vite build --mode admin writes dist/admin/admin.html"
+      - "cd web && npx vitest run src/reader/nav.test.tsx src/shared/security passes (builds part def WebClient::UnifiedApplication: both entries and every route)"
+  - id: p5-reading-components
     title: "Shared table, badges, sanitized Markdown, PDF preview and escaped diff components"
-    depends_on: [p3-web-scaffold]
+    depends_on: [p4-web-shell]
     complexity: M
     touches:
       - web/src/shared/components/DataTable.tsx
@@ -830,7 +869,7 @@ phases:
       5. DiffView.tsx: renders DiffLine kinds as text nodes in a Mantine Table (`add` green, `del` red, `hunk`
          grey, `context` plain), at most 100 lines per page with "Show more"; `⟨U+XXXX⟩` markers highlighted.
       6. sample-pdf.ts: the bytes of src/kh_convert/selftest.pdf as a base64 string constant (generate it once
-         with `base64 -w0`) for the mocks of p6.
+         with `base64 -w0`) for the mocks of p7.
       7. Tests: MarkdownView.test.tsx (drops `<script>`, drops `javascript:` links, drops images and keeps the alt
          text, heading ids), DiffView.test.tsx (an `<img onerror>` line shows as text, bidi markers shown),
          DataTable.test.tsx (Next uses next_cursor, empty state), badges test.
@@ -840,9 +879,9 @@ phases:
       - "cd web && npx vitest run src/reader/components/MarkdownView.test.tsx src/reader/components/DiffView.test.tsx passes"
       - "npm --prefix web run verify exits 0"
       - "grep -rn 'isEvalSupported: false' web/src/reader/components/PdfPreview.tsx matches"
-  - id: p5-home-library
+  - id: p6-home-library
     title: "Reader Home and Library with facets, table, filters and the document drawer"
-    depends_on: [p4-reading-components]
+    depends_on: [p5-reading-components]
     complexity: M
     touches:
       - web/src/reader/pages/Home.tsx
@@ -871,16 +910,18 @@ phases:
       5. DocumentPanel.tsx: right drawer (Mantine Drawer below `md`) with title, badges, labels, source,
          "Superseded by" link, buttons Open and Download original.
       6. Home.tsx: welcome title and text, "Recently updated" (first 10 by `updated_desc`), "Due for review"
-         (`review_by_asc`, stale only), "<n> reviews waiting" link when approver groups exist.
+         (`review_by_asc`, stale only), and for a person with approver groups only, "<n> reviews waiting" from
+         the length of `GET /api/v1/reviews` (p8 owns that mock; Home.test.tsx registers its own handler with
+         `server.use`).
       7. Tests: Library.test.tsx (facet click filters, sort changes the request, superseded hidden by default),
          Home.test.tsx (reviews waiting shown only for `approver`), FacetTree.test.tsx.
       8. `npm --prefix web run verify`.
     acceptance:
       - "cd web && npx vitest run src/reader/pages/Home.test.tsx src/reader/pages/Library.test.tsx src/reader/components/FacetTree.test.tsx passes"
       - "npm --prefix web run verify exits 0"
-  - id: p6-document-page
+  - id: p7-document-page
     title: "Reader document page: Preview, Details, History and Processing tabs"
-    depends_on: [p5-home-library]
+    depends_on: [p6-home-library]
     complexity: M
     touches:
       - web/src/reader/pages/Document.tsx
@@ -888,6 +929,7 @@ phases:
       - web/src/reader/components/HistoryTab.tsx
       - web/src/reader/components/ProcessingTab.tsx
       - web/src/reader/components/HistoryTab.test.tsx
+      - web/src/reader/components/reasons.ts
       - web/src/shared/mocks/hub/document.ts
     brief: |
       Read first: README.md, docs/plans/115/plan.md sections 3.3, 3.7, 3.11 and 3.15
@@ -906,17 +948,17 @@ phases:
          document does not exist or you cannot open it."
       3. HistoryTab.tsx: RevisionRow table, open a revision, compare two revisions with DiffView over their
          contents (line diff with the `diff` package), at most 100 lines a page.
-      4. ProcessingTab.tsx: rendition state, reasons in words (the reason texts of
-         src/knowledge_hub/processing/quality.py copied into a TypeScript map), converter versions.
+      4. ProcessingTab.tsx: rendition state, reasons in words (the map of 3.11 as `web/src/reader/components/reasons.ts`, also used by the
+         degraded notice), converter versions.
       5. Tests: Document.test.tsx (scenario `Link opened by a non-member`: an id of group finance shows the
          404 text; PDF tab label "Original"; degraded notice), HistoryTab.test.tsx (compare shows a diff).
       6. `npm --prefix web run verify`.
     acceptance:
       - "cd web && npx vitest run src/reader/pages/Document.test.tsx src/reader/components/HistoryTab.test.tsx passes (includes scenario Link opened by a non-member)"
       - "npm --prefix web run verify exits 0"
-  - id: p7-reviews-pages
+  - id: p8-reviews-pages
     title: "Reader Reviews list and review page with escaped diff and decision form"
-    depends_on: [p4-reading-components]
+    depends_on: [p5-reading-components]
     complexity: M
     touches:
       - web/src/reader/pages/Reviews.tsx
@@ -925,6 +967,8 @@ phases:
       - web/src/reader/pages/Review.test.tsx
       - web/src/reader/components/DecisionForm.tsx
       - web/src/reader/components/DecisionForm.test.tsx
+      - web/src/reader/components/ReviewBadge.tsx
+      - web/src/reader/nav.ts
       - web/src/shared/mocks/hub/reviews.ts
     brief: |
       Read first: README.md, docs/plans/115/plan.md sections 3.6, 3.7 and 3.13
@@ -934,7 +978,8 @@ phases:
          marker `⟨U+202E⟩` and a metadata change), `POST /decision` answering 200, or 409 `proposal_changed`
          when the digest is `stale`, or 401 `reauth` when localStorage `kh-mock-reauth` is set; 403 `forbidden`
          for the `reader` person.
-      2. Reviews.tsx: table of ReviewRow, extraction badge, link to each review.
+      2. Reviews.tsx: table of ReviewRow, extraction badge, link to each review. ReviewBadge.tsx: the pending
+         count from `GET /api/v1/reviews` (only for approvers); nav.ts shows it on the Reviews entry.
       3. Review.tsx: facts, DiffView of the source diff first, the metadata diff table second, "Show formatted"
          toggle rendering the proposed text with MarkdownView, extraction block, DecisionForm.
       4. DecisionForm.tsx: radio of the allowed decisions, authority select (`authorities`), note (at most 2000
@@ -948,9 +993,9 @@ phases:
     acceptance:
       - "cd web && npx vitest run src/reader/pages/Review.test.tsx src/reader/components/DecisionForm.test.tsx passes (includes scenario Review body shown as text)"
       - "npm --prefix web run verify exits 0"
-  - id: p8-search-datasets
+  - id: p9-search-datasets
     title: "Reader Search, record view and dataset pages"
-    depends_on: [p5-home-library]
+    depends_on: [p6-home-library]
     complexity: M
     touches:
       - web/src/reader/pages/Search.tsx
@@ -979,9 +1024,9 @@ phases:
     acceptance:
       - "cd web && npx vitest run src/reader/pages/Search.test.tsx src/reader/pages/Dataset.test.tsx passes"
       - "npm --prefix web run verify exits 0"
-  - id: p9-admin-operations
+  - id: p10-admin-operations
     title: "Admin Overview, Pipeline, Processing and Hub keys pages with the operation form"
-    depends_on: [p4-reading-components]
+    depends_on: [p5-reading-components]
     complexity: M
     touches:
       - web/src/admin/pages/Overview.tsx
@@ -1009,39 +1054,63 @@ phases:
     acceptance:
       - "cd web && npx vitest run src/admin passes"
       - "npm --prefix web run verify exits 0"
-  - id: p10-admin-directory-pages
-    title: "Admin Groups, People, Labels, Datasets, Authority, Audit and Usage pages"
-    depends_on: [p9-admin-operations]
+  - id: p11-admin-directory-pages
+    title: "Admin Groups, People, Labels and Datasets pages with their operations"
+    depends_on: [p10-admin-operations]
     complexity: M
     touches:
       - web/src/admin/pages/Groups.tsx
       - web/src/admin/pages/People.tsx
       - web/src/admin/pages/Labels.tsx
       - web/src/admin/pages/Datasets.tsx
-      - web/src/admin/pages/Authority.tsx
-      - web/src/admin/pages/Audit.tsx
-      - web/src/admin/pages/Usage.tsx
-      - web/src/admin/pages/*.test.tsx
+      - web/src/admin/pages/Groups.test.tsx
+      - web/src/admin/pages/People.test.tsx
+      - web/src/admin/pages/Labels.test.tsx
+      - web/src/admin/pages/Datasets.test.tsx
       - web/src/shared/mocks/admin/directory.ts
     brief: |
       Read first: README.md, docs/plans/115/plan.md sections 2.1, 2.3 and 3.14
       0. `npm --prefix web ci --ignore-scripts`.
-      1. admin/directory.ts: handlers for `/api/groups`, `/api/labels`, `/api/datasets`, `/api/authority`,
-         `/api/policies`, `/api/audit`, `/api/usage`.
-      2. Pages, each with OpForm for its operations (the op names of panel/ops.py OPS): Groups (stats, members,
-         approvers, directory refs read-only), People (person.add/remove, member.add/remove), Labels (with the
-         `ui.facets` prefixes marked), Datasets (every dataset.* op including set_choices, history and
-         max_outdated_percent fields), Authority (categories and policies, read-only, drift flag), Audit (filters
-         since, action, target; keyset paging), Usage (counts per day as a table and a simple bar list; no query
-         text anywhere).
-      3. Tests per page (data, empty, error); Usage.test.tsx asserts no element shows a query text field.
+      1. admin/directory.ts: handlers for `/api/groups`, `/api/labels`, `/api/datasets` with fixtures typed by
+         admin-schema.d.ts.
+      2. Pages, each operation through OpForm (op names of panel/ops.py OPS): Groups (stats, members, approvers,
+         directory refs read-only; group.*, approver.*), People (person.add/remove, member.add/remove), Labels
+         (label.*, the `ui.facets` prefixes marked with a "Facet" badge), Datasets (every dataset.* op, with
+         the set_choices, history and max_outdated_percent fields).
+      3. Tests per page: data, empty and error states; People.test.tsx applies member.add after a preview.
       4. `npm --prefix web run verify`.
     acceptance:
-      - "cd web && npx vitest run src/admin/pages passes"
+      - "cd web && npx vitest run src/admin/pages/Groups.test.tsx src/admin/pages/People.test.tsx src/admin/pages/Labels.test.tsx src/admin/pages/Datasets.test.tsx passes"
       - "npm --prefix web run verify exits 0"
-  - id: p11-prototype-e2e
+  - id: p12-admin-read-pages
+    title: "Admin Authority and policies, Audit and Usage pages"
+    depends_on: [p10-admin-operations]
+    complexity: S
+    touches:
+      - web/src/admin/pages/Authority.tsx
+      - web/src/admin/pages/Audit.tsx
+      - web/src/admin/pages/Usage.tsx
+      - web/src/admin/pages/Authority.test.tsx
+      - web/src/admin/pages/Audit.test.tsx
+      - web/src/admin/pages/Usage.test.tsx
+      - web/src/shared/mocks/admin/reads.ts
+    brief: |
+      Read first: README.md, docs/plans/115/plan.md sections 2.3 and 3.14
+      0. `npm --prefix web ci --ignore-scripts`.
+      1. admin/reads.ts: handlers for `/api/authority`, `/api/policies`, `/api/audit` (keyset `next`) and
+         `/api/usage`.
+      2. Authority.tsx (categories with rank and retrieval weight, policies with approver group and maximum
+         authority, a red "Drift" badge when `in_sync` is false; read-only), Audit.tsx (filters since, action,
+         target; "Load more" with `before`), Usage.tsx (days table: day, searches, opens, people; top
+         documents; no query text anywhere).
+      3. Tests per page; Usage.test.tsx asserts no element contains the text "query".
+      4. `npm --prefix web run verify`.
+    acceptance:
+      - "cd web && npx vitest run src/admin/pages/Authority.test.tsx src/admin/pages/Audit.test.tsx src/admin/pages/Usage.test.tsx passes"
+      - "npm --prefix web run verify exits 0"
+  - id: p13-prototype-e2e
     title: "Playwright journeys, axe, keyboard, CSP check and screenshots on mock data"
-    depends_on: [p5-home-library, p6-document-page, p7-reviews-pages, p8-search-datasets, p10-admin-directory-pages]
+    depends_on: [p7-document-page, p8-reviews-pages, p9-search-datasets, p11-admin-directory-pages, p12-admin-read-pages]
     complexity: M
     human_gate: true
     touches:
@@ -1054,34 +1123,38 @@ phases:
       1. e2e/fixtures.ts: a test fixture that sets localStorage `kh-mock-person`, collects console messages and
          `securitypolicyviolation` events (added with `page.addInitScript`), and fails the test on any.
       2. e2e/journeys.spec.ts: journeys 1 to 4 of 3.3 on mock data, plus `Link opened by a non-member`.
-         e2e/admin.spec.ts: journeys 5 and 6 on the admin application (port 5198, projects of p3), tests
-         `admin-overview` and `admin-groups`.
-      3. e2e/a11y.spec.ts: @axe-core/playwright on every page of the journeys, light and dark, tags of 3.20, zero
-         violations. e2e/keyboard.spec.ts: journeys 1, 3 and 4 with keyboard only.
-      4. e2e/screens.spec.ts tagged `@screenshot`: one full-page screenshot per main page (Home, Library,
-         Document PDF, Review, Search, admin Overview, admin Processing) at desktop size into
-         `test-results/screens/<name>.png`.
-      5. The dev server serves no CSP and vite.config.ts is not edited. Instead e2e/fixtures.ts sets the CSP of
-         3.12 through `page.route` on the HTML document (header added to the served `index.html` response, with
-         a fixed nonce written into the meta tag), so the violation check runs against the production policy.
+         e2e/admin.spec.ts (admin projects of p3, port 5198): journeys 5 and 6, tests `admin-overview` and
+         `admin-groups`, axe on every admin page, and `@screenshot` tests for admin Overview and Processing.
+      3. e2e/a11y.spec.ts: @axe-core/playwright on every reader page of the journeys, light and dark, tags of
+         3.20, zero violations. e2e/keyboard.spec.ts: journeys 1, 3 and 4 with keyboard only.
+      4. e2e/screens.spec.ts tagged `@screenshot`: one full-page screenshot per reader page (Home, Library,
+         Document PDF, Review, Search) at desktop size into `test-results/screens/<name>.png`, so the owner finds
+         them in `web/test-results/screens/` for the gate.
+      5. The servers of p3 are `vite preview` of the mock builds; vite.config.ts and playwright.config.ts are
+         not edited. e2e/fixtures.ts adds the CSP of 3.12 through `page.route` on every HTML document response
+         (fetch the original with `route.fetch()`, write a fixed nonce into `<meta name="kh-style-nonce"
+         content="">`, add the `Content-Security-Policy` header with that nonce), so the violation check runs
+         against the production policy.
       6. `npm --prefix web run e2e` exits 0.
       Stop with status=blocked if a CSP or Trusted Types violation comes from Mantine or PDF.js (risks R1, R3),
       naming the component and the directive.
     acceptance:
       - "npm --prefix web run e2e exits 0 (journeys, admin, a11y, keyboard, screens)"
       - "grep -n 'securitypolicyviolation' web/e2e/fixtures.ts matches"
-  - id: p12-ui-config-branding
+  - id: p14-ui-config-branding
     title: "ui section in kh.yaml, branding files and the branding directory setting"
-    depends_on: [p11-prototype-e2e]
+    depends_on: [p13-prototype-e2e]
     complexity: M
     touches:
       - src/knowledge_hub/config.py
       - src/knowledge_hub/branding.py
       - src/knowledge_hub/settings.py
       - src/knowledge_hub/panel/settings.py
+      - src/knowledge_hub/webpage.py
       - deploy/kh.example.yaml
       - tests/unit/test_ui_config.py
       - tests/unit/test_branding_files.py
+      - tests/unit/test_webpage.py
     brief: |
       Read first: README.md, docs/reference/configuration.md, docs/plans/115/plan.md section 3.5
       1. config.py: `UiBranding`, `UiFacet`, `UiConfig` with every key, default and rule of 3.5 (extra="forbid"),
@@ -1095,6 +1168,9 @@ phases:
       3. settings.py: `branding_dir: Path | None` (`KH_BRANDING_DIR`) and a property resolving the default
          `<dir of config_file>/branding`. panel/settings.py: the same key.
       4. deploy/kh.example.yaml: a commented `ui:` example (the block of 3.5).
+      4a. webpage.py: `page_csp`, `page_headers` and `render_page` exactly as 3.12, importing nothing from
+         `knowledge_hub.mcp` or `knowledge_hub.web`; tests/unit/test_webpage.py (title escaped, nonce in meta
+         and CSP, `ValueError` when a head string is missing, no 'unsafe-inline' or 'unsafe-eval').
       5. Tests (unit marker): test_ui_config.py with scenarios `Bad colour refused`, `Unsafe branding file name`,
          `Defaults without a ui section` (test names test_bad_colour_refused, test_unsafe_branding_file_name,
          test_defaults_without_ui_section) and prefix, title and facet-count rules. test_branding_files.py with
@@ -1104,9 +1180,9 @@ phases:
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_ui_config.py tests/unit/test_branding_files.py -q passes (scenarios Bad colour refused, Unsafe branding file name, Defaults without a ui section, Unlisted branding file)"
       - ".venv/bin/python -m pytest tests/unit/test_config.py -q passes"
-  - id: p13-search-keyword-fallback
+  - id: p15-search-keyword-fallback
     title: "Keyword fallback when the embedder fails, with mode and a counter"
-    depends_on: [p11-prototype-e2e]
+    depends_on: [p13-prototype-e2e]
     complexity: S
     touches:
       - src/knowledge_hub/tools/search.py
@@ -1115,7 +1191,8 @@ phases:
       - tests/integration/test_search_embed_guard.py
     brief: |
       Read first: README.md, docs/architecture/design.md (search section), docs/plans/115/plan.md section 3.10
-      1. tools/search.py around line 142: when `embed` is true, wrap the embed call in
+      1. tools/search.py: the archived-label early return (around line 126) answers `"mode": "keyword"` too.
+         Around line 142: when `embed` is true, wrap the embed call in
          `asyncio.wait_for(..., 3.0)`; on `EmbeddingError` or `TimeoutError` log the warning of 3.10 (no query
          text), increment `kh_search_keyword_fallback_total`, and continue with `vector = None`. Add
          `"mode": "hybrid" if vector is not None else "keyword"` to the answer.
@@ -1129,9 +1206,9 @@ phases:
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_search_fallback.py -q passes (scenario Embedder down)"
       - ".venv/bin/python -m pytest tests/integration/test_search_embed_guard.py -q passes (scenarios Multi-group caller without audience, Single embeddable group)"
-  - id: p14-web-session
+  - id: p16-web-session
     title: "Browser sign-in, session cookie, WebUser, CSRF and the session settings"
-    depends_on: [p12-ui-config-branding, p13-search-keyword-fallback]
+    depends_on: [p14-ui-config-branding, p15-search-keyword-fallback]
     complexity: M
     touches:
       - src/knowledge_hub/web/__init__.py
@@ -1150,12 +1227,15 @@ phases:
       1. settings.py: the settings of 3.6 (`session_key_file`, `session_minutes`, `admin_url`,
          `download_concurrency`), `web_enabled` property, start-up refusal text "KH_SESSION_KEY_FILE must hold at
          least 32 bytes".
-      2. web/session.py: `build_session_routes(deps, settings) -> list[Route]` for `/auth/login`,
+      2. web/session.py: `WebContext` exactly as 3.6, and `build_session_routes(web: WebContext) -> list[Route]` for `/auth/login`,
          `/auth/callback`, `/auth/logout` exactly as 3.6 (flow cookie, session cookie, refusal texts, signed_in
          audit through `caller_tx`, meta-refresh page); logout clears the cookie and answers 204. Copy the
          flow-cookie and meta-refresh pattern of review/auth.py.
-      3. web/people.py: `WebUser` and `async def resolve_user(request, deps, settings) -> WebUser | None`;
-         move `approver_groups` from review/auth.py here and import it back in review/auth.py.
+      3. web/people.py: `WebUser`, `async def resolve_user(request, web: WebContext) -> WebUser | None` (groups
+         and admin exactly as 3.6) and `approver_groups(membership: Membership, config: KhConfig, email: str)
+         -> frozenset[str]` with the body of review/auth.py:127; review/auth.py keeps
+         `approver_groups(ctx, email)` as a wrapper returning `approver_groups(_membership(ctx), ctx.config,
+         email)` from web/people.py (its tests stay unchanged).
       4. web/csrf.py: `csrf_token(key, iat, email) -> str` and `check_write(request, settings, user) -> None`
          raising a 403 `{"error":"csrf"}` exactly as 3.6.
       5. metrics.py: `kh_web_signins_total{result}`.
@@ -1166,23 +1246,29 @@ phases:
          (test_missing_token) and Origin, Sec-Fetch-Site and content-type cases; test_web_people.py;
          test_settings.py: scenario `Short session key` (test_short_session_key) and the minutes bounds.
       7. `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit`.
-      Do not mount the routes in app.py (p16 does). Stop with status=blocked if `UpstreamClient` cannot run a
+      Do not mount the routes in app.py (p18 does). Stop with status=blocked if `UpstreamClient` cannot run a
       second redirect URI without changing its signature (name the method).
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_web_session.py tests/unit/test_web_csrf.py tests/unit/test_web_people.py -q passes (scenarios Sign-in of a member, Person without a group, Removed member loses access, Logout, Missing token)"
       - ".venv/bin/python -m pytest tests/unit/test_settings.py -q -k short_session_key passes (scenario Short session key)"
-  - id: p15-reader-definers
+      - "grep -n 'class WebContext' src/knowledge_hub/web/session.py matches (builds part def HubRuntime::WebSession)"
+  - id: p17-reader-definers
     title: "Migration 0024: reader history definers and the Library indexes"
-    depends_on: [p11-prototype-e2e]
+    depends_on: [p13-prototype-e2e]
     complexity: S
     touches:
       - src/knowledge_hub/migrations/0024_reader_views.sql
       - tests/integration/test_reader_definers.py
+      - tests/integration/test_migrate_runner.py
+      - tests/integration/test_migration_0017.py
     brief: |
       Read first: README.md, docs/architecture/design.md (access model), docs/plans/115/plan.md section 3.9
       1. Copy the definer style of src/knowledge_hub/migrations/0012 and 0021 (`SECURITY DEFINER`,
          `SET search_path = kh, pg_temp`, `REVOKE ALL ... FROM PUBLIC`, `GRANT EXECUTE ... TO kh_app`).
       2. 0024_reader_views.sql: `kh.document_history`, `kh.reader_revision` and the two indexes exactly as 3.9.
+      2a. tests/integration/test_migrate_runner.py: add `READER_VIEWS = "0024_reader_views.sql"` and append it to
+         the list of `test_eight_migrations_are_shipped`; tests/integration/test_migration_0017.py: append
+         `"0024_reader_views.sql"` to `AFTER`.
       3. tests/integration/test_reader_definers.py: scenario `Pending revision not shown`
          (test_pending_revision_not_shown), rejected, stale and changes-requested hidden, hidden document returns
          nothing, moved document returns only revisions after the move, test_kh_app_cannot_select_revisions.
@@ -1191,46 +1277,78 @@ phases:
       Stop with status=blocked as risk R5 says.
     acceptance:
       - ".venv/bin/python -m pytest tests/integration/test_reader_definers.py -q passes (scenario Pending revision not shown)"
-  - id: p16-rest-catalog
-    title: "REST guard and catalogue reads: me, ui config, facets, documents, revisions, records, search"
-    depends_on: [p14-web-session, p15-reader-definers]
+  - id: p18-rest-catalog
+    title: "REST guard, deps wiring, keyset cursor and the list reads: me, ui config, facets, documents"
+    depends_on: [p16-web-session, p17-reader-definers]
     complexity: M
     touches:
       - src/knowledge_hub/web/guard.py
+      - src/knowledge_hub/web/cursor.py
       - src/knowledge_hub/web/routes.py
       - src/knowledge_hub/read/__init__.py
       - src/knowledge_hub/read/documents.py
+      - src/knowledge_hub/deps.py
+      - src/knowledge_hub/settings.py
       - src/knowledge_hub/app.py
       - src/knowledge_hub/auth/hostguard.py
       - src/knowledge_hub/metrics.py
+      - tests/unit/test_web_cursor.py
       - tests/integration/conftest.py
       - tests/integration/test_rest_catalog.py
     brief: |
-      Read first: README.md, docs/architecture/design.md (access model), docs/plans/115/plan.md sections 3.6, 3.7, 3.10 and 3.20
-      1. web/guard.py: `rest_guard` as 3.7 (WebUser, rate limit, `caller_tx`, ToolCall, KhError mapping, fixed
-         error texts, `Cache-Control: no-store`, 401 on an Authorization header, `kh_web_requests_total`).
-      2. read/documents.py: `list_documents(call, params) -> dict` (filters, sorts and keyset cursor of 3.7 with
-         `search/cursor.py`), `facets(call, ui) -> dict` (counts under RLS).
-      3. web/routes.py: `build_web_routes(deps, settings) -> list[Route]` with the session routes of p14 and
-         `/api/v1/me`, `/api/v1/ui/config`, `/api/v1/facets`, `/api/v1/documents`, `/api/v1/documents/{id}`,
-         `/api/v1/documents/{id}/revisions`, `/api/v1/records/{id}`, `/api/v1/search`; each answer validated
-         against its p1 model in tests. app.py mounts them when `settings.web_enabled`; hostguard.py gains only
-         the `/auth/` and `/api/v1/` prefixes (p19 adds the rest).
-      4. tests/integration/conftest.py: a fixture `web_client(groups, approver_groups=(), admin=False)` that
-         signs a session cookie with a test key. tests/integration/test_rest_catalog.py: scenarios `Hidden
-         document` (test_hidden_document), `Facet counts leak nothing` (test_facet_counts_leak_nothing),
-         `Administrator link only for administrators` (test_admin_link_only_for_admins), `Link opened by a
-         non-member` at the API level (404), oauth token refused, superseded hidden, every sort, paging,
-         sources facet, answer models validate, test_document_list_p95 and test_facets_p95 (marked `slow`).
-      5. `.venv/bin/python -m ruff check .`, `.venv/bin/python -m pytest -q -m unit` and
+      Read first: README.md, docs/architecture/design.md (access model), docs/plans/115/plan.md sections 3.6, 3.7 and 3.20
+      1. deps.py: build `WebContext` (p16) as 3.6 when `settings.web_enabled`, with `upstream_for("/auth/callback")`,
+         and add `web: WebContext | None = None` to Deps. settings.py: `review_enabled` as 3.6 (the
+         `review_key_file or web_enabled` form).
+      2. web/guard.py: `rest_guard` as 3.7 (WebUser, rate limit, `caller_tx`, `Caller(..., token_id=None, ...)`,
+         ToolCall, KhError mapping, fixed texts, `Cache-Control: no-store`, 401 on an Authorization header,
+         `usage.write_events` after the handler, `kh_web_requests_total{route, status}` in metrics.py).
+      3. web/cursor.py: `encode_list_cursor(key, email, sort, last, filters) -> str` and
+         `decode_list_cursor(key, email, sort, filters, token) -> tuple[Any, uuid.UUID]` exactly as 3.7.
+      4. read/documents.py: `list_documents(call, params, cursor_key, email) -> dict` (filters, sorts and keysets
+         of 3.7) and `facets(call, ui) -> dict` (counts under RLS).
+      5. web/routes.py: `build_web_routes(web, deps, settings) -> list[Route]` with the session routes of p16 and
+         `/api/v1/me`, `/api/v1/ui/config`, `/api/v1/facets`, `/api/v1/documents`. app.py mounts them when
+         `deps.web` is set; hostguard.py gains the `/auth/` and `/api/v1/` prefixes (p23 adds the rest).
+      6. tests/unit/test_web_cursor.py (round trip, foreign email, other sort, changed filters, tampered MAC).
+         tests/integration/conftest.py: fixture `web_client(groups, approver_groups=(), admin=False)` that signs
+         a session cookie with a test key. tests/integration/test_rest_catalog.py: scenarios `Hidden document`
+         at the list level (a finance document is absent), `Facet counts leak nothing`
+         (test_facet_counts_leak_nothing), `Administrator link only for administrators`
+         (test_admin_link_only_for_admins), OAuth token refused (401), superseded hidden, every sort, paging
+         through 120 documents, sources facet, answers validate against the p1 models, usage events written,
+         test_document_list_p95 and test_facets_p95 (marked `slow`).
+      7. `.venv/bin/python -m ruff check .`, `.venv/bin/python -m pytest -q -m unit` and
          `.venv/bin/python -m pytest tests/integration/test_rest_catalog.py -q`.
       Stop with status=blocked as risk R4 says when an answer cannot match its p1 model.
     acceptance:
-      - ".venv/bin/python -m pytest tests/integration/test_rest_catalog.py -q passes (scenarios Hidden document, Facet counts leak nothing, Administrator link only for administrators)"
+      - ".venv/bin/python -m pytest tests/integration/test_rest_catalog.py tests/unit/test_web_cursor.py -q passes (scenarios Facet counts leak nothing, Administrator link only for administrators; builds part def HubRuntime::WebApi)"
       - ".venv/bin/python -m pytest tests/unit/test_api_contract.py -q passes"
-  - id: p17-rest-content
+  - id: p19-rest-document-reads
+    title: "REST document detail, revisions, records and search"
+    depends_on: [p18-rest-catalog]
+    complexity: M
+    touches:
+      - src/knowledge_hub/web/reads.py
+      - src/knowledge_hub/web/routes.py
+      - tests/integration/test_rest_documents.py
+    brief: |
+      Read first: README.md, docs/plans/115/plan.md sections 3.7, 3.9 and 3.10
+      1. web/reads.py: handlers for `/api/v1/documents/{id}` (the get_doc logic of tools/docs.py without `body`,
+         plus `url`, `superseded_by_title`, `rendition` summary, `history_count`), `/revisions`
+         (`kh.document_history`), `/api/v1/records/{id}` and `/api/v1/search` (tools/search.py `search` through
+         ToolCall, hits with `url`), each inside `rest_guard`; ids are bare UUIDs (400 otherwise).
+      2. web/routes.py: add the four routes.
+      3. tests/integration/test_rest_documents.py: scenarios `Hidden document` (test_hidden_document: 404
+         `not_found` for a finance document) and `Link opened by a non-member` (the detail of another group's
+         document answers the same 404 as a missing id), revisions after a move, record view, search mode and
+         hits, answers validate against the p1 models.
+      4. `.venv/bin/python -m ruff check .` and the test file.
+    acceptance:
+      - ".venv/bin/python -m pytest tests/integration/test_rest_documents.py -q passes (scenarios Hidden document, Link opened by a non-member)"
+  - id: p20-rest-content
     title: "REST content, original download with audit and limits, datasets"
-    depends_on: [p16-rest-catalog]
+    depends_on: [p19-rest-document-reads]
     complexity: M
     touches:
       - src/knowledge_hub/web/content.py
@@ -1251,39 +1369,56 @@ phases:
       4. `.venv/bin/python -m ruff check .` and the test file.
     acceptance:
       - ".venv/bin/python -m pytest tests/integration/test_rest_content.py -q passes (scenario Download of a PDF original)"
-  - id: p18-rest-reviews
-    title: "Review service and the REST review API with fresh sign-in"
-    depends_on: [p17-rest-content]
+  - id: p21-review-service
+    title: "Extract the review data logic into review/service.py"
+    depends_on: [p16-web-session]
     complexity: M
     touches:
       - src/knowledge_hub/review/service.py
       - src/knowledge_hub/review/app.py
       - src/knowledge_hub/review/actions.py
+      - src/knowledge_hub/review/render.py
+      - tests/unit/test_review_service.py
+    brief: |
+      Read first: README.md, docs/guides/governance.md, docs/plans/115/plan.md section 3.13
+      1. review/service.py: `pending_for`, `proposal`, `decide`, the dataclasses `ReviewItem`, `ReviewProposal`,
+         `Decision`, `DecisionOutcome`, and `diff_lines`, the marker helper, `facts` and `meta_rows` moved from
+         review/render.py, exactly as 3.13. review/render.py imports them back (no duplicate code);
+         review/app.py and review/actions.py call the service so the HTML page behaves exactly as before.
+      2. tests/unit/test_review_service.py: diff_lines markers for a bidi and a zero-width character, meta_rows
+         changed flags, the allowed decisions for a degraded extraction.
+      3. `.venv/bin/python -m ruff check .`, `.venv/bin/python -m pytest -q -m unit`, and
+         `.venv/bin/python -m pytest tests/integration/test_review_page.py tests/integration/test_review_actions.py -q`
+         unchanged and green.
+      Stop with status=blocked as risk R6 says.
+    acceptance:
+      - ".venv/bin/python -m pytest tests/unit/test_review_service.py tests/unit/test_review_render.py -q passes"
+      - ".venv/bin/python -m pytest tests/integration/test_review_page.py tests/integration/test_review_actions.py -q passes with no test file changed"
+  - id: p22-rest-reviews
+    title: "REST review API with CSRF and fresh sign-in"
+    depends_on: [p20-rest-content, p21-review-service]
+    complexity: M
+    touches:
       - src/knowledge_hub/web/reviews.py
       - src/knowledge_hub/web/routes.py
       - tests/integration/test_rest_reviews.py
-      - tests/integration/test_review_actions.py
     brief: |
       Read first: README.md, docs/guides/governance.md, docs/plans/115/plan.md sections 3.6, 3.7 and 3.13
-      1. review/service.py: move the data logic out of review/app.py and review/actions.py into
-         `pending_for`, `proposal`, `decide` returning dataclasses (3.13); review/app.py and actions.py call
-         them so the HTML page behaves exactly as before (its tests stay green unchanged).
-      2. web/reviews.py: `/api/v1/reviews`, `/api/v1/reviews/{rev}`, `POST /api/v1/reviews/{rev}/decision` on
-         the `kh_review` pool, CSRF of p14, fresh sign-in rule, error mapping of 3.13.
-      3. web/routes.py: add the three routes.
-      4. tests/integration/test_rest_reviews.py: scenarios `Review page requires sign-in` (401 without cookie),
-         `Approver sees only own groups' revisions`, `Cross-site approval is refused`, `Review body shown as
-         text` (diff lines are text with markers), `Reader without review rights` (403 forbidden),
+      1. web/reviews.py: `/api/v1/reviews`, `/api/v1/reviews/{rev}`, `POST /api/v1/reviews/{rev}/decision` on
+         `web.review_pool` through review/service.py, CSRF check of p16, the fresh sign-in rule, the error
+         mapping of 3.13; 403 `forbidden` without approver groups.
+      2. web/routes.py: add the three routes.
+      3. tests/integration/test_rest_reviews.py: scenarios `Review page requires sign-in` (401 without the
+         cookie), `Approver sees only own groups' revisions`, `Cross-site approval is refused`, `Review body
+         shown as text` (diff lines are text with markers), `Reader without review rights` (403 forbidden),
          `Decision needs a recent sign-in` (401 reauth), `Approval of a changed proposal` (409
          proposal_changed), and approve, accept_degraded, reject, changes each storing the existing audit action.
-      5. `.venv/bin/python -m ruff check .` and the review test files.
-      Stop with status=blocked as risk R6 says.
+      4. `.venv/bin/python -m ruff check .` and the test file.
     acceptance:
-      - ".venv/bin/python -m pytest tests/integration/test_rest_reviews.py -q passes (scenarios Review page requires sign-in, Approver sees only own groups' revisions, Cross-site approval is refused, Review body shown as text, Reader without review rights, Decision needs a recent sign-in, Approval of a changed proposal)"
-      - ".venv/bin/python -m pytest tests/integration/test_review_actions.py tests/integration/test_review_page.py -q passes"
-  - id: p19-web-static
+      - ".venv/bin/python -m pytest tests/integration/test_rest_reviews.py -q passes (scenarios Review page requires sign-in, Approver sees only own groups' revisions, Cross-site approval is refused, Review body shown as text, Reader without review rights, Decision needs a recent sign-in, Approval of a changed proposal; changes part def HubRuntime::ReviewPage)"
+  - id: p23-web-static
     title: "Serve the reader build with the CSP, nonce, title and the public path prefixes"
-    depends_on: [p18-rest-reviews]
+    depends_on: [p22-rest-reviews]
     complexity: M
     touches:
       - src/knowledge_hub/web/static.py
@@ -1299,11 +1434,11 @@ phases:
       Read first: README.md, docs/plans/115/plan.md sections 3.1, 3.5 and 3.12
       1. settings.py: `webui_dir: Path | None` (`KH_WEBUI_DIR`, default the `knowledge_hub/webui/dist`
          package directory). webui/__init__.py: empty.
-      2. web/static.py: `/assets/{path}`, the explicit client routes, `index.html` rewriting (escaped title,
-         favicon link, nonce meta) and every header of 3.12; 503 "the web application is not built" without the
+      2. web/static.py: `/assets/{path}`, the explicit client routes answering `index.html` through
+         `webpage.render_page` and `webpage.page_headers` (p14) with a fresh nonce per response; 503 "the web application is not built" without the
          directory; `/branding/{name}` through branding.branding_response.
       3. hostguard.py and app.py: the prefixes and exact paths of 3.12.
-      4. tests/fixtures/webui/index.html (3 lines with `<title>x</title>`) and assets/app.js.
+      4. tests/fixtures/webui/index.html (the head of p3 step 1, literally) and assets/app.js.
       5. tests/unit/test_web_static.py: scenarios `Client route served by the hub`
          (test_client_route_served_by_the_hub), `Configured name in the page title`
          (test_configured_name_in_the_page_title), `Inline script refused` (test_inline_script_refused), nonce
@@ -1313,9 +1448,9 @@ phases:
       6. `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit`.
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_web_static.py tests/unit/test_hostguard_paths.py -q passes (scenarios Client route served by the hub, Configured name in the page title, Inline script refused, No converter interface reachable, No admin API on the hub)"
-  - id: p20-mcp-links
+  - id: p24-mcp-links
     title: "Document links in MCP answers and review_url to the application"
-    depends_on: [p19-web-static]
+    depends_on: [p23-web-static]
     complexity: S
     touches:
       - src/knowledge_hub/links.py
@@ -1339,34 +1474,37 @@ phases:
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_links.py tests/integration/test_tool_get_doc.py -q passes (scenarios get_doc of a document returns authority and revision, get_doc carries the application link)"
       - ".venv/bin/python -m pytest tests/integration/test_list_stale.py tests/integration/test_sync_document.py -q passes"
-  - id: p21-panel-admin-build
+  - id: p25-panel-admin-build
     title: "Panel serves the admin build, its ui config and branding"
-    depends_on: [p12-ui-config-branding]
+    depends_on: [p14-ui-config-branding]
     complexity: M
     touches:
       - src/knowledge_hub/panel/app.py
       - src/knowledge_hub/panel/webui/__init__.py
       - src/knowledge_hub/panel/api_read.py
+      - src/knowledge_hub/panel/settings.py
       - tests/unit/test_panel_app.py
       - tests/unit/test_panel_admin_build.py
       - tests/fixtures/panel_webui/**
     brief: |
       Read first: README.md, docs/guides/runbook.md (admin panel section), docs/plans/115/plan.md sections 3.4 and 3.12
-      1. panel/app.py: `GET /` and every admin client route of 3.4 answer `admin.html` (from
-         `panel/webui/dist`, or `KH_PANEL_WEBUI_DIR` for tests) with the CSP, nonce and title of 3.12 for a
+      1. panel/settings.py: `webui_dir: Path | None` (`KH_PANEL_WEBUI_DIR`, default the
+         `knowledge_hub/panel/webui/dist` package directory). panel/app.py: `GET /` and every admin client route
+         of 3.4 answer `admin.html` through `webpage.render_page` and `webpage.page_headers` (p14; never import
+         `knowledge_hub.web`, the import boundary test forbids hub code in the panel) for a
          signed-in admin, the existing 302 otherwise; `GET /assets/{path}` without a session (realpath guard of
          `_static_file`); `/branding/{name}` through branding.branding_response. Keep the old `/static/` route
-         until p25.
+         until p29.
       2. panel/api_read.py: `GET /api/ui/config` (branding.ui_config_answer).
       3. tests/fixtures/panel_webui/admin.html and assets/app.js. tests/unit/test_panel_admin_build.py:
          scenarios `Administrator opens the admin application` (test_administrator_opens_the_admin_application)
          and `Asset without session` (test_asset_without_session), non-admin 302, CSP header.
       4. `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit`.
     acceptance:
-      - ".venv/bin/python -m pytest tests/unit/test_panel_admin_build.py tests/unit/test_panel_app.py -q passes (scenarios Administrator opens the admin application, Asset without session)"
-  - id: p22-panel-reads-audit
+      - ".venv/bin/python -m pytest tests/unit/test_panel_admin_build.py tests/unit/test_panel_app.py -q passes (scenarios Administrator opens the admin application, Asset without session; changes part def Operations::AdminPanel)"
+  - id: p26-panel-reads-audit
     title: "Panel reads for renditions, keys, audit and usage, two new operations, audited operations"
-    depends_on: [p21-panel-admin-build]
+    depends_on: [p25-panel-admin-build]
     complexity: M
     touches:
       - src/knowledge_hub/panel/api_read.py
@@ -1380,7 +1518,9 @@ phases:
       - tests/integration/test_panel_audit_ops.py
     brief: |
       Read first: README.md, docs/guides/runbook.md (admin panel section), docs/plans/115/plan.md section 3.14
-      1. panel/api_read.py: the four routes of 3.14 with their pools and limits.
+      1. panel/api_read.py: the four routes of 3.14 with their pools, limits and the `next`/`before` format of
+         3.14; `/api/keys` opens a short connection to `ctx.hub_settings.dsn("migrator")` as panel/health.py:78
+         does (answer 503 `{"error":"unavailable"}` without a migrator password file).
       2. panel/audit.py: `record_op` exactly as 3.14; panel/runner.py calls it after every subprocess op,
          panel/pipeline_ops.py after every in-process op.
       3. panel/ops.py: `documents.reprocess` and `key.revoke` with the argument rules of 3.14.
@@ -1393,9 +1533,9 @@ phases:
     acceptance:
       - ".venv/bin/python -m pytest tests/integration/test_panel_reads.py tests/integration/test_panel_audit_ops.py -q passes (scenarios Failed renditions listed, Usage without query text, Label added)"
       - ".venv/bin/python -m pytest tests/unit/test_panel_audit.py tests/unit/test_panel_ops.py -q passes"
-  - id: p23-build-image-ci
+  - id: p27-build-image-ci
     title: "Dockerfile web stage, package data, licences and size scripts, CI web job"
-    depends_on: [p19-web-static, p21-panel-admin-build]
+    depends_on: [p23-web-static, p25-panel-admin-build]
     complexity: M
     touches:
       - Dockerfile
@@ -1422,9 +1562,9 @@ phases:
       - ".venv/bin/python -m pytest tests/unit/test_packaging_webui.py -q passes"
       - "cd web && npm run build && node scripts/size-check.mjs exits 0"
       - "grep -n 'web:' .github/workflows/ci.yml matches and grep -n 'AS web' Dockerfile matches"
-  - id: p24-review-retirement
+  - id: p28-review-retirement
     title: "Retire the server-rendered review page: redirects, key setting and HTML code removed"
-    depends_on: [p20-mcp-links, p23-build-image-ci]
+    depends_on: [p24-mcp-links, p27-build-image-ci]
     complexity: M
     touches:
       - src/knowledge_hub/review/**
@@ -1443,10 +1583,11 @@ phases:
          keep review/service.py and review/auth.py (approver checks); app.py mounts the redirects of 3.21
          (308 GET, 404 POST) instead of `build_review_routes`; pyproject.toml drops `"review/static/*"` from
          the `knowledge_hub` package data.
-      2. settings.py and deps.py: drop `KH_REVIEW_KEY_FILE` and the review session; the warning of 3.21 when it
-         is still set.
+      2. settings.py and deps.py: drop `KH_REVIEW_KEY_FILE`, `ReviewContext` construction and the review session;
+         `review_enabled` becomes `web_enabled and db_review_password_file is not None` (3.6); the warning of
+         3.21 when the variable is still set.
       3. Tests: delete tests/unit/test_review_render.py and tests/integration/test_review_page.py; move every
-         decision case of tests/integration/test_review_actions.py that the REST tests of p18 do not cover into
+         decision case of tests/integration/test_review_actions.py that the REST tests of p22 do not cover into
          tests/integration/test_rest_reviews.py style calls in test_review_actions.py; new
          tests/unit/test_review_redirects.py with scenario `Old address redirects`
          (test_old_address_redirects) and POST 404; test_settings.py: the warning.
@@ -1456,9 +1597,9 @@ phases:
       - ".venv/bin/python -m pytest tests/unit/test_review_redirects.py -q passes (scenario Old address redirects)"
       - ".venv/bin/python -m pytest tests/integration/test_review_actions.py tests/integration/test_rest_reviews.py -q passes"
       - "test ! -e src/knowledge_hub/review/render.py exits 0"
-  - id: p25-panel-static-removal
+  - id: p29-panel-static-removal
     title: "Delete the old panel pages"
-    depends_on: [p22-panel-reads-audit, p24-review-retirement]
+    depends_on: [p26-panel-reads-audit, p28-review-retirement]
     complexity: S
     touches:
       - src/knowledge_hub/panel/static/**
@@ -1469,7 +1610,7 @@ phases:
     brief: |
       Read first: README.md, docs/plans/115/plan.md sections 2.3 and 3.4
       1. Delete src/knowledge_hub/panel/static/ and the `/static/` route of panel/app.py (and `_static_file` if
-         the assets route of p21 no longer uses it; otherwise keep it); pyproject.toml drops `"panel/static/*"`
+         the assets route of p25 no longer uses it; otherwise keep it); pyproject.toml drops `"panel/static/*"`
          from the `knowledge_hub` package data.
       2. Delete tests/unit/test_panel_static.py; in tests/unit/test_panel_app.py replace tests of the old index
          by tests that `/static/app.js` answers 404.
@@ -1477,9 +1618,9 @@ phases:
     acceptance:
       - "test ! -e src/knowledge_hub/panel/static exits 0"
       - ".venv/bin/python -m pytest tests/unit/test_panel_app.py tests/unit/test_panel_admin_build.py -q passes"
-  - id: p26-distribution
+  - id: p30-distribution
     title: "Distribution: hub.web_app, the session key, KH_ADMIN_URL and the compose bundle"
-    depends_on: [p24-review-retirement]
+    depends_on: [p28-review-retirement]
     complexity: M
     touches:
       - src/knowledge_hub/distribution/config.py
@@ -1494,7 +1635,7 @@ phases:
       1. config.py: `hub.review_page` becomes `hub.web_app` (same rules; the old key fails with
          "deployment.yaml: hub.review_page was renamed to hub.web_app").
       2. render.py: hub.env gets `KH_SESSION_KEY_FILE`, `KH_ADMIN_URL` (from `panel.public_url` when the panel
-         is enabled) and no `KH_REVIEW_KEY_FILE`; required-secrets lists `session.key`.
+         is enabled) and no `KH_REVIEW_KEY_FILE`; required-secrets lists `kh_session_key`.
       3. secrets.py and bundle/khctl: generate `secrets/kh_session_key` (32 random bytes) on setup and upgrade
          when missing, as the other generated secrets; compose.yaml mounts it into the hub; the review key mount
          is removed; deployment.example.yaml and kh.example.yaml show `web_app` and a `ui` example.
@@ -1503,9 +1644,9 @@ phases:
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_distribution_config.py tests/unit/test_distribution_render.py tests/unit/test_distribution_bundle.py -q passes"
       - "grep -rn 'KH_REVIEW_KEY_FILE' src/knowledge_hub/distribution prints nothing"
-  - id: p27-retirement
+  - id: p31-retirement
     title: "Docs, changelog, docs index, spec and architecture archive"
-    depends_on: [p25-panel-static-removal, p26-distribution]
+    depends_on: [p29-panel-static-removal, p30-distribution]
     complexity: M
     touches:
       - docs/architecture/design.md
@@ -1522,7 +1663,8 @@ phases:
     brief: |
       Read first: README.md, docs/README.md, docs/plans/115/plan.md sections 3.1 to 3.24 and docs/plans/115/deviations.md
       1. docs/architecture/design.md: the web application, the browser session, the REST API, the admin origin
-         and the rejected alternatives of 3.23; the "Admin panel" section says the panel serves the admin build.
+         and the rejected alternatives of 3.23; the "Admin panel" section says the panel serves the admin build
+         and reads `kh.api_keys` over a migrator connection (no longer only for the migrations check).
       2. docs/guides/governance.md: review in the application at /reviews (replace the review page text).
          docs/guides/runbook.md: the admin host name, branding, the session key rotation, and a rollback
          paragraph: remove the `ui` section from kh.yaml before an older image starts (3.21).
@@ -1535,8 +1677,15 @@ phases:
       4. CHANGELOG.md under `## [Unreleased]`: Added (the application, REST API, branding, MCP links, keyword
          fallback, panel reads and audit), Changed (panel serves the admin build), Removed (review page, old panel
          pages), Breaking (`hub.review_page` renamed `hub.web_app`; register `/auth/callback`).
-      5. docs/README.md: update the rows of governance.md (no longer "the review page") and runbook.md (admin
-         application); no doc is added, moved or deleted unless the deviations file says so (then add its row).
+      5. docs/README.md: replace these six rows with exactly this text, and add a row only for a doc the
+         deviations file says was added:
+         - [Knowledge hub design](architecture/design.md) - authority categories, ingestion policies, revisions and approval, the access model, the browser application and its session, schema, search and rejected alternatives; read when you change behaviour or need the reason for a rule.
+         - [Deployment guide](guides/deployment.md) - the self-contained product: install layout, khctl setup, deployment.yaml, secrets, ports, the admin host name, status and verify; read when you install or change the distribution.
+         - [Governance: authority, policies and review](guides/governance.md) - authority categories, ingestion policies, hub key policies, revisions, reviewing in the application and the audit log; read when you set up who may write what, or approve knowledge.
+         - [Knowledge hub runbook](guides/runbook.md) - routine tasks, alerts, moves, backup, restore and upgrade with khctl, rotation, releasing, the admin application on its own host name, branding and the cut-over to the unified model; read when you operate the hub.
+         - [Identity runbook](guides/runbook-identity.md) - browser and connector sign-in, the directory, hub keys and the move to them; read when you work on sign-in or keys.
+         - [Knowledge hub configuration](reference/configuration.md) - every `KH_*` variable, every `kh.yaml` key including `ui`, the `kh` commands including `kh api openapi`, and `kh setup`; read when you add or look up a setting.
+         The distribution row gains "(including `hub.web_app`)" after "the deployment.yaml keys".
          Run `tld ops docs-index check --profile .tld/toolkit.yaml` until it exits 0.
       6. Spec: (1) reconcile `openspec/changes/unified-ui/` with docs/plans/115/deviations.md; (2)
          `git diff --quiet $(git merge-base HEAD origin/main) origin/main -- openspec/specs` must exit 0,
