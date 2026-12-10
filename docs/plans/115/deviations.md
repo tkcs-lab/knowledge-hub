@@ -23,7 +23,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-web-shell
 
-- pending
+- worker: tests import src/shared/theme/jsdomPolyfills.ts (matchMedia, ResizeObserver) instead of editing vitest.setup.ts, which is outside the phase touches; the Reviews pending-count badge is left to p8; library sub-entries link to /library/<prefix>, /library/source, /library/group
+- worker: out of scope, left open: web/.gitignore does not exist so web/node_modules and web/dist show as untracked (the plan adds the ignore rules in section 3.17, later phase); the live reader build emits a separate msw chunk loaded only behind isMock()
+- review: diff inside touches (50 files, scope ok), no protected path; the worker had no tld, so the orchestrator checked roles (none required); npm run verify and the admin build pass after the merge
 
 ## p5-reading-components
 
