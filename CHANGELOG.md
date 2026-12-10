@@ -12,6 +12,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- Reader Search (four presets, authority and label filters, highlighted snippets with page and heading links, a notice when only keyword search ran), the read-only record view and the dataset list and rows pages with column filter, sort and `as_of` (unified UI, p9).
 - Reader Home and Library in the new web application: facet tree, document table with filters and sorting, and a document panel (unified UI, p6).
 - Admin application: the Overview, Pipeline, Processing and Hub keys pages with a shared operation form (preview, then apply, polling the job); keys are revoked there and created with `kh key create` (plan 115, phase p10).
 - Web application shell (plan 115, p4): theme from the branding config, application frame, Trusted Types default policy, mock handlers, and every reader and admin route and navigation entry as a stub.
