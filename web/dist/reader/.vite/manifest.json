@@ -1,0 +1,23 @@
+{
+  "index.html": {
+    "file": "assets/index-DwCvSzr5.js",
+    "name": "index",
+    "src": "index.html",
+    "isEntry": true,
+    "dynamicImports": [
+      "src/shared/mocks/browser.ts"
+    ],
+    "css": [
+      "assets/index-Jgfu7MOA.css"
+    ]
+  },
+  "src/shared/mocks/browser.ts": {
+    "file": "assets/browser-U0JWb4hj.js",
+    "name": "browser",
+    "src": "src/shared/mocks/browser.ts",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ]
+  }
+}
