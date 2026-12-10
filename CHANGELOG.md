@@ -14,6 +14,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 - Web application shell (plan 115, p4): theme from the branding config, application frame, Trusted Types default policy, mock handlers, and every reader and admin route and navigation entry as a stub.
 - Web application reading components (plan 115, p5): shared data table, authority, lifecycle and extraction badges, sanitized Markdown view, PDF.js preview and escaped diff view.
+- Web application Reviews (plan 115, p8): the Reviews list and review page with the escaped source diff, the metadata table, a "Show formatted" toggle and the decision form (digest, CSRF, 409 reload).
 
 - `kh api openapi --which hub|admin --out PATH` writes the OpenAPI 3.1 document of the REST API contract (`knowledge_hub.api`: pydantic models and route lists); the hub's file is committed as `web/openapi.json` (plan 115).
 - The self-contained distribution (#112): `khctl setup`, `up`, `down`, `status`, `backup`, `restore`, `upgrade` and `rollback` run PostgreSQL 16 with pgvector 0.8.7, Garage v2.6.0 and Ollama 0.40.16 with bge-m3:567m pinned, plus `kh distribution`, `kh daily --every` with the jobs service, and full backups with documents, revisions, audit, keys and objects.
