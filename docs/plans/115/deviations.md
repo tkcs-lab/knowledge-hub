@@ -39,7 +39,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-document-page
 
-- pending
+- worker: The worker added a CHANGELOG.md entry outside touches (accepted); it conflicted with the p10 line and the orchestrator kept both. The worker had no tld plugin, so the orchestrator ran the tld steps.
 
 ## p8-reviews-pages
 
