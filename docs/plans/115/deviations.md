@@ -43,7 +43,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-reviews-pages
 
-- pending
+- worker: The worker added a CHANGELOG.md entry outside the phase touches (the scope check lists it as out of scope, colliding with p31-retirement; accepted, one line, same as earlier phases). The worker had no tld plugin, so the orchestrator ran the tld steps.
 
 ## p9-search-datasets
 
