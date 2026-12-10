@@ -1,5 +1,106 @@
-import StatusPage from "../../shared/components/StatusPage";
+import { Badge, Group, Paper, Stack, Table, Text, Title } from "@mantine/core";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { adminApi } from "../../shared/api/client";
+import { unwrap } from "../../shared/api/errors";
+import { queryKeys } from "../../shared/api/queries";
+import OpForm from "../components/OpForm";
+import QueryState from "../components/QueryState";
+
+const FLAGS = ["filterable", "embed", "sensitive", "indexed"] as const;
+const show = (v: unknown) => (v === null || v === undefined ? "default" : String(v));
 
 export default function Datasets() {
-  return <StatusPage kind="empty" title="Datasets" />;
+  const qc = useQueryClient();
+  const datasets = useQuery({ queryKey: queryKeys.admin.datasets, queryFn: async () => unwrap(await adminApi.GET("/api/datasets")) });
+  const refresh = () => void qc.invalidateQueries({ queryKey: queryKeys.admin.datasets });
+  return (
+    <Stack>
+      <Title order={1} size="h2">Datasets</Title>
+      <QueryState query={datasets}>
+        {({ datasets: rows }) => (
+          <>
+            {rows.length === 0 ? <Text>No datasets yet.</Text> : null}
+            {rows.map((d) => (
+              <Paper key={d.name} withBorder p="md" component="section" aria-label={`Dataset ${d.name}`}>
+                <Stack gap="xs">
+                  <Title order={2} size="h3">{d.title ?? d.name} <Text span c="dimmed" size="sm">({d.name})</Text></Title>
+                  <Text size="sm">
+                    Audiences: {d.audiences.join(", ") || "none"} · Rows: {d.rows_estimate ?? "unknown"} · History: {show(d.history)} · Max outdated: {show(d.max_outdated_percent)}%
+                  </Text>
+                  <Table aria-label={`Columns of ${d.name}`}>
+                    <Table.Thead><Table.Tr>{["Column", "Type", "Choices", "Flags"].map((h) => <Table.Th key={h}>{h}</Table.Th>)}</Table.Tr></Table.Thead>
+                    <Table.Tbody>
+                      {d.columns.map((c) => (
+                        <Table.Tr key={c.name}>
+                          <Table.Td>{c.name}</Table.Td>
+                          <Table.Td>{c.type}</Table.Td>
+                          <Table.Td>{c.choices.join(", ")}</Table.Td>
+                          <Table.Td><Group gap={4}>{FLAGS.filter((f) => c[f]).map((f) => <Badge key={f} variant="light">{f}</Badge>)}</Group></Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                  <Title order={3} size="h4">Settings</Title>
+                  <OpForm
+                    op="dataset.set"
+                    fixed={{ dataset: d.name }}
+                    summary="Leave a field empty to keep it."
+                    fields={[
+                      { name: "title", label: "Title", required: false },
+                      { name: "description", label: "Description", required: false },
+                      { name: "title_column", label: "Title column", required: false },
+                      { name: "audiences", label: "Audiences (comma separated)", list: true, required: false },
+                      { name: "max_outdated_percent", label: "Max outdated percent", number: true, required: false },
+                    ]}
+                    submitLabel="Save settings"
+                    onApplied={refresh}
+                  />
+                  <Group align="flex-start">
+                    <OpForm op="dataset.set" fixed={{ dataset: d.name, history: true }} submitLabel="Keep history" onApplied={refresh} />
+                    <OpForm op="dataset.set" fixed={{ dataset: d.name, history: false }} submitLabel="Stop history" onApplied={refresh} />
+                  </Group>
+                  <Title order={3} size="h4">Columns</Title>
+                  <OpForm
+                    op="dataset.add_column"
+                    fixed={{ dataset: d.name }}
+                    fields={[
+                      { name: "column", label: "New column name" },
+                      { name: "type", label: "Type" },
+                      { name: "label", label: "Label", required: false },
+                      { name: "choices", label: "Choices (comma separated)", list: true, required: false },
+                      { name: "ref", label: "Reference dataset", required: false },
+                      { name: "source_name", label: "Source name", required: false },
+                    ]}
+                    submitLabel="Add column"
+                    onApplied={refresh}
+                  />
+                  <OpForm op="dataset.rename_column" fixed={{ dataset: d.name }} fields={[{ name: "column", label: "Column to rename" }, { name: "new_name", label: "New name" }]} submitLabel="Rename column" onApplied={refresh} />
+                  <OpForm op="dataset.set_choices" fixed={{ dataset: d.name }} fields={[{ name: "column", label: "Column" }, { name: "choices", label: "Choices (comma separated)", list: true }]} submitLabel="Set choices" onApplied={refresh} />
+                  <OpForm op="dataset.set_flags" fixed={{ dataset: d.name }} summary="Set a flag with its own form below; labels are optional." fields={[{ name: "column", label: "Column" }, { name: "label", label: "Label", required: false }, { name: "source_name", label: "Source name", required: false }]} submitLabel="Set label" onApplied={refresh} />
+                  <Group align="flex-start">
+                    {FLAGS.flatMap((f) => [true, false].map((on) => (
+                      <OpForm key={`${f}${on}`} op="dataset.set_flags" fixed={{ dataset: d.name, [f]: on }} fields={[{ name: "column", label: `Column to ${on ? "mark" : "unmark"} ${f}` }]} submitLabel={`${on ? "Mark" : "Unmark"} ${f}`} onApplied={refresh} />
+                    )))}
+                  </Group>
+                  <OpForm op="dataset.drop_column" fixed={{ dataset: d.name, confirm: true }} fields={[{ name: "column", label: "Column to drop" }]} submitLabel="Drop column" onApplied={refresh} />
+                </Stack>
+              </Paper>
+            ))}
+            <Title order={2} size="h3">Create a dataset</Title>
+            <OpForm
+              op="dataset.create"
+              fields={[
+                { name: "dataset", label: "Dataset name" },
+                { name: "title", label: "Title" },
+                { name: "audiences", label: "Audiences (comma separated)", list: true },
+                { name: "description", label: "Description", required: false },
+              ]}
+              submitLabel="Create dataset"
+              onApplied={refresh}
+            />
+          </>
+        )}
+      </QueryState>
+    </Stack>
+  );
 }
