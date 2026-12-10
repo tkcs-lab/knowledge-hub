@@ -11,7 +11,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-admin-api-contract
 
-- pending
+- worker: OpRequest has dry_run and config_sha256 instead of the preview field the brief names, because panel/api_ops.py reads those keys; an OpAccepted model was added for the 202 answer; later phases (p10, p11) must use dry_run
+- worker: out of scope, left open: the generated admin OpenAPI describes errors as the hub error shape (message) while the panel answers detail, and types the op job id as uuid although it is 32 hex characters
+- review: diff inside touches, no panel file changed, scope check ok (5 in scope); the worker had no tld, so the orchestrator checked roles (none required)
 
 ## p3-web-tooling
 
