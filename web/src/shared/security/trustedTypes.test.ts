@@ -8,7 +8,7 @@ describe("installTrustedTypes", () => {
     vi.unstubAllGlobals();
   });
 
-  it("creates a default policy that throws on every string", () => {
+  it("creates a default policy that refuses markup, scripts and script URLs", () => {
     const createPolicy = vi.fn();
     vi.stubGlobal("trustedTypes", { createPolicy });
     installTrustedTypes();
@@ -18,6 +18,35 @@ describe("installTrustedTypes", () => {
     for (const fn of [options.createHTML, options.createScript, options.createScriptURL]) {
       expect(() => fn("<img src=x onerror=alert(1)>")).toThrow("Trusted Types: blocked");
     }
+  });
+
+  it("accepts CSS text without markup", () => {
+    const createPolicy = vi.fn();
+    vi.stubGlobal("trustedTypes", { createPolicy });
+    installTrustedTypes();
+    const [, options] = createPolicy.mock.calls[0] as [string, Options];
+    const css = ":root{--mantine-color-body:#fff}";
+    expect(options.createHTML(css)).toBe(css);
+    expect(options.createHTML("plain text")).toBe("plain text");
+  });
+
+  it("refuses any HTML string containing <", () => {
+    const createPolicy = vi.fn();
+    vi.stubGlobal("trustedTypes", { createPolicy });
+    installTrustedTypes();
+    const [, options] = createPolicy.mock.calls[0] as [string, Options];
+    for (const html of ["<img src=x onerror=alert(1)>", "<style>a{}</style>", "a < b"]) {
+      expect(() => options.createHTML(html)).toThrow("Trusted Types: blocked");
+    }
+  });
+
+  it("still refuses script and script URL strings without markup", () => {
+    const createPolicy = vi.fn();
+    vi.stubGlobal("trustedTypes", { createPolicy });
+    installTrustedTypes();
+    const [, options] = createPolicy.mock.calls[0] as [string, Options];
+    expect(() => options.createScript("alert(1)")).toThrow("Trusted Types: blocked");
+    expect(() => options.createScriptURL("/x.js")).toThrow("Trusted Types: blocked");
   });
 
   it("does nothing without window.trustedTypes", () => {
