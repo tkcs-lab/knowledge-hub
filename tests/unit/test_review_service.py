@@ -1,0 +1,75 @@
+"""The review service without a database: diff markers, metadata rows, allowed decisions (plan 115, 3.13)."""
+
+from __future__ import annotations
+
+import pytest
+
+from knowledge_hub.review import render, service
+
+pytestmark = pytest.mark.unit
+
+
+def test_marked_diff_shows_bidi_and_zero_width_characters():
+    diff = service.marked_diff("", "a‮b\nc​d")
+    texts = [line.text for line in diff.lines if line.kind == "add"]
+    assert texts == ["a⟨U+202E⟩b", "c⟨U+200B⟩d"]
+    assert not diff.truncated
+
+
+def test_marked_diff_kinds_and_raw_diff_lines_stay_raw():
+    diff = service.marked_diff("one\ntwo", "one\n2")
+    assert {line.kind for line in diff.lines} == {"hunk", "context", "del", "add"}
+    raw, _ = service.diff_lines("", "x‮y")
+    assert ("add", "x‮y") in raw
+
+
+def test_marked_diff_is_cut_at_the_limit():
+    diff = service.marked_diff("", "\n".join(str(i) for i in range(50)), limit=10)
+    assert diff.truncated and len(diff.lines) == 10
+
+
+def test_render_uses_the_service_helpers():
+    assert render.diff_lines is service.diff_lines
+    assert render.mark is service.mark
+    assert render.is_processed is service.is_processed
+
+
+def test_meta_rows_changed_flags():
+    rev = {"title": "New", "authority": "reference", "labels": ["a", "b"]}
+    base = {"title": "Old", "published_authority": "reference", "labels": ["a", "b"]}
+    rows = {r.field: r for r in service.meta_rows(rev, base)}
+    assert rows["title"] == service.MetaRow("title", "Old", "New", True)
+    assert rows["authority"].changed is False
+    assert rows["labels"] == service.MetaRow("labels", "a, b", "a, b", False)
+    assert [r.field for r in service.meta_rows(rev, base)] == [k for k, _ in service.META_FIELDS]
+
+
+def test_meta_rows_without_a_base_are_never_changed():
+    rows = service.meta_rows({"title": "T"}, None)
+    assert all(not r.changed and r.published == "" for r in rows)
+    assert rows[0].proposed == "T"
+
+
+def test_facts_pairs():
+    got = dict(service.facts({"number": 3, "source": "drive", "source_ref": "x"}))
+    assert got["Revision"] == 3 and got["Source"] == "drive:x"
+
+
+@pytest.mark.parametrize(
+    ("state", "allowed"),
+    [
+        (None, ("approve", "reject", "changes")),
+        ("passed", ("approve", "reject", "changes")),
+        ("degraded", ("accept_degraded", "reject", "changes")),
+        ("failed", ("reject", "changes")),
+        ("superseded", ("reject", "changes")),
+    ],
+)
+def test_allowed_decisions(state, allowed):
+    assert service.allowed_decisions(state) == allowed
+
+
+def test_degraded_extraction_cannot_be_approved_plainly():
+    assert "approve" not in service.allowed_decisions("degraded")
+    assert "accept_degraded" in service.allowed_decisions("degraded")
+    assert [v for v, _ in render._choices("degraded")] == list(service.allowed_decisions("degraded"))

@@ -18,7 +18,6 @@ from __future__ import annotations
 import hmac
 import logging
 import uuid
-from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import psycopg
@@ -27,7 +26,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
-from knowledge_hub.review import render
+from knowledge_hub.review import render, service
 from knowledge_hub.review.auth import (
     SESSION_COOKIE,
     ReviewContext,
@@ -35,7 +34,6 @@ from knowledge_hub.review.auth import (
     csrf_token,
     current_reviewer,
     empty,
-    review_tx,
     secured,
 )
 
@@ -57,12 +55,7 @@ UNAVAILABLE = "the review page is unavailable; try again later"
 SIGNED_OUT = "You are signed out."
 
 # decision field -> the revision state kh.decide_revision sets (approve publishes instead)
-DECISIONS = {
-    "approve": "published",
-    "accept_degraded": "published",
-    "reject": "rejected",
-    "changes": "changes_requested",
-}
+DECISIONS = service.DECISION_STATES
 DONE = {
     "accept_degraded": (
         "Published", "Revision {number} of “{title}” is published with authority {authority}"
@@ -162,12 +155,6 @@ def _message(
     return _html(render.page(title, body, who=who.email, logout_csrf=logout_token(ctx, who)), status)
 
 
-async def _view(conn: Any, rev: str) -> dict[str, Any] | None:
-    cur = await conn.execute("SELECT kh.revision_view(%s::uuid)", (rev,))
-    row = await cur.fetchone()
-    return row[0] if row and isinstance(row[0], dict) else None
-
-
 def build_action_routes(ctx: ReviewContext) -> list[Route]:
     origin = public_origin(str(ctx.settings.public_url or ""))
 
@@ -206,56 +193,28 @@ def build_action_routes(ctx: ReviewContext) -> list[Route]:
         if len(note) > MAX_NOTE:
             return _message(ctx, who, "Note too long", NOTE_TOO_LONG, 400, rev)
         authority = form.get("authority", "").strip()
+        sent = service.Decision(choice, digest, rendition, authority, note)
         try:
-            async with review_tx(ctx, who) as conn:
-                view = await _view(conn, rev)
-                if view is None or view.get("approver_group") not in who.groups:
-                    return _message(ctx, who, "Not found", NOT_FOUND, 404)
-                processed = render.is_processed(view)
-                if choice == "accept_degraded" and not processed:
-                    return _message(ctx, who, "Invalid decision", BAD_DECISION, 400, rev)
-                if choice in ("approve", "accept_degraded"):
-                    if processed:
-                        if not rendition:
-                            return _message(ctx, who, "Extraction not usable", UNUSABLE, 409, rev)
-                        cur = await conn.execute(
-                            "SELECT kh.publish_revision(%s::uuid, %s, %s, %s::uuid, %s)",
-                            (rev, digest, authority, rendition, choice == "accept_degraded"),
-                        )
-                    else:
-                        cur = await conn.execute(
-                            "SELECT kh.publish_revision(%s::uuid, %s, %s)", (rev, digest, authority)
-                        )
-                    row = await cur.fetchone()
-                    result = row[0] if row and isinstance(row[0], dict) else {}
-                else:
-                    await conn.execute(
-                        "SELECT kh.decide_revision(%s::uuid, %s, %s, %s)",
-                        (rev, digest, DECISIONS[choice], note),
-                    )
-                    result = {}
+            outcome = await service.decide(ctx, who.email, rev, sent)
+        except service.NotFound:
+            return _message(ctx, who, "Not found", NOT_FOUND, 404)
+        except service.InvalidDecision:
+            return _message(ctx, who, "Invalid decision", BAD_DECISION, 400, rev)
+        except service.ExtractionUnusable:
+            return _message(ctx, who, "Extraction not usable", UNUSABLE, 409, rev)
+        except service.ProposalChanged:
+            return _message(ctx, who, "Proposal changed", STALE, 409, rev)
+        except service.AuthorityNotPermitted:
+            return _message(ctx, who, "Authority not permitted", AUTHORITY, 400, rev)
         except psycopg.Error as exc:
-            state = exc.sqlstate
-            if state == "P0K12":
-                return _message(ctx, who, "Proposal changed", STALE, 409, rev)
-            if state == "P0K13":
-                return _message(ctx, who, "Not found", NOT_FOUND, 404)
-            if state == "P0K15":
-                return _message(ctx, who, "Extraction not usable", UNUSABLE, 409, rev)
-            if state == "P0K10":
-                return _message(ctx, who, "Authority not permitted", AUTHORITY, 400, rev)
-            log.error("review: decision on %s failed (%s): %s", rev, state, type(exc).__name__)
+            log.error("review: decision on %s failed (%s): %s", rev, exc.sqlstate, type(exc).__name__)
             return _message(ctx, who, "Unavailable", UNAVAILABLE, 503)
         except PoolTimeout:
             log.error("review: no kh_review connection for the decision on %s", rev)
             return _message(ctx, who, "Unavailable", UNAVAILABLE, 503)
         log.info("review: %s %s revision %s", who.sub, DECISIONS[choice], rev)
         title, text = DONE[choice]
-        filled = text.format(
-            number=view.get("number"),
-            title=view.get("title") or "(untitled)",
-            authority=result.get("authority") or authority or view.get("authority"),
-        )
+        filled = text.format(number=outcome.number, title=outcome.title, authority=outcome.authority)
         return _message(ctx, who, title, filled, 200)
 
     async def logout(request: Request) -> Response:
