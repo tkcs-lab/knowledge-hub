@@ -64,7 +64,11 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p13-prototype-e2e
 
-- pending
+- review: Trusted Types (plan 3.12 deviation, owner decision 'narrow'): the default policy's createHTML now accepts a string only when it contains no '<' (Mantine 9.9 writes its theme CSS variables as style text through dangerouslySetInnerHTML); markup, createScript and createScriptURL are still refused. Changed web/src/shared/security/trustedTypes.ts and its test.
+- review: PDF.js worker (risk R3, owner decision 'fix'): a named pdfjs Trusted Types policy whose createScriptURL accepts only the exact same-origin URL of the PDF.js worker asset passed by PdfPreview.tsx; the worker is handed to PDF.js as workerPort. This goes beyond 3.12, where the pdfjs policy only covered createHTML. Orchestrator note: the policy compares the input to the URL its caller passes, so the restriction is one build constant (PdfPreview), not a fixed list.
+- review: Mantine Drawer style nonce (risk R1, owner decision 'fix'): installStyleNonce sets __webpack_nonce__ from the kh-style-nonce meta so react-remove-scroll tags its inline style; the CSP is unchanged (no unsafe-inline).
+- worker: Page defects found by the e2e suite and fixed outside p13's touches with owner approval: PdfPreview.tsx destroyed a document that had no destroy (now destroys the loading task and terminates the worker; new PdfPreview.test.tsx), NavList.tsx (a parent entry now navigates as well as toggling), theme.ts and BrandingProvider.tsx (WCAG AA contrast for dimmed text, dark anchors, light variants and filled badges through a cssVariablesResolver), mocks/admin/operations.ts (member.add applied announces re
+- gate: p13 needed two retries: the first attempt stopped on R1 (Mantine CSS variables vs Trusted Types), the second on R3 and R1 plus page bugs; the third (revision) went green: e2e 36 passed, 2 skipped (the @screenshot tests of the phone projects by design). The worker ran no ruff (no .venv); the orchestrator ran ruff, pytest -m unit, verify and e2e after the merge. Known remaining mock gaps: a download navigation is not answered by the mock service worker (request URL asserted instead), journey 3 use
 
 ## p14-ui-config-branding
 
