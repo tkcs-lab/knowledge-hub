@@ -147,15 +147,15 @@ kh key list
 
 A key holds one group, and `--policy` must name a policy of that group (`key: policy <p> belongs to group <g>, not <k>` otherwise). `kh key list` shows the policy column; an empty one means the key cannot write. After the upgrade every existing key has no policy until `kh key set-policy` is run for it.
 
-## The review page
+## Reviewing in the application
 
-When a policy requires approval, the revision waits as `pending`. Approvers review it on the hub itself, at `<KH_PUBLIC_URL>/review`.
+When a policy requires approval, the revision waits as `pending`. Approvers review it in the hub's web application, at `<KH_PUBLIC_URL>/reviews`. The server-rendered `/review` page is gone: `GET /review` redirects (308) to `/reviews`.
 
-**Turning it on.** All of these are needed: the sign-in settings (`KH_PUBLIC_URL`, `KH_OIDC_*`), `KH_DB_REVIEW_PASSWORD_FILE` (the password of the database role `kh_review`) and `KH_REVIEW_KEY_FILE` (a file of at least 32 bytes that signs the page's cookies and form tokens). Setting `KH_REVIEW_KEY_FILE` without the password file stops `kh serve` at start. The password file alone leaves the page off, which is the state after `kh setup`. Without the page, `sync_document` answers an empty `review_url` and pending revisions can only be decided once it is on. The cookie lives `KH_REVIEW_SESSION_MINUTES` (5 to 60, default 60).
+**Turning it on.** All of these are needed: the sign-in settings (`KH_PUBLIC_URL`, `KH_OIDC_*`), `KH_SESSION_KEY_FILE` (a file of at least 32 bytes that signs the browser session, which turns the web application on) and `KH_DB_REVIEW_PASSWORD_FILE` (the password of the database role `kh_review`, which the application's review pool uses). Without `KH_SESSION_KEY_FILE` the application is off and pending revisions can only be decided once it is on; the `kh_review` pool, which the review decisions need, exists only with the password file. `sync_document` answers `review_url` (`<KH_PUBLIC_URL>/reviews/<revision>`) when the web application is on and the revision waits, and an empty one otherwise. `KH_REVIEW_KEY_FILE` is no longer used; a leftover one only logs a warning once at start. In the product, `hub.web_app: true` in `deployment.yaml` sets all of this.
 
-**One manual step.** Register the redirect URI `<KH_PUBLIC_URL>/review/callback` at the identity provider (Google: the OAuth client's Authorized redirect URIs; Keycloak: the hub client's Valid redirect URIs). Sign-in on the page fails until it is there. This is in addition to `/oauth/callback`.
+**One manual step.** Register the redirect URI `<KH_PUBLIC_URL>/auth/callback` at the identity provider (Google: the OAuth client's Authorized redirect URIs; Keycloak: the hub client's Valid redirect URIs). Sign-in fails until it is there. This is in addition to `/oauth/callback`; `/review/callback` is no longer used and can be removed.
 
-**What an approver sees.** After signing in, `/review` lists the pending revisions of the groups whose approvers include the person (from `kh.yaml` and the directory, see the [identity runbook](runbook-identity.md)). A revision opens with its metadata, the requested authority, the submitter's key and policy, a line diff against the published revision (control and format characters are shown as `⟨U+XXXX⟩`; long diffs stop at 2000 lines) and a digest. The approver chooses:
+**What an approver sees.** After signing in, Reviews lists the pending revisions of the groups whose approvers include the person (from `kh.yaml` and the directory, see the [identity runbook](runbook-identity.md)). A revision opens with its metadata diff, the requested authority, the submitter's key and policy, the source diff against the published revision shown first (control and format characters are shown as `⟨U+XXXX⟩`; long diffs stop at 2000 lines) and a digest. A formatted preview of the proposed text is only behind "Show formatted". The approver chooses:
 
 - **Approve**, with an authority up to the policy's `max_authority`. The revision is published, the previous one retired, and the document is indexed within seconds.
 - For an original (PDF, Office file, HTML, image) the page also shows the **extracted text** instead of the file, with the original's content type, the extraction state, its quality and the reasons. **Review the extracted text:** it is what search will return, and tables, diagrams and pictures may be missing or wrong. A passed extraction is approved as usual. A **degraded** one offers **Accept degraded extraction** instead of Approve; accepting it publishes the text with `extraction: degraded` on every hit and records who accepted. A failed or running extraction cannot be approved. Approval binds both the revision digest and the extraction the approver saw.
@@ -163,11 +163,12 @@ When a policy requires approval, the revision waits as `pending`. Approvers revi
 
 **Rules worth knowing.**
 
-- Approval is bound to the digest the approver saw. If another revision was published in the meantime the page says `Proposal changed` (409) and nothing is published; open the newer revision.
+- Approval is bound to the digest the approver saw. If another revision was published in the meantime the application says "This proposal changed since you opened it" (409 `proposal_changed`) and nothing is published; reload to see the newer revision.
+- A decision needs a fresh sign-in: older than `KH_REVIEW_SESSION_MINUTES` (5 to 60, default 60) answers 401 `reauth` and the application sends the person through sign-in again, which is silent while the identity provider's session is alive.
 - A person outside the approver groups gets "not found" for every revision, as for a missing one.
 - Only people approve. Keys and Claude cannot, and the database role `kh_review` is the only one that may publish.
-- Every request re-checks the person's approver membership. Removing an approver takes effect at the next request; a signed cookie is not revoked before it expires (at most `KH_REVIEW_SESSION_MINUTES`).
-- Every POST needs the page's own origin and a form token bound to the session and the revision; a failure answers 403 with an empty body and changes nothing. The page serves no script.
+- Every request re-checks the person's approver membership. Removing an approver takes effect at the next request; a signed session cookie is not revoked before it expires (`KH_SESSION_MINUTES`, default 480), but without approver membership it opens no review.
+- Every decision needs the application's own origin and a CSRF token bound to the session; a failure answers 403 and changes nothing. The application's pages run under a strict content security policy.
 
 ## Audit and corrections
 

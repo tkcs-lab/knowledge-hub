@@ -1,6 +1,6 @@
 # Knowledge hub runbook
 
-For the operator. Names of variables and keys are in [configuration](../reference/configuration.md); the reasons behind the rules are in [design](../architecture/design.md). Commands run as the `kh` user inside the container of the service that holds what they need, with the `KH_*` environment `khctl` rendered for it (see the [deployment guide](deployment.md)); host work uses `khctl`. Which container runs which command, and with which secrets, is in the [deployment guide](deployment.md), section "Where each command runs". Identity (sign-in, directory, keys) has its own [runbook](runbook-identity.md); authority, policies and the review page are in the [governance guide](governance.md). Secrets are files, never variables, and nothing in this document is a real secret or host.
+For the operator. Names of variables and keys are in [configuration](../reference/configuration.md); the reasons behind the rules are in [design](../architecture/design.md). Commands run as the `kh` user inside the container of the service that holds what they need, with the `KH_*` environment `khctl` rendered for it (see the [deployment guide](deployment.md)); host work uses `khctl`. Which container runs which command, and with which secrets, is in the [deployment guide](deployment.md), section "Where each command runs". Identity (sign-in, directory, keys) has its own [runbook](runbook-identity.md); authority, policies and reviewing in the application are in the [governance guide](governance.md). Secrets are files, never variables, and nothing in this document is a real secret or host.
 
 Not run in the cloud, so yours to do and check by hand: sign-in, the reverse proxy, a restore on your own host and the cut-over below. Check them on the first deploy.
 
@@ -14,7 +14,11 @@ Sign-in with OAuth, the directory providers and hub keys for n8n are in [runbook
 
 ## Admin panel
 
-The admin panel is `kh panel serve`, a separate service of the same image (`knowledge-hub-panel`, on with `panel.enabled` in `deployment.yaml`). Administrators sign in with the company account and manage labels, groups, people and datasets, read the policies, watch the indexing pipeline and read the health of the stack, without a shell. It holds the `kh_indexer` and migrator passwords (never the PostgreSQL superuser password), its own OIDC client secret and a session key; `kh serve` holds none of the admin credentials, so keep the panel on a private network or behind an access proxy. The reasons are in [design](../architecture/design.md#admin-panel).
+The admin panel is `kh panel serve`, a separate service of the same image (`knowledge-hub-panel`, on with `panel.enabled` in `deployment.yaml`). Administrators sign in with the company account and use the admin application it serves: they manage labels, groups, people and datasets, read the policies, renditions, hub keys, audit log and usage counts, watch the indexing pipeline and read the health of the stack, without a shell. It holds the `kh_indexer` and migrator passwords (never the PostgreSQL superuser password), its own OIDC client secret and a session key; `kh serve` holds none of the admin credentials, so keep the panel on a private network or behind an access proxy. The reasons are in [design](../architecture/design.md#admin-panel).
+
+**Its own host name.** The panel serves the admin build of the web application on `panel.public_url`. Publish that name separately from the hub's and reachable only from your VPN or an allowlist: the hub renders a link to it (`KH_ADMIN_URL`, from `panel.public_url`) but never holds anything an administrator session can be minted with, and the panel answers only a request whose `Host` is its own. Its sign-in client (`KH_PANEL_OIDC_*`), its key (`kh_panel_session_key`) and its `admins` rule are independent of the hub's browser sign-in.
+
+**Branding.** The look of both applications (name, colours, theme, logo, icon, favicon, font, welcome text and the library facets) comes from the `ui` section of `kh.yaml`; the logo, icon, favicon and font files are plain files in the branding directory (`KH_BRANDING_DIR`, default `branding/` next to `kh.yaml`, so `config/branding/` in the product, which the hub and the panel both read; `khctl` does not create it). A change to `ui` restarts `kh serve` like any `kh.yaml` edit (exit 75); replacing a branding file needs no restart, only the ETag check. All kh containers must run one image tag, because an older image refuses the `ui` key. The identity provider's own sign-in page is branded at the provider, not here.
 
 **First start, in this order.**
 
@@ -24,7 +28,7 @@ The admin panel is `kh panel serve`, a separate service of the same image (`know
 4. Start the `knowledge-hub-panel` service with the `KH_PANEL_*` variables of [configuration](../reference/configuration.md#admin-panel-kh-panel-serve-only). Every kh container (`knowledge-hub`, `-directory`, `-panel`, one-off commands) must run the same image tag: an older image refuses a `kh.yaml` that has `admins`.
 5. Open the panel address, sign in, and check that a person who is not in `admins` sees `not an administrator`.
 
-**The five tabs.**
+**The pages.** The admin application has Overview (with the health checks), Groups, People, Labels, Datasets, Authority, Processing, Pipeline, Hub keys, Audit and Usage. The first release's five tabs, which are still there:
 
 | Tab | What it does |
 |---|---|
@@ -34,7 +38,7 @@ The admin panel is `kh panel serve`, a separate service of the same image (`know
 | Pipeline | The job counts and failed jobs. Reindex documents, Retry a failed job or every dead job, reclaim jobs stuck in `running`, requeue missing embeddings, move an item. |
 | Health | Checks for `config`, `database`, `migrations`, `hub`, `queue`, `embeddings` and `directory`, plus the button `setup plan`. |
 
-The panel also serves read-only `/api/authority` and `/api/policies` (with `in_sync`, whether the database copy matches `kh.yaml`).
+The panel also serves read-only `/api/authority` and `/api/policies` (with `in_sync`, whether the database copy matches `kh.yaml`), `/api/renditions`, `/api/keys` (no secret hash; keys are created and revoked with `kh key`, the page revokes), `/api/audit` and `/api/usage` (counts only, no query text). Every operation the panel runs writes one `admin_op` audit event with the argument names, never the values. The Hub keys page needs `KH_DB_MIGRATOR_PASSWORD_FILE` in the panel, which it has in the product.
 
 **How a change reaches the hub.** Every change has Preview (a dry run that shows the diff of `kh.yaml` and writes nothing) and Apply, which stays disabled until a Preview of the same values succeeded. The panel runs the same `kh label|group|person` commands as the command line, one at a time. After a successful Apply the file has changed; within `KH_CONFIG_WATCH_SECONDS` plus the debounce (about 20 seconds with the default 10) `kh serve` finishes its running jobs and exits with code 75, the container restarts it, and the Health `hub` check turns ok again. While it shows `the hub runs an older kh.yaml than the one on disk` the restart is still pending. A change made only to `admins`, to comments or to formatting restarts nothing. The directory sync service restarts itself the same way, but later: it polls the file once per sync interval and waits two polls, so one to two intervals (5 to 10 minutes at `--every 300`) after a valid change. The host directory of `./config` must be writable by the container user, because the panel writes a lock file and a temporary file next to `kh.yaml`.
 
@@ -118,7 +122,7 @@ First check that the email of their sign-in equals their `people` email in `kh.y
 
 ### Reviewing documents
 
-People do not publish documents. A workflow sends a revision with `sync_document`; the policy of its key publishes it at once or leaves it `pending`. An approver of the policy's approver group opens `<KH_PUBLIC_URL>/review`, reads the diff and approves, rejects or asks for changes (see the [governance guide](governance.md), "The review page"). If nobody can approve, check that the page is on (`KH_REVIEW_KEY_FILE` set, the redirect URI registered), that the person is an approver of the group (`kh directory people --json`, field `approver_of`) and that the directory snapshot is fresh. A revision that waits for a person who left stays pending: another approver rejects it.
+People do not publish documents. A workflow sends a revision with `sync_document`; the policy of its key publishes it at once or leaves it `pending`. An approver of the policy's approver group opens `<KH_PUBLIC_URL>/reviews`, reads the diff and approves, rejects or asks for changes (see the [governance guide](governance.md), "Reviewing in the application"). If nobody can approve, check that the web application is on (`KH_SESSION_KEY_FILE` set, `KH_DB_REVIEW_PASSWORD_FILE` set, the redirect URI `/auth/callback` registered), that the person is an approver of the group (`kh directory people --json`, field `approver_of`) and that the directory snapshot is fresh. A revision that waits for a person who left stays pending: another approver rejects it.
 
 ### Enabling the graduated overdue weight
 
@@ -165,7 +169,7 @@ The guide is [document processing](document-processing.md); setup is in the [dep
 | Retry failures | `kh reprocess --all --retry-failed` deletes the failed renditions of the selection (current configuration only) and queues them again. |
 | Stop a bulk run | `kh reprocess --cancel-queued` deletes every queued `process_revision` job (not only a selection) and prints `cancelled N`. |
 
-**`rendition_held`.** The audit log (`kh audit list --action rendition_held`) shows a rendition that was `degraded`, or a revision left for an approver because its policy changed (`reason: policy_changed`). Open `kh renditions show` for the reasons (`pages_without_text`, `little_text`, `table_errors`, `partial`). Nothing is published. Either an approver accepts the degraded text on the review page (see the [governance guide](governance.md)), or the source is fixed and fed again, or `KH_PROCESSING_*` is changed and `kh reprocess --doc` run.
+**`rendition_held`.** The audit log (`kh audit list --action rendition_held`) shows a rendition that was `degraded`, or a revision left for an approver because its policy changed (`reason: policy_changed`). Open `kh renditions show` for the reasons (`pages_without_text`, `little_text`, `table_errors`, `partial`). Nothing is published. Either an approver accepts the degraded text in the application's Reviews (see the [governance guide](governance.md)), or the source is fixed and fed again, or `KH_PROCESSING_*` is changed and `kh reprocess --doc` run.
 
 **`rendition_failed`.** The reason is a code: `password_protected`, `corrupt`, `unsupported`, `too_many_pages`, `timeout_total`, `no_pages`, `empty_text` or `converter_error`. A password, corrupt or empty file needs a new original from the source. `too_many_pages` and `timeout_total` are limits (`KH_PROCESSING_MAX_PAGES`, `KH_PROCESSING_DOCUMENT_TIMEOUT`, `KH_CONVERTER_TIMEOUT_SECONDS`); raise them only after the benchmark says the host can bear it, then `kh reprocess --retry-failed`. A converter that is down is not a failure at first: the job retries with its lease, and only its fifth failed attempt marks the rendition `failed` with `converter_error` (the job then shows as a dead job in the Pipeline tab); once the converter is back, run `kh reprocess --doc doc:<uuid> --retry-failed`. A revision whose rendition failed stays `pending`; an earlier published revision is unaffected.
 
@@ -207,7 +211,7 @@ A move is not a purge: past usage queries and backups keep the old copy.
 **Restore.** `sudo khctl restore backups/<archive> --yes` replaces everything: it verifies the archive (kind, checksums and that its migrations are not newer than this release), stops the writers, drops and recreates the `kh` database with the current role passwords, restores the dump in one transaction, puts every object back, replaces `config/kh.yaml` (the old one stays as `backups/kh.yaml.before-restore`), and runs the setup sequence (migrations forward, governance, start, status). Chunks are in the dump, so no `kh requeue-embeddings` is needed. Without `--yes` nothing happens.
 
 - Restore into the same or a newer release; an archive newer than the installed release is refused with `restore: the backup holds migration <m>, newer than this release (<n>); install product <version> or newer first`.
-- The secrets are not in the archive. Restore on the same host, or copy `secrets/` to the new host first. The restore re-sets the role passwords from the current files, but `kh_cursor_key` and `kh_review_key` sign cursors and forms, so new keys invalidate the open ones.
+- The secrets are not in the archive. Restore on the same host, or copy `secrets/` to the new host first. The restore re-sets the role passwords from the current files, but `kh_cursor_key` and `kh_session_key` sign cursors and browser sessions, so new keys invalidate the open ones.
 - A BI login role is a cluster object and is not in the dump. Restore recreates it without login and prints `restore: bi role <r> recreated without login; recreate the login with kh dataset bi-role`.
 - Garage keeps one version of each object, so the archive is only as old as the last backup; history is the archives you keep.
 
@@ -246,11 +250,11 @@ The release that replaces Git, Forgejo and the tiers with authority categories, 
 Order on the production host:
 
 1. Copy the documents you still need out of Git and run the backup.
-2. Create the `kh_review` password file (`KH_DB_REVIEW_PASSWORD_FILE`) and, for the review page, the key file (`KH_REVIEW_KEY_FILE`). Add the `authority:` section and the `policies:` to `kh.yaml`; remove `tech_org`, `tech_repos`, `bot_login`, `indexer_login`, `forgejo_web_url`, `groups.<g>.repo` and `groups.<g>.slack_channel`, which the new image refuses (`org` and `hub_url` are still accepted and unused). Deploy the new image. Remove the settings that no longer exist from the compose files: `KH_FORGEJO_URL`, `KH_FORGEJO_BOT_TOKEN_FILE`, `KH_FORGEJO_INDEXER_TOKEN_FILE`, `KH_FORGEJO_ORG`, `KH_FORGEJO_NOTES_TOKEN_FILE`, `KH_WEBHOOK_HMAC_FILE`, `KH_TECH_POLL_MINUTES`, `KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE`, `KH_SETUP_SLACK_WEBHOOKS_FILE`, `KH_TIER_WEIGHTS`, `KH_PROPOSE_MAX_BYTES` and `KH_PROPOSE_MAX_OPEN`; the hub ignores them, but their secrets should go. The removed `kh.yaml` keys are `bot_login`, `indexer_login`, `forgejo_web_url`, `tech_org`, `tech_repos`, and `repo` and `slack_channel` of every group.
+2. Create the `kh_review` password file (`KH_DB_REVIEW_PASSWORD_FILE`) and, for the web application, the session key file (`KH_SESSION_KEY_FILE`). Add the `authority:` section and the `policies:` to `kh.yaml`; remove `tech_org`, `tech_repos`, `bot_login`, `indexer_login`, `forgejo_web_url`, `groups.<g>.repo` and `groups.<g>.slack_channel`, which the new image refuses (`org` and `hub_url` are still accepted and unused). Deploy the new image. Remove the settings that no longer exist from the compose files: `KH_FORGEJO_URL`, `KH_FORGEJO_BOT_TOKEN_FILE`, `KH_FORGEJO_INDEXER_TOKEN_FILE`, `KH_FORGEJO_ORG`, `KH_FORGEJO_NOTES_TOKEN_FILE`, `KH_WEBHOOK_HMAC_FILE`, `KH_TECH_POLL_MINUTES`, `KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE`, `KH_SETUP_SLACK_WEBHOOKS_FILE`, `KH_TIER_WEIGHTS`, `KH_PROPOSE_MAX_BYTES` and `KH_PROPOSE_MAX_OPEN`; the hub ignores them, but their secrets should go. The removed `kh.yaml` keys are `bot_login`, `indexer_login`, `forgejo_web_url`, `tech_org`, `tech_repos`, and `repo` and `slack_channel` of every group.
 3. Run `kh setup apply --config kh.yaml` (not `kh migrate` alone: migration 0012 grants to `kh_review`, which the postgres step creates first). It applies migrations 0009 to 0017 and writes the categories, policies and approvers.
 4. `kh key set-policy` for each hub key that n8n uses. Until then its writes are refused.
 5. Update the n8n workflows and skills to the new contract ([feeds](feeds.md)): `min_authority` and `authority`, `sync_document` and `withdraw_documents` for documents, one workflow per former Git repository. Let n8n feed again, then `kh reindex --check`.
-6. If you use the review page, register `<KH_PUBLIC_URL>/review/callback` at the identity provider and check one approval end to end.
+6. If you use the web application, register `<KH_PUBLIC_URL>/auth/callback` at the identity provider and check one approval end to end.
 7. Verify, then stop Forgejo and remove its tokens, its webhook secret (`KH_WEBHOOK_HMAC_FILE`) and the `KH_FORGEJO_*` and `KH_SETUP_FORGEJO_ADMIN_TOKEN_FILE` entries from the compose files. Forgejo itself was never changed by the release.
 
 Rollback is the backup of step 1 and the old image.
@@ -259,7 +263,7 @@ Rollback is the backup of step 1 and the old image.
 
 Every secret is a file in `/opt/knowledge-hub/secrets/` (0400, owner 10001); replace the content, keep the mode and owner (`sudo install -m 0400 -o 10001 -g 10001 <new> secrets/<name>`), then restart as written. Take a backup first. `khctl setup` never overwrites an existing file, so a rotation is always your act. Keep an off-host copy of `secrets/` afterwards.
 
-**Review key** (`kh_review_key`). Replace the file and `khctl restart`. Every approver signs in again, and open forms stop working.
+**Session key** (`kh_session_key`). Replace the file and `khctl restart`. Every person signs in to the web application again; nothing else depends on it. `kh_review_key` is no longer used: delete the old file when you like.
 
 **Cursor key** (`kh_cursor_key`). Rotating it also resets the distinct-people counts of the usage log, because the searcher hash is derived from it.
 
@@ -270,6 +274,10 @@ Every secret is a file in `/opt/knowledge-hub/secrets/` (0400, owner 10001); rep
 **PostgreSQL superuser password** (`pg_superuser_password`). The PostgreSQL entrypoint reads it only when it creates a cluster, so replacing the file does not change the role. Change both: first `docker compose exec postgres psql -U postgres -c "ALTER ROLE postgres PASSWORD '<new>'"` (use a `\password postgres` prompt so the value stays out of the shell history), then replace the file, then `khctl setup`. If you replace the file only, `kh-init` fails with an authentication error at the next setup.
 
 **Garage secrets** (`garage_rpc_secret`, `garage_admin_token`). With one node, replace the files and `khctl restart`; the admin token is read at start. The S3 key pair (`kh_s3_access_key`, `kh_s3_secret_key`): replace both files and run `khctl setup`, which imports the new key into Garage; delete the old key from Garage by hand if you want it gone.
+
+**`KH_CURSOR_KEY_FILE` is required by the REST list.** The hub's `GET /api/v1/documents` signs its paging cursors with it and answers 500 when it is not set, although the web application itself only needs `KH_SESSION_KEY_FILE`. The product always sets it; a hand-made deployment must set `KH_CURSOR_KEY_FILE` before it turns the web application on (the Library page is empty without it).
+
+**Rolling back to an older image.** After the web application release, remove the `ui` section from `kh.yaml` before an older image starts, because an older image refuses unknown keys and exits 2. The migration the release added (0024) only adds functions and indexes, which the older image ignores. Then `khctl rollback --yes` as under "Upgrade". An older image still needs `kh_review_key` and the review page settings: put them back if you use that page, and register `/review/callback` again.
 
 **Panel session key and tokens** (`kh_panel_session_key`, `kh_convert_token`). Replace and `khctl restart`; panel sessions end.
 
@@ -294,7 +302,7 @@ Changes to `.github/workflows/release.yml` (the wheel, the amd64 image) are a pr
 
 - **Two groups, the wider one.** A caller holding two groups can `mark_record_outdated` records of either; `ingest_record` and `sync_document` are for hub keys only and moves are administrator commands. See [design](../architecture/design.md), "Accepted residuals".
 - **A compromised `kh serve`.** It holds the passwords of `kh_app`, `kh_indexer` and `kh_review` and the S3 keys, so it could publish revisions. The `kh_review` role guards against defects in the MCP path, not against a stolen process.
-- **Review cookie.** It cannot be revoked inside its lifetime (at most `KH_REVIEW_SESSION_MINUTES`); removing an approver takes effect at the next request.
+- **Browser session cookie.** It cannot be revoked inside its lifetime (`KH_SESSION_MINUTES`, default 480); removing an approver or a member takes effect at the next request, because groups are resolved on every request, and a review decision needs a sign-in no older than `KH_REVIEW_SESSION_MINUTES`.
 - **Stale proposals.** A revision whose base is no longer the published one is refused at approval (`Proposal changed`); it is not marked stale until another revision of the document is published, so an old pending revision can sit in the list. Reject it.
 - **Hidden is not secret.** A withdrawn document's blobs stay in S3 until the purge, and in backups after it.
 - **Scan timing.** Exact vector scans take time in proportion to the number of hidden rows.
