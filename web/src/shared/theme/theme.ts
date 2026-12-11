@@ -1,4 +1,10 @@
-import { createTheme, type MantineColorsTuple, type MantineThemeOverride } from "@mantine/core";
+import {
+  createTheme,
+  keys,
+  type CSSVariablesResolver,
+  type MantineColorsTuple,
+  type MantineThemeOverride,
+} from "@mantine/core";
 import type { components } from "../api/schema";
 
 export type UiConfig = components["schemas"]["UiConfigAnswer"];
@@ -86,6 +92,8 @@ export function buildTheme(config: UiConfig): MantineThemeOverride {
     primaryColor: "brand",
     primaryShade: 6,
     autoContrast: true,
+    // The WCAG crossover: white text is better than black on a background only below this luminance.
+    luminanceThreshold: 0.179,
     fontFamily: fontFamilyOf(config),
     other: {
       onPrimary: contrastText(config.primary_color),
@@ -93,6 +101,34 @@ export function buildTheme(config: UiConfig): MantineThemeOverride {
     },
   });
 }
+
+/** `hex` mixed towards black until its contrast on `background` is at least `ratio`. */
+function darkenUntil(hex: string, background: string, ratio: number): string {
+  let out = hex;
+  for (let t = 0; t <= 1 && contrastRatio(out, background) < ratio; t += 0.05) out = toHex(mix(parse(hex), [0, 0, 0], t));
+  return out;
+}
+
+/**
+ * WCAG 2.2 AA (3.20), centrally: Mantine's defaults for dimmed text, the anchor of the dark scheme and the
+ * text of light variants (badges, alerts; shade 9 on shade 1 is 2.7:1 to 3.8:1 for most colours) fall below
+ * 4.5:1. Dimmed text is a darker gray in the light scheme and a lighter one in the dark scheme, the dark
+ * anchor is a light shade of the primary colour, and light-variant text is darkened until it has 5:1 on its
+ * background.
+ */
+export const cssVariablesResolver: CSSVariablesResolver = (theme) => {
+  const light: Record<string, string> = { "--mantine-color-dimmed": "var(--mantine-color-gray-8)" };
+  const dark: Record<string, string> = {
+    "--mantine-color-dimmed": "var(--mantine-color-dark-1)",
+    "--mantine-color-anchor": `var(--mantine-color-${theme.primaryColor}-2)`,
+  };
+  for (const name of keys(theme.colors)) {
+    const shades = theme.colors[name];
+    if (!Array.isArray(shades) || !shades[1] || !shades[9]) continue;
+    light[`--mantine-color-${name}-light-color`] = darkenUntil(shades[9], shades[1], 5);
+  }
+  return { variables: {}, light, dark };
+};
 
 /** The CSP nonce the server wrote into `<meta name="kh-style-nonce">`. */
 export function getStyleNonce(): string {
