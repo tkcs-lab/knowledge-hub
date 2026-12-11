@@ -145,12 +145,9 @@ def test_unknown_exception_is_internal(client, tmp_path):
     assert r.headers["cache-control"] == "no-store"
 
 
-def test_static_served_and_traversal_refused(client):
-    r = client.get("/static/app.js")
-    assert r.status_code == 200
-    assert "javascript" in r.headers["content-type"]
-    paths = ("/static/../x", "/static/%2e%2e/x", "/static/..%2fapp.py", "/static/%2e%2e%2fpanel%2fapp.py")
-    for path in paths:
+def test_old_static_route_is_gone(client, tmp_path):
+    _signed_in(client, tmp_path)
+    for path in ("/static/app.js", "/static/index.html", "/static/../x", "/static/%2e%2e%2fpanel%2fapp.py"):
         assert client.get(path).status_code == 404, path
 
 
