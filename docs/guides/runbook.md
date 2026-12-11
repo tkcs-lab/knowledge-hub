@@ -276,7 +276,7 @@ Every secret is a file in `/opt/knowledge-hub/secrets/` (0400, owner 10001); rep
 
 **Garage secrets** (`garage_rpc_secret`, `garage_admin_token`). With one node, replace the files and `khctl restart`; the admin token is read at start. The S3 key pair (`kh_s3_access_key`, `kh_s3_secret_key`): replace both files and run `khctl setup`, which imports the new key into Garage; delete the old key from Garage by hand if you want it gone.
 
-**`KH_CURSOR_KEY_FILE` is required by the REST list.** The hub's `GET /api/v1/documents` signs its paging cursors with it and answers 500 when it is not set, although the web application itself only needs `KH_SESSION_KEY_FILE`. The product always sets it; a hand-made deployment must set `KH_CURSOR_KEY_FILE` before it turns the web application on (the Library page is empty without it).
+**`KH_CURSOR_KEY_FILE` is required when the web application is on.** The hub's `GET /api/v1/documents` signs its paging cursors with it, so `kh serve` refuses to start with `KH_SESSION_KEY_FILE` set and `KH_CURSOR_KEY_FILE` unset. The product always sets both; a hand-made deployment must set `KH_CURSOR_KEY_FILE` before it turns the web application on.
 
 **Rolling back to an older image.** After the web application release, remove the `ui` section from `kh.yaml` before an older image starts, because an older image refuses unknown keys and exits 2. The migration the release added (0024) only adds functions and indexes, which the older image ignores. Then `khctl rollback --yes` as under "Upgrade". An older image still needs `kh_review_key` and the review page settings: put them back if you use that page, and register `/review/callback` again.
 
