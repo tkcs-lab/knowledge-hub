@@ -10,7 +10,7 @@ import json
 import re
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
@@ -39,6 +39,12 @@ DIR_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(/[A-Za-z0-9_][A-Za-z0-9_.
 
 BOT_LOGIN = "kh-bot"  # fixed service logins, no longer configurable
 INDEXER_LOGIN = "kh-indexer"
+
+BRANDING_FILE_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\.(svg|png|ico|woff2)")
+FACET_PREFIX_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,30}:")
+COLOR_RE = re.compile(r"#[0-9A-Fa-f]{6}")
+FONT_FAMILY_RE = re.compile(r"[A-Za-z0-9 -]{1,60}")
+MAX_FACETS = 8
 
 MAX_LABELS = 500
 MAX_LABEL_DESCRIPTION = 200
@@ -132,6 +138,105 @@ class GroupConfig(BaseModel):
                 raise ValueError(f"directory provider name {key} is not valid")
         return value
 
+def _printable(value: str, low: int, high: int, key: str) -> str:
+    if not (low <= len(value) <= high) or not value.isprintable():
+        raise ValueError(f"{key}: must be {low}-{high} printable characters")
+    return value
+
+
+class UiBranding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = "Knowledge Hub"
+    short_name: str | None = None
+    primary_color: str = "#285B86"
+    secondary_color: str = "#176958"
+    default_theme: Literal["light", "dark", "auto"] = "auto"
+    welcome_title: str = ""
+    welcome_text: str = ""
+    logo: str = ""
+    icon: str = ""
+    favicon: str = ""
+    font_family: str = ""
+    font_file: str = ""
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        return _printable(value, 1, 60, "ui.branding.name")
+
+    @field_validator("short_name")
+    @classmethod
+    def _short_name(cls, value: str | None) -> str | None:
+        return None if value is None else _printable(value, 1, 20, "ui.branding.short_name")
+
+    @field_validator("welcome_title")
+    @classmethod
+    def _welcome_title(cls, value: str) -> str:
+        return _printable(value, 0, 120, "ui.branding.welcome_title")
+
+    @field_validator("welcome_text")
+    @classmethod
+    def _welcome_text(cls, value: str) -> str:
+        if len(value) > 500 or not all(c.isprintable() or c in "\n\t" for c in value):
+            raise ValueError("ui.branding.welcome_text: must be at most 500 printable characters")
+        return value
+
+    @field_validator("primary_color", "secondary_color")
+    @classmethod
+    def _color(cls, value: str, info: Any) -> str:
+        if not COLOR_RE.fullmatch(value):
+            raise ValueError(f"ui.branding.{info.field_name}: must be #RRGGBB")
+        return value
+
+    @field_validator("logo", "icon", "favicon", "font_file")
+    @classmethod
+    def _file(cls, value: str, info: Any) -> str:
+        if value and not BRANDING_FILE_RE.fullmatch(value):
+            raise ValueError(f"ui.branding.{info.field_name}: not a safe branding file name")
+        return value
+
+    @field_validator("font_family")
+    @classmethod
+    def _font_family(cls, value: str) -> str:
+        if value and not FONT_FAMILY_RE.fullmatch(value):
+            raise ValueError("ui.branding.font_family: must be 1-60 letters, digits, spaces or hyphens")
+        return value
+
+    @property
+    def effective_short_name(self) -> str:
+        return self.short_name if self.short_name is not None else self.name
+
+
+class UiFacet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    prefix: str
+    title: str
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, value: str) -> str:
+        return _printable(value, 1, 40, "ui.facets.title")
+
+
+class UiConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    branding: UiBranding = Field(default_factory=UiBranding)
+    facets: list[UiFacet] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _rules(self) -> UiConfig:
+        if len(self.facets) > MAX_FACETS:
+            raise ValueError(f"ui.facets has more than {MAX_FACETS} entries")
+        seen: set[str] = set()
+        for i, facet in enumerate(self.facets):
+            if not FACET_PREFIX_RE.fullmatch(facet.prefix):
+                raise ValueError(f"ui.facets[{i}].prefix: not a valid prefix")
+            if facet.prefix in seen:
+                raise ValueError(f"ui.facets[{i}].prefix: {facet.prefix} is listed twice")
+            seen.add(facet.prefix)
+        return self
+
+
 class KhConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     org: str = "kh"
@@ -144,6 +249,7 @@ class KhConfig(BaseModel):
     directory: DirectoryConfig = Field(default_factory=DirectoryConfig)
     authority: dict[str, AuthorityCategory] = Field(default_factory=default_authority)
     policies: dict[str, PolicyConfig] = {}
+    ui: UiConfig = UiConfig()
 
     @field_validator("hub_url")
     @classmethod
@@ -230,6 +336,10 @@ class KhConfig(BaseModel):
             if name in seen_archived:
                 raise ValueError(f"archived_labels lists {name!r} twice")
             seen_archived.add(name)
+
+        for i, facet in enumerate(self.ui.facets):
+            if not any(label.startswith(facet.prefix) for label in self.labels):
+                raise ValueError(f"ui.facets[{i}].prefix: no label starts with {facet.prefix}")
 
         self._validate_authority()
         self._validate_policies()

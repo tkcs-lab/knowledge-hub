@@ -4,6 +4,10 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- `ui` section in `kh.yaml` (branding and facets, plan 115) and `KH_BRANDING_DIR` for the branding files; see the [configuration reference](docs/reference/configuration.md).
+
 ### Breaking
 
 - One clean break to the unified knowledge model (issue #109), with no compatibility period: tiers T0, T0a and T3 become authority categories, Forgejo is gone, documents enter only through n8n and hub keys are refused until they are bound to a policy. Migration 0017 deletes the pilot documents and every record outside datasets (datasets, mirror records and usage events are kept), so back up first. Run `kh setup apply`, not `kh migrate` alone (migration 0012 needs the `kh_review` role). Follow [the runbook](docs/guides/runbook.md), section "Cut-over to the unified model": `kh setup apply`, `kh key set-policy` for every hub key, then update the n8n workflows and skills (`min_authority`, `authority`, `sync_document`).
