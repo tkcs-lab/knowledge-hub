@@ -62,7 +62,7 @@ The system SHALL page `search` results with an opaque `next_cursor` bound to the
 - **THEN** the overdue weighting uses the date of the first page
 
 ### Requirement: Embedding guard
-The system SHALL embed the query only when every group covered by the search permits embedding, and SHALL otherwise search by full text alone.
+The system SHALL embed the query only when every group covered by the search permits embedding, SHALL otherwise search by full text alone, and SHALL search by full text alone, marking the answer mode keyword, when the embedder fails or times out.
 
 #### Scenario: Multi-group caller without audience
 - **WHEN** a caller who holds several groups, not all embeddable, searches without `audience`
@@ -71,6 +71,10 @@ The system SHALL embed the query only when every group covered by the search per
 #### Scenario: Single embeddable group
 - **WHEN** the covered groups all permit embedding
 - **THEN** the query is embedded and vector matching is used
+
+#### Scenario: Embedder down
+- **WHEN** the embedding service answers an error during a search
+- **THEN** the search returns full-text hits with mode keyword instead of failing
 
 ### Requirement: List stale documents
 The system SHALL provide a `list_stale` tool that lists documents visible to the caller that are flagged stale and not superseded, oldest review date first then by id, optionally narrowed by `audience`, with a limit clamped to 1 to 50 and a bound `next_cursor`.
@@ -116,11 +120,19 @@ The system SHALL demote stale items, superseded documents and outdated records (
 - **THEN** its score is multiplied by the overdue weight
 
 ### Requirement: Open one item with get_doc by revision
-The system SHALL answer get_doc for a published document with id, authority, state, audience, visible labels, title, body of the published revision, revision number and id, review date, stale flag, source, source_ref, source_url, provenance (policy, submitter, approver, publication time) and supersede links, and for a record or dataset row as before; a draft, withdrawn, missing or hidden id answers not found.
+The system SHALL answer get_doc for a published document with id, authority, state, audience, visible labels, title, body of the published revision, revision number and id, review date, stale flag, source, source_ref, source_url, provenance (policy, submitter, approver, publication time) and supersede links; a draft, withdrawn, missing or hidden id answers not found.
 
 #### Scenario: get_doc of a document returns authority and revision
 - **WHEN** a caller opens a published document of a held group
 - **THEN** the answer carries its authority, its revision number and the body of that revision
+
+#### Scenario: get_doc carries the application link
+- **WHEN** KH_PUBLIC_URL is https://kh.example.com, the browser application is enabled and a caller opens doc:<uuid>
+- **THEN** the answer's url is https://kh.example.com/doc/<uuid>
+
+#### Scenario: Application url in the answer
+- **WHEN** KH_PUBLIC_URL is set, the browser application is enabled and get_doc opens a published document
+- **THEN** the answer carries the url of the document in the application, and a record or dataset row is answered as before
 
 ### Requirement: Catalogue listings without repositories
 The system SHALL provide list_labels, list_groups (active groups with approvers and the directory groups they come from, without repositories) and list_authority (the categories with rank and weight) to any signed-in caller, and SHALL no longer provide list_repos.

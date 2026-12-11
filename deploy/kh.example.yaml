@@ -8,6 +8,25 @@ hub_url: http://knowledge-hub:8080   # the hub's own address; only `kh setup` ne
 #   provider: google          # none | google | keycloak
 #   domains: [example.com]    # lower-case email domains a person may have
 #   refresh_seconds: 300
+# Branding and facets of the web application. Branding files (svg, png, ico, woff2; at most 512 KiB each)
+# live in KH_BRANDING_DIR, default: the "branding" directory next to this file. Every facet prefix needs a label.
+# ui:
+#   branding:
+#     name: Company Knowledge          # 1-60 characters; default "Knowledge Hub"
+#     short_name: Knowledge            # 1-20; default: name
+#     primary_color: "#285B86"
+#     secondary_color: "#176958"
+#     default_theme: light             # light | dark | auto
+#     welcome_title: Corporate knowledge in one place
+#     welcome_text: Find, read and trust what the company knows.
+#     logo: company-logo.svg
+#     icon: icon.png
+#     favicon: favicon.ico
+#     font_family: "Source Sans 3"
+#     font_file: source-sans-3.woff2
+#   facets:                            # at most 8
+#     - {prefix: "product:", title: Products}
+#     - {prefix: "topic:", title: Topics}
 # Only these lower-case emails may sign in to the admin panel; the panel does not edit this key.
 admins:
   - admin@example.com

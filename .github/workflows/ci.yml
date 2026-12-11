@@ -74,6 +74,47 @@ jobs:
           set -euo pipefail
           .venv/bin/python -m pytest -q
 
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      - name: API types are up to date
+        run: |
+          set -euo pipefail
+          npm run gen:api
+          git diff --exit-code src/shared/api/
+
+      - name: Verify (lint, typecheck, unit tests, reader build)
+        run: npm run verify
+
+      - name: Admin build
+        run: npx vite build --mode admin
+
+      - name: Initial JavaScript size
+        run: node scripts/size-check.mjs
+
+      - name: Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end tests (mock mode)
+        run: npm run e2e
+
   image:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20

@@ -95,10 +95,18 @@ def test_every_secret_declared():
     assert set(declared) == {
         *("pg_superuser_password", "pg_kh_migrator", "pg_kh_app", "pg_kh_indexer", "pg_kh_review"),
         *("garage_rpc_secret", "garage_admin_token", "kh_s3_access_key", "kh_s3_secret_key"),
-        *("kh_cursor_key", "kh_review_key", "kh_panel_session_key", "kh_metrics_token"),
+        *("kh_cursor_key", "kh_session_key", "kh_panel_session_key", "kh_metrics_token"),
         *("kh_convert_token", "kh_oidc_client_secret", "kh_panel_oidc_client_secret"),
         *("kh_directory_google_key", "kh_directory_keycloak_secret"),
     }
+
+
+def test_session_key_replaces_the_review_key():
+    services = _compose()["services"]
+    assert "kh_session_key" in services["knowledge-hub"]["secrets"]
+    assert not any("kh_review_key" in svc.get("secrets", []) for svc in services.values())
+    khctl = (BUNDLE / "khctl").read_text()
+    assert "kh_session_key:token" in khctl and "kh_review_key" not in khctl
 
 
 def test_kh_services_are_hardened():

@@ -69,7 +69,9 @@ def _ctx(tmp_path: Path, dev_admin: str | None = None, public: str | None = PUBL
 @pytest.fixture
 def client(tmp_path, monkeypatch) -> TestClient:
     monkeypatch.setattr(app_mod, "ROUTE_BUILDERS", (*app_mod.ROUTE_BUILDERS, _builder))
-    app = build_panel_app(_ctx(tmp_path))
+    ctx = _ctx(tmp_path)
+    ctx.settings.webui_dir = Path(__file__).parent.parent / "fixtures" / "panel_webui"
+    app = build_panel_app(ctx)
     return TestClient(app, base_url=PUBLIC, follow_redirects=False, raise_server_exceptions=False)
 
 
@@ -103,7 +105,7 @@ def test_root_serves_index_with_session(client, tmp_path):
     _signed_in(client, tmp_path)
     r = client.get("/")
     assert r.status_code == 200
-    assert "<title>kh admin</title>" in r.text
+    assert "<title>Knowledge Hub</title>" in r.text
     assert client.get("/api/whoami").json() == {"email": "admin@example.test"}
 
 
@@ -143,18 +145,16 @@ def test_unknown_exception_is_internal(client, tmp_path):
     assert r.headers["cache-control"] == "no-store"
 
 
-def test_static_served_and_traversal_refused(client):
-    r = client.get("/static/app.js")
-    assert r.status_code == 200
-    assert "javascript" in r.headers["content-type"]
-    paths = ("/static/../x", "/static/%2e%2e/x", "/static/..%2fapp.py", "/static/%2e%2e%2fpanel%2fapp.py")
-    for path in paths:
+def test_old_static_route_is_gone(client, tmp_path):
+    _signed_in(client, tmp_path)
+    for path in ("/static/app.js", "/static/index.html", "/static/../x", "/static/%2e%2e%2fpanel%2fapp.py"):
         assert client.get(path).status_code == 404, path
 
 
 def test_dev_admin_opens_everything(tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod, "ROUTE_BUILDERS", (*app_mod.ROUTE_BUILDERS, _builder))
     ctx = _ctx(tmp_path, dev_admin="dev@example.test", public=None)
+    ctx.settings.webui_dir = Path(__file__).parent.parent / "fixtures" / "panel_webui"
     client = TestClient(build_panel_app(ctx), follow_redirects=False)
     assert client.get("/api/whoami").json() == {"email": "dev@example.test"}
     assert client.get("/").status_code == 200

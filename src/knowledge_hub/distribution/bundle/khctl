@@ -17,7 +17,7 @@ HUB_UID=10001
 
 GENERATED_SECRETS="pg_superuser_password:password pg_kh_migrator:password pg_kh_app:password
 pg_kh_indexer:password pg_kh_review:password garage_rpc_secret:hex32 garage_admin_token:token
-kh_s3_access_key:garage-key-id kh_s3_secret_key:garage-secret kh_cursor_key:token kh_review_key:token
+kh_s3_access_key:garage-key-id kh_s3_secret_key:garage-secret kh_cursor_key:token kh_session_key:token
 kh_panel_session_key:token kh_metrics_token:token kh_convert_token:token"
 EXTERNAL_SECRETS="kh_oidc_client_secret kh_panel_oidc_client_secret kh_directory_google_key kh_directory_keycloak_secret"
 

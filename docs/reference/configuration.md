@@ -61,25 +61,27 @@ Read by `kh serve` (the view) and by `kh directory` and `kh setup`. The sync is 
 | `KH_DB_MIGRATOR_PASSWORD_FILE` | none | Password file for `kh_migrator` (`kh migrate`, `kh setup`, the admin commands, `kh key`, `kh directory plan|people|show`, the panel's `migrations` health check). No file means no password. |
 | `KH_DB_APP_PASSWORD_FILE` | none | Password file for `kh_app` (the request path). |
 | `KH_DB_INDEXER_PASSWORD_FILE` | none | Password file for `kh_indexer` (worker, reindex, daily, requeue, `kh audit list`, `kh directory sync` and the panel). |
-| `KH_DB_REVIEW_PASSWORD_FILE` | none | Password file for `kh_review`, the only role that may publish or decide a revision (the review page's pool, at most 4 connections). `kh setup` creates the role from it. Alone it leaves the review page off; see "Review page". |
+| `KH_DB_REVIEW_PASSWORD_FILE` | none | Password file for `kh_review`, the only role that may publish or decide a revision (the review pool of the web application, at most 4 connections). `kh setup` creates the role from it. The pool exists only when the web application is on; see "Web application". |
 
 ### Config file
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KH_CONFIG_FILE` | none | Path of `kh.yaml`. Without it the built-in defaults apply (no people, no groups, the three default authority categories, no policies). |
+| `KH_CONFIG_FILE` | none | Path of `kh.yaml`. Without it the built-in defaults apply (no people, no groups, the three default authority categories, no policies). The branding files named in `ui.branding` are read from `KH_BRANDING_DIR` (hub and panel; default `<directory of KH_CONFIG_FILE>/branding`). |
 | `KH_CONFIG_WATCH_SECONDS` | `10` | Seconds between two checks of `kh.yaml` by `kh serve` (0 to 3600; 0 switches the watch off). `kh serve` exits with code 75 after a valid change that is still the same at the next check, and the container's restart policy brings it back. For `kh directory sync --every` the value only switches the watch on (above 0): the sync checks once per interval and restarts one to two intervals after the change. |
 
-### Review page
+### Web application
 
-The page at `<KH_PUBLIC_URL>/review` where approvers decide revisions (see the [governance guide](../guides/governance.md)). It exists only when `KH_PUBLIC_URL`, the `KH_OIDC_*` settings, `KH_REVIEW_KEY_FILE` and `KH_DB_REVIEW_PASSWORD_FILE` are all set; the `kh_review` connection pool is created only then.
+The browser application at `<KH_PUBLIC_URL>/`, its REST API under `/api/v1/` and the sign-in under `/auth/` (reviewing: see the [governance guide](../guides/governance.md)). It is on when `KH_PUBLIC_URL`, the `KH_OIDC_*` settings and `KH_SESSION_KEY_FILE` are all set (`web_enabled`); otherwise `/`, `/auth/*` and `/api/v1/*` answer 404. The `kh_review` pool exists when it is on and `KH_DB_REVIEW_PASSWORD_FILE` is set. Register `<KH_PUBLIC_URL>/auth/callback` at the identity provider (a manual step; `/review/callback` is no longer used). **`KH_CURSOR_KEY_FILE` is required when the application is on**: `GET /api/v1/documents` signs its cursors with it, so `kh serve` refuses to start with `KH_SESSION_KEY_FILE` set and the cursor key unset (the product always sets both). `GET /api/v1/ui/config` answers `font_family` as an empty string when none is set (the application then uses the system font). The public-host path prefixes (`/assets/`, `/auth/`, `/api/v1/`, `/branding/`, `/library`, `/doc/`, `/rec/`, `/reviews`, `/datasets`, and the exact `/`, `/signin`, `/search`, `/profile`) are plain prefix matches: `/libraryx` passes the host guard and the application answers 404. **`KH_REVIEW_KEY_FILE` is removed** with the review page: it is ignored, and `kh serve` logs "KH_REVIEW_KEY_FILE is no longer used" once when it is still set.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KH_REVIEW_KEY_FILE` | none | File with the key that signs the page's flow and session cookies and its form tokens; at least 32 bytes. Setting it turns the page on and is checked at start: without `KH_DB_REVIEW_PASSWORD_FILE` `kh serve` exits 2 with `KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together`. The rule is one way: the password file alone is allowed and leaves the page off. |
-| `KH_REVIEW_SESSION_MINUTES` | `60` | 5 to 60: lifetime of the session cookie `__Host-kh_review`. |
-
-The identity provider must register `<KH_PUBLIC_URL>/review/callback` as a redirect URI (a manual step). `sync_document` answers `review_url` only when `KH_PUBLIC_URL` and `KH_DB_REVIEW_PASSWORD_FILE` are set and the revision waits.
+| `KH_SESSION_KEY_FILE` | none | File with the key that signs the session cookie `__Host-kh_session`, the flow cookie and the CSRF token; at least 32 bytes after stripping (`KH_SESSION_KEY_FILE must hold at least 32 bytes`, exit 2). Setting it turns the application on. A file of its own, never the panel's key. |
+| `KH_SESSION_MINUTES` | `480` | 15 to 720: lifetime of the session cookie. |
+| `KH_REVIEW_SESSION_MINUTES` | `60` | 5 to 60: how old a sign-in may be for a review decision; older answers 401 `reauth` and the application signs the person in again. |
+| `KH_ADMIN_URL` | none | `https://host` with no path: the panel's address, only to draw the "Administration" link (the product renders it from `panel.public_url`). |
+| `KH_WEBUI_DIR` | packaged `knowledge_hub/webui/dist` | Directory of the reader build; without a build `/` answers 503 "the web application is not built". |
+| `KH_DOWNLOAD_CONCURRENCY` | `4` | 1 to 32: original downloads (`/api/v1/documents/{id}/original`) at once; more answer 429. |
 
 ### Setup credentials (`kh setup` only)
 
@@ -91,7 +93,7 @@ The `kh serve` service never mounts these files. The hub never holds admin crede
 
 ### Admin panel (`kh panel serve` only)
 
-`kh panel serve` reads `PanelSettings` (prefix `KH_PANEL_`; `KH_ENV` and `KH_CONFIG_FILE` are shared with the hub) and also the ordinary `KH_*` database and setup variables of the other commands. It never needs `KH_PUBLIC_URL` or `KH_OIDC_*`: those belong to the hub's own sign-in, and the panel has a client of its own. Secrets are files. A mistake exits 2 with one line; the first missing variable is named, in the order of the table, `KH_CONFIG_FILE` first.
+`kh panel serve` reads `PanelSettings` (prefix `KH_PANEL_`; `KH_ENV` and `KH_CONFIG_FILE` are shared with the hub) and also the ordinary `KH_*` database and setup variables of the other commands. It never needs `KH_PUBLIC_URL` or `KH_OIDC_*`: those belong to the hub's own sign-in, and the panel has a client of its own. The admin build comes from `KH_PANEL_WEBUI_DIR` (default the packaged `panel/webui/dist`). Secrets are files. A mistake exits 2 with one line; the first missing variable is named, in the order of the table, `KH_CONFIG_FILE` first.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -137,7 +139,7 @@ A partial S3 setting is a startup error. With no S3 setting `ingest_record`, `sy
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KH_CURSOR_KEY_FILE` | none | HMAC key for `search` and list cursors. Without it `search` fails with an internal error. |
+| `KH_CURSOR_KEY_FILE` | none | HMAC key for `search` and list cursors. Without it `search` fails with an internal error, and `kh serve` refuses to start when the web application is on. |
 | `KH_CHUNKER_VERSION` | `1` | Part of the chunk hash; raising it re-chunks every document on the next sync. |
 | `KH_RRF_K` | `60` | Reciprocal-rank-fusion constant. |
 | `KH_SEARCH_POOL` | `50` | Candidates per list (vector and full text) before fusion. |
@@ -197,16 +199,15 @@ Uploads and the converter ([document processing](../guides/document-processing.m
 | `KH_USAGE_LOG` | `true` | Log people's searches and opens in `kh.usage_events`. `false` switches logging off. Nothing is logged while `KH_CURSOR_KEY_FILE` is unset. |
 | `KH_USAGE_RETENTION_DAYS` | `180` | Days to keep usage events, 1 to 3650; `kh daily` deletes older ones, and the `usage` tool never reads past it. |
 
-`KH_CURSOR_KEY_FILE` is also the source of the searcher hash stored with each event, so rotating it resets the distinct-people counts of the usage log.
-
-Removed settings (a leftover one is ignored like any unknown `KH_*` variable): every setting of the Git server (URL, tokens, organisation), the push webhook secret, the technical-repo poll, the setup credentials for the Git server and for Slack hooks, `KH_TIER_WEIGHTS` (the weights are the `weight` of each category in `kh.yaml`), `KH_PROPOSE_MAX_BYTES`, `KH_PROPOSE_MAX_OPEN`, `KH_DEFAULT_REVIEW_DAYS` (still read, nothing uses it), `KH_MAX_RAW_BYTES` (renamed), every `KH_AGENT_*`, `KH_CI_STATUS_LOGINS`, `KH_PROMOTION_DAILY_LIMIT`, `KH_SUPERSEDED_WEIGHT`, `KH_DISPUTED_WEIGHT` and `KH_GRIST_*`. The exact names are listed in the [runbook](../guides/runbook.md), "Cut-over to the unified model". New settings: `KH_DB_REVIEW_PASSWORD_FILE`, `KH_REVIEW_KEY_FILE`, `KH_REVIEW_SESSION_MINUTES` and `KH_DOCUMENT_PURGE_DAYS`.
+`KH_CURSOR_KEY_FILE` is also the source of the searcher hash stored with each event, so rotating it resets the distinct-people counts of the usage log. Removed settings (a leftover one is ignored like any unknown `KH_*` variable): every setting of the Git server (URL, tokens, organisation), the push webhook secret, the technical-repo poll, the setup credentials for the Git server and for Slack hooks, `KH_TIER_WEIGHTS` (the weights are the `weight` of each category in `kh.yaml`), `KH_PROPOSE_MAX_BYTES`, `KH_PROPOSE_MAX_OPEN`, `KH_DEFAULT_REVIEW_DAYS` (still read, nothing uses it), `KH_MAX_RAW_BYTES` (renamed), every `KH_AGENT_*`, `KH_CI_STATUS_LOGINS`, `KH_PROMOTION_DAILY_LIMIT`, `KH_SUPERSEDED_WEIGHT`, `KH_DISPUTED_WEIGHT` and `KH_GRIST_*`. The exact names are listed in the [runbook](../guides/runbook.md), "Cut-over to the unified model". New settings: `KH_DB_REVIEW_PASSWORD_FILE`, `KH_REVIEW_SESSION_MINUTES` and `KH_DOCUMENT_PURGE_DAYS`; the web application adds `KH_SESSION_KEY_FILE`, `KH_SESSION_MINUTES`, `KH_ADMIN_URL`, `KH_BRANDING_DIR`, `KH_WEBUI_DIR` and `KH_DOWNLOAD_CONCURRENCY` (see "Web application"), and the panel `KH_PANEL_WEBUI_DIR`. `KH_REVIEW_KEY_FILE` was removed with the review page.
 
 ## Commands
 
 | Command | Use |
 |---|---|
 | `kh serve [--port 8080]` | Run the HTTP app and the job worker. Exits with code 75 after finishing running requests and jobs (up to 60 s) when `kh.yaml` changes validly and `KH_CONFIG_WATCH_SECONDS` is above 0; the restart policy of the container starts it again. `/healthz` answers `ok` with the header `X-KH-Config-Digest`. |
-| `kh panel serve [--port 8081]` | Run the admin panel: sign-in, the five tabs and the write path through the admin commands. One process; see "Admin panel" in the runbook. Exit 2 on a settings error. |
+| `kh panel serve [--port 8081]` | Run the admin panel: sign-in, the admin application and the write path through the admin commands. One process; see "Admin panel" in the runbook. Exit 2 on a settings error. |
+| `kh api openapi --which hub\|admin --out PATH` | Write the OpenAPI 3.1 document of the hub's REST API (`hub`) or of the panel's admin API (`admin`) from the contract models and route lists in `knowledge_hub.api`; the hub's file is committed as `web/openapi.json` and a test fails when it drifts. |
 | `kh migrate` | Apply the pending migrations as `kh_migrator`. Refuses a database that predates the baseline. |
 | `kh setup plan\|apply --config kh.yaml` | Check or build the environment; see below. |
 | `kh label add\|rename\|archive\|unarchive\|remove\|list` | Edit the labels of `kh.yaml` and apply the change; see `kh admin commands`. |
@@ -241,8 +242,7 @@ One file for the hub and for `kh setup`. Unknown keys are refused and every erro
 
 | Key | Default | Validation and meaning |
 |---|---|---|
-| `org` | `kh` | Accepted for old files; nothing reads it. |
-| `hub_url` | null | Null or an http(s) URL without a path. Accepted for old files; nothing reads it. |
+| `org`, `hub_url` | `kh`, null | Accepted for old files; nothing reads them (`hub_url` must be null or an http(s) URL without a path). |
 | `people` | `{}` | Map of login to the email the sign-in verifies for that person. Logins match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$` and are unique case-folded; `kh-bot` and `kh-indexer` are refused; an email has exactly one `@`, at most 254 characters, is stored lower-case and is unique (`config: email <e> belongs to two people`). |
 | `groups` | `{}` | Map of group name to `{members, approvers, directory, archived}`. |
 | `groups.<g>.directory` | `{}` | Map of provider name (`^[a-z][a-z0-9_]{0,30}$`, else `config: directory provider name <x> is not valid`) to `{members, approvers}`: group references of that provider (Google group addresses; Keycloak group names or `/paths`). Entries are non-empty strings of at most 254 characters, unique in a list (`config: directory reference <x> is not valid`, `config: directory reference <x> is listed twice`). Both providers' references can sit side by side; `directory.provider` picks the one in use. Only the shape is checked here. |
@@ -260,6 +260,7 @@ One file for the hub and for `kh setup`. Unknown keys are refused and every erro
 | `archived_labels` | `[]` | Label names, each a key of `labels` (`config: archived_labels entry '<x>' is not in labels`, `config: archived_labels lists '<x>' twice`). An archived label is hidden from `list_labels`, from the `labels` of results and from search filters; writes using it fail with `unknown label`. The label and its rows stay. |
 | `authority` | three defaults | Map of category name (`^[a-z][a-z0-9_-]{0,30}$`) to `{rank, weight, description}`; at most 10; absent means `authoritative {rank 3, weight 1.0}`, `reference {rank 2, weight 0.7}`, `unverified {rank 1, weight 0.4}`. See below. |
 | `policies` | `{}` | Map of policy name (`^[a-z0-9][a-z0-9_-]{0,62}$`) to an ingestion policy. See below. |
+| `ui` | see below | `ui.branding` is the look of the web application: `name` (1-60 printable characters, default `Knowledge Hub`), `short_name` (1-20, default `name`), `primary_color` (default `#285B86`) and `secondary_color` (default `#176958`), both `#RRGGBB` (`config: ui.branding.primary_color: must be #RRGGBB`), `default_theme` (`light`, `dark` or `auto`, default `auto`), `welcome_title` (0-120), `welcome_text` (0-500, plain text), `logo`, `icon`, `favicon` and `font_file` (empty or a file name `^[a-z0-9][a-z0-9._-]{0,62}\.(svg\|png\|ico\|woff2)$`, else `config: ui.branding.<key>: not a safe branding file name`), `font_family` (empty or `^[A-Za-z0-9 -]{1,60}$`). The files live in `KH_BRANDING_DIR`. `ui.facets`: at most 8 entries `{prefix, title}` (prefix `^[a-z0-9][a-z0-9_.-]{0,30}:$`, unique, starts at least one key of `labels`, else `config: ui.facets[<i>].prefix: no label starts with <prefix>`; title 1-40 printable characters). An image without the `ui` key refuses the file, so every kh container needs the same image tag. |
 
 Removed keys, refused with `Extra inputs are not permitted` when a file still has them: the two service logins of the Git server, its web URL, `tech_org`, `tech_repos` and, per group, `repo` and `slack_channel` (exact names in the [runbook](../guides/runbook.md), "Cut-over to the unified model"). A hub that finds them in `kh.yaml` does not start: remove them before the upgrade.
 
@@ -350,11 +351,7 @@ Steps run in this order: `postgres`, `labels`, `governance`, `ollama`, `s3`. A s
 | `?` | unmanaged object |
 | `i` | information |
 
-Drift is any `+`, `~`, `-` or `!` line. `?` and `i` lines never change an exit code.
-
-**Exit codes.** `plan`: 0 no drift, 1 drift, 2 error. `apply`: 0, or 2 when an error occurred or any `!` line remains.
-
-**Credential files.** Never in the YAML: `KH_SETUP_PG_ADMIN_DSN_FILE` (optional), and the existing `KH_DB_*_PASSWORD_FILE`, `KH_OLLAMA_URL`, `KH_EMBED_MODEL`, `KH_S3_*`. A missing required file prints `setup: <name> is not set` and exits 2.
+Drift is any `+`, `~`, `-` or `!` line. `?` and `i` lines never change an exit code. **Exit codes.** `plan`: 0 no drift, 1 drift, 2 error. `apply`: 0, or 2 when an error occurred or any `!` line remains. **Credential files.** Never in the YAML: `KH_SETUP_PG_ADMIN_DSN_FILE` (optional), and the existing `KH_DB_*_PASSWORD_FILE`, `KH_OLLAMA_URL`, `KH_EMBED_MODEL`, `KH_S3_*`. A missing required file prints `setup: <name> is not set` and exits 2.
 
 **Steps.**
 

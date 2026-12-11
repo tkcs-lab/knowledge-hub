@@ -5,6 +5,7 @@ import datetime as dt
 import logging
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from mcp.server.mcpserver import MCPServer
 from psycopg import errors as pg_errors
@@ -102,7 +103,11 @@ async def _document_policy(call: ToolCall, tool: str):
 def _review_url(deps: Deps, revision: str, state: str) -> str:
     """The review page of a revision that waits; empty when nothing waits or the page is off."""
     settings = deps.settings
-    if state != "pending" or not settings.review_enabled:
+    if state != "pending":
+        return ""
+    if settings.web_enabled and settings.public_url:
+        return f"{settings.public_url.rstrip('/')}/reviews/{revision}"
+    if not settings.review_enabled:
         return ""
     return f"{settings.public_url.rstrip('/')}/review/{revision}"
 
@@ -144,6 +149,9 @@ async def sync_document(
             dt.date.fromisoformat(review_by)
         except ValueError:
             raise kh_error("bad_arg", errors.BAD_ARG, name="review_by") from None
+    if source_url and urlsplit(source_url).scheme.lower() not in ("http", "https"):
+        # the browser renders it as a link: only web addresses (never javascript: or data:)
+        raise kh_error("bad_arg", errors.BAD_ARG, name="source_url")
     if upload:
         if body:
             raise kh_error("bad_arg", errors.BAD_ARG, name="body")

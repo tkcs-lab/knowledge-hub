@@ -7,7 +7,7 @@ Day-two work (backup, restore, upgrade, rotation) is in the [runbook](runbook.md
 
 The release image `ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z` carries the hub and a compose bundle with the host command `khctl`. One product version pins every component:
 
-- `knowledge-hub`: `kh serve`, the HTTP app (MCP, OAuth, the review page, `/healthz`) and the job worker.
+- `knowledge-hub`: `kh serve`, the HTTP app (MCP, OAuth, the web application with its REST API when `hub.web_app` is on, `/healthz`) and the job worker.
 - `knowledge-hub-jobs`: `kh daily --every 86400`, the scheduled maintenance, so you need no timer for it.
 - `knowledge-hub-panel`: `kh panel serve`, the admin panel (`panel.enabled`).
 - `knowledge-hub-directory`: `kh directory sync --every 300`, the only container that holds a directory credential (on when `directory.provider` in `kh.yaml` is not `none`).
@@ -62,7 +62,7 @@ The first `khctl setup` finds no `deployment.yaml` and no `config/kh.yaml`, writ
 
 ## The two configuration files
 
-**`deployment.yaml`** holds host settings: the published address and ports, the public URLs and OIDC settings of the hub and the panel, whether the review page, the metrics endpoint, the panel and the converter are on, resource limits and how many backups to keep. Every key and its default is in [distribution reference](../reference/distribution.md), "deployment.yaml"; `khctl config check` validates it and `config/kh.yaml` together and prints `config: ok`. Unknown keys are refused, so a typo is an error, not a silent default.
+**`deployment.yaml`** holds host settings: the published address and ports, the public URLs and OIDC settings of the hub and the panel, whether the web application (`hub.web_app`), the metrics endpoint, the panel and the converter are on, resource limits and how many backups to keep. Every key and its default is in [distribution reference](../reference/distribution.md), "deployment.yaml"; `khctl config check` validates it and `config/kh.yaml` together and prints `config: ok`. Unknown keys are refused, so a typo is an error, not a silent default.
 
 **`config/kh.yaml`** is the governance file of the [governance guide](governance.md): groups, people, authority categories and policies. Start from `kh.example.yaml` of the release (the same file as `deploy/kh.example.yaml`). The hub restarts itself within `KH_CONFIG_WATCH_SECONDS` after a valid change; the jobs service re-reads it at `khctl restart`.
 
@@ -70,13 +70,13 @@ Settings that used to be `KH_*` variables of your compose file (`KH_PUBLIC_URL`,
 
 ## Secrets
 
-Every secret is a file in `secrets/`, mounted at `/run/secrets/<name>`. `khctl setup` creates the internal ones when they are missing and never overwrites one: the five PostgreSQL passwords (`pg_superuser_password`, `pg_kh_migrator`, `pg_kh_app`, `pg_kh_indexer`, `pg_kh_review`), `garage_rpc_secret`, `garage_admin_token`, the S3 key pair (`kh_s3_access_key`, `kh_s3_secret_key`), `kh_cursor_key`, `kh_review_key`, `kh_panel_session_key`, `kh_metrics_token` and `kh_convert_token`. Each file is 0400, owned by uid 10001.
+Every secret is a file in `secrets/`, mounted at `/run/secrets/<name>`. `khctl setup` creates the internal ones when they are missing and never overwrites one: the five PostgreSQL passwords (`pg_superuser_password`, `pg_kh_migrator`, `pg_kh_app`, `pg_kh_indexer`, `pg_kh_review`), `garage_rpc_secret`, `garage_admin_token`, the S3 key pair (`kh_s3_access_key`, `kh_s3_secret_key`), `kh_cursor_key`, `kh_session_key` (the browser session of the web application), `kh_panel_session_key`, `kh_metrics_token` and `kh_convert_token`. Each file is 0400, owned by uid 10001.
 
 You place the external secrets yourself (`sudo install -m 0400 -o 10001 -g 10001 <file> /opt/knowledge-hub/secrets/<name>`); `khctl` names the one it misses and the setting that needs it, for example `khctl: secrets/kh_oidc_client_secret is missing or empty (needed by hub.oidc)`:
 
 | File | Needed when | For |
 |---|---|---|
-| `kh_oidc_client_secret` | `hub.oidc` is set | the hub's OAuth sign-in and the review page |
+| `kh_oidc_client_secret` | `hub.oidc` is set | the hub's OAuth sign-in and the web application's browser sign-in |
 | `kh_panel_oidc_client_secret` | `panel.enabled` | the panel's sign-in |
 | `kh_directory_google_key` | `directory.provider: google` | the Google directory provider |
 | `kh_directory_keycloak_secret` | `directory.provider: keycloak` | the Keycloak directory provider |
@@ -85,7 +85,9 @@ For an external secret that is not needed, `khctl` creates an empty placeholder 
 
 **Who mounts what.** The PostgreSQL superuser password and the Garage admin token are mounted only into the one-off `kh-init` tool and their own component (PostgreSQL, Garage); the hub and the panel never see them. `kh-init` builds the superuser connection in memory, so no admin DSN file exists. The panel's `kh setup plan` uses the migrator password only.
 
-**The review page is one way on.** `hub.review_page: true` needs `hub.public_url` and `hub.oidc`; it turns on `kh_review_key` and `pg_kh_review`, and `khctl setup` checks the pair. Register `<hub.public_url>/review/callback` at the identity provider by hand (see the [governance guide](governance.md), "The review page").
+**The web application is one way on.** `hub.web_app: true` (renamed from `hub.review_page`, which is refused with `hub.review_page was renamed to hub.web_app`) needs `hub.public_url` and `hub.oidc`; it turns on `kh_session_key` and `pg_kh_review` for the hub, and `khctl setup` and `khctl upgrade` generate `secrets/kh_session_key` when it is missing. The old `kh_review_key` is not mounted any more; an existing file stays in `secrets/` and is harmless. Register `<hub.public_url>/auth/callback` at the identity provider by hand (see the [governance guide](governance.md), "Reviewing in the application"). The REST list of documents (`GET /api/v1/documents`) signs its paging cursors with `kh_cursor_key`, which the distribution always mounts into the hub.
+
+**The admin host name.** The panel serves the admin application on `panel.public_url`. Publish it on a separate host name that only your VPN or an allowlist can reach; it must not share the hub's host name, because the public process never holds a key that can mint an administrator session. With the panel enabled the hub also gets `KH_ADMIN_URL` (rendered from `panel.public_url`), only to draw a link to it.
 
 **Lost secrets.** If a generated secret is missing but the PostgreSQL or Garage volume holds data, `khctl setup` stops with `khctl: secret <name> is missing but volume <volume> holds data; restore secrets/ from your copy, or run khctl reset --yes and restore a backup`. Keep a copy of `secrets/` off the host: a backup holds no secret.
 
@@ -169,7 +171,7 @@ Exit codes: 0 done, 1 finished but the status is not ok (read the lines above it
 
 1. `khctl status` prints one line per check; every line must be `ok` (the `exposure` line is `warn` only when you published on a non-loopback address).
 2. Create the hub keys, `kh key create ... --policy P` for every workflow, as the [governance guide](governance.md) says.
-3. Set up sign-in, the directory and the keys as the [identity runbook](runbook-identity.md) says. For the review page also register `<hub.public_url>/review/callback` at the identity provider. For the panel see [runbook](runbook.md), "Admin panel".
+3. Set up sign-in, the directory and the keys as the [identity runbook](runbook-identity.md) says. For the web application also register `<hub.public_url>/auth/callback` at the identity provider. For the panel see [runbook](runbook.md), "Admin panel".
 
 ## Status
 
