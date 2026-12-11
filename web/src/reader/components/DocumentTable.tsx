@@ -6,6 +6,7 @@ import AuthorityBadge from "../../shared/components/AuthorityBadge";
 import DataTable, { type DataColumn } from "../../shared/components/DataTable";
 import ExtractionBadge from "../../shared/components/ExtractionBadge";
 import LifecycleBadge from "../../shared/components/LifecycleBadge";
+import { isHttpUrl } from "../../shared/security/safeUrl";
 
 export type DocumentRow = components["schemas"]["DocumentRow"];
 
@@ -29,7 +30,7 @@ function RowMenu({ doc }: { doc: DocumentRow }) {
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Item onClick={() => navigate(`/doc/${doc.uuid}`)}>Open</Menu.Item>
-        {doc.source_url ? (
+        {isHttpUrl(doc.source_url) ? (
           <Menu.Item component="a" href={doc.source_url} target="_blank" rel="noopener noreferrer">
             Open original source
           </Menu.Item>

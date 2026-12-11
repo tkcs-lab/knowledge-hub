@@ -294,6 +294,9 @@ async def test_sync_argument_rules(mcp_client, admin, deps, blobs):
     assert unknown.is_error and unknown.text.endswith(BAD_LABEL)
     date = await mcp_client.call(auto, "sync_document", _args(review_by="2027-13-40"))
     assert date.is_error and date.text.endswith(BAD_ARG.format(name="review_by"))
+    for url in ("javascript:alert(1)", "data:text/html,x", "ftp://h/x", "/relative"):
+        bad = await mcp_client.call(auto, "sync_document", _args(source_url=url))
+        assert bad.is_error and bad.text.endswith(BAD_ARG.format(name="source_url")), url
     deps.settings = deps.settings.model_copy(update={"max_record_bytes": 10})
     big = await mcp_client.call(auto, "sync_document", _args(body="x" * 11))
     assert big.is_error and big.text.endswith(TOO_LARGE)
@@ -301,6 +304,9 @@ async def test_sync_argument_rules(mcp_client, admin, deps, blobs):
     assert human.is_error
     assert _one(admin, "SELECT count(*) FROM kh.documents WHERE source = %s", SOURCE) == (0,)
     assert blobs.objects == {}
+    web = await mcp_client.call(auto, "sync_document",
+                                _args(body="fine", source_url="https://example.test/a"))
+    assert not web.is_error, web.text
 
 
 async def test_sync_links_are_checked(mcp_client, admin):

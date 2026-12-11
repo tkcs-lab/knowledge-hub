@@ -6,6 +6,7 @@ import { ApiError, unwrap } from "../../shared/api/errors";
 import { queryKeys, staleTime } from "../../shared/api/queries";
 import { AuthorityBadge } from "../../shared/components/AuthorityBadge";
 import StatusPage from "../../shared/components/StatusPage";
+import { isHttpUrl } from "../../shared/security/safeUrl";
 
 /** The read-only view of a record (`rec:`): title, body as text, source (3.7). */
 export default function Record() {
@@ -40,7 +41,7 @@ export default function Record() {
       <Text style={{ whiteSpace: "pre-wrap" }}>{r.body}</Text>
       <Text size="sm" c="dimmed">
         Source:{" "}
-        {r.source_url && /^https?:\/\//.test(r.source_url) ? (
+        {isHttpUrl(r.source_url) ? (
           <Anchor href={r.source_url} target="_blank" rel="noopener noreferrer">
             {r.source}
           </Anchor>
