@@ -23,7 +23,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-client-ceiling
 
-- pending
+- review: Plan named migration 0024, which main already holds (0024_reader_views.sql); the orchestrator renumbered it to 0025_oauth_client_host.sql in the worker brief.
+- retry: The worker stopped twice as blocked because the plan said test_migration_0006 and test_rls_policies stay unchanged, which the designed migration (new function, second overload, new column) makes impossible; the orchestrator allowed the minimal edits.
+- scope: scope: tests/integration/test_migration_0006.py, tests/integration/test_rls_policies.py, tests/integration/test_schema_tables.py and deploy/rollback-0006.sql (two DROP FUNCTION lines for the new functions); accepted, mechanical follow-ons of the migration.
+- worker: The unit test fake of the access token in test_bearer_middleware.py now carries client_id and client_host because the resolver reads them.
 
 ## p5-citations
 
