@@ -49,6 +49,12 @@ def test_branding_files_accepted_and_urls():
     assert answer["font_family"] == "Source Sans 3"
 
 
+def test_font_family_is_a_string_without_a_font():
+    answer = ui_config_answer(_ui())
+    assert answer["font_family"] == ""
+    assert answer["font_url"] is None
+
+
 def test_prefix_needs_a_label():
     with pytest.raises(ConfigError, match=r"ui\.facets\[1\]\.prefix: no label starts with region:"):
         _ui(facets=[{"prefix": "product:", "title": "P"}, {"prefix": "region:", "title": "R"}])
