@@ -1,21 +1,18 @@
-"""The panel's Starlette app: four middlewares, health, the static shell and the route builders."""
+"""The panel's Starlette app: four middlewares, health, the admin build shell and the route builders."""
 
 from __future__ import annotations
 
 import json
 import logging
-import mimetypes
-import os
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from knowledge_hub.branding import branding_response
@@ -29,8 +26,6 @@ from knowledge_hub.panel.context import PanelContext
 
 log = logging.getLogger(__name__)
 audit_log = logging.getLogger("knowledge_hub.panel.audit")
-
-STATIC_DIR = Path(__file__).parent / "static"
 
 ROUTE_BUILDERS: tuple[Callable[[PanelContext], list[Route]], ...] = (
     build_auth_routes,
@@ -51,7 +46,7 @@ SECURITY_HEADERS = {
 }
 UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 PUBLIC_PATHS = ("/healthz", "/auth/login", "/auth/callback")
-PUBLIC_PREFIXES = ("/static/", "/assets/", "/branding/")
+PUBLIC_PREFIXES = ("/assets/", "/branding/")
 
 CallNext = Callable[[Request], Awaitable[Response]]
 
@@ -149,14 +144,6 @@ class CsrfMiddleware(BaseHTTPMiddleware):
         return response
 
 
-def _static_file(path: str) -> Path | None:
-    base = os.path.realpath(STATIC_DIR)
-    full = os.path.realpath(os.path.join(base, path))
-    if os.path.commonpath([base, full]) != base or not os.path.isfile(full):
-        return None
-    return Path(full)
-
-
 def build_panel_app(ctx: PanelContext) -> Starlette:
     async def healthz(request: Request) -> Response:
         return PlainTextResponse("ok")
@@ -181,22 +168,11 @@ def build_panel_app(ctx: PanelContext) -> Starlette:
             return Response(status_code=404)
         return await branding_response(request.path_params["name"], config, directory)
 
-    async def static(request: Request) -> Response:
-        rel = request.path_params["path"]
-        if "\x00" in rel:
-            return _error(404, "not_found")
-        found = _static_file(rel)
-        if found is None:
-            return _error(404, "not_found")
-        ctype = mimetypes.guess_type(found.name)[0] or "application/octet-stream"
-        return FileResponse(found, media_type=ctype)
-
     routes: list[Route] = [
         Route("/healthz", healthz, methods=["GET"]),
         *[Route(path, admin, methods=["GET"]) for path in webui.ADMIN_ROUTES],
         Route("/assets/{path:path}", assets, methods=["GET"]),
         Route("/branding/{name}", branding, methods=["GET"]),
-        Route("/static/{path:path}", static, methods=["GET"]),
     ]
     for builder in ROUTE_BUILDERS:
         routes.extend(builder(ctx))
