@@ -1,14 +1,14 @@
 """The review data logic without HTML (plan 115, 3.13): the pending list, one proposal, a decision.
 
-The HTML page (``app.py``, ``actions.py``, ``render.py``) and, later, the JSON API both stand on this
-module. Every database call goes through the ``kh_review`` pool as the person (``review_tx``); the
+The review REST API (``web/reviews.py``) stands on this module. Every database call goes through the
+``kh_review`` pool as the person (``review_tx``); the
 definers (``kh.pending_for_reviewer``, ``kh.revision_view``, ``kh.publish_revision``, ``kh.decide_revision``)
 decide, this module only shapes their answers. Failures are raised as ``ReviewError`` subclasses; a
-database or pool failure that is none of those propagates as it does on the page today.
+database or pool failure that is none of those propagates to the REST API's error handling.
 
 Text that is shown is never trusted: ``mark`` replaces control and format characters (bidirectional
 controls, zero-width characters and the like) by a visible ``⟨U+XXXX⟩`` mark; ``proposal`` returns its diff
-already marked. ``diff_lines`` itself returns the raw lines (the HTML page escapes and marks them in ``esc``).
+already marked. ``diff_lines`` itself returns the raw lines.
 """
 
 from __future__ import annotations
