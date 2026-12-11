@@ -30,6 +30,7 @@ class FakeStore:
         self.clients: dict = {}
         self.pending: list = []
         self.touched: list = []
+        self.tokens: list = []
 
     async def client_get(self, cid):
         return self.clients.get(cid)
@@ -45,6 +46,9 @@ class FakeStore:
 
     async def client_touch(self, cid):
         self.touched.append(cid)
+
+    async def token_put(self, *args):
+        self.tokens.append(args)
 
 
 class FakeUpstream:
@@ -182,6 +186,20 @@ async def test_exchange_code_for_another_client_is_refused():
     code = SimpleNamespace(client_id="other", subject="sam@x.org")
     with pytest.raises(TokenError):
         await provider.exchange_authorization_code(client(), code)
+
+
+async def test_code_exchange_stores_the_redirect_host_on_both_tokens():
+    provider, store = make()
+    code = SimpleNamespace(
+        client_id="c1",
+        subject="sam@x.org",
+        scopes=["kh:read"],
+        resource=RESOURCE,
+        redirect_uri=AnyUrl("https://OWUI.test.example/oauth/clients/mcp:kh/callback"),
+    )
+    await provider.exchange_authorization_code(client(), code)
+    assert [t[1] for t in store.tokens] == ["access", "refresh"]
+    assert [t[-1] for t in store.tokens] == ["owui.test.example"] * 2
 
 
 def test_pending_row_shape():
