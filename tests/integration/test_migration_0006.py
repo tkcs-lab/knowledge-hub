@@ -37,7 +37,12 @@ FUNCTIONS = {
     "oauth_code_put(bytea, text, text, jsonb, timestamptz)": {APP, MIG},
     "oauth_code_take(bytea)": {APP, MIG},
     "oauth_token_put(bytea, text, uuid, timestamptz, text, text, text[], text, timestamptz)": {APP, MIG},
+    "oauth_token_put(bytea, text, uuid, timestamptz, text, text, text[], text, timestamptz, text)": {
+        APP,
+        MIG,
+    },
     "oauth_token_get(bytea, text)": {APP, MIG},
+    "oauth_token_get_v2(bytea, text)": {APP, MIG},
     "oauth_refresh_use(bytea, integer)": {APP, MIG},
     "oauth_token_revoke(bytea)": {APP, MIG},
     "oauth_family_revoke(uuid)": {APP, MIG},
