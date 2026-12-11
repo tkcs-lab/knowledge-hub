@@ -116,7 +116,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p25-panel-admin-build
 
-- pending
+- review: CHANGELOG.md was outside touches (collides with p31) and conflicted at merge; resolved by keeping both lines. The worker had no tld CLI; the orchestrator ran roles (none required), scope check and diff review.
 
 ## p26-panel-reads-audit
 
