@@ -74,9 +74,10 @@ def _where(call: ToolCall, params: DocumentListParams) -> tuple[list[str], list[
         args.append(sorted(set(labels)))
     if params.prefix and not params.label:
         where.append(
-            "EXISTS (SELECT 1 FROM unnest(d.labels) AS l WHERE left(l, %s) = %s)"
+            "EXISTS (SELECT 1 FROM unnest(d.labels) AS l"
+            " WHERE left(l, %s) = %s AND NOT (l = ANY(%s::text[])))"
         )
-        args += [len(params.prefix), params.prefix]
+        args += [len(params.prefix), params.prefix, sorted(cfg.archived_label_set)]
     if params.source:
         where.append("d.source = %s")
         args.append(params.source)
