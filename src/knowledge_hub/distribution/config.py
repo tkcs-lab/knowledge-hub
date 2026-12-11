@@ -55,8 +55,15 @@ class HubConfig(BaseModel):
     public_url: str | None = None
     allowed_hosts: list[str] = []
     oidc: OidcConfig | None = None
-    review_page: bool = False
+    web_app: bool = False
     metrics: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _renamed(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "review_page" in data:
+            raise ValueError("hub.review_page was renamed to hub.web_app")
+        return data
 
     @field_validator("bind_address")
     @classmethod
@@ -75,8 +82,8 @@ class HubConfig(BaseModel):
     @model_validator(mode="after")
     def _rules(self) -> HubConfig:
         errors = []
-        if self.review_page and not (self.public_url and self.oidc):
-            errors.append("hub.review_page needs hub.public_url and hub.oidc")
+        if self.web_app and not (self.public_url and self.oidc):
+            errors.append("hub.web_app needs hub.public_url and hub.oidc")
         errors += _oidc_errors(self.oidc, "hub")
         if errors:
             raise ValueError("\n".join(errors))

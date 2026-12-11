@@ -81,7 +81,7 @@ services:
       - kh_s3_access_key
       - kh_s3_secret_key
       - kh_cursor_key
-      - kh_review_key
+      - kh_session_key
       - kh_metrics_token
       - kh_oidc_client_secret
       - kh_convert_token
@@ -197,7 +197,7 @@ services:
       - kh_s3_access_key
       - kh_s3_secret_key
       - kh_cursor_key
-      - kh_review_key
+      - kh_session_key
       - kh_panel_session_key
       - kh_metrics_token
       - kh_convert_token
@@ -241,7 +241,7 @@ secrets:
   kh_s3_access_key: {file: ./secrets/kh_s3_access_key}
   kh_s3_secret_key: {file: ./secrets/kh_s3_secret_key}
   kh_cursor_key: {file: ./secrets/kh_cursor_key}
-  kh_review_key: {file: ./secrets/kh_review_key}
+  kh_session_key: {file: ./secrets/kh_session_key}
   kh_panel_session_key: {file: ./secrets/kh_panel_session_key}
   kh_metrics_token: {file: ./secrets/kh_metrics_token}
   kh_convert_token: {file: ./secrets/kh_convert_token}
