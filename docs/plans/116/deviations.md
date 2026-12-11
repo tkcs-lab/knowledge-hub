@@ -18,7 +18,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-limits-readiness
 
-- pending
+- review: Plan step 1 named the settings key review_key_file, which main removed with the review page; the orchestrator corrected the worker brief so read_enabled is web_enabled and read_page.
+- worker: none beyond the correction above; diff reviewed, full unit and integration suites pass after the merge.
 
 ## p4-client-ceiling
 
