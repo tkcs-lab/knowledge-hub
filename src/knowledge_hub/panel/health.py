@@ -1,4 +1,4 @@
-"""Health checks of the panel (plan 3.5): nine independent checks, each ``{id, status, detail}``."""
+"""Health checks of the panel (plan 3.5): eight independent checks, each ``{id, status, detail}``."""
 
 from __future__ import annotations
 
@@ -96,6 +96,22 @@ async def run_checks(
             return _check("hub", "warn", "the hub runs an older kh.yaml than the one on disk")
         return _check("hub", "ok")
 
+    async def mcp() -> Check:
+        try:
+            resp = await client.get(ctx.settings.hub_url.rstrip("/") + "/readyz")
+        except httpx.HTTPError as exc:
+            return _check("mcp", "fail", f"{type(exc).__name__}: {str(exc)[:MESSAGE_CHARS]}")
+        if resp.status_code == 200:
+            return _check("mcp", "ok")
+        if resp.status_code == 503:
+            try:
+                checks = resp.json()["checks"]
+                failed = sorted(name for name, value in checks.items() if value == "fail")
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return _check("mcp", "fail", "readyz answered 503")
+            return _check("mcp", "fail", "not ready: " + ", ".join(failed))
+        return _check("mcp", "fail", f"readyz answered {resp.status_code}")
+
     async def queue() -> Check:
         data = await pipeline.get()
         dead = data["jobs"]["failed_dead"]
@@ -135,6 +151,7 @@ async def run_checks(
         ("database", database),
         ("migrations", migrations),
         ("hub", hub),
+        ("mcp", mcp),
         ("queue", queue),
         ("embeddings", embeddings),
         ("directory", directory),

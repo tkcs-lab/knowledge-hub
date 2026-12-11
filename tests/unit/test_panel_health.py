@@ -109,6 +109,8 @@ def env(tmp_path: Path, monkeypatch):
 
 
 def _ok_hub(request):
+    if request.url.path == "/readyz":
+        return httpx.Response(200, json={"status": "ready", "checks": {}})
     return httpx.Response(200, text="ok")
 
 
@@ -117,12 +119,12 @@ async def _run(env, handler=_ok_hub, pending=lambda dsn: []):
         return {c["id"]: c for c in await health.run_checks(env.ctx, http=http, pending=pending)}
 
 
-async def test_seven_checks_in_order(env):
+async def test_eight_checks_in_order(env):
     got = await health.run_checks(env.ctx, http=env.http(_ok_hub), pending=lambda d: [])
     assert [c["id"] for c in got] == [
-        "config", "database", "migrations", "hub", "queue", "embeddings", "directory",
+        "config", "database", "migrations", "hub", "mcp", "queue", "embeddings", "directory",
     ]
-    assert [c["status"] for c in got] == ["ok"] * 6 + ["n/a"]
+    assert [c["status"] for c in got] == ["ok"] * 7 + ["n/a"]
     assert all(set(c) == {"id", "status", "detail"} for c in got)
 
 
@@ -172,6 +174,30 @@ async def test_hub(env):
 
     assert (await _run(env, down))["hub"]["status"] == "fail"
     assert (await _run(env, lambda r: httpx.Response(503)))["hub"]["status"] == "fail"
+
+
+async def test_mcp(env):
+    assert (await _run(env))["mcp"] == {"id": "mcp", "status": "ok", "detail": ""}
+
+    def not_ready(request):
+        if request.url.path == "/readyz":
+            return httpx.Response(503, json={"checks": {"database": "fail", "queue": "ok"}})
+        return httpx.Response(200, text="ok")
+
+    got = (await _run(env, not_ready))["mcp"]
+    assert got["status"] == "fail" and got["detail"] == "not ready: database"
+
+    def garbled(request):
+        return httpx.Response(503, text="nope")
+
+    assert (await _run(env, garbled))["mcp"]["detail"] == "readyz answered 503"
+    assert (await _run(env, lambda r: httpx.Response(500)))["mcp"]["detail"] == "readyz answered 500"
+
+    def down(request):
+        raise httpx.ConnectError("refused")
+
+    got = (await _run(env, down))["mcp"]
+    assert got["status"] == "fail" and got["detail"].startswith("ConnectError")
 
 
 async def test_queue(env):
