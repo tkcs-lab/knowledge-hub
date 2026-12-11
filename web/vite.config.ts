@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
@@ -27,12 +29,28 @@ function adminFallback(): Plugin {
   };
 }
 
+// The mock service worker lives in public/ for the mock builds and the e2e tests; the builds that
+// ship (reader, admin) must not carry it.
+function dropMockWorker(outDir: string): Plugin {
+  return {
+    name: "kh-drop-mock-worker",
+    apply: "build",
+    closeBundle() {
+      rmSync(join(outDir, "mockServiceWorker.js"), { force: true });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const admin = adminModes.has(mode);
   const outDir =
     mode === "admin" ? "dist/admin" : mode === "mock" ? "dist/mock" : mode === "admin-mock" ? "dist/mock-admin" : "dist/reader";
   return {
-    plugins: [react(), ...(admin ? [adminFallback()] : [])],
+    plugins: [
+      react(),
+      ...(admin ? [adminFallback()] : []),
+      ...(mode === "mock" || mode === "admin-mock" ? [] : [dropMockWorker(outDir)]),
+    ],
     build: {
       outDir,
       emptyOutDir: true,
