@@ -9,6 +9,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 - `ui` section in `kh.yaml` (branding and facets, plan 115) and `KH_BRANDING_DIR` for the branding files; see the [configuration reference](docs/reference/configuration.md).
 - Browser sign-in for the application (plan 115): `KH_SESSION_KEY_FILE` (at least 32 bytes), `KH_SESSION_MINUTES` (15-720, default 480), `KH_ADMIN_URL` and `KH_DOWNLOAD_CONCURRENCY`; routes `/auth/login`, `/auth/callback` and `/auth/logout` (mounted by a later phase), and the metric `kh_web_signins_total{result}`.
 - The panel serves the admin application build (`KH_PANEL_WEBUI_DIR`, default the packaged `panel/webui/dist`) on its admin routes, with `GET /assets/`, `GET /branding/` and `GET /api/ui/config`; the old `/static/` files stay until the build replaces them.
+- Admin panel reads `GET /api/renditions`, `/api/renditions/{id}`, `/api/keys`, `/api/audit` and `/api/usage` (no extracted text, no secret hash, no query text), the operations `documents.reprocess` and `key.revoke`, and one `admin_op` audit event for every operation the panel runs (argument names only).
 
 ### Breaking
 
