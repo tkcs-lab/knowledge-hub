@@ -88,7 +88,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p18-rest-catalog
 
-- pending
+- worker: CHANGELOG.md and src/knowledge_hub/mcp/server.py were outside touches; the latter only adds the optional Deps.web field (type-checking import), needed by deps.py; accepted. The worker had no tld CLI; the orchestrator ran roles (none required), scope check and diff review.
 
 ## p19-rest-document-reads
 
