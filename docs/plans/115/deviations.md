@@ -91,7 +91,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - worker: CHANGELOG.md and src/knowledge_hub/mcp/server.py were outside touches; the latter only adds the optional Deps.web field (type-checking import), needed by deps.py; accepted. The worker had no tld CLI; the orchestrator ran roles (none required), scope check and diff review.
 - worker: Reported by the worker and not fixed in p18 (open items for the final review): (1) list_documents needs KH_CURSOR_KEY_FILE and answers 500 without it, but web_enabled does not require that key; (2) GET /api/v1/ui/config sets font_family to the empty string because branding.ui_config_answer returns None and the p1 model wants a string (p14/p1 mismatch, worked around in web/routes.py); (3) DocumentRow.url is built inline in read/documents.py and p24 links.py should replace it if p24 can; (4) the slow pytest marker is registered in tests/integration/conftest.py because pyproject.toml is outside touches; (5) kh_web_requests_total route labels must match ^/api/v1/[a-z0-9_/{}]*$ or they count as other.
-- review: Final review finding 1 (blocking): the per-request REST log line of plan 3.19 was missing; fix-1 added it in web/guard.py (one info line: route template, status, duration) with tests/unit/test_web_guard.py. A handler that raises is not logged (Starlette answers 500). The worker had no tld CLI; the orchestrator ran the checks.
+- review: Final review finding 1 (blocking): the per-request REST log line of plan 3.19 was missing; fix-1 added it in web/guard.py (one info line: route template, status, duration) with tests/unit/test_web_guard.py. A handler that raises is answered 500 and logged; only an exception from the session lookup, the rate limiter or the usage write escapes the guard unlogged. The worker had no tld CLI; the orchestrator ran the checks.
 
 ## p19-rest-document-reads
 
@@ -147,7 +147,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: final: (blocking, p18) the per-request REST log line of plan 3.19 was missing; fixed by fix-1 and confirmed by round 2.
+- final: final: (blocking, deviations file) four records were cut at 510 characters by the add command; restored by the orchestrator, confirmed by round 2.
+- final: final: (blocking, p17, from the security reviewer) the history definers of migration 0024 exposed never-approved revisions that kh.retire_pending retires; fixed by fix-2 in place and confirmed by round 2 and a second security pass.
 
 ## Finishing
 
