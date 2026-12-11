@@ -21,7 +21,6 @@ from knowledge_hub.oauth.upstream import UpstreamClient, UpstreamConfig
 from knowledge_hub.processing.client import ConverterClient
 from knowledge_hub.processing.config import ProcessingConfig
 from knowledge_hub.ratelimit import RateLimiter
-from knowledge_hub.review.auth import ReviewContext, load_key
 from knowledge_hub.settings import Settings
 from knowledge_hub.web.session import WebContext
 from knowledge_hub.websession import Signer
@@ -79,7 +78,6 @@ async def build_deps(
     app_pool = make_app_pool(settings)
     indexer_pool = make_indexer_pool(settings)
     converter = make_converter_client(settings)
-    review_key = load_key(settings.review_key_file) if settings.review_key_file is not None else None
     review_pool = make_review_pool(settings)
     try:
         await app_pool.open(wait=True)
@@ -117,7 +115,7 @@ async def build_deps(
             processing_config=ProcessingConfig.from_settings(settings),
         )
     membership = MembershipCache(app_pool, config, settings)
-    provider = flow = upstream = review = web = None
+    provider = flow = upstream = web = None
     own_http: httpx.AsyncClient | None = None
     if settings.oauth_enabled:
         http = upstream_http
@@ -143,19 +141,6 @@ async def build_deps(
         store = OAuthStore(app_pool)
         provider = HubAuthProvider(store, upstream, settings, config, membership)
         flow = AuthorizationFlow(store, upstream, settings, config, membership)
-        if review_pool is not None and review_key is not None:
-            # The review page: its own redirect URI, the kh_review pool, and the membership cache
-            # (config plus directory snapshot) for the per-request approver check.
-            review = ReviewContext(
-                settings=settings,
-                config=config,
-                signer=Signer(review_key),
-                key=review_key,
-                upstream=upstream_for("/review/callback"),
-                pool=review_pool,
-                membership=membership,
-                blobs=blobs,
-            )
         if settings.web_enabled:
             # The browser application: its own redirect URI, the session key and the same pools.
             web_key = settings.read_session_key()
@@ -175,7 +160,7 @@ async def build_deps(
     log.info(
         "auth paths: oauth=%s review=%s keys=on dev_identity=%s",
         "on" if provider is not None else "off",
-        "on" if review is not None else "off",
+        "on" if review_pool is not None else "off",
         "on" if settings.dev_identity is not None else "off",
     )
     return Deps(
@@ -191,7 +176,7 @@ async def build_deps(
         bearer=bearer,
         membership=membership,
         web=web,
-        oauth={"provider": provider, "flow": flow, "upstream": upstream, "http": own_http, "review": review}
+        oauth={"provider": provider, "flow": flow, "upstream": upstream, "http": own_http}
         if provider is not None
         else None,
     )
@@ -202,9 +187,8 @@ async def close_deps(deps: Deps) -> None:
         deps.worker.stop()
     if deps.processing_worker is not None:
         deps.processing_worker.stop()
-    review = deps.oauth.get("review") if deps.oauth else None
-    if review is not None:
-        await review.pool.close()
+    if deps.web is not None and deps.web.review_pool is not None:
+        await deps.web.review_pool.close()
     if deps.oauth and deps.oauth.get("http") is not None:
         await deps.oauth["http"].aclose()
     if deps.indexer_pool is not None:

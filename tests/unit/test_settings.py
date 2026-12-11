@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from knowledge_hub import cli
+from knowledge_hub import settings as settings_module
 from knowledge_hub.settings import Settings, load_settings
 
 pytestmark = pytest.mark.unit
@@ -324,8 +325,15 @@ def test_review_enabled_and_session_minutes(monkeypatch, tmp_path):
     f.write_text("x")
     assert Settings().review_enabled is False
     assert Settings().review_session_minutes == 60
-    _oauth(monkeypatch, KH_REVIEW_KEY_FILE=str(f), KH_DB_REVIEW_PASSWORD_FILE=str(f))
-    assert Settings().review_enabled is True
+    # the review pool needs the web application (session key) and the kh_review password
+    _oauth(monkeypatch, KH_DB_REVIEW_PASSWORD_FILE=str(f))
+    assert Settings().review_enabled is False
+    key = tmp_path / "session.key"
+    key.write_bytes(b"s" * 48)
+    monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    assert Settings().web_enabled is True and Settings().review_enabled is True
+    monkeypatch.delenv("KH_DB_REVIEW_PASSWORD_FILE")
+    assert Settings().review_enabled is False
     for bad in ("4", "61"):
         monkeypatch.setenv("KH_REVIEW_SESSION_MINUTES", bad)
         with pytest.raises(ValidationError):
@@ -334,18 +342,21 @@ def test_review_enabled_and_session_minutes(monkeypatch, tmp_path):
     assert Settings().review_session_minutes == 5
 
 
-def test_review_page_partly_configured(monkeypatch, tmp_path):
+def test_review_key_file_is_no_longer_used(monkeypatch, tmp_path, caplog):
     f = tmp_path / "f"
     f.write_text("x")
+    monkeypatch.setattr(settings_module, "_review_key_warned", False)
+    monkeypatch.delenv("KH_REVIEW_KEY_FILE", raising=False)
+    with caplog.at_level("WARNING", logger="knowledge_hub.settings"):
+        load_settings()
+    assert "KH_REVIEW_KEY_FILE" not in caplog.text
+    # set without the password file: no start-up error any more, one warning, no effect
     monkeypatch.setenv("KH_REVIEW_KEY_FILE", str(f))
-    both = "KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together"
-    with pytest.raises(ValidationError, match=both):
-        Settings()
-    monkeypatch.delenv("KH_REVIEW_KEY_FILE")
-    monkeypatch.setenv("KH_DB_REVIEW_PASSWORD_FILE", str(f))
-    assert Settings().review_enabled is False
-    _oauth(monkeypatch, KH_REVIEW_KEY_FILE=str(f))
-    assert Settings().review_enabled is True
+    with caplog.at_level("WARNING", logger="knowledge_hub.settings"):
+        loaded = load_settings()
+        load_settings()
+    assert "review_key_file" not in Settings.model_fields and loaded.review_enabled is False
+    assert caplog.text.count("KH_REVIEW_KEY_FILE is no longer used") == 1
 
 
 def test_defaults_without_forgejo(monkeypatch):

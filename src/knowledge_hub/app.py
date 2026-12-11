@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import hmac
 import logging
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -13,7 +14,7 @@ from urllib.parse import urlsplit
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, Response
+from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from knowledge_hub.auth.hostguard import PublicHostGuard
@@ -24,7 +25,6 @@ from knowledge_hub.ingest.upload import UploadEndpoint
 from knowledge_hub.mcp.server import Deps, build_mcp
 from knowledge_hub.metrics import JOB_STATES, METRICS
 from knowledge_hub.oauth.routes import build_oauth_routes
-from knowledge_hub.review.app import build_review_routes
 from knowledge_hub.settings import Settings
 from knowledge_hub.web.routes import build_web_routes
 
@@ -50,6 +50,40 @@ PUBLIC_PATHS = frozenset(
         "/profile",
     }
 )
+
+
+_OLD_REVIEW_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+
+
+def build_review_redirects() -> list[Route]:
+    """The old review page's addresses (plan 115, 3.21): ``/review`` and ``/review/<revision uuid>`` answer
+    308 to ``/reviews`` and ``/reviews/<revision uuid>`` for GET and HEAD; every other method and every
+    other path under ``/review/`` (sign-in, callback, stylesheet, sign-out) answers 404."""
+
+    async def old_list(request: Request) -> Response:
+        if request.method not in ("GET", "HEAD"):
+            return Response(status_code=404)
+        return RedirectResponse("/reviews", status_code=308)
+
+    async def old_one(request: Request) -> Response:
+        rev = request.path_params["rev"]
+        try:
+            canonical = str(uuid.UUID(rev)) == rev.lower()
+        except ValueError:
+            canonical = False
+        if request.method not in ("GET", "HEAD") or not canonical:
+            return Response(status_code=404)
+        return RedirectResponse(f"/reviews/{rev.lower()}", status_code=308)
+
+    async def gone(request: Request) -> Response:
+        return Response(status_code=404)
+
+    return [
+        Route("/review", old_list, methods=_OLD_REVIEW_METHODS),
+        Route("/review/", gone, methods=_OLD_REVIEW_METHODS),
+        Route("/review/{rev}", old_one, methods=_OLD_REVIEW_METHODS),
+        Route("/review/{rest:path}", gone, methods=_OLD_REVIEW_METHODS),
+    ]
 
 
 def allowed_hosts(settings: Settings) -> list[str]:
@@ -167,10 +201,7 @@ def build_app(
     if settings.oauth_enabled and deps.oauth:
         routes = [*build_oauth_routes(settings, deps.oauth["provider"], deps.oauth["flow"]), *routes]
     if deps.web is not None:
-        routes = [*build_web_routes(deps.web, deps, settings), *routes]
-    review = deps.oauth.get("review") if settings.review_enabled and deps.oauth else None
-    if review is not None:
-        routes = [*build_review_routes(review), *routes]
+        routes = [*build_review_redirects(), *build_web_routes(deps.web, deps, settings), *routes]
     app = Starlette(routes=routes, lifespan=lifespan)
     if settings.public_url:
         return PublicHostGuard(app, urlsplit(settings.public_url).hostname or "", PUBLIC_PATHS)

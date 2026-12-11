@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from knowledge_hub.review import render, service
+from knowledge_hub.review import service
 
 pytestmark = pytest.mark.unit
 
@@ -26,12 +26,6 @@ def test_marked_diff_kinds_and_raw_diff_lines_stay_raw():
 def test_marked_diff_is_cut_at_the_limit():
     diff = service.marked_diff("", "\n".join(str(i) for i in range(50)), limit=10)
     assert diff.truncated and len(diff.lines) == 10
-
-
-def test_render_uses_the_service_helpers():
-    assert render.diff_lines is service.diff_lines
-    assert render.mark is service.mark
-    assert render.is_processed is service.is_processed
 
 
 def test_meta_rows_changed_flags():
@@ -72,4 +66,3 @@ def test_allowed_decisions(state, allowed):
 def test_degraded_extraction_cannot_be_approved_plainly():
     assert "approve" not in service.allowed_decisions("degraded")
     assert "accept_degraded" in service.allowed_decisions("degraded")
-    assert [v for v, _ in render._choices("degraded")] == list(service.allowed_decisions("degraded"))
