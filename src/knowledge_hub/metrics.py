@@ -20,6 +20,7 @@ WRITE_FAILURE_REASONS = frozenset({"refused"})
 RENDITION_STATES = frozenset({"passed", "degraded", "failed"})
 UPLOAD_RESULTS = frozenset({"ok", "refused", "too_large", "unsupported", "busy", "unavailable"})
 SIGNIN_RESULTS = frozenset({"ok", "refused", "no_access", "error"})
+DOWNLOAD_RESULTS = frozenset({"ok", "not_found", "limited"})
 ROUTE_RE = re.compile(r"^/api/v1/[a-z0-9_/{}]*$")
 JOB_STATES = ("queued", "running", "done", "failed")
 
@@ -46,6 +47,7 @@ class Metrics:
             self._uploads: dict[str, int] = {}
             self._keyword_fallback = 0
             self._signins: dict[str, int] = {}
+            self._downloads: dict[str, int] = {}
             self._web_requests: dict[tuple[str, int], int] = {}
 
     def tool_call(self, tool: str, outcome: str, seconds: float) -> None:
@@ -90,6 +92,12 @@ class Metrics:
         with self._lock:
             self._signins[result] = self._signins.get(result, 0) + 1
 
+    def download(self, result: str) -> None:
+        """An original download attempt: ``ok``, ``not_found`` or ``limited`` (slots taken)."""
+        result = result if result in DOWNLOAD_RESULTS else "not_found"
+        with self._lock:
+            self._downloads[result] = self._downloads.get(result, 0) + 1
+
     def web_request(self, route: str, status: int) -> None:
         """A REST answer; ``route`` is the registered path template (never a concrete id)."""
         route = route if ROUTE_RE.fullmatch(route) else "other"
@@ -123,6 +131,7 @@ class Metrics:
             dropped = self._usage_dropped
             fallback = self._keyword_fallback
             signins = sorted(self._signins.items())
+            downloads = sorted(self._downloads.items())
             web_requests = sorted(self._web_requests.items())
             directory_age = self._directory_age
         block(
@@ -199,6 +208,12 @@ class Metrics:
             "counter",
             "Browser sign-ins by result.",
             [(f'kh_web_signins_total{{result="{r}"}}', n) for r, n in signins],
+        )
+        block(
+            "kh_downloads_total",
+            "counter",
+            "Original downloads of the browser application by result.",
+            [(f'kh_downloads_total{{result="{r}"}}', n) for r, n in downloads],
         )
         block(
             "kh_web_requests_total",

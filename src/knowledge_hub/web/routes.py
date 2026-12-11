@@ -17,6 +17,7 @@ from knowledge_hub.datasets.catalog import load_catalog
 from knowledge_hub.mcp.errors import KhError, ToolCall
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.read.documents import facets, list_documents
+from knowledge_hub.web.content import dataset_rows, datasets_list, document_content, make_original
 from knowledge_hub.web.csrf import csrf_token
 from knowledge_hub.web.guard import UNAUTHORIZED, error_response, json_ok, rest_guard
 from knowledge_hub.web.people import WebUser
@@ -28,7 +29,7 @@ from knowledge_hub.web.reads import (
 )
 from knowledge_hub.web.session import WebContext, build_session_routes
 
-_LIST_FIELDS = frozenset({"labels", "authority"})
+_LIST_FIELDS = frozenset({"labels", "authority", "order"})
 
 
 def _iso_utc(epoch: int) -> str:
@@ -97,6 +98,10 @@ def build_web_routes(web: WebContext, deps: Any, settings: Any) -> list[Route]:
         route("/api/v1/documents", documents),
         route("/api/v1/documents/{id}", document_detail),
         route("/api/v1/documents/{id}/revisions", document_revisions),
+        route("/api/v1/documents/{id}/content", document_content),
+        route("/api/v1/documents/{id}/original", make_original(settings.download_concurrency)),
         route("/api/v1/records/{id}", record_detail),
         route("/api/v1/search", search_hits),
+        route("/api/v1/datasets", datasets_list),
+        route("/api/v1/datasets/{name}/rows", dataset_rows),
     ]
