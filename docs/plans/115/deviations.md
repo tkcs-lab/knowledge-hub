@@ -129,7 +129,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p28-review-retirement
 
-- pending
+- worker: CHANGELOG.md, tests/integration/test_rest_reviews.py (shared helpers moved in after test_review_page.py was deleted), tests/integration/test_sync_document.py and tests/unit/test_review_service.py (removed the render-based assertions) were outside touches; accepted. test_review_actions.py was rewritten against the REST endpoint and the service; the cross-site and logout cases are covered by test_rest_reviews.py and p16 tests. The worker had no tld CLI; the orchestrator ran roles (none required), 
 
 ## p29-panel-static-removal
 
