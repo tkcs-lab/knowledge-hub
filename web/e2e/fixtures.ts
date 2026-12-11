@@ -150,6 +150,8 @@ export const REVIEW_DEGRADED = "33333333-3333-4333-8333-333333333333";
 
 /** The navigation list is behind the burger button on a phone. */
 export async function openNavigation(page: Page): Promise<void> {
+  // The navigation is rendered once the person is known.
+  await page.getByRole("navigation", { name: "Main" }).waitFor({ state: "attached" });
   const burger = page.getByRole("button", { name: "Navigation" });
   if (await burger.isVisible()) {
     if ((await burger.getAttribute("aria-expanded")) !== "true") await burger.click();

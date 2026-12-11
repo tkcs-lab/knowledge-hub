@@ -60,6 +60,7 @@ test("journey 6: administrator adds a person to a group", async ({ page }) => {
   await expect(form.getByText("+member.add")).toBeVisible();
   await form.getByRole("button", { name: "Add member" }).click();
   await expect(form.getByText(/Applied \(exit code 0\)/)).toBeVisible();
+  await expect(form.getByText("kh serve restarts within about 20 seconds.")).toBeVisible();
 });
 
 for (const theme of ["light", "dark"] as Theme[]) {

@@ -4,6 +4,7 @@ import {
   FINANCE_DOC,
   goInApp,
   MARKDOWN_DOC,
+  openNavigation,
   PDF_DOC,
   SUPERSEDED_DOC,
   test,
@@ -12,9 +13,8 @@ import {
 test.describe("journey 1: employee finds a policy", () => {
   test("Library, Topics, hr, sort, open, read, download", async ({ page }) => {
     await page.goto("/");
-    // The "Library" entry of the navigation list only toggles its children and does not navigate
-    // (page bug, see the report): go there inside the application.
-    await goInApp(page, "/library");
+    await openNavigation(page);
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Library" }).click();
     await expectHeading(page, "Library");
 
     const facets = page.getByRole("navigation", { name: "Library facets" });
