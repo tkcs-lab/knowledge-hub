@@ -85,6 +85,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p17-reader-definers
 
 - worker: CHANGELOG.md changed outside touches (collides with p31); accepted. The worker had no tld CLI; the orchestrator ran roles (none required), scope check and diff review.
+- review: Final security review (blocking): plan 3.9 said revisions retired and decided are shown in History, but kh.retire_pending retires never-approved pending proposals with decided_at set, so a key revoke exposed them to the group. fix-2 edits migration 0024 in place (not on main yet): both definers also require published_authority IS NOT NULL; History approved_by is the e-mail for u: subjects only. Tests fail without the fix (checked). The plan text of 3.9 stays as written.
 
 ## p18-rest-catalog
 
