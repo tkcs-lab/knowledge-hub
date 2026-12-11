@@ -20,6 +20,7 @@ export function DocumentPanel({ doc, authorityRank, onClose }: Props) {
     <Drawer
       opened={doc !== null}
       onClose={onClose}
+      closeButtonProps={{ "aria-label": "Close" }}
       position="right"
       title={doc?.title ?? ""}
       withOverlay={!wide}

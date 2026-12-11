@@ -48,7 +48,7 @@ export function FacetTree({ facets }: { facets: Facets }) {
         renderNode={({ node, expanded, hasChildren, elementProps }) =>
           hasChildren ? (
             <Group gap={4} {...elementProps}>
-              <Text fw={600} size="sm" aria-expanded={expanded}>
+              <Text fw={600} size="sm">
                 {expanded ? "▾" : "▸"} {node.label}
               </Text>
             </Group>
