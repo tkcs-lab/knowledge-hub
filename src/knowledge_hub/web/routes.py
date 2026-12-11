@@ -27,6 +27,7 @@ from knowledge_hub.web.reads import (
     record_detail,
     search_hits,
 )
+from knowledge_hub.web.reviews import review_routes
 from knowledge_hub.web.session import WebContext, build_session_routes
 
 _LIST_FIELDS = frozenset({"labels", "authority", "order"})
@@ -104,4 +105,5 @@ def build_web_routes(web: WebContext, deps: Any, settings: Any) -> list[Route]:
         route("/api/v1/search", search_hits),
         route("/api/v1/datasets", datasets_list),
         route("/api/v1/datasets/{name}/rows", dataset_rows),
+        *[Route(path, fn, methods=[m]) for path, m, fn in review_routes(web, deps, settings)],
     ]
