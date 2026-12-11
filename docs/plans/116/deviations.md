@@ -38,7 +38,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-panel-check
 
-- pending
+- review: none: diff reviewed against the brief, inside touches; the docstring now says eight checks.
 
 ## p8-reader-page
 
