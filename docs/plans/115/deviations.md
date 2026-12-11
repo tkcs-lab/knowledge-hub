@@ -80,7 +80,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p16-web-session
 
-- pending
+- worker: CHANGELOG.md and tests/unit/_web_fakes.py (shared test fakes) were outside touches; accepted. check_write gained an optional key argument. The worker had no tld CLI; the orchestrator ran roles (none required), scope check and diff review.
 
 ## p17-reader-definers
 
