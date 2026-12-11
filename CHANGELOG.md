@@ -6,6 +6,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- REST API v1 content and downloads (plan 115): `GET /api/v1/documents/{id}/content` (Markdown or extracted text with the extraction state, any published or retired revision, at most 1 MiB), `/api/v1/documents/{id}/original` (the original as an attachment with `nosniff` and a sandbox CSP, ETag revalidation, an `original_downloaded` audit event, at most `KH_DOWNLOAD_CONCURRENCY` at once and 429 beyond), `/api/v1/datasets` and `/api/v1/datasets/{name}/rows`; the metric `kh_downloads_total{result}`.
 - REST API v1 reads of the browser application (plan 115): `GET /api/v1/me`, `/api/v1/ui/config`, `/api/v1/facets` and `/api/v1/documents` (filters, five sorts, keyset paging) behind the session cookie, counted in `kh_web_requests_total{route,status}`; with `KH_SESSION_KEY_FILE` set the `kh_review` pool no longer needs `KH_REVIEW_KEY_FILE`.
 - REST API v1 document reads (plan 115): `GET /api/v1/documents/{id}` (the `get_doc` answer without `body`, plus `url`, `superseded_by_title`, `rendition` and `history_count`), `/api/v1/documents/{id}/revisions`, `/api/v1/records/{id}` and `/api/v1/search` (hits with `url`, `mode`); a hidden document answers the same 404 as a missing one.
 - `ui` section in `kh.yaml` (branding and facets, plan 115) and `KH_BRANDING_DIR` for the branding files; see the [configuration reference](docs/reference/configuration.md).
