@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { installTrustedTypes } from "./trustedTypes";
+import { installTrustedTypes, pdfjsScriptUrl } from "./trustedTypes";
 
 type Options = { createHTML: (s: string) => string; createScript: (s: string) => string; createScriptURL: (s: string) => string };
 
@@ -61,5 +61,18 @@ describe("installTrustedTypes", () => {
       },
     });
     expect(() => installTrustedTypes()).not.toThrow();
+  });
+
+  it("pdfjs policy accepts only the exact worker URL of this origin", () => {
+    const createPolicy = vi.fn((_name: string, o: Options) => o);
+    vi.stubGlobal("trustedTypes", { createPolicy });
+    const url = `${window.location.origin}/assets/pdf.worker.min-abc.mjs`;
+    expect(pdfjsScriptUrl(url)).toBe(url);
+    const [name, options] = createPolicy.mock.calls[0] as [string, Options];
+    expect(name).toBe("pdfjs");
+    expect(options.createScriptURL("/assets/pdf.worker.min-abc.mjs")).toBe(url);
+    for (const bad of ["/assets/other.mjs", "https://evil.example/assets/pdf.worker.min-abc.mjs", `${url}?x=1`, "data:text/javascript,1"]) {
+      expect(() => options.createScriptURL(bad)).toThrow("Trusted Types: blocked");
+    }
   });
 });
