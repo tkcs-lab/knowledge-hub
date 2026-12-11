@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Health checks
-The system SHALL serve GET /api/health with a generated_at time and ten independent checks (config, database, migrations, hub, mcp, queue, alerts, indexed, embeddings, directory), each with an id, a status of ok, warn, fail or n/a, and a detail, where one failing check does not stop the others.
+The system SHALL serve GET /api/health with a generated_at time and eight independent checks (config, database, migrations, hub, mcp, queue, embeddings, directory), each with an id, a status of ok, warn, fail or n/a, and a detail, where one failing check does not stop the others.
 
 #### Scenario: Pending migrations
 - **WHEN** shipped migrations are not applied

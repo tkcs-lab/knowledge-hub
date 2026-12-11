@@ -39,7 +39,7 @@ The system SHALL NOT add any ranking, conflict score or second authority model f
 - **THEN** the answer does not name that document
 
 ### Requirement: get_doc returns one section
-The system SHALL let get_doc take a section for a document: the exact heading path of a search hit, or `page:<n>` for a processed original; the answer SHALL hold only the text of the matching chunks of the published revision in order, with the section and its pages named, and SHALL answer "no such section; use a heading_path or page:<n> from a search hit" when nothing matches. A section argument for a record or dataset row SHALL be refused as an invalid argument.
+The system SHALL let get_doc take a section for a document: the exact heading path of a search hit or of a parent heading, or `page:<n>` for a processed original; the answer SHALL hold only the text of the matching chunks of the published revision in order, with the section and its pages named, and SHALL answer "no such section; use a heading_path or page:<n> from a search hit" when nothing matches. A section argument for a record or dataset row SHALL be refused as an invalid argument.
 
 #### Scenario: Section by heading path
 - **WHEN** a caller passes the heading path of a hit as section
