@@ -133,7 +133,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p29-panel-static-removal
 
-- pending
+- worker: Worker had no tld CLI; orchestrator ran roles, scope and diff checks. CHANGELOG.md touched outside touches (accepted; collides with p31).
 
 ## p30-distribution
 
