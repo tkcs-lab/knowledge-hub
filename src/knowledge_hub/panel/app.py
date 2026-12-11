@@ -18,6 +18,9 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
+from knowledge_hub.branding import branding_response
+from knowledge_hub.config import ConfigError
+from knowledge_hub.panel import webui
 from knowledge_hub.panel.api_health import build_health_routes
 from knowledge_hub.panel.api_ops import build_ops_routes
 from knowledge_hub.panel.api_read import build_read_routes
@@ -48,6 +51,7 @@ SECURITY_HEADERS = {
 }
 UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 PUBLIC_PATHS = ("/healthz", "/auth/login", "/auth/callback")
+PUBLIC_PREFIXES = ("/static/", "/assets/", "/branding/")
 
 CallNext = Callable[[Request], Awaitable[Response]]
 
@@ -64,7 +68,8 @@ class ErrorsAndHeadersMiddleware(BaseHTTPMiddleware):
             log.exception("panel request failed: %s %s", request.method, request.url.path)
             response = _error(500, "internal")
         for name, value in SECURITY_HEADERS.items():
-            response.headers[name] = value
+            if name not in response.headers:  # the admin page brings its own nonce policy
+                response.headers[name] = value
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -92,11 +97,11 @@ class AuthGateMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: CallNext) -> Response:
         path = request.url.path
         request.state.email = None
-        if path in PUBLIC_PATHS or path.startswith("/static/"):
+        if path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
             return await call_next(request)
         email = current_admin(request, self.ctx)
         if email is None:
-            if path == "/":
+            if path in webui.ADMIN_ROUTES:
                 return Response(status_code=302, headers={"Location": "/auth/login"})
             if path.startswith("/api/"):
                 return _error(401, "unauthorized", "sign in required")
@@ -156,11 +161,25 @@ def build_panel_app(ctx: PanelContext) -> Starlette:
     async def healthz(request: Request) -> Response:
         return PlainTextResponse("ok")
 
-    async def index(request: Request) -> Response:
-        page = _static_file("index.html")
-        if page is None:
-            return _error(404, "not_found")
-        return FileResponse(page, media_type="text/html")
+    async def admin(request: Request) -> Response:
+        try:
+            config = ctx.load_config()
+        except ConfigError as exc:
+            config = exc
+        return webui.admin_page(ctx.settings.webui_directory, config)
+
+    async def assets(request: Request) -> Response:
+        return webui.asset_response(ctx.settings.webui_directory, request.path_params["path"])
+
+    async def branding(request: Request) -> Response:
+        directory = ctx.settings.branding_directory
+        try:
+            config = ctx.load_config()
+        except ConfigError:
+            return Response(status_code=404)
+        if directory is None:
+            return Response(status_code=404)
+        return await branding_response(request.path_params["name"], config, directory)
 
     async def static(request: Request) -> Response:
         rel = request.path_params["path"]
@@ -174,7 +193,9 @@ def build_panel_app(ctx: PanelContext) -> Starlette:
 
     routes: list[Route] = [
         Route("/healthz", healthz, methods=["GET"]),
-        Route("/", index, methods=["GET"]),
+        *[Route(path, admin, methods=["GET"]) for path in webui.ADMIN_ROUTES],
+        Route("/assets/{path:path}", assets, methods=["GET"]),
+        Route("/branding/{name}", branding, methods=["GET"]),
         Route("/static/{path:path}", static, methods=["GET"]),
     ]
     for builder in ROUTE_BUILDERS:

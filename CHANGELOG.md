@@ -7,6 +7,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 ### Added
 
 - `ui` section in `kh.yaml` (branding and facets, plan 115) and `KH_BRANDING_DIR` for the branding files; see the [configuration reference](docs/reference/configuration.md).
+- The panel serves the admin application build (`KH_PANEL_WEBUI_DIR`, default the packaged `panel/webui/dist`) on its admin routes, with `GET /assets/`, `GET /branding/` and `GET /api/ui/config`; the old `/static/` files stay until the build replaces them.
 
 ### Breaking
 
