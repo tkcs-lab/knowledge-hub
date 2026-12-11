@@ -153,4 +153,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: Scope disposition: every out-of-scope path recorded during the run (CHANGELOG.md, the shared test helpers and the docs touched by several phases) is accepted; the results file shows no reverted phase.
+- final: fix round: 18 fixed, 5 declined
+- final: Fix round declined F14, F19 and F22 (Dockerfile digest pin, action and Playwright pins, image smoke test: protected paths or a Docker build), F21 (a real-hub end-to-end CI job is a feature) and F23 (the report tool's title warning, not repository content).
+- final: Fix round behaviour changes: F2 makes kh serve refuse to start when KH_SESSION_KEY_FILE is set and KH_CURSOR_KEY_FILE is not; F9 makes sync_document refuse a source_url whose scheme is not http or https; F13 answers 413 for a decision body over 16 KiB; F17 only wraps migration 0024 (its checksum changed, harmless while unreleased).
+- final: The orchestrator corrected three doc lines made stale by F2 (docs/guides/runbook.md, docs/reference/configuration.md, CHANGELOG.md) after the fix round.
