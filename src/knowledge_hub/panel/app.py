@@ -23,6 +23,7 @@ from knowledge_hub.panel.api_ops import build_ops_routes
 from knowledge_hub.panel.api_read import build_read_routes
 from knowledge_hub.panel.auth import build_auth_routes, current_admin
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.webpage import asset_response
 
 log = logging.getLogger(__name__)
 audit_log = logging.getLogger("knowledge_hub.panel.audit")
@@ -156,7 +157,7 @@ def build_panel_app(ctx: PanelContext) -> Starlette:
         return webui.admin_page(ctx.settings.webui_directory, config)
 
     async def assets(request: Request) -> Response:
-        return webui.asset_response(ctx.settings.webui_directory, request.path_params["path"])
+        return asset_response(ctx.settings.webui_directory, request.path_params["path"])
 
     async def branding(request: Request) -> Response:
         directory = ctx.settings.branding_directory

@@ -236,6 +236,7 @@ Rehearse the whole cycle on a staging host once; the CI job `distribution` does 
 **Release notes that still apply.**
 
 - Migration 0007 (datasets) needs the NOLOGIN role `kh_bi`; `khctl setup` creates it with the postgres step. BI logins (`kh dataset bi-role`, off unless `KH_BI_ENABLED=true`) reach PostgreSQL only from the BI network; the product publishes no PostgreSQL port, so a BI login needs a network path you add yourself.
+- Migration 0024 (the web application's reader history) creates the indexes `documents_updated_idx` and `documents_labels_idx` on `kh.documents`. The migration runner applies every file in one transaction, where `CREATE INDEX CONCURRENTLY` is not allowed, so each build blocks writes to `kh.documents` (`sync_document` and the other writers wait; reads continue) until it finishes. On a small corpus that is a moment; on a large one run `khctl upgrade` in a quiet window, with the n8n feeds paused.
 - The identity release (OIDC sign-in, directory, hub keys): follow the [identity runbook](runbook-identity.md), "Moving from PrivacyFence".
 - The release that removed Git is a reset, not a migration: see "Cut-over to the unified model" below.
 

@@ -167,6 +167,8 @@ class Settings(BaseSettings):
             self.admin_url = None
         if self.session_key_file is not None and self.session_key_file.is_file():
             self.read_session_key()
+        if self.web_enabled and self.cursor_key_file is None:
+            raise ValueError("KH_CURSOR_KEY_FILE is required when the web application is on")
         if self.converter_url == "":
             self.converter_url = None
         if (self.converter_url is None) != (self.converter_token_file is None):

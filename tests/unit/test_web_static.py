@@ -66,6 +66,7 @@ def test_assets_immutable_and_guarded():
     r = c.get("/assets/app.js")
     assert r.status_code == 200
     assert r.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert r.headers["x-content-type-options"] == "nosniff"
     assert c.get("/assets/missing.js").status_code == 404
     assert c.get("/assets/%2e%2e/index.html").status_code == 404
     assert c.get("/assets/..%2findex.html").status_code == 404

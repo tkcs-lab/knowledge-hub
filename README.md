@@ -66,7 +66,7 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 | Command | Use |
 |---|---|
 | `kh serve` | Run the HTTP app (`/mcp`, the OAuth paths, the web application and its REST API when it is configured, `/healthz` and `/metrics` when `KH_METRICS_TOKEN_FILE` is set) and the job worker. |
-| `kh panel serve` | Run the admin panel (sign-in with `admins` in `kh.yaml`; labels, groups, datasets, pipeline and health). |
+| `kh panel serve` | Run the admin panel and its admin application (sign-in with `admins` in `kh.yaml`; labels, groups, people, datasets, pipeline and health, plus the Processing, Hub keys, Audit and Usage views). |
 | `kh migrate` | Apply the pending SQL migrations as `kh_migrator`. |
 | `kh setup plan` / `kh setup apply` | Check or build the environment from `kh.yaml`: Postgres roles and tables, labels, the authority categories, policies and approvers, the Ollama model, S3. |
 | `kh label`, `kh group`, `kh person` | Manage `kh.yaml` and apply the change. |

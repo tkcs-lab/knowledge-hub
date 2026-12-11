@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from psycopg.rows import dict_row
 
 from knowledge_hub.api.models import DocumentListParams
+from knowledge_hub.links import doc_url
 from knowledge_hub.mcp.errors import KhError, ToolCall
 from knowledge_hub.web.cursor import decode_list_cursor, encode_list_cursor
 
@@ -73,9 +74,10 @@ def _where(call: ToolCall, params: DocumentListParams) -> tuple[list[str], list[
         args.append(sorted(set(labels)))
     if params.prefix and not params.label:
         where.append(
-            "EXISTS (SELECT 1 FROM unnest(d.labels) AS l WHERE left(l, %s) = %s)"
+            "EXISTS (SELECT 1 FROM unnest(d.labels) AS l"
+            " WHERE left(l, %s) = %s AND NOT (l = ANY(%s::text[])))"
         )
-        args += [len(params.prefix), params.prefix]
+        args += [len(params.prefix), params.prefix, sorted(cfg.archived_label_set)]
     if params.source:
         where.append("d.source = %s")
         args.append(params.source)
@@ -133,13 +135,6 @@ def _sort_value(sort: str, row: dict[str, Any]) -> str | None:
     if sort.startswith("title"):
         return row["title_key"]
     return row["review_by"].isoformat() if row["review_by"] is not None else None
-
-
-def _url(call: ToolCall, ident: uuid.UUID) -> str | None:
-    settings = call.deps.settings
-    if not settings.public_url or not settings.web_enabled:
-        return None
-    return f"{settings.public_url.rstrip('/')}/doc/{ident}"
 
 
 async def _revisions(call: ToolCall, rows: list[dict[str, Any]]) -> dict[Any, tuple[Any, str | None]]:
@@ -201,7 +196,7 @@ async def list_documents(
                 "revision": rev["number"] if rev else None,
                 "updated_at": row["updated_at"].isoformat(),
                 "superseded_by": f"doc:{row['superseded_by']}" if row["superseded_by"] is not None else None,
-                "url": _url(call, row["id"]),
+                "url": doc_url(call.deps.settings, row["id"]),
             }
         )
     next_cursor = None

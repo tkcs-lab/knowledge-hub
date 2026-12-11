@@ -432,7 +432,7 @@ class ReviewDetail(Answer):
     document: str
     title: str
     number: int
-    state: str  # review/render.py _facts: rev["state"], the revision lifecycle value
+    state: str  # review/service.py: the revision lifecycle value
     group: str
     approver_group: str
     policy: str
@@ -462,6 +462,6 @@ class DecisionRequest(Request):
 
 
 class DecisionAnswer(Answer):
-    state: str  # review/actions.py: the revision state after the decision
+    state: str  # review/service.py: the revision state after the decision
     revision: str
     number: int

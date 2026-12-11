@@ -331,6 +331,7 @@ def test_review_enabled_and_session_minutes(monkeypatch, tmp_path):
     key = tmp_path / "session.key"
     key.write_bytes(b"s" * 48)
     monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    monkeypatch.setenv("KH_CURSOR_KEY_FILE", str(f))
     assert Settings().web_enabled is True and Settings().review_enabled is True
     monkeypatch.delenv("KH_DB_REVIEW_PASSWORD_FILE")
     assert Settings().review_enabled is False
@@ -437,6 +438,7 @@ def test_web_enabled_needs_oauth_and_key(monkeypatch, tmp_path):
     monkeypatch.setenv("KH_OIDC_CLIENT_ID", "id")
     monkeypatch.setenv("KH_OIDC_CLIENT_SECRET_FILE", str(secret))
     monkeypatch.setenv("KH_OIDC_ALLOWED_DOMAINS", "example.test")
+    monkeypatch.setenv("KH_CURSOR_KEY_FILE", str(secret))
     assert Settings().web_enabled is True
     monkeypatch.delenv("KH_SESSION_KEY_FILE")
     assert Settings().web_enabled is False
@@ -459,3 +461,17 @@ def test_session_settings_bounds(monkeypatch):
     for ok in ("15", "720"):
         monkeypatch.setenv("KH_SESSION_MINUTES", ok)
         assert Settings().session_minutes == int(ok)
+
+
+def test_web_application_needs_the_cursor_key(monkeypatch, tmp_path):
+    key = tmp_path / "session.key"
+    key.write_bytes(b"s" * 48)
+    cursor = tmp_path / "cursor.key"
+    cursor.write_bytes(b"c" * 32)
+    _oauth(monkeypatch)
+    monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    monkeypatch.delenv("KH_CURSOR_KEY_FILE", raising=False)
+    with pytest.raises(ValidationError, match="KH_CURSOR_KEY_FILE is required"):
+        Settings()
+    monkeypatch.setenv("KH_CURSOR_KEY_FILE", str(cursor))
+    assert Settings().web_enabled is True

@@ -7,15 +7,17 @@ import time
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import psycopg
 import pytest
 from starlette.requests import Request
 from starlette.routing import Route
 
 from knowledge_hub.api import models
+from knowledge_hub.app import build_app
 from knowledge_hub.usage import UsageEvent
 from knowledge_hub.web.guard import rest_guard
-from tests.integration.conftest import ADMIN_URL, LABELS, PUBLIC_URL, session_cookie
+from tests.integration.conftest import ADMIN_URL, LABELS, PUBLIC_URL, session_cookie, web_config
 from tests.support.pg import FRESH_DB
 from tests.support.seed import add_doc, add_policy
 
@@ -186,6 +188,25 @@ async def test_archived_labels_are_not_shown(web_client, db):
     client = web_client(["all"])
     body = (await client.get("/api/v1/documents")).json()
     assert body["items"][0]["labels"] == ["product:ember", "topic:a"]
+
+
+async def test_prefix_filter_does_not_match_archived_labels(web_settings, web_deps, db):
+    """A prefix-only filter must not reveal that a readable document carries an archived label."""
+    add_doc(db, title="Only", labels=["secret:plan"])
+    both = add_doc(db, title="Both", labels=["secret:plan", "product:ember"])
+    db.commit()
+    config = web_config(["all"], (), False).model_copy(update={"archived_labels": ["secret:plan"]})
+    deps, _ = web_deps(config)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=build_app(web_settings, deps)),
+        base_url=PUBLIC_URL,
+        headers={"Cookie": session_cookie()},
+    ) as client:
+        res = await client.get("/api/v1/documents", params={"prefix": "secret:"})
+        assert res.status_code == 200, res.text
+        assert res.json()["items"] == []
+        res = await client.get("/api/v1/documents", params={"prefix": "product:"})
+        assert set(_ids(res.json())) == {both}
 
 
 async def test_superseded_hidden(web_client, db):

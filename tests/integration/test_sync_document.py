@@ -103,6 +103,23 @@ async def test_sync_unchanged_creates_no_revision(mcp_client, admin, blobs):
     assert len(blobs.objects) == 1  # the second blob was dropped again
 
 
+async def test_history_after_a_published_update_lists_both_revisions(mcp_client, admin, fresh_db):
+    """The reader's History (kh.document_history) after revision 1 and 2 went through the real flow."""
+    first = await _sync(mcp_client, auto, body="old text")
+    second = await _sync(mcp_client, auto, body="new text")
+    assert (first["number"], second["number"]) == (1, 2)
+    assert [r[:2] for r in _revisions(admin)] == [(1, "retired"), (2, "published")]
+    doc_id = first["id"].removeprefix("doc:")
+    with psycopg.connect(fresh_db.dsn("kh_app", FRESH_DB), autocommit=True) as app:
+        app.execute(
+            "SELECT set_config('kh.audiences', 'all', false),"
+            " set_config('kh.principal_type', 'person', false),"
+            " set_config('kh.sub', 'u:a@example.test', false)"
+        )
+        rows = [r[0] for r in app.execute("SELECT kh.document_history(%s)", (doc_id,)).fetchall()]
+    assert [(r["number"], r["state"]) for r in rows] == [(2, "published"), (1, "retired")]
+
+
 async def test_key_lists_only_own_source_documents(mcp_client, admin):
     first = await _sync(mcp_client, auto, source_revision="r1")
     await _sync(mcp_client, auto, ref="specs/b.md", body="b", source_revision="r2")
@@ -294,6 +311,9 @@ async def test_sync_argument_rules(mcp_client, admin, deps, blobs):
     assert unknown.is_error and unknown.text.endswith(BAD_LABEL)
     date = await mcp_client.call(auto, "sync_document", _args(review_by="2027-13-40"))
     assert date.is_error and date.text.endswith(BAD_ARG.format(name="review_by"))
+    for url in ("javascript:alert(1)", "data:text/html,x", "ftp://h/x", "/relative"):
+        bad = await mcp_client.call(auto, "sync_document", _args(source_url=url))
+        assert bad.is_error and bad.text.endswith(BAD_ARG.format(name="source_url")), url
     deps.settings = deps.settings.model_copy(update={"max_record_bytes": 10})
     big = await mcp_client.call(auto, "sync_document", _args(body="x" * 11))
     assert big.is_error and big.text.endswith(TOO_LARGE)
@@ -301,6 +321,9 @@ async def test_sync_argument_rules(mcp_client, admin, deps, blobs):
     assert human.is_error
     assert _one(admin, "SELECT count(*) FROM kh.documents WHERE source = %s", SOURCE) == (0,)
     assert blobs.objects == {}
+    web = await mcp_client.call(auto, "sync_document",
+                                _args(body="fine", source_url="https://example.test/a"))
+    assert not web.is_error, web.text
 
 
 async def test_sync_links_are_checked(mcp_client, admin):

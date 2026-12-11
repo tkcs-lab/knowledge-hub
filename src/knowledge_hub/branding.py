@@ -50,7 +50,7 @@ def ui_config_answer(cfg: KhConfig) -> dict[str, Any]:
         "logo_url": _url(b.logo),
         "icon_url": _url(b.icon),
         "favicon_url": _url(b.favicon),
-        "font_family": b.font_family or None,
+        "font_family": b.font_family or "",
         "font_url": _url(b.font_file) if b.font_family else None,
         "facets": [{"prefix": f.prefix, "title": f.title} for f in cfg.ui.facets],
     }

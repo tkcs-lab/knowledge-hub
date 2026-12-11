@@ -13,7 +13,9 @@ CREATE FUNCTION kh.document_history(p_doc uuid) RETURNS SETOF jsonb
     SELECT jsonb_build_object(
                'number', r.number, 'title', r.title, 'authority', r.authority,
                'published_authority', r.published_authority, 'state', r.state,
-               'approved_by', CASE WHEN r.decided_by LIKE 'u:%' THEN substr(r.decided_by, 3) ELSE '' END, 'published_at', r.decided_at, 'summary', r.summary,
+               'approved_by',
+               CASE WHEN r.decided_by LIKE 'u:%' THEN substr(r.decided_by, 3) ELSE '' END,
+               'published_at', r.decided_at, 'summary', r.summary,
                'source_revision', r.source_revision, 'sha256', r.sha256,
                'content_type', r.content_type, 'size', r.size)
       FROM kh.document_revisions r

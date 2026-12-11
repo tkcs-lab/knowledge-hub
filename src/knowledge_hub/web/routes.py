@@ -85,7 +85,6 @@ def build_web_routes(web: WebContext, deps: Any, settings: Any) -> list[Route]:
             METRICS.web_request(route, 401)
             return error_response(401, "unauthorized", UNAUTHORIZED)
         answer = ui_config_answer(web.config)
-        answer["font_family"] = answer["font_family"] or ""  # the contract (p1) types it as a string
         METRICS.web_request(route, 200)
         return json_ok(answer)
 

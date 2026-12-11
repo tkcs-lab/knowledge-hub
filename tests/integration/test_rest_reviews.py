@@ -228,6 +228,17 @@ async def test_approver_sees_only_own_groups(rig):
     assert rig.revision(fin["revision_id"])[0] == "pending"
 
 
+async def test_oversized_decision_body_is_413(rig):
+    pending = await rig.submit("hr-docs", "hr", b"proposal body", title="Plan")
+    rev = pending["revision_id"]
+    client = rig.client()
+    good = approve_body(await detail(client, rev))
+    big = await decide(client, rev, {**good, "note": "x" * 20000})
+    assert big.status_code == 413 and big.json()["error"] == "too_large"
+    assert rig.revision(rev)[0] == "pending"
+    assert (await decide(client, rev, good)).status_code == 200
+
+
 async def test_cross_site_approval_is_refused(rig):
     pending = await rig.submit("hr-docs", "hr", b"proposal body", title="Plan")
     rev = pending["revision_id"]
