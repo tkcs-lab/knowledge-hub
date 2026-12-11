@@ -475,3 +475,9 @@ def test_web_application_needs_the_cursor_key(monkeypatch, tmp_path):
         Settings()
     monkeypatch.setenv("KH_CURSOR_KEY_FILE", str(cursor))
     assert Settings().web_enabled is True
+
+
+def test_mcp_audit_log_defaults_to_true(monkeypatch):
+    assert Settings().mcp_audit_log is True
+    monkeypatch.setenv("KH_MCP_AUDIT_LOG", "false")
+    assert Settings().mcp_audit_log is False

@@ -9,7 +9,8 @@ from __future__ import annotations
 import re
 import threading
 
-TOOL_OUTCOMES = frozenset({"ok", "error", "internal", "rate_limited"})
+TOOL_OUTCOMES = frozenset({"ok", "error", "internal", "rate_limited", "denied", "budget"})
+TOOL_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
 REJECTION_CODES = frozenset(
     {
         "bearer_unknown", "bearer_resource", "missing_credentials", "bad_body", "bad_content_length",
@@ -42,6 +43,7 @@ class Metrics:
             self._usage_dropped = 0
             self._directory_age: float | None = None
             self._seconds: dict[str, list[float]] = {}  # tool -> [sum, count]
+            self._buckets: dict[str, list[int]] = {}
             self._renditions: dict[str, int] = {}
             self._conversion = [0.0, 0]  # [sum, count]
             self._uploads: dict[str, int] = {}
@@ -57,6 +59,10 @@ class Metrics:
             acc = self._seconds.setdefault(tool, [0.0, 0])
             acc[0] += seconds
             acc[1] += 1
+            counts = self._buckets.setdefault(tool, [0] * len(TOOL_BUCKETS))
+            for i, bound in enumerate(TOOL_BUCKETS):
+                if seconds <= bound:
+                    counts[i] += 1
 
     def auth_rejection(self, code: str) -> None:
         code = code if code in REJECTION_CODES else "other"
@@ -124,6 +130,7 @@ class Metrics:
             calls = sorted(self._calls.items())
             rejections = sorted(self._rejections.items())
             seconds = sorted(self._seconds.items())
+            buckets = {t: list(c) for t, c in self._buckets.items()}
             failures = sorted(self._write_failures.items())
             renditions = sorted(self._renditions.items())
             conv_sum, conv_count = self._conversion
@@ -167,18 +174,14 @@ class Metrics:
             "Searches answered by keyword only because the embedder failed.",
             [("kh_search_keyword_fallback_total", fallback)],
         )
-        block(
-            "kh_tool_seconds_sum",
-            "counter",
-            "Seconds spent in tool calls.",
-            [(f'kh_tool_seconds_sum{{tool="{_escape(t)}"}}', round(a[0], 6)) for t, a in seconds],
-        )
-        block(
-            "kh_tool_seconds_count",
-            "counter",
-            "Timed tool calls.",
-            [(f'kh_tool_seconds_count{{tool="{_escape(t)}"}}', int(a[1])) for t, a in seconds],
-        )
+        out.append("# HELP kh_tool_seconds Tool call latency.")
+        out.append("# TYPE kh_tool_seconds histogram")
+        for t, a in seconds:
+            for bound, n in zip(TOOL_BUCKETS, buckets.get(t, [0] * len(TOOL_BUCKETS)), strict=True):
+                out.append(f'kh_tool_seconds_bucket{{tool="{_escape(t)}",le="{bound!r}"}} {n}')
+            out.append(f'kh_tool_seconds_bucket{{tool="{_escape(t)}",le="+Inf"}} {int(a[1])}')
+        out.extend(f'kh_tool_seconds_sum{{tool="{_escape(t)}"}} {round(a[0], 6)}' for t, a in seconds)
+        out.extend(f'kh_tool_seconds_count{{tool="{_escape(t)}"}} {int(a[1])}' for t, a in seconds)
         block(
             "kh_renditions_total",
             "counter",

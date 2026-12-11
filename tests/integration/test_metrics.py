@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import re
+from dataclasses import replace
 
 import httpx
 import psycopg
 import pytest
 
 from knowledge_hub.app import build_app
+from knowledge_hub.embed.base import FakeEmbedder
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.metrics import METRICS
 from tests.integration.test_process_revision import (
@@ -50,7 +54,7 @@ def app_settings(app_settings, tmp_path):
 def deps(app_settings, kh_config, app_pool, indexer_pool):
     return Deps(
         settings=app_settings, config=kh_config, app_pool=app_pool, indexer_pool=indexer_pool,
-        bearer=TestBearerResolver(kh_config),
+        embedder=FakeEmbedder(), bearer=TestBearerResolver(kh_config),
     )
 
 
@@ -159,3 +163,31 @@ def test_upload_and_rendition_labels_come_from_fixed_sets():
     text = METRICS.render()
     assert 'result="other"' in text and 'state="other"' in text
     assert "abc" not in text
+
+
+def test_bucket_rows_and_histogram_header():
+    METRICS.tool_call("search", "ok", 0.3)
+    text = METRICS.render()
+    assert "# TYPE kh_tool_seconds histogram" in text
+    assert 'kh_tool_seconds_bucket{tool="search",le="0.25"} 0' in text
+    assert 'kh_tool_seconds_bucket{tool="search",le="0.5"} 1' in text
+    assert 'kh_tool_seconds_bucket{tool="search",le="1.0"} 1' in text
+    assert 'kh_tool_seconds_bucket{tool="search",le="+Inf"} 1' in text
+
+
+async def test_tool_outside_the_allowlist_is_denied(mcp_client):
+    restricted = replace(alice_all, tools=frozenset({"list_labels"}))
+    await mcp_client.call(restricted, "search", {"query": "x"})
+    text = (await scrape(mcp_client.http)).text
+    assert 'kh_tool_calls_total{tool="search",outcome="denied"} 1' in text
+    assert 'kh_tool_seconds_bucket{tool="search",le="+Inf"} 0' not in text
+
+
+async def test_search_writes_one_audit_line(mcp_client, caplog):
+    with caplog.at_level(logging.INFO, logger="knowledge_hub.audit"):
+        res = await mcp_client.call(alice_all, "search", {"query": "quokka secret phrase"})
+    lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "knowledge_hub.audit"]
+    assert len(lines) == 1
+    assert lines[0]["tool"] == "search" and lines[0]["outcome"] == "ok"
+    assert lines[0]["count"] == len(res.data["hits"])
+    assert "quokka" not in caplog.text
