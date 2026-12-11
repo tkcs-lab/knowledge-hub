@@ -12,12 +12,14 @@ from psycopg.rows import dict_row
 
 from knowledge_hub.config import KhConfig
 from knowledge_hub.embed.ollama import EmbeddingError
+from knowledge_hub.links import doc_url
 from knowledge_hub.mcp import errors
 from knowledge_hub.mcp.errors import ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.search.cursor import decode_cursor, encode_cursor
 from knowledge_hub.search.sql import SearchFilters, build_search_query
+from knowledge_hub.settings import Settings
 from knowledge_hub.usage import UsageEvent
 
 log = logging.getLogger(__name__)
@@ -65,7 +67,9 @@ async def _content_types(call: ToolCall, rows: list[dict[str, Any]]) -> dict[Any
         return dict(await cur.fetchall())
 
 
-def _hit(row: dict[str, Any], config: KhConfig, content_type: str | None = None) -> dict[str, Any]:
+def _hit(
+    row: dict[str, Any], config: KhConfig, settings: Settings, content_type: str | None = None
+) -> dict[str, Any]:
     is_doc = row["doc_title"] is not None
     pre = "doc_" if is_doc else "rec_"
     when = None if is_doc else row["rec_occurred_at"]
@@ -96,6 +100,7 @@ def _hit(row: dict[str, Any], config: KhConfig, content_type: str | None = None)
         "page_from": row["page_from"],
         "page_to": row["page_to"],
         "heading_path": row["heading_path"],
+        "url": doc_url(settings, row["document_id"], page=row["page_from"]) if is_doc else None,
     }
 
 
@@ -179,7 +184,9 @@ async def search(
         rows = await cur.fetchall()
     meta = rows[0]  # the statement always returns at least the aggregate row
     types = await _content_types(call, rows)
-    hits = [_hit(r, deps.config, types.get(r["document_id"])) for r in rows if r["id"] is not None]
+    hits = [
+        _hit(r, deps.config, deps.settings, types.get(r["document_id"])) for r in rows if r["id"] is not None
+    ]
     if offset == 0:
         call.events.append(
             UsageEvent.searched(

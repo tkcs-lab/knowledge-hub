@@ -273,3 +273,19 @@ async def test_native_get_doc_adds_content_type_only(mcp_client, seeded_db):
     res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{seeded_db['documents']['all']}"})
     assert res.data["content_type"] == "text/markdown"
     assert "rendition" not in res.data and "original_sha256" not in res.data
+
+
+async def test_get_doc_carries_the_application_link(
+    mcp_client, admin, fresh_db, blobs, app_settings, deps, tmp_path
+):
+    res = await submit_doc(fresh_db, blobs, app_settings, b"# Spec\n\nfirst")
+    ident = f"doc:{res.document_id}"
+    assert (await mcp_client.call(alice_all, "get_doc", {"id": ident})).data["url"] is None
+    session, secret = tmp_path / "session.key", tmp_path / "oidc.secret"
+    session.write_bytes(b"s" * 48)
+    secret.write_text("s")
+    deps.settings = deps.settings.model_copy(update={
+        "public_url": "https://hub.example.test/", "oidc_issuer": "https://idp.example.test",
+        "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session})
+    got = (await mcp_client.call(alice_all, "get_doc", {"id": ident})).data
+    assert got["url"] == f"https://hub.example.test/doc/{res.document_id}"

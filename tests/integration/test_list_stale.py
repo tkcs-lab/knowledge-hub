@@ -50,7 +50,7 @@ async def test_oldest_review_by_first_then_id(mcp_client, stale_docs):
     assert [d["review_by"] for d in docs] == [f"2025-01-0{n}" for n in (1, 2, 3, 3, 5)]
     assert {d["id"] for d in docs} == {f"doc:{i}" for i in stale_docs["all"]}
     assert res.data["next_cursor"] == ""
-    assert set(docs[0]) == {"id", "title", "audience", "labels", "review_by", "stale"}
+    assert set(docs[0]) == {"id", "title", "audience", "labels", "review_by", "stale", "url"}
 
 
 async def test_paging_covers_every_row_once(mcp_client, stale_docs):
@@ -103,3 +103,16 @@ async def test_a_superseded_stale_document_is_not_listed(mcp_client, stale_docs,
     assert not res.is_error, res.text
     assert f"doc:{hidden}" not in _ids(res)
     assert len(_ids(res)) == 4
+
+
+async def test_items_carry_the_application_link_when_it_is_on(mcp_client, stale_docs, deps, tmp_path):
+    first = (await mcp_client.call(alice_all, "list_stale", {})).data["documents"][0]
+    assert first["url"] is None
+    session, secret = tmp_path / "session.key", tmp_path / "oidc.secret"
+    session.write_bytes(b"s" * 48)
+    secret.write_text("s")
+    deps.settings = deps.settings.model_copy(update={
+        "public_url": "https://hub.example.test", "oidc_issuer": "https://idp.example.test",
+        "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session})
+    docs = (await mcp_client.call(alice_all, "list_stale", {})).data["documents"]
+    assert docs[0]["url"] == f"https://hub.example.test/doc/{docs[0]['id'].removeprefix('doc:')}"
