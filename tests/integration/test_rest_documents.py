@@ -165,7 +165,8 @@ async def test_revisions_after_a_move(client_for, db):
             " '{}', '{}', 'authoritative', 'wf-all', 'abc', %s, 'authoritative', %s, %s, %s, 'note',"
             " 'claude_client')",
             (doc, number, blob, sha, f"T{number}", state,
-             None if state == "pending" else "boss@example.test", None if state == "pending" else when, when),
+             None if state == "pending" else "u:boss@example.test",
+             None if state == "pending" else when, when),
         )
     db.execute(
         "UPDATE kh.documents SET published_revision = (SELECT id FROM kh.document_revisions"
