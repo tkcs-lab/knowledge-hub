@@ -18,6 +18,7 @@ class PanelSettings(BaseSettings):
     env: Literal["dev", "test", "prod"] = Field("prod", validation_alias="KH_ENV")
     config_file: Path | None = Field(None, validation_alias="KH_CONFIG_FILE")
     branding_dir: Path | None = Field(None, validation_alias="KH_BRANDING_DIR")
+    webui_dir: Path | None = None
     public_url: str | None = None
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
@@ -66,6 +67,12 @@ class PanelSettings(BaseSettings):
         if self.config_file is not None:
             return self.config_file.parent / "branding"
         return None
+
+    @property
+    def webui_directory(self) -> Path:
+        from knowledge_hub.panel.webui import DEFAULT_DIST
+
+        return self.webui_dir if self.webui_dir is not None else DEFAULT_DIST
 
     @property
     def allowed_domains_tuple(self) -> tuple[str, ...]:

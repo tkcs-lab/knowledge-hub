@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from knowledge_hub.branding import ui_config_answer
 from knowledge_hub.config import ConfigError, KhConfig, governance_digest
 from knowledge_hub.panel import stats
 from knowledge_hub.panel.context import PanelContext
@@ -118,6 +119,9 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
             "config_sha256": _config_sha256(ctx),
         }
 
+    async def ui_config(request: Request, config: KhConfig) -> dict[str, Any]:
+        return ui_config_answer(config)
+
     async def authority(request: Request) -> Response:
         return JSONResponse({"authority": await load_authority(ctx.pool)})
 
@@ -140,6 +144,7 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
 
     return [
         Route("/api/me", me, methods=["GET"]),
+        Route("/api/ui/config", with_config(ui_config), methods=["GET"]),
         Route("/api/labels", with_config(labels), methods=["GET"]),
         Route("/api/groups", with_config(groups), methods=["GET"]),
         Route("/api/authority", authority, methods=["GET"]),
