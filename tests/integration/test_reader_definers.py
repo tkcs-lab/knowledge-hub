@@ -33,14 +33,17 @@ def _doc(admin, ref="guide", state="published") -> str:
     return add_doc(admin, source="drive", source_ref=ref, policy="slow", state=state, revision=False)
 
 
-def _rev(admin, doc, number, state, created="2026-01-01", decided=True) -> str:
+def _rev(admin, doc, number, state, created="2026-01-01", decided=True,
+         never_published=False) -> str:
     sha = hashlib.sha256(f"{doc}{number}".encode()).hexdigest()
     return admin.execute(
         "INSERT INTO kh.document_revisions (document_id, number, blob_key, sha256, size, content_type, title,"
         " policy, digest, state, published_authority, decided_by, decided_at, created_at, summary)"
-        " VALUES (%s, %s, %s, %s, 1, 'text/markdown', %s, 'slow', 'd', %s, 'reference', 'boss@example.test',"
+        " VALUES (%s, %s, %s, %s, 1, 'text/markdown', %s, 'slow', 'd', %s,"
+        " CASE WHEN %s THEN NULL ELSE 'reference' END, CASE WHEN %s THEN NULL ELSE 'u:boss@example.test' END,"
         " CASE WHEN %s THEN %s::timestamptz END, %s::timestamptz, 's')  RETURNING id",
-        (doc, number, f"docs/{doc}/r/{sha}", sha, f"T{number}", state, decided, created, created),
+        (doc, number, f"docs/{doc}/r/{sha}", sha, f"T{number}", state, never_published, never_published,
+         decided, created, created),
     ).fetchone()[0]
 
 
@@ -73,6 +76,34 @@ def test_rejected_stale_and_changes_requested_hidden(admin, fresh_db):
             assert app.execute("SELECT kh.reader_revision(%s, %s)", (doc, n)).fetchone() == (None,)
         got = app.execute("SELECT kh.reader_revision(%s, 5)", (doc,)).fetchone()[0]
         assert set(got) == {"blob_key", "sha256", "content_type", "size", "number", "revision_id"}
+
+
+def test_pending_retired_by_key_revoke_is_not_history(admin, fresh_db):
+    doc = _doc(admin)
+    _rev(admin, doc, 1, "published")
+    _rev(admin, doc, 2, "pending", decided=False, never_published=True)
+    admin.execute("ALTER TABLE kh.document_revisions DISABLE TRIGGER document_revisions_immutable")
+    admin.execute("UPDATE kh.document_revisions SET submitted_by_sub = 'k:gone' WHERE document_id = %s"
+                  " AND number = 2", (doc,))
+    admin.execute("ALTER TABLE kh.document_revisions ENABLE TRIGGER document_revisions_immutable")
+    assert admin.execute("SELECT kh.retire_pending('k:gone')").fetchone() == (1,)
+    assert admin.execute("SELECT state, decided_at IS NOT NULL FROM kh.document_revisions"
+                         " WHERE document_id = %s AND number = 2", (doc,)).fetchone() == ("retired", True)
+    with _app(fresh_db) as app:
+        assert _numbers(app, doc) == [1]
+        assert app.execute("SELECT kh.reader_revision(%s, 2)", (doc,)).fetchone() == (None,)
+
+
+def test_approved_by_is_an_email_for_people_only(admin, fresh_db):
+    doc = _doc(admin)
+    _rev(admin, doc, 1, "published")
+    _rev(admin, doc, 2, "published")
+    admin.execute("UPDATE kh.document_revisions SET decided_by = 'k:a-key' WHERE document_id = %s"
+                  " AND number = 1", (doc,))
+    with _app(fresh_db) as app:
+        rows = {r[0]["number"]: r[0]["approved_by"]
+                for r in app.execute("SELECT kh.document_history(%s)", (doc,)).fetchall()}
+    assert rows == {1: "", 2: "boss@example.test"}
 
 
 def test_decided_at_required(admin, fresh_db):

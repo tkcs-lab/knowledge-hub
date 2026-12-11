@@ -2,8 +2,9 @@
 --
 -- kh_app still has no SELECT on kh.document_revisions or kh.audit_events: the web reader sees revision
 -- history only through these two definers. A revision is shown only when the document is published and
--- readable by the caller's groups, the revision was decided (published or retired) and it was created after
--- the document's last move (before a move the content belonged to another group).
+-- readable by the caller's groups, the revision was really published at some point (published_authority is set
+-- only by a publication; kh.retire_pending also retires never-approved pending proposals with decided_at set,
+-- which must stay hidden) and it was created after the document's last move (before a move the content belonged to another group).
 
 CREATE FUNCTION kh.document_history(p_doc uuid) RETURNS SETOF jsonb
     LANGUAGE sql STABLE SECURITY DEFINER
@@ -12,7 +13,7 @@ CREATE FUNCTION kh.document_history(p_doc uuid) RETURNS SETOF jsonb
     SELECT jsonb_build_object(
                'number', r.number, 'title', r.title, 'authority', r.authority,
                'published_authority', r.published_authority, 'state', r.state,
-               'approved_by', r.decided_by, 'published_at', r.decided_at, 'summary', r.summary,
+               'approved_by', CASE WHEN r.decided_by LIKE 'u:%' THEN substr(r.decided_by, 3) ELSE '' END, 'published_at', r.decided_at, 'summary', r.summary,
                'source_revision', r.source_revision, 'sha256', r.sha256,
                'content_type', r.content_type, 'size', r.size)
       FROM kh.document_revisions r
@@ -21,6 +22,7 @@ CREATE FUNCTION kh.document_history(p_doc uuid) RETURNS SETOF jsonb
                     WHERE d.id = p_doc AND d.state = 'published' AND kh.can_read(d.audience))
        AND r.state IN ('published', 'retired')
        AND r.decided_at IS NOT NULL
+       AND r.published_authority IS NOT NULL
        AND r.created_at > coalesce((SELECT max(a.at) FROM kh.audit_events a
                                      WHERE a.action = 'moved' AND a.target = 'doc:' || p_doc::text),
                                    '-infinity'::timestamptz)
@@ -42,6 +44,7 @@ CREATE FUNCTION kh.reader_revision(p_doc uuid, p_number int) RETURNS jsonb
                     WHERE d.id = p_doc AND d.state = 'published' AND kh.can_read(d.audience))
        AND r.state IN ('published', 'retired')
        AND r.decided_at IS NOT NULL
+       AND r.published_authority IS NOT NULL
        AND r.created_at > coalesce((SELECT max(a.at) FROM kh.audit_events a
                                      WHERE a.action = 'moved' AND a.target = 'doc:' || p_doc::text),
                                    '-infinity'::timestamptz)

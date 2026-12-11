@@ -377,3 +377,26 @@ async def test_dataset_rows_errors(client_for, deals):
     for query in bad:
         res = await client.get("/api/v1/datasets/deals/rows", params=query)
         assert res.status_code == 400 and res.json()["error"] == "bad_request", query
+
+
+async def test_pending_revision_retired_by_key_revoke_is_not_readable(client_for, db):
+    """kh.retire_pending (key revoke) retires never-approved proposals; readers must not see them."""
+    doc = _with_two_revisions(db)
+    pending = b"Compromised key text"
+    sha = hashlib.sha256(pending).hexdigest()
+    SEEDED_BODIES[f"docs/{doc}/rev3/{sha}"] = pending
+    _insert(
+        db, "document_revisions",
+        dict(
+            document_id=doc, number=3, blob_key=f"docs/{doc}/rev3/{sha}", sha256=sha, size=len(pending),
+            content_type="text/markdown", title="Policy", labels=[], supersedes=[], derived_from=[],
+            authority="authoritative", policy="wf-all", digest=sha, state="pending",
+            submitted_by_sub="k:revoked",
+        ),
+    )  # fmt: skip
+    db.commit()
+    assert db.execute("SELECT kh.retire_pending('k:revoked')").fetchone() == (1,)
+    db.commit()
+    client = client_for(["all"])
+    assert (await client.get(f"/api/v1/documents/{doc}/content?revision=3")).status_code == 404
+    assert (await client.get(f"/api/v1/documents/{doc}/original?revision=3")).status_code == 404
