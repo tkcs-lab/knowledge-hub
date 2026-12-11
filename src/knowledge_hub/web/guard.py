@@ -71,7 +71,7 @@ def rest_guard(web: Any, deps: Any, route: str, handler: Handler) -> Callable[[R
     ``handler(call, request, user)`` returns a JSON-able value (answered 200) or a ``Response``.
     """
 
-    async def endpoint(request: Request) -> Response:
+    async def run(request: Request) -> Response:
         if "authorization" in request.headers:
             return _count(route, error_response(401, "unauthorized", UNAUTHORIZED))
         user = await resolve_user(request, web)
@@ -109,5 +109,12 @@ def rest_guard(web: Any, deps: Any, route: str, handler: Handler) -> Callable[[R
         response = result if isinstance(result, Response) else json_ok(result)
         response.headers.setdefault("Cache-Control", "no-store")
         return _count(route, response)
+
+    async def endpoint(request: Request) -> Response:
+        started = time.monotonic()
+        response = await run(request)
+        # One line per request: the route template, never the path, query string or any id (plan 115, 3.19).
+        log.info("rest %s %d %.3fs", route, response.status_code, time.monotonic() - started)
+        return response
 
     return endpoint
