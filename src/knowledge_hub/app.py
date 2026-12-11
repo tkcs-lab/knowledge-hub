@@ -26,6 +26,7 @@ from knowledge_hub.metrics import JOB_STATES, METRICS
 from knowledge_hub.oauth.routes import build_oauth_routes
 from knowledge_hub.review.app import build_review_routes
 from knowledge_hub.settings import Settings
+from knowledge_hub.web.routes import build_web_routes
 
 log = logging.getLogger("knowledge_hub.app")
 
@@ -161,6 +162,8 @@ def build_app(
         routes.append(Route("/metrics", make_metrics_endpoint(settings, deps), methods=["GET"]))
     if settings.oauth_enabled and deps.oauth:
         routes = [*build_oauth_routes(settings, deps.oauth["provider"], deps.oauth["flow"]), *routes]
+    if deps.web is not None:
+        routes = [*build_web_routes(deps.web, deps, settings), *routes]
     review = deps.oauth.get("review") if settings.review_enabled and deps.oauth else None
     if review is not None:
         routes = [*build_review_routes(review), *routes]

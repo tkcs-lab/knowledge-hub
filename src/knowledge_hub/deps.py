@@ -23,6 +23,7 @@ from knowledge_hub.processing.config import ProcessingConfig
 from knowledge_hub.ratelimit import RateLimiter
 from knowledge_hub.review.auth import ReviewContext, load_key
 from knowledge_hub.settings import Settings
+from knowledge_hub.web.session import WebContext
 from knowledge_hub.websession import Signer
 
 log = logging.getLogger("knowledge_hub.deps")
@@ -78,7 +79,7 @@ async def build_deps(
     app_pool = make_app_pool(settings)
     indexer_pool = make_indexer_pool(settings)
     converter = make_converter_client(settings)
-    review_key = load_key(settings.review_key_file) if settings.review_enabled else None
+    review_key = load_key(settings.review_key_file) if settings.review_key_file is not None else None
     review_pool = make_review_pool(settings)
     try:
         await app_pool.open(wait=True)
@@ -116,7 +117,7 @@ async def build_deps(
             processing_config=ProcessingConfig.from_settings(settings),
         )
     membership = MembershipCache(app_pool, config, settings)
-    provider = flow = upstream = review = None
+    provider = flow = upstream = review = web = None
     own_http: httpx.AsyncClient | None = None
     if settings.oauth_enabled:
         http = upstream_http
@@ -155,6 +156,20 @@ async def build_deps(
                 membership=membership,
                 blobs=blobs,
             )
+        if settings.web_enabled:
+            # The browser application: its own redirect URI, the session key and the same pools.
+            web_key = settings.read_session_key()
+            web = WebContext(
+                settings=settings,
+                config=config,
+                signer=Signer(web_key),
+                key=web_key,
+                upstream=upstream_for("/auth/callback"),
+                app_pool=app_pool,
+                review_pool=review_pool,
+                membership=membership,
+                blobs=blobs,
+            )
     resource_url = settings.resource_url if provider is not None else None
     bearer = BearerResolver(app_pool, config, provider, membership, resource_url)
     log.info(
@@ -175,6 +190,7 @@ async def build_deps(
         processing_worker=processing_worker,
         bearer=bearer,
         membership=membership,
+        web=web,
         oauth={"provider": provider, "flow": flow, "upstream": upstream, "http": own_http, "review": review}
         if provider is not None
         else None,

@@ -6,6 +6,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- REST API v1 reads of the browser application (plan 115): `GET /api/v1/me`, `/api/v1/ui/config`, `/api/v1/facets` and `/api/v1/documents` (filters, five sorts, keyset paging) behind the session cookie, counted in `kh_web_requests_total{route,status}`; with `KH_SESSION_KEY_FILE` set the `kh_review` pool no longer needs `KH_REVIEW_KEY_FILE`.
 - `ui` section in `kh.yaml` (branding and facets, plan 115) and `KH_BRANDING_DIR` for the branding files; see the [configuration reference](docs/reference/configuration.md).
 - Browser sign-in for the application (plan 115): `KH_SESSION_KEY_FILE` (at least 32 bytes), `KH_SESSION_MINUTES` (15-720, default 480), `KH_ADMIN_URL` and `KH_DOWNLOAD_CONCURRENCY`; routes `/auth/login`, `/auth/callback` and `/auth/logout` (mounted by a later phase), and the metric `kh_web_signins_total{result}`.
 

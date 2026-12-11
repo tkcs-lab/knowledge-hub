@@ -198,8 +198,8 @@ class Settings(BaseSettings):
     def review_enabled(self) -> bool:
         return (
             self.oauth_enabled
-            and self.review_key_file is not None
             and self.db_review_password_file is not None
+            and (self.review_key_file is not None or self.web_enabled)
         )
 
     @property

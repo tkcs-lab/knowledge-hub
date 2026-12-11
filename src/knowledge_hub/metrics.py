@@ -6,6 +6,7 @@ every other label value is checked against a closed set and falls back to ``othe
 
 from __future__ import annotations
 
+import re
 import threading
 
 TOOL_OUTCOMES = frozenset({"ok", "error", "internal", "rate_limited"})
@@ -19,6 +20,7 @@ WRITE_FAILURE_REASONS = frozenset({"refused"})
 RENDITION_STATES = frozenset({"passed", "degraded", "failed"})
 UPLOAD_RESULTS = frozenset({"ok", "refused", "too_large", "unsupported", "busy", "unavailable"})
 SIGNIN_RESULTS = frozenset({"ok", "refused", "no_access", "error"})
+ROUTE_RE = re.compile(r"^/api/v1/[a-z0-9_/{}]*$")
 JOB_STATES = ("queued", "running", "done", "failed")
 
 
@@ -44,6 +46,7 @@ class Metrics:
             self._uploads: dict[str, int] = {}
             self._keyword_fallback = 0
             self._signins: dict[str, int] = {}
+            self._web_requests: dict[tuple[str, int], int] = {}
 
     def tool_call(self, tool: str, outcome: str, seconds: float) -> None:
         outcome = outcome if outcome in TOOL_OUTCOMES else "error"
@@ -87,6 +90,12 @@ class Metrics:
         with self._lock:
             self._signins[result] = self._signins.get(result, 0) + 1
 
+    def web_request(self, route: str, status: int) -> None:
+        """A REST answer; ``route`` is the registered path template (never a concrete id)."""
+        route = route if ROUTE_RE.fullmatch(route) else "other"
+        with self._lock:
+            self._web_requests[(route, status)] = self._web_requests.get((route, status), 0) + 1
+
     def usage_dropped(self, n: int) -> None:
         with self._lock:
             self._usage_dropped += n
@@ -114,6 +123,7 @@ class Metrics:
             dropped = self._usage_dropped
             fallback = self._keyword_fallback
             signins = sorted(self._signins.items())
+            web_requests = sorted(self._web_requests.items())
             directory_age = self._directory_age
         block(
             "kh_tool_calls_total",
@@ -189,6 +199,15 @@ class Metrics:
             "counter",
             "Browser sign-ins by result.",
             [(f'kh_web_signins_total{{result="{r}"}}', n) for r, n in signins],
+        )
+        block(
+            "kh_web_requests_total",
+            "counter",
+            "REST answers of the browser application by route and status.",
+            [
+                (f'kh_web_requests_total{{route="{_escape(r)}",status="{st}"}}', n)
+                for (r, st), n in web_requests
+            ],
         )
         if directory_age is not None:
             block(
