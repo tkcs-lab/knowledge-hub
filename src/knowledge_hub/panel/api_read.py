@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
+import logging
+import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+import psycopg
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -15,6 +22,20 @@ from knowledge_hub.branding import ui_config_answer
 from knowledge_hub.config import ConfigError, KhConfig, governance_digest
 from knowledge_hub.panel import stats
 from knowledge_hub.panel.context import PanelContext
+
+log = logging.getLogger(__name__)
+
+RENDITION_STATES = ("queued", "running", "passed", "degraded", "failed", "superseded")
+MAX_LIMIT = 200
+DEFAULT_LIMIT = 50
+MAX_DAYS = 180
+DEFAULT_DAYS = 30
+TOP_DOCUMENTS = 10
+FILTER_CHARS = 100
+
+
+class BadQuery(ValueError):
+    """A query parameter that is not valid; answered as 400 ``bad_args``."""
 
 
 def _config_sha256(ctx: PanelContext) -> str | None:
@@ -51,6 +72,196 @@ async def load_policies(pool: Any) -> tuple[list[dict[str, Any]], str | None, st
     policies = [{"name": r[0], **dict(zip(POLICY_COLUMNS, r[1:], strict=True))} for r in rows]
     applied_at = state[1].isoformat() if state and state[1] is not None else None
     return policies, (state[0] if state else None), applied_at
+
+
+def _limit(request: Request) -> int:
+    raw = request.query_params.get("limit")
+    if raw is None:
+        return DEFAULT_LIMIT
+    if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= MAX_LIMIT:
+        raise BadQuery(f"limit must be 1 to {MAX_LIMIT}")
+    return int(raw)
+
+
+def encode_cursor(created_at: datetime, row_id: str) -> str:
+    raw = f"{created_at.astimezone(UTC).isoformat()}|{row_id}"
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def decode_cursor(value: str) -> tuple[datetime, uuid.UUID]:
+    try:
+        raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)).decode()
+        stamp, _, ident = raw.partition("|")
+        at = datetime.fromisoformat(stamp)
+        if at.tzinfo is None:
+            raise ValueError("no zone")
+        return at, uuid.UUID(ident)
+    except (ValueError, binascii.Error, UnicodeError) as exc:
+        raise BadQuery("before is not valid") from exc
+
+
+_RENDITION_SELECT = (
+    "SELECT r.id, r.document_id, d.title, d.audience, r.state, rv.content_type, r.created_at,"
+    " r.finished_at, r.quality, r.diagnostics, r.versions, r.accepted_by"
+    " FROM kh.renditions r JOIN kh.documents d ON d.id = r.document_id"
+    " LEFT JOIN LATERAL (SELECT v.content_type FROM kh.document_revisions v"
+    " WHERE v.document_id = r.document_id AND v.sha256 = r.sha256 LIMIT 1) rv ON true"
+)
+
+
+def _rendition(row: tuple[Any, ...]) -> dict[str, Any]:
+    rid, doc, title, group, state, ctype, created, finished, quality, diagnostics, versions, accepted = row
+    quality, diagnostics = quality or {}, diagnostics or {}
+    errors = [
+        {"category": str(e.get("category", "")), "message": str(e.get("message", ""))}
+        for e in diagnostics.get("errors") or []
+        if isinstance(e, dict)
+    ]
+    return {
+        "id": str(rid),
+        "document": f"doc:{doc}",
+        "title": title,
+        "group": group,
+        "state": state,
+        "content_type": ctype,
+        "created_at": _iso(created),
+        "finished_at": _iso(finished),
+        "reasons": list(quality.get("reasons") or []),
+        "metrics": quality.get("metrics") or {},
+        "diagnostics_errors": errors,
+        "versions": versions or {},
+        "accepted_by": accepted,
+    }
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.astimezone(UTC).isoformat() if value is not None else None
+
+
+async def list_renditions(
+    pool: Any, state: str | None, doc: uuid.UUID | None, limit: int, before: tuple[datetime, uuid.UUID] | None
+) -> dict[str, Any]:
+    where, params = [], []
+    if state is not None:
+        where.append("r.state = %s")
+        params.append(state)
+    if doc is not None:
+        where.append("r.document_id = %s")
+        params.append(doc)
+    if before is not None:
+        where.append("(r.created_at, r.id) < (%s, %s)")
+        params.extend(before)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
+    async with stats._read(pool) as conn:
+        cur = await conn.execute(
+            f"{_RENDITION_SELECT}{clause} ORDER BY r.created_at DESC, r.id DESC LIMIT %s",  # noqa: S608
+            [*params, limit + 1],
+        )
+        rows = await cur.fetchall()
+    items = [_rendition(r) for r in rows[:limit]]
+    nxt = encode_cursor(rows[limit - 1][6], str(rows[limit - 1][0])) if len(rows) > limit else None
+    return {"items": items, "next": nxt}
+
+
+async def get_rendition(pool: Any, rendition: uuid.UUID) -> dict[str, Any] | None:
+    async with stats._read(pool) as conn:
+        cur = await conn.execute(f"{_RENDITION_SELECT} WHERE r.id = %s", (rendition,))  # noqa: S608
+        row = await cur.fetchone()
+    return None if row is None else _rendition(row)
+
+
+async def list_audit(
+    pool: Any, since: date | None, action: str | None, target: str | None, before: int | None, limit: int
+) -> dict[str, Any]:
+    where, params = [], []
+    for clause, value in (
+        ("at >= %s", since), ("action = %s", action), ("target = %s", target), ("id < %s", before),
+    ):
+        if value is not None:
+            where.append(clause)
+            params.append(value)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
+    async with stats._read(pool) as conn:
+        cur = await conn.execute(
+            "SELECT id, at, actor_sub, actor_type, action, target, policy, detail"  # noqa: S608
+            f" FROM kh.audit_events{clause} ORDER BY id DESC LIMIT %s",
+            [*params, limit + 1],
+        )
+        rows = await cur.fetchall()
+    items = [
+        {
+            "id": r[0], "at": _iso(r[1]), "actor_sub": r[2], "actor_type": r[3], "action": r[4],
+            "target": r[5], "policy": r[6], "detail": r[7] or {},
+        }
+        for r in rows[:limit]
+    ]
+    return {"items": items, "next": str(items[-1]["id"]) if len(rows) > limit else None}
+
+
+async def usage(pool: Any, days: int) -> dict[str, Any]:
+    """Counts per day and for the most opened documents; never a query text and never ``who``."""
+    async with stats._read(pool) as conn:
+        cur = await conn.execute(
+            "SELECT (at AT TIME ZONE 'UTC')::date AS day,"
+            " count(*) FILTER (WHERE kind = 'search'), count(*) FILTER (WHERE kind = 'open'),"
+            " count(DISTINCT who) FROM kh.usage_events"
+            " WHERE at >= now() - make_interval(days => %s) GROUP BY 1 ORDER BY 1 DESC",
+            (days,),
+        )
+        per_day = await cur.fetchall()
+        cur = await conn.execute(
+            "SELECT substr(e.owner_keys[1], 5)::uuid AS doc, count(*) AS opens FROM kh.usage_events e"
+            " WHERE e.kind = 'open' AND e.owner_keys[1] LIKE 'doc:%%'"
+            " AND e.at >= now() - make_interval(days => %s)"
+            " GROUP BY 1 ORDER BY opens DESC, doc LIMIT %s",
+            (days, TOP_DOCUMENTS),
+        )
+        tops = await cur.fetchall()
+        titles: dict[Any, str] = {}
+        if tops:
+            cur = await conn.execute(
+                "SELECT id, title FROM kh.documents WHERE id = ANY(%s)", ([t[0] for t in tops],)
+            )
+            titles = dict(await cur.fetchall())
+    return {
+        "days": [
+            {"day": d.isoformat(), "searches": s, "opens": o, "people": p} for d, s, o, p in per_day
+        ],
+        "top_documents": [
+            {"id": f"doc:{doc}", "title": titles.get(doc, ""), "opens": n} for doc, n in tops
+        ],
+    }
+
+
+_KEYS_SQL = (
+    "SELECT id, name, audience, tools, policy, created_by, created_at, expires_at, last_used_at, revoked_at"
+    " FROM kh.api_keys ORDER BY created_at, id"
+)
+
+
+def _read_keys(dsn: str) -> list[tuple[Any, ...]]:
+    with psycopg.connect(dsn, autocommit=True, connect_timeout=5) as conn:
+        conn.execute("SET statement_timeout = '5s'")
+        conn.execute("SET default_transaction_read_only = on")
+        return conn.execute(_KEYS_SQL).fetchall()
+
+
+async def list_keys(ctx: PanelContext) -> dict[str, Any] | None:
+    """The hub keys without ``secret_sha256``; ``None`` without a migrator password file."""
+    hub = ctx.hub_settings
+    if hub is None or hub.db_migrator_password_file is None:
+        return None
+    rows = await asyncio.to_thread(_read_keys, hub.dsn("migrator"))
+    return {
+        "items": [
+            {
+                "id": r[0], "name": r[1], "group": r[2], "tools": list(r[3]), "policy": r[4],
+                "created_by": r[5], "created_at": _iso(r[6]), "expires_at": _iso(r[7]),
+                "last_used_at": _iso(r[8]), "revoked_at": _iso(r[9]),
+            }
+            for r in rows
+        ]
+    }
 
 
 def _error(status: int, code: str, detail: str = "") -> JSONResponse:
@@ -142,7 +353,84 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
     async def pipeline(request: Request) -> Response:
         return JSONResponse(await stats.pipeline(ctx.pool))
 
+    def guarded(
+        handler: Callable[[Request], Awaitable[Response]],
+    ) -> Callable[[Request], Awaitable[Response]]:
+        async def endpoint(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except BadQuery as exc:
+                return _error(400, "bad_args", str(exc))
+            except (psycopg.Error, OSError):
+                log.exception("panel read failed: %s", request.url.path)
+                return JSONResponse({"error": "unavailable"}, status_code=503)
+
+        return endpoint
+
+    async def renditions(request: Request) -> Response:
+        q = request.query_params
+        state = q.get("state")
+        if state is not None and state not in RENDITION_STATES:
+            raise BadQuery("state is not valid")
+        doc = None
+        if q.get("doc"):
+            raw = q["doc"].removeprefix("doc:")
+            try:
+                doc = uuid.UUID(raw)
+            except ValueError as exc:
+                raise BadQuery("doc is not valid") from exc
+        before = decode_cursor(q["before"]) if q.get("before") else None
+        return JSONResponse(await list_renditions(ctx.pool, state, doc, _limit(request), before))
+
+    async def rendition(request: Request) -> Response:
+        try:
+            rid = uuid.UUID(request.path_params["id"])
+        except ValueError:
+            return _error(404, "not_found")
+        found = await get_rendition(ctx.pool, rid)
+        return _error(404, "not_found") if found is None else JSONResponse(found)
+
+    async def keys(request: Request) -> Response:
+        answer = await list_keys(ctx)
+        if answer is None:
+            return JSONResponse({"error": "unavailable"}, status_code=503)
+        return JSONResponse(answer)
+
+    async def audit_events(request: Request) -> Response:
+        q = request.query_params
+        since = None
+        if q.get("since"):
+            try:
+                since = date.fromisoformat(q["since"][:10]) if len(q["since"]) >= 10 else None
+                if since is None:
+                    raise ValueError
+            except ValueError as exc:
+                raise BadQuery("since is not valid") from exc
+        before = None
+        if q.get("before"):
+            if not q["before"].isascii() or not q["before"].isdigit() or int(q["before"]) > 2**62:
+                raise BadQuery("before is not valid")
+            before = int(q["before"])
+        action, target = q.get("action") or None, q.get("target") or None
+        if any(v is not None and len(v) > FILTER_CHARS for v in (action, target)):
+            raise BadQuery("filter is too long")
+        return JSONResponse(await list_audit(ctx.pool, since, action, target, before, _limit(request)))
+
+    async def usage_counts(request: Request) -> Response:
+        raw = request.query_params.get("days")
+        days = DEFAULT_DAYS
+        if raw is not None:
+            if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= MAX_DAYS:
+                raise BadQuery(f"days must be 1 to {MAX_DAYS}")
+            days = int(raw)
+        return JSONResponse(await usage(ctx.pool, days))
+
     return [
+        Route("/api/renditions", guarded(renditions), methods=["GET"]),
+        Route("/api/renditions/{id}", guarded(rendition), methods=["GET"]),
+        Route("/api/keys", guarded(keys), methods=["GET"]),
+        Route("/api/audit", guarded(audit_events), methods=["GET"]),
+        Route("/api/usage", guarded(usage_counts), methods=["GET"]),
         Route("/api/me", me, methods=["GET"]),
         Route("/api/ui/config", with_config(ui_config), methods=["GET"]),
         Route("/api/labels", with_config(labels), methods=["GET"]),

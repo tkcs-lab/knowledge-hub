@@ -1,0 +1,240 @@
+"""The renditions, keys, audit and usage reads against a real database (plan 115, 3.14)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import psycopg
+import pytest
+
+from knowledge_hub.config import GroupConfig, KhConfig
+from knowledge_hub.panel.app import build_panel_app
+from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.settings import PanelSettings
+from knowledge_hub.settings import Settings
+from tests.support.pg import FRESH_DB
+from tests.support.seed import add_doc, add_usage
+
+pytestmark = pytest.mark.integration
+
+SECRET_TEXT = "EXTRACTED-TEXT-MUST-NOT-LEAK"
+QUERY_TEXT = "confidential search words"
+T0 = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+
+
+def _config() -> KhConfig:
+    return KhConfig(
+        people={"alice": "alice@example.test"},
+        groups={"all": GroupConfig(members=["alice"], approvers=["alice"])},
+    )
+
+
+def _rendition(conn, doc, sha, state, created, reasons=(), accepted_by=None):
+    rid = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, versions,"
+        " quality, diagnostics, artifacts, created_at, finished_at, accepted_by)"
+        " VALUES (%s, %s, %s, %s, 'docling', %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s)",
+        (
+            rid, doc, sha, f"h-{rid}", state, json.dumps({"docling": "2.1"}),
+            json.dumps({"reasons": list(reasons), "metrics": {"chunks": 3}}),
+            json.dumps({"errors": [{"category": "ocr", "message": "ocr failed"}], "seconds": 1.5}),
+            json.dumps({"markdown": {"key": SECRET_TEXT, "sha256": "x", "size": 1}}),
+            created, created + timedelta(seconds=5), accepted_by,
+        ),
+    )
+    return rid
+
+
+@pytest.fixture
+def seeded(fresh_db):
+    ids: dict = {}
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('all')")
+        ids["doc"] = add_doc(conn, title="Annual report", body="the body")
+        sha = conn.execute(
+            "SELECT sha256 FROM kh.document_revisions WHERE document_id = %s", (ids["doc"],)
+        ).fetchone()[0]
+        ids["failed1"] = _rendition(conn, ids["doc"], sha, "failed", T0, ["timeout_total"])
+        later = T0 + timedelta(minutes=1)
+        ids["failed2"] = _rendition(conn, ids["doc"], sha, "failed", later, ["converter_error"])
+        ids["passed"] = _rendition(conn, ids["doc"], sha, "passed", T0 + timedelta(minutes=2))
+        # usage: two people, one search with a query text, opens of the document
+        add_usage(conn, who="a" * 32, query=QUERY_TEXT, at=datetime.now(UTC))
+        add_usage(conn, who="b" * 32, query="other words", at=datetime.now(UTC))
+        for who in ("a" * 32, "a" * 32, "b" * 32):
+            add_usage(conn, kind="open", who=who, query=None, min_authority=None,
+                      owner_keys=[f"doc:{ids['doc']}"], at=datetime.now(UTC))
+        add_usage(conn, who="c" * 32, query="ancient", at=datetime.now(UTC) - timedelta(days=100))
+        # audit events
+        for action, target, days in (("signed_in", "u:a@example.test", 0), ("admin_op", "label.add", 0),
+                                     ("admin_op", "label.remove", 5), ("published", "doc:x", 40)):
+            conn.execute(
+                "INSERT INTO kh.audit_events (at, actor_sub, actor_type, action, target, policy, detail)"
+                " VALUES (now() - make_interval(days => %s), 'u:a@example.test', 'admin', %s, %s, '',"
+                " %s::jsonb)", (days, action, target, json.dumps({"args": ["name"]})),
+            )
+        # keys
+        conn.execute(
+            "INSERT INTO kh.api_keys (id, secret_sha256, name, audience, tools, created_by)"
+            " VALUES ('abcdefghij', decode(repeat('ab', 32), 'hex'), 'n8n feed', 'all',"
+            " ARRAY['search'], 'admin@example.test')"
+        )
+        conn.commit()
+    return ids
+
+
+def _client(ctx):
+    transport = httpx.ASGITransport(app=build_panel_app(ctx))
+    return httpx.AsyncClient(transport=transport, base_url="http://panel.test")
+
+
+def _ctx(indexer_pool, tmp_path, hub_settings=None):
+    cfg_file = tmp_path / "kh.yaml"
+    cfg_file.write_text("")
+    return PanelContext(
+        settings=PanelSettings(env="dev", config_file=cfg_file, dev_admin="admin@example.test"),
+        signer=None, upstream=None, load_config=_config, pool=indexer_pool, hub_settings=hub_settings,
+    )
+
+
+@pytest.fixture
+async def client(indexer_pool, tmp_path):
+    async with _client(_ctx(indexer_pool, tmp_path)) as c:
+        yield c
+
+
+@pytest.fixture
+async def keys_client(indexer_pool, tmp_path, fresh_db):
+    pw = tmp_path / "migrator.pw"
+    pw.write_text("unused-with-trust\n")
+    hub = Settings(db_host=str(fresh_db.sock), db_port=5432, db_name=FRESH_DB, db_migrator_password_file=pw)
+    async with _client(_ctx(indexer_pool, tmp_path, hub)) as c:
+        yield c
+
+
+# ---- renditions ----
+
+
+async def test_failed_renditions_listed(seeded, client):
+    r = await client.get("/api/renditions?state=failed")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    body = r.json()
+    assert [i["id"] for i in body["items"]] == [seeded["failed2"], seeded["failed1"]]
+    item = body["items"][0]
+    assert item["reasons"] == ["converter_error"]
+    assert item["metrics"] == {"chunks": 3}
+    assert item["diagnostics_errors"] == [{"category": "ocr", "message": "ocr failed"}]
+    assert item["versions"] == {"docling": "2.1"}
+    assert item["document"] == f"doc:{seeded['doc']}"
+    assert (item["title"], item["group"]) == ("Annual report", "all")
+    assert item["content_type"] == "text/markdown" and item["state"] == "failed"
+    assert item["accepted_by"] is None and item["created_at"] and item["finished_at"]
+    assert body["next"] is None
+    assert SECRET_TEXT not in r.text and "artifacts" not in item
+
+
+async def test_renditions_filter_by_document_and_state(seeded, client):
+    everything = (await client.get(f"/api/renditions?doc=doc:{seeded['doc']}")).json()["items"]
+    assert len(everything) == 3
+    unknown = "doc:00000000-0000-0000-0000-000000000000"
+    assert (await client.get(f"/api/renditions?doc={unknown}")).json()["items"] == []
+    passed = (await client.get("/api/renditions?state=passed")).json()["items"]
+    assert [i["state"] for i in passed] == ["passed"]
+
+
+async def test_renditions_paginate_with_next_and_before(seeded, client):
+    first = (await client.get("/api/renditions?limit=2")).json()
+    assert [i["id"] for i in first["items"]] == [seeded["passed"], seeded["failed2"]]
+    assert first["next"]
+    second = (await client.get(f"/api/renditions?limit=2&before={first['next']}")).json()
+    assert [i["id"] for i in second["items"]] == [seeded["failed1"]]
+    assert second["next"] is None
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["before=%%%", "before=Zm9v", "limit=0", "limit=201", "limit=x", "state=nope", "doc=doc:nope"],
+)
+async def test_renditions_refuse_bad_parameters(seeded, client, query):
+    assert (await client.get(f"/api/renditions?{query}")).status_code == 400
+
+
+async def test_one_rendition(seeded, client):
+    r = await client.get(f"/api/renditions/{seeded['failed1']}")
+    assert r.status_code == 200 and r.json()["reasons"] == ["timeout_total"]
+    assert SECRET_TEXT not in r.text
+    assert (await client.get(f"/api/renditions/{uuid.uuid4()}")).status_code == 404
+    assert (await client.get("/api/renditions/not-a-uuid")).status_code == 404
+
+
+# ---- keys ----
+
+
+async def test_keys_without_secret_hash(seeded, keys_client):
+    r = await keys_client.get("/api/keys")
+    assert r.status_code == 200
+    [item] = r.json()["items"]
+    assert set(item) == {
+        "id", "name", "group", "tools", "policy", "created_by", "created_at", "expires_at",
+        "last_used_at", "revoked_at",
+    }
+    assert (item["id"], item["name"]) == ("abcdefghij", "n8n feed")
+    assert (item["group"], item["tools"]) == ("all", ["search"])
+    assert "secret" not in r.text and "abababab" not in r.text
+
+
+async def test_keys_unavailable_without_a_migrator_password_file(seeded, client):
+    r = await client.get("/api/keys")
+    assert r.status_code == 503 and r.json() == {"error": "unavailable"}
+
+
+# ---- audit ----
+
+
+async def test_audit_filters_and_keyset(seeded, client):
+    everything = (await client.get("/api/audit")).json()["items"]
+    assert [i["action"] for i in everything].count("admin_op") == 2
+    ops = (await client.get("/api/audit?action=admin_op")).json()["items"]
+    assert {i["target"] for i in ops} == {"label.add", "label.remove"}
+    assert ops[0]["actor_type"] == "admin" and ops[0]["detail"] == {"args": ["name"]}
+    one = (await client.get("/api/audit?action=admin_op&target=label.add")).json()["items"]
+    assert [i["target"] for i in one] == ["label.add"]
+    since = (datetime.now(UTC) - timedelta(days=10)).date().isoformat()
+    recent = (await client.get(f"/api/audit?since={since}")).json()["items"]
+    assert "published" not in {i["action"] for i in recent}
+    page = (await client.get("/api/audit?action=admin_op&limit=1")).json()
+    assert len(page["items"]) == 1 and page["next"] == str(page["items"][0]["id"])
+    older = (await client.get(f"/api/audit?action=admin_op&limit=1&before={page['next']}")).json()
+    assert [i["target"] for i in older["items"]] == ["label.add"] and older["next"] is None
+
+
+@pytest.mark.parametrize("query", ["since=yesterday", "before=-1", "before=x", "limit=0", "limit=201"])
+async def test_audit_refuses_bad_parameters(seeded, client, query):
+    assert (await client.get(f"/api/audit?{query}")).status_code == 400
+
+
+# ---- usage ----
+
+
+async def test_usage_without_query_text(seeded, client):
+    r = await client.get("/api/usage")
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"days", "top_documents"}
+    today = body["days"][0]
+    assert today == {"day": datetime.now(UTC).date().isoformat(), "searches": 2, "opens": 3, "people": 2}
+    assert body["top_documents"] == [{"id": f"doc:{seeded['doc']}", "title": "Annual report", "opens": 3}]
+    for forbidden in (QUERY_TEXT, "other words", "a" * 32, "b" * 32, "query", "who"):
+        assert forbidden not in r.text
+
+
+async def test_usage_window(seeded, client):
+    assert len((await client.get("/api/usage?days=1")).json()["days"]) == 1
+    wide = (await client.get("/api/usage?days=180")).json()["days"]
+    assert len(wide) == 2  # the 100 day old search is inside the widest window
+    assert (await client.get("/api/usage?days=0")).status_code == 400
+    assert (await client.get("/api/usage?days=181")).status_code == 400
