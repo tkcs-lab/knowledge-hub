@@ -7,17 +7,16 @@ absent in a plain checkout. Page head and headers come from ``knowledge_hub.webp
 from __future__ import annotations
 
 import base64
-import os
 import secrets
 from pathlib import Path
 from typing import Any
 
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from knowledge_hub.branding import branding_response, ui_config_answer
-from knowledge_hub.webpage import page_headers, render_page
+from knowledge_hub.webpage import asset_response, dist_file, page_headers, render_page
 
 INDEX_PAGE = "index.html"
 CLIENT_ROUTES = (
@@ -34,25 +33,6 @@ CLIENT_ROUTES = (
     "/rec/{rest:path}",
     "/profile",
 )
-IMMUTABLE = "public, max-age=31536000, immutable"
-
-
-def dist_file(directory: Path, rel: str) -> Path | None:
-    """A regular file below ``directory`` (realpath guard), or None."""
-    if "\x00" in rel:
-        return None
-    base = os.path.realpath(directory)
-    full = os.path.realpath(os.path.join(base, rel))
-    if os.path.commonpath([base, full]) != base or not os.path.isfile(full):
-        return None
-    return Path(full)
-
-
-def asset_response(directory: Path, rel: str) -> Response:
-    found = dist_file(directory / "assets", rel)
-    if found is None:
-        return JSONResponse({"error": "not_found", "detail": ""}, status_code=404)
-    return FileResponse(found, headers={"Cache-Control": IMMUTABLE})
 
 
 def client_page(directory: Path, config: Any) -> Response:
