@@ -104,7 +104,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p22-rest-reviews
 
-- pending
+- worker: CHANGELOG.md was outside touches (collides with p31); accepted. The worker had no tld CLI; the orchestrator ran roles (none required), scope check and diff review. Orchestrator note: the fresh sign-in rule compares the session iat with KH_REVIEW_SESSION_MINUTES, as in the HTML page.
 
 ## p23-web-static
 
