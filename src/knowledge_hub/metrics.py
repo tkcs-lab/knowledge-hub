@@ -41,6 +41,7 @@ class Metrics:
             self._renditions: dict[str, int] = {}
             self._conversion = [0.0, 0]  # [sum, count]
             self._uploads: dict[str, int] = {}
+            self._keyword_fallback = 0
 
     def tool_call(self, tool: str, outcome: str, seconds: float) -> None:
         outcome = outcome if outcome in TOOL_OUTCOMES else "error"
@@ -75,6 +76,10 @@ class Metrics:
         with self._lock:
             self._uploads[result] = self._uploads.get(result, 0) + 1
 
+    def search_keyword_fallback(self) -> None:
+        with self._lock:
+            self._keyword_fallback += 1
+
     def usage_dropped(self, n: int) -> None:
         with self._lock:
             self._usage_dropped += n
@@ -100,6 +105,7 @@ class Metrics:
             conv_sum, conv_count = self._conversion
             uploads = sorted(self._uploads.items())
             dropped = self._usage_dropped
+            fallback = self._keyword_fallback
             directory_age = self._directory_age
         block(
             "kh_tool_calls_total",
@@ -127,6 +133,12 @@ class Metrics:
             "counter",
             "Usage events dropped before they were stored.",
             [("kh_usage_events_dropped_total", dropped)],
+        )
+        block(
+            "kh_search_keyword_fallback_total",
+            "counter",
+            "Searches answered by keyword only because the embedder failed.",
+            [("kh_search_keyword_fallback_total", fallback)],
         )
         block(
             "kh_tool_seconds_sum",

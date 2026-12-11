@@ -12,6 +12,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- `search` falls back to keyword-only results when the embedder fails or takes longer than 3 s, answers `mode` (`hybrid` or `keyword`) and counts the fallback in `kh_search_keyword_fallback_total`.
 - Reader Search (four presets, authority and label filters, highlighted snippets with page and heading links, a notice when only keyword search ran), the read-only record view and the dataset list and rows pages with column filter, sort and `as_of` (unified UI, p9).
 - Admin app Groups, People, Labels and Datasets pages with every group, member, approver, person, label and dataset operation (preview, then apply), the facet labels marked and the dataset `set_choices`, history and `max_outdated_percent` settings.
 - Reader Home and Library in the new web application: facet tree, document table with filters and sorting, and a document panel (unified UI, p6).
