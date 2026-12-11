@@ -87,3 +87,43 @@ async def test_unauthorized_is_logged_too(patched, caplog):
     [rec] = _records(caplog)
     assert rec.getMessage().startswith(f"rest {ROUTE} 401 ")
     assert "doc-1234" not in rec.getMessage()
+
+
+async def test_rate_limited_is_logged_too(patched, caplog):
+    async def resolve(request, web):
+        return USER
+
+    patched.setattr(guard, "resolve_user", resolve)
+
+    class Refusing:
+        def allow(self, key, now):
+            return False, 7
+
+    async def handler(call, request, user):
+        raise AssertionError("not reached")
+
+    endpoint = guard.rest_guard(WEB, SimpleNamespace(ratelimiter=Refusing()), ROUTE, handler)
+    with caplog.at_level(logging.INFO, logger=guard.__name__):
+        response = await endpoint(_request("/api/v1/documents/doc-1234"))
+    assert response.status_code == 429
+    [rec] = _records(caplog)
+    assert rec.getMessage().startswith(f"rest {ROUTE} 429 ")
+    assert "doc-1234" not in rec.getMessage()
+
+
+async def test_a_failing_handler_logs_a_500_line(patched, caplog):
+    async def resolve(request, web):
+        return USER
+
+    patched.setattr(guard, "resolve_user", resolve)
+
+    async def handler(call, request, user):
+        raise RuntimeError("boom doc-1234")
+
+    endpoint = guard.rest_guard(WEB, DEPS, ROUTE, handler)
+    with caplog.at_level(logging.INFO, logger=guard.__name__):
+        response = await endpoint(_request("/api/v1/documents/doc-1234"))
+    assert response.status_code == 500
+    lines = [r.getMessage() for r in _records(caplog) if r.levelno == logging.INFO]
+    assert len(lines) == 1 and lines[0].startswith(f"rest {ROUTE} 500 ")
+    assert "doc-1234" not in lines[0] and "secret-query" not in lines[0]
