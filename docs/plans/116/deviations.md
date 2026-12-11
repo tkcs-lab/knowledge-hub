@@ -5,7 +5,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-audit-metrics
 
-- pending
+- worker: tool_guard reads deps.settings through getattr and skips the audit line when missing, because stub deps in two unit tests carry no settings; audit calls go through a local audit() helper.
+- review: Diff reviewed against the brief: inside touches, no protected path, no test weakened; no required roles at implement_phase for this diff.
 
 ## p2-weblogin
 
