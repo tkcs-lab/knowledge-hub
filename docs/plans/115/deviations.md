@@ -120,7 +120,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p26-panel-reads-audit
 
-- pending
+- worker: CHANGELOG.md was outside touches (collides with p31); accepted. The worker had no tld CLI; the orchestrator ran roles (none required), scope check and diff review.
 
 ## p27-build-image-ci
 
