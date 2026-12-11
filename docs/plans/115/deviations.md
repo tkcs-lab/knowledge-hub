@@ -141,7 +141,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p31-retirement
 
-- pending
+- gate: Worker had no tld CLI; orchestrator ran the spec and sysml archive, validate, render and docs-index steps. Spec validation failed after the archive (web-ui Purpose placeholder; two requirements over 500 characters in knowledge-governance and mcp-search-and-read); the orchestrator set the Purpose and moved the extra sentences into scenarios. Open: stale comment in api/models.py names review/render.py.
 
 ## Final review
 
