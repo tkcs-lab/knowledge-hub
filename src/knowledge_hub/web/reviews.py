@@ -32,6 +32,7 @@ CHANGED = "This proposal changed since you opened it. Reload to see the new vers
 AUTHORITY_ABOVE = "authority above the policy maximum"
 EXTRACTION_UNUSABLE = "the extraction is not usable"
 UNAVAILABLE = "the proposal text cannot be read now"
+MAX_DECISION_BYTES = 16 * 1024
 BAD_DECISION = "decision: not allowed for this proposal"
 
 
@@ -158,6 +159,9 @@ def build_review_handlers(web: WebContext, settings: Any) -> dict[str, Any]:
             return _forbidden()
         if web.now() - user.iat > int(settings.review_session_minutes) * 60:
             return error_response(401, "reauth", REAUTH)
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_DECISION_BYTES:
+            return error_response(413, "too_large", "the request body is too large")
         rev = str(parse_uuid(request.path_params["rev"]))
         try:
             body = DecisionRequest.model_validate(json.loads(await request.body()))
