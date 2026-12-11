@@ -37,6 +37,7 @@ class Settings(BaseSettings):
 
     config_file: Path | None = None
     config_watch_seconds: int = Field(10, ge=0, le=3600)
+    branding_dir: Path | None = None
 
     embed_provider: Literal["ollama", "http", "fake"] = "ollama"
     ollama_url: str | None = None
@@ -168,6 +169,15 @@ class Settings(BaseSettings):
 
     def _check_public_url(self, url: str) -> None:
         check_public_url(url, self.env, "KH_PUBLIC_URL")
+
+    @property
+    def branding_directory(self) -> Path | None:
+        """``KH_BRANDING_DIR``, else ``<directory of KH_CONFIG_FILE>/branding``; None without either."""
+        if self.branding_dir is not None:
+            return self.branding_dir
+        if self.config_file is not None:
+            return self.config_file.parent / "branding"
+        return None
 
     @property
     def processing_enabled(self) -> bool:

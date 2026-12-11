@@ -67,7 +67,7 @@ Read by `kh serve` (the view) and by `kh directory` and `kh setup`. The sync is 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KH_CONFIG_FILE` | none | Path of `kh.yaml`. Without it the built-in defaults apply (no people, no groups, the three default authority categories, no policies). |
+| `KH_CONFIG_FILE` | none | Path of `kh.yaml`. Without it the built-in defaults apply (no people, no groups, the three default authority categories, no policies). The branding files named in `ui.branding` are read from `KH_BRANDING_DIR` (hub and panel; default `<directory of KH_CONFIG_FILE>/branding`). |
 | `KH_CONFIG_WATCH_SECONDS` | `10` | Seconds between two checks of `kh.yaml` by `kh serve` (0 to 3600; 0 switches the watch off). `kh serve` exits with code 75 after a valid change that is still the same at the next check, and the container's restart policy brings it back. For `kh directory sync --every` the value only switches the watch on (above 0): the sync checks once per interval and restarts one to two intervals after the change. |
 
 ### Review page
@@ -241,8 +241,7 @@ One file for the hub and for `kh setup`. Unknown keys are refused and every erro
 
 | Key | Default | Validation and meaning |
 |---|---|---|
-| `org` | `kh` | Accepted for old files; nothing reads it. |
-| `hub_url` | null | Null or an http(s) URL without a path. Accepted for old files; nothing reads it. |
+| `org`, `hub_url` | `kh`, null | Accepted for old files; nothing reads them (`hub_url` must be null or an http(s) URL without a path). |
 | `people` | `{}` | Map of login to the email the sign-in verifies for that person. Logins match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$` and are unique case-folded; `kh-bot` and `kh-indexer` are refused; an email has exactly one `@`, at most 254 characters, is stored lower-case and is unique (`config: email <e> belongs to two people`). |
 | `groups` | `{}` | Map of group name to `{members, approvers, directory, archived}`. |
 | `groups.<g>.directory` | `{}` | Map of provider name (`^[a-z][a-z0-9_]{0,30}$`, else `config: directory provider name <x> is not valid`) to `{members, approvers}`: group references of that provider (Google group addresses; Keycloak group names or `/paths`). Entries are non-empty strings of at most 254 characters, unique in a list (`config: directory reference <x> is not valid`, `config: directory reference <x> is listed twice`). Both providers' references can sit side by side; `directory.provider` picks the one in use. Only the shape is checked here. |
@@ -260,6 +259,7 @@ One file for the hub and for `kh setup`. Unknown keys are refused and every erro
 | `archived_labels` | `[]` | Label names, each a key of `labels` (`config: archived_labels entry '<x>' is not in labels`, `config: archived_labels lists '<x>' twice`). An archived label is hidden from `list_labels`, from the `labels` of results and from search filters; writes using it fail with `unknown label`. The label and its rows stay. |
 | `authority` | three defaults | Map of category name (`^[a-z][a-z0-9_-]{0,30}$`) to `{rank, weight, description}`; at most 10; absent means `authoritative {rank 3, weight 1.0}`, `reference {rank 2, weight 0.7}`, `unverified {rank 1, weight 0.4}`. See below. |
 | `policies` | `{}` | Map of policy name (`^[a-z0-9][a-z0-9_-]{0,62}$`) to an ingestion policy. See below. |
+| `ui` | see below | `ui.branding` is the look of the web application: `name` (1-60 printable characters, default `Knowledge Hub`), `short_name` (1-20, default `name`), `primary_color` (default `#285B86`) and `secondary_color` (default `#176958`), both `#RRGGBB` (`config: ui.branding.primary_color: must be #RRGGBB`), `default_theme` (`light`, `dark` or `auto`, default `auto`), `welcome_title` (0-120), `welcome_text` (0-500, plain text), `logo`, `icon`, `favicon` and `font_file` (empty or a file name `^[a-z0-9][a-z0-9._-]{0,62}\.(svg\|png\|ico\|woff2)$`, else `config: ui.branding.<key>: not a safe branding file name`), `font_family` (empty or `^[A-Za-z0-9 -]{1,60}$`). The files live in `KH_BRANDING_DIR`. `ui.facets`: at most 8 entries `{prefix, title}` (prefix `^[a-z0-9][a-z0-9_.-]{0,30}:$`, unique, starts at least one key of `labels`, else `config: ui.facets[<i>].prefix: no label starts with <prefix>`; title 1-40 printable characters). An image without the `ui` key refuses the file, so every kh container needs the same image tag. |
 
 Removed keys, refused with `Extra inputs are not permitted` when a file still has them: the two service logins of the Git server, its web URL, `tech_org`, `tech_repos` and, per group, `repo` and `slack_channel` (exact names in the [runbook](../guides/runbook.md), "Cut-over to the unified model"). A hub that finds them in `kh.yaml` does not start: remove them before the upgrade.
 

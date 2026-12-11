@@ -17,6 +17,7 @@ class PanelSettings(BaseSettings):
 
     env: Literal["dev", "test", "prod"] = Field("prod", validation_alias="KH_ENV")
     config_file: Path | None = Field(None, validation_alias="KH_CONFIG_FILE")
+    branding_dir: Path | None = Field(None, validation_alias="KH_BRANDING_DIR")
     public_url: str | None = None
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
@@ -57,6 +58,14 @@ class PanelSettings(BaseSettings):
         if issuer_host == "accounts.google.com" and not self.hosted_domains_tuple:
             raise ValueError("KH_PANEL_OIDC_HOSTED_DOMAINS is required for a Google issuer")
         return self
+
+    @property
+    def branding_directory(self) -> Path | None:
+        if self.branding_dir is not None:
+            return self.branding_dir
+        if self.config_file is not None:
+            return self.config_file.parent / "branding"
+        return None
 
     @property
     def allowed_domains_tuple(self) -> tuple[str, ...]:
