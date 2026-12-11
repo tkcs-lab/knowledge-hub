@@ -113,7 +113,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p24-mcp-links
 
-- pending
+- worker: CHANGELOG.md was outside touches (collides with p31); accepted. The worker had no tld CLI; the orchestrator ran roles (none required), scope check and diff review. Duplication left for the final review: links.doc_url and the inline doc_url in web/reads.py (and the inline DocumentRow.url in read/documents.py) build the same URL shape but are separate functions, because web/ is outside p24's touches.
 
 ## p25-panel-admin-build
 
