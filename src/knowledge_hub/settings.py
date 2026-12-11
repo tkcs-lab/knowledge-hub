@@ -96,6 +96,11 @@ class Settings(BaseSettings):
     review_key_file: Path | None = None
     review_session_minutes: int = Field(60, ge=5, le=60)
 
+    session_key_file: Path | None = None
+    session_minutes: int = Field(480, ge=15, le=720)
+    admin_url: str | None = None
+    download_concurrency: int = Field(4, ge=1, le=32)
+
     directory_view_seconds: int = Field(30, ge=5, le=600)
     directory_google_credentials_file: Path | None = None
     directory_google_subject: str | None = None
@@ -152,6 +157,12 @@ class Settings(BaseSettings):
                 raise ValueError("KH_OIDC_HOSTED_DOMAINS is required for a Google issuer")
             if self.dev_identity is not None:
                 raise ValueError("KH_DEV_IDENTITY must not be set while OAuth is on")
+        if self.admin_url:
+            check_public_url(self.admin_url, self.env, "KH_ADMIN_URL")
+        elif self.admin_url == "":
+            self.admin_url = None
+        if self.session_key_file is not None and self.session_key_file.is_file():
+            self.read_session_key()
         if self.review_key_file is not None and self.db_review_password_file is None:
             raise ValueError("KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together")
         if self.converter_url == "":
@@ -190,6 +201,19 @@ class Settings(BaseSettings):
             and self.review_key_file is not None
             and self.db_review_password_file is not None
         )
+
+    @property
+    def web_enabled(self) -> bool:
+        return self.oauth_enabled and self.session_key_file is not None
+
+    def read_session_key(self) -> bytes:
+        """The browser session key: ``KH_SESSION_KEY_FILE``, at least 32 bytes after stripping whitespace."""
+        if self.session_key_file is None:
+            raise ValueError("KH_SESSION_KEY_FILE is required")
+        key = self.session_key_file.read_bytes().strip()
+        if len(key) < 32:
+            raise ValueError("KH_SESSION_KEY_FILE must hold at least 32 bytes")
+        return key
 
     @property
     def oauth_enabled(self) -> bool:

@@ -25,6 +25,7 @@ from starlette.routing import Route
 
 from knowledge_hub.config import KhConfig
 from knowledge_hub.oauth.upstream import UpstreamError
+from knowledge_hub.web.people import approver_groups as _approver_groups
 from knowledge_hub.websession import Signer
 
 log = logging.getLogger(__name__)
@@ -126,16 +127,7 @@ def _membership(ctx: ReviewContext) -> Any:
 
 def approver_groups(ctx: ReviewContext, email: str) -> frozenset[str]:
     """The active groups whose effective approvers include a login of ``email``."""
-    current = _membership(ctx)
-    low = email.lower()
-    logins = {login.casefold() for login, e in current.people.items() if e.lower() == low}
-    if not logins:
-        return frozenset()
-    return frozenset(
-        group
-        for group, approvers in current.approvers.items()
-        if ctx.config.is_active(group) and logins & {a.casefold() for a in approvers}
-    )
+    return _approver_groups(_membership(ctx), ctx.config, email)
 
 
 def resolve(ctx: ReviewContext, email: str, iat: int) -> Reviewer:
