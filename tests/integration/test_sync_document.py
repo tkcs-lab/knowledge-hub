@@ -103,6 +103,23 @@ async def test_sync_unchanged_creates_no_revision(mcp_client, admin, blobs):
     assert len(blobs.objects) == 1  # the second blob was dropped again
 
 
+async def test_history_after_a_published_update_lists_both_revisions(mcp_client, admin, fresh_db):
+    """The reader's History (kh.document_history) after revision 1 and 2 went through the real flow."""
+    first = await _sync(mcp_client, auto, body="old text")
+    second = await _sync(mcp_client, auto, body="new text")
+    assert (first["number"], second["number"]) == (1, 2)
+    assert [r[:2] for r in _revisions(admin)] == [(1, "retired"), (2, "published")]
+    doc_id = first["id"].removeprefix("doc:")
+    with psycopg.connect(fresh_db.dsn("kh_app", FRESH_DB), autocommit=True) as app:
+        app.execute(
+            "SELECT set_config('kh.audiences', 'all', false),"
+            " set_config('kh.principal_type', 'person', false),"
+            " set_config('kh.sub', 'u:a@example.test', false)"
+        )
+        rows = [r[0] for r in app.execute("SELECT kh.document_history(%s)", (doc_id,)).fetchall()]
+    assert [(r["number"], r["state"]) for r in rows] == [(2, "published"), (1, "retired")]
+
+
 async def test_key_lists_only_own_source_documents(mcp_client, admin):
     first = await _sync(mcp_client, auto, source_revision="r1")
     await _sync(mcp_client, auto, ref="specs/b.md", body="b", source_revision="r2")
