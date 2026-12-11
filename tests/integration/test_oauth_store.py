@@ -93,7 +93,7 @@ async def test_code_take_is_single_use(store, fresh_db):
     assert await store.code_take(h2) is None
 
 
-async def put(store, token, kind="access", family=None, expires=None):
+async def put(store, token, kind="access", family=None, expires=None, client_host=None):
     family = family or uuid.uuid4()
     await store.token_put(
         token_hash(token),
@@ -105,6 +105,7 @@ async def put(store, token, kind="access", family=None, expires=None):
         ["mcp"],
         "https://h/mcp",
         expires or soon(3600),
+        client_host,
     )
     return family
 
@@ -113,16 +114,35 @@ async def test_token_round_trip_and_kind(store):
     fam = await put(store, "t1")
     row = await store.token_get(token_hash("t1"), "access")
     assert isinstance(row, TokenRow)
-    assert (row.family_id, row.client_id, row.email, row.scopes, row.resource, row.used_at) == (
+    got = (row.family_id, row.client_id, row.email, row.scopes, row.resource, row.used_at, row.client_host)
+    assert got == (
         fam,
         "c1",
         "a@x.org",
         ["mcp"],
         "https://h/mcp",
         None,
+        None,
     )
     assert await store.token_get(token_hash("t1"), "refresh") is None
     assert await store.token_get(token_hash("nope"), "access") is None
+
+
+async def test_token_put_stores_the_client_host(store):
+    await put(store, "h1", client_host="owui.test.example")
+    row = await store.token_get(token_hash("h1"), "access")
+    assert row.client_host == "owui.test.example"
+
+
+async def test_the_nine_argument_token_put_still_works_and_stores_null(store, app_pool):
+    async with app_pool.connection() as conn:
+        await conn.execute(
+            "SELECT kh.oauth_token_put(%s, 'access', %s::uuid, now(), 'c1', 'a@x.org', %s::text[],"
+            " 'https://h/mcp', %s)",
+            (token_hash("old"), str(uuid.uuid4()), ["mcp"], soon(3600)),
+        )
+    row = await store.token_get(token_hash("old"), "access")
+    assert row is not None and row.client_host is None
 
 
 async def test_token_get_none_after_expiry_and_revoke(store, fresh_db):

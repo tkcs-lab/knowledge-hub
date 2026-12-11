@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from mcp.server.auth.provider import (
     AccessToken,
@@ -37,6 +38,11 @@ from knowledge_hub.oauth.tokens import (
 )
 from knowledge_hub.oauth.upstream import UpstreamClient
 from knowledge_hub.settings import Settings
+
+
+class HubAccessToken(AccessToken):
+    client_host: str | None = None
+
 
 DEFAULT_SCOPES = ["kh:read", "kh:write"]
 PENDING_SECONDS = 600
@@ -158,6 +164,7 @@ class HubAuthProvider:
         resource: str,
         family_id: uuid.UUID,
         family_started: datetime,
+        client_host: str | None,
     ) -> OAuthToken:
         now = self._now()
         access_ttl = self._settings.oauth_access_ttl_seconds
@@ -166,11 +173,11 @@ class HubAuthProvider:
         access, refresh = new_token(ACCESS_PREFIX), new_token(REFRESH_PREFIX)
         await self._store.token_put(
             token_hash(access), "access", family_id, family_started, client_id, email, scopes, resource,
-            _dt(now + access_ttl),
+            _dt(now + access_ttl), client_host,
         )  # fmt: skip
         await self._store.token_put(
             token_hash(refresh), "refresh", family_id, family_started, client_id, email, scopes, resource,
-            _dt(min(now + refresh_days * 86400, refresh_cap)),
+            _dt(min(now + refresh_days * 86400, refresh_cap)), client_host,
         )  # fmt: skip
         await self._store.client_touch(client_id)
         return OAuthToken(
@@ -195,6 +202,7 @@ class HubAuthProvider:
             authorization_code.resource or self._resource_url,
             uuid.uuid4(),
             _dt(self._now()),
+            (urlsplit(str(authorization_code.redirect_uri)).hostname or "").lower() or None,
         )
 
     async def load_refresh_token(
@@ -233,20 +241,22 @@ class HubAuthProvider:
             await self._store.family_revoke(row.family_id)
             raise invalid
         return await self._mint(
-            row.client_id, row.email, list(scopes), row.resource, row.family_id, row.family_started_at
+            row.client_id, row.email, list(scopes), row.resource, row.family_id, row.family_started_at,
+            row.client_host,
         )
 
     async def load_access_token(self, token: str) -> AccessToken | None:
         row = await self._store.token_get(token_hash(token), "access")
         if row is None:
             return None
-        return AccessToken(
+        return HubAccessToken(
             token=token,
             client_id=row.client_id,
             scopes=list(row.scopes),
             expires_at=int(row.expires_at.timestamp()),
             resource=row.resource,
             subject=row.email,
+            client_host=row.client_host,
         )
 
     async def revoke_token(self, token: AccessToken | RefreshToken) -> None:

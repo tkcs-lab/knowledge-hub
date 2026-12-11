@@ -129,6 +129,7 @@ class GroupConfig(BaseModel):
     approvers: list[str] = []
     directory: dict[str, GroupDirectoryConfig] = {}
     archived: bool = False
+    clients: list[str] = []
 
     @field_validator("directory")
     @classmethod
@@ -137,6 +138,10 @@ class GroupConfig(BaseModel):
             if not PROVIDER_KEY_RE.fullmatch(key):
                 raise ValueError(f"directory provider name {key} is not valid")
         return value
+
+CLIENT_HOST_RE = re.compile(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?")
+LOCAL_CLIENT_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
 
 def _printable(value: str, low: int, high: int, key: str) -> str:
     if not (low <= len(value) <= high) or not value.isprintable():
@@ -262,6 +267,18 @@ class KhConfig(BaseModel):
         if parts.query or parts.fragment:
             raise ValueError("hub_url must be null or an http(s) URL without a path")
         return value
+
+    @model_validator(mode="after")
+    def _client_hosts(self) -> KhConfig:
+        for name, group in self.groups.items():
+            for value in group.clients:
+                if (
+                    not CLIENT_HOST_RE.fullmatch(value)
+                    or value in LOCAL_CLIENT_HOSTS
+                    or value.endswith(".localhost")
+                ):
+                    raise ValueError(f"group {name}: client host {value} is not valid")
+        return self
 
     @model_validator(mode="after")
     def _validate(self) -> KhConfig:
@@ -460,6 +477,15 @@ class KhConfig(BaseModel):
     def visible_labels(self, labels: Iterable[str]) -> list[str]:
         hidden = self.archived_label_set
         return [label for label in labels if label not in hidden]
+
+    def audiences_for_client(self, audiences: Iterable[str], host: str | None) -> frozenset[str]:
+        """The audiences a client host may read: a group without ``clients`` is open to every client."""
+        kept: set[str] = set()
+        for name in audiences:
+            group = self.groups.get(name)
+            if group is None or not group.clients or (host is not None and host in group.clients):
+                kept.add(name)
+        return frozenset(kept)
 
     def audiences_for_email(self, email: str | None) -> frozenset[str]:
         if not email:

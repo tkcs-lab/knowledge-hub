@@ -264,3 +264,26 @@ def test_admins_refused():
     refused({"admins": ["nope"]}, "admins entry 'nope' is not a valid email")
     refused({"admins": ["a@"]}, "is not a valid email")
     refused({"admins": [f"a{i}@x.io" for i in range(51)]}, "admins has more than 50 entries")
+
+
+def test_group_clients_accept_a_host():
+    c = cfg(groups={**GROUPS, "mgmt": {**GROUPS["mgmt"], "clients": ["owui.example.com"]}})
+    assert c.groups["mgmt"].clients == ["owui.example.com"]
+
+
+@pytest.mark.parametrize(
+    "host", ["localhost", "127.0.0.1", "https://x.example", "UPPER.example", "a b", "app.localhost"]
+)
+def test_group_clients_refuse_bad_hosts(host):
+    groups = {**GROUPS, "mgmt": {**GROUPS["mgmt"], "clients": [host]}}
+    refused({"people": PEOPLE, "groups": groups}, "group mgmt: client host")
+
+
+def test_audiences_for_client():
+    c = cfg(groups={**GROUPS, "mgmt": {**GROUPS["mgmt"], "clients": ["owui.example.com"]}})
+    both = ["mgmt", "gone", *[g for g in GROUPS if g != "mgmt"]]
+    open_groups = frozenset(both) - {"mgmt"}
+    assert c.audiences_for_client(both, "owui.example.com") == frozenset(both)
+    assert c.audiences_for_client(both, "other.example.com") == open_groups
+    assert c.audiences_for_client(both, None) == open_groups
+    assert "gone" in open_groups
