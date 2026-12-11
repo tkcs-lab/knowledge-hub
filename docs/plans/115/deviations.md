@@ -76,7 +76,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p15-search-keyword-fallback
 
-- pending
+- worker: The worker added a CHANGELOG.md entry outside touches (accepted). The worker had no tld plugin, so the orchestrator ran the tld steps. Note: mode is also keyword when the caller's groups are not embeddable (no embedding attempted), as 3.10 specifies.
 
 ## p16-web-session
 
