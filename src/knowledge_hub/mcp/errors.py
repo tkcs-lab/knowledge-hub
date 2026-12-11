@@ -33,6 +33,7 @@ log = logging.getLogger("knowledge_hub.tools")
 NOT_FOUND = "not found"
 INTERNAL = "internal error (ref {ref})"
 RATE_LIMIT = "rate limit exceeded; retry in {n} seconds"
+READ_BUDGET = "read budget exceeded; retry in {n} seconds"
 CURSOR_FOREIGN = "cursor does not belong to this query"
 BELOW_MIN_AUTHORITY = "only items below {min_authority} match; repeat with a lower min_authority to see them"
 BAD_ID = "id must be doc:<uuid> or rec:<uuid>"
@@ -95,6 +96,7 @@ class ToolCall:
     caller: Caller
     deps: Deps
     events: list[UsageEvent] = field(default_factory=list)
+    budget: bool = True
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -180,7 +182,7 @@ def tool_guard(name: str, deps: Deps) -> Callable[[_Tool], _Tool]:
                 async with caller_tx(deps.app_pool, caller) as conn:
                     result = await fn(ToolCall(conn, caller, deps, events), **kwargs)
             except KhError as exc:
-                outcome = "error"
+                outcome = "budget" if exc.code == "read_budget" else "error"
                 await write_events(deps, caller, events)
                 raise ToolError(exc.text) from None
             except ToolError:

@@ -171,6 +171,9 @@ async def build_deps(
         embedder=embedder,
         blobs=blobs,
         ratelimiter=RateLimiter(settings.rate_limit_per_min),
+        opens_limiter=(
+            RateLimiter(settings.mcp_opens_per_hour, 3600) if settings.mcp_opens_per_hour > 0 else None
+        ),
         worker=worker,
         processing_worker=processing_worker,
         bearer=bearer,

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, RedirectResponse, Response
+from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from knowledge_hub.auth.hostguard import PublicHostGuard
@@ -97,6 +97,30 @@ def make_healthz(config: KhConfig):
         return PlainTextResponse("ok", headers={"X-KH-Config-Digest": digest})
 
     return healthz
+
+
+def make_readyz(settings: Settings, deps: Deps):
+    async def readyz(request: Request) -> JSONResponse:
+        checks: dict[str, str] = {}
+        try:
+            async with asyncio.timeout(2):
+                async with deps.app_pool.connection() as conn:
+                    await conn.execute("SELECT 1")
+            checks["database"] = "ok"
+        except Exception:
+            checks["database"] = "fail"
+        checks["blobs"] = "ok" if deps.blobs is not None else "missing"
+        checks["embedder"] = "ok" if deps.embedder is not None else "missing"
+        checks["oauth"] = "on" if deps.oauth else "off"
+        ready = checks["database"] == "ok"
+        body = {
+            "status": "ready" if ready else "not_ready",
+            "checks": checks,
+            "directory_snapshot_age_seconds": METRICS.directory_age(),
+        }
+        return JSONResponse(body, status_code=200 if ready else 503)
+
+    return readyz
 
 
 def make_metrics_endpoint(settings: Settings, deps: Deps):
@@ -195,6 +219,7 @@ def build_app(
         # then the method; no methods= here, so a wrong host gets 404 before any 405 shows the route exists
         Route("/ingest/upload", endpoint=UploadEndpoint(settings, deps)),
         Route("/healthz", make_healthz(deps.config)),
+        Route("/readyz", make_readyz(settings, deps), methods=["GET"]),
     ]
     if settings.metrics_token_file is not None:
         routes.append(Route("/metrics", make_metrics_endpoint(settings, deps), methods=["GET"]))
