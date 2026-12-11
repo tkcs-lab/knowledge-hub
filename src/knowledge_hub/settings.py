@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     config_file: Path | None = None
     config_watch_seconds: int = Field(10, ge=0, le=3600)
     branding_dir: Path | None = None
+    webui_dir: Path | None = None
 
     embed_provider: Literal["ollama", "http", "fake"] = "ollama"
     ollama_url: str | None = None
@@ -189,6 +190,13 @@ class Settings(BaseSettings):
         if self.config_file is not None:
             return self.config_file.parent / "branding"
         return None
+
+    @property
+    def webui_directory(self) -> Path:
+        """``KH_WEBUI_DIR``, else the ``knowledge_hub/webui/dist`` package directory."""
+        if self.webui_dir is not None:
+            return self.webui_dir
+        return Path(__file__).parent / "webui" / "dist"
 
     @property
     def processing_enabled(self) -> bool:

@@ -16,7 +16,10 @@ def normalize_host(value: str) -> str:
     return host.rstrip(".")
 
 
-PREFIXES = ("/.well-known/", "/oauth/", "/review/", "/auth/", "/api/v1/")
+PREFIXES = (
+    "/.well-known/", "/oauth/", "/review/", "/auth/", "/api/v1/",
+    "/assets/", "/branding/", "/library", "/doc/", "/rec/", "/reviews", "/datasets",
+)
 
 
 class PublicHostGuard:

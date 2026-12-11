@@ -29,6 +29,7 @@ from knowledge_hub.web.reads import (
 )
 from knowledge_hub.web.reviews import review_routes
 from knowledge_hub.web.session import WebContext, build_session_routes
+from knowledge_hub.web.static import static_routes
 
 _LIST_FIELDS = frozenset({"labels", "authority", "order"})
 
@@ -93,6 +94,7 @@ def build_web_routes(web: WebContext, deps: Any, settings: Any) -> list[Route]:
 
     return [
         *build_session_routes(web),
+        *static_routes(web.config, settings),
         route("/api/v1/me", me),
         Route("/api/v1/ui/config", ui_config, methods=["GET"]),
         route("/api/v1/facets", facet_counts),
