@@ -69,4 +69,4 @@ def asset_response(directory: Path, rel: str) -> Response:
     found = dist_file(directory / "assets", rel)
     if found is None:
         return JSONResponse({"error": "not_found", "detail": ""}, status_code=404)
-    return FileResponse(found, headers={"Cache-Control": IMMUTABLE})
+    return FileResponse(found, headers={"Cache-Control": IMMUTABLE, "X-Content-Type-Options": "nosniff"})
