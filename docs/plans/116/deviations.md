@@ -10,7 +10,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-weblogin
 
-- pending
+- gate: Owner decision (ask a-8e1938dc088ea824, answered adapt): the plan was stale because main had retired the review page; the shared sign-in was extracted from web/session.py instead of review/auth.py.
+- retry: First worker stopped as blocked on the stale brief; a second worker ran with a brief rewritten by the orchestrator (WebLogin gets an admit callback returning a Refusal, and an on_result callback).
+- worker: WebLogin has one extra optional field log (a Logger) so refusal records keep the logger name knowledge_hub.web.session.
+- review: Diff reviewed: refusal texts, cookies, headers, metrics and audit write unchanged; full unit and integration suites pass after the merge.
 
 ## p3-limits-readiness
 
