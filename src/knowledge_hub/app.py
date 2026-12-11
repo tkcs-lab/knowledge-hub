@@ -44,6 +44,10 @@ PUBLIC_PATHS = frozenset(
         "/oauth/callback",
         "/oauth/consent",
         "/review",
+        "/",
+        "/signin",
+        "/search",
+        "/profile",
     }
 )
 
