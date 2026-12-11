@@ -100,7 +100,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p21-review-service
 
-- pending
+- worker: none beyond the missing tld CLI in the worker; the orchestrator ran roles (none required), scope check (all files inside touches) and diff review. No existing test file changed.
 
 ## p22-rest-reviews
 
