@@ -20,6 +20,7 @@ from psycopg.rows import dict_row
 from knowledge_hub.blobs import BlobNotFound
 from knowledge_hub.datasets import catalog
 from knowledge_hub.datasets.model import DATASET_RE, Dataset, to_json_value
+from knowledge_hub.links import doc_url
 from knowledge_hub.mcp import errors
 from knowledge_hub.mcp.errors import ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
@@ -258,6 +259,7 @@ async def _get_document(call: ToolCall, key: uuid.UUID) -> dict[str, Any]:
         "supersedes": list(row["supersedes"] or []),
         "superseded_by": f"doc:{row['superseded_by']}" if row["superseded_by"] is not None else "",
         "derived_from": derived,
+        "url": doc_url(call.deps.settings, row["id"]),
         **extra,
     }
 
@@ -391,6 +393,7 @@ async def list_stale(call: ToolCall, audience: str = "", limit: int = 50, cursor
                 "labels": call.deps.config.visible_labels(r["labels"] or []),
                 "review_by": _iso(r["review_by"]),
                 "stale": bool(r["stale"]),
+                "url": doc_url(call.deps.settings, r["id"]),
             }
             for r in page
         ],

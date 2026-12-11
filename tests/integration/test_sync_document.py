@@ -200,6 +200,12 @@ async def test_review_url_names_the_review_page_when_it_is_on(mcp_client, admin,
     assert first["state"] == "pending"
     assert first["review_url"] == f"https://hub.example.test/review/{first['revision']}"
     assert (await _sync(mcp_client, auto, ref="specs/p.md"))["review_url"] == ""
+    # with the web application on, the link is the application's review page
+    session = tmp_path / "session.key"
+    session.write_bytes(b"s" * 48)
+    deps.settings = deps.settings.model_copy(update={"session_key_file": session})
+    web = await _sync(mcp_client, manual, ref="specs/w.md")
+    assert web["review_url"] == f"https://hub.example.test/reviews/{web['revision']}"
 
 
 async def test_source_deletion_withdraws_document(mcp_client, admin):
