@@ -20,6 +20,12 @@ from knowledge_hub.read.documents import facets, list_documents
 from knowledge_hub.web.csrf import csrf_token
 from knowledge_hub.web.guard import UNAUTHORIZED, error_response, json_ok, rest_guard
 from knowledge_hub.web.people import WebUser
+from knowledge_hub.web.reads import (
+    document_detail,
+    document_revisions,
+    record_detail,
+    search_hits,
+)
 from knowledge_hub.web.session import WebContext, build_session_routes
 
 _LIST_FIELDS = frozenset({"labels", "authority"})
@@ -89,4 +95,8 @@ def build_web_routes(web: WebContext, deps: Any, settings: Any) -> list[Route]:
         Route("/api/v1/ui/config", ui_config, methods=["GET"]),
         route("/api/v1/facets", facet_counts),
         route("/api/v1/documents", documents),
+        route("/api/v1/documents/{id}", document_detail),
+        route("/api/v1/documents/{id}/revisions", document_revisions),
+        route("/api/v1/records/{id}", record_detail),
+        route("/api/v1/search", search_hits),
     ]
