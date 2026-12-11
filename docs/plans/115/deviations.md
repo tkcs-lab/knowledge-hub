@@ -72,7 +72,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p14-ui-config-branding
 
-- pending
+- worker: CHANGELOG.md, docs/reference/configuration.md and src/knowledge_hub/distribution/bundle/kh.example.yaml were changed outside touches (configuration.md collides with p31, the bundle example with p30); accepted. The worker had no tld CLI; the orchestrator ran the roles, scope and diff checks.
 
 ## p15-search-keyword-fallback
 
