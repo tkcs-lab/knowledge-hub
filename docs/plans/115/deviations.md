@@ -125,7 +125,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p27-build-image-ci
 
-- pending
+- worker: none beyond the missing tld CLI in the worker; the orchestrator ran roles (none required although the profile posture is critical for CI and Dockerfile changes), scope check (all inside touches) and diff review against plan 3.17, and ran the web build, size check (281.0 KiB of 350 KiB) and licences script locally. The pull request must name .github/workflows/ci.yml and Dockerfile under Security. The Docker image itself was not built here.
 
 ## p28-review-retirement
 
