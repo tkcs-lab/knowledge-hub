@@ -16,6 +16,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- Migration 0024: `kh.document_history` and `kh.reader_revision` give the web reader the published and retired revisions of a readable document, only those created after its last group move, without any `kh_app` read on revisions or audit events; plus the `documents_updated_idx` and `documents_labels_idx` indexes for the Library (plan 115, p17).
 - `search` falls back to keyword-only results when the embedder fails or takes longer than 3 s, answers `mode` (`hybrid` or `keyword`) and counts the fallback in `kh_search_keyword_fallback_total`.
 - Reader Search (four presets, authority and label filters, highlighted snippets with page and heading links, a notice when only keyword search ran), the read-only record view and the dataset list and rows pages with column filter, sort and `as_of` (unified UI, p9).
 - Admin app Groups, People, Labels and Datasets pages with every group, member, approver, person, label and dataset operation (preview, then apply), the facet labels marked and the dataset `set_choices`, history and `max_outdated_percent` settings.
