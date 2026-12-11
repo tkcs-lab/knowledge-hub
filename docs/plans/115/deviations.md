@@ -137,7 +137,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p30-distribution
 
-- pending
+- worker: Worker had no tld CLI; orchestrator ran roles, scope and diff checks. CHANGELOG.md edited outside touches (accepted; collides with p31).
 
 ## p31-retirement
 
