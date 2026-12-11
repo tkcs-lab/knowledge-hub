@@ -17,8 +17,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 from starlette.routing import Route
 
-from knowledge_hub.processing.artifacts import read_artifact
-from knowledge_hub.review import render
+from knowledge_hub.review import render, service
 from knowledge_hub.review.actions import build_action_routes, decision_token, logout_token
 from knowledge_hub.review.auth import (
     ReviewContext,
@@ -26,11 +25,9 @@ from knowledge_hub.review.auth import (
     build_auth_routes,
     current_reviewer,
     empty,
-    review_tx,
     secured,
     to_login,
 )
-from knowledge_hub.revisions.store import BlobIntegrityError, read_verified
 
 log = logging.getLogger(__name__)
 
@@ -60,40 +57,14 @@ def _rev_id(value: str) -> str | None:
     return text if text == value.lower() else None
 
 
-async def _authorities(conn: Any, max_authority: str) -> list[str]:
-    cur = await conn.execute(
-        "SELECT name FROM kh.authority"
-        " WHERE rank <= (SELECT rank FROM kh.authority WHERE name = %s) ORDER BY rank DESC",
-        (max_authority,),
-    )
-    return [name for (name,) in await cur.fetchall()]
-
-
-async def _view(conn: Any, rev: str) -> dict[str, Any] | None:
-    cur = await conn.execute("SELECT kh.revision_view(%s::uuid)", (rev,))
-    row = await cur.fetchone()
-    return row[0] if row and isinstance(row[0], dict) else None
-
-
-_READABLE = ("passed", "degraded")
-
-
-async def _extracted(blobs: Any, view: dict[str, Any]) -> str:
-    """The Markdown of the rendition a processed revision shows ("" while there is none to read)."""
-    p = view.get("processing") or {}
-    if p.get("state") in _READABLE and p.get("markdown_key") and p.get("markdown_sha256"):
-        return _text(await read_artifact(blobs, {"key": p["markdown_key"], "sha256": p["markdown_sha256"]}))
-    return ""
-
-
-async def _body_text(blobs: Any, view: dict[str, Any]) -> str:
-    if render.is_processed(view):
-        return await _extracted(blobs, view)
-    return _text(await read_verified(blobs, view["blob_key"], view["sha256"]))
-
-
-def _text(data: bytes) -> str:
-    return data.decode("utf-8", errors="replace")
+def _row(item: service.ReviewItem) -> dict[str, Any]:
+    """The keys ``render.list_page`` reads."""
+    return {
+        "id": item.revision, "title": item.title, "number": item.number,
+        "approver_group": item.approver_group, "audience": item.group, "policy": item.policy,
+        "authority": item.authority, "source": item.source, "source_ref": item.source_ref,
+        "submitted_by_type": item.submitter_type, "created_at": item.submitted_at,
+    }
 
 
 def build_review_routes(ctx: ReviewContext) -> list[Route]:
@@ -107,13 +78,7 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
         if who is None:
             return to_login()
         groups = sorted(who.groups)
-        items: list[dict[str, Any]] = []
-        if groups:
-            async with review_tx(ctx, who) as conn:
-                cur = await conn.execute("SELECT kh.pending_for_reviewer()")
-                rows = [r for (r,) in await cur.fetchall()]
-            # The database lists the groups kh.approvers names; the page also needs today's membership.
-            items = [r for r in rows if isinstance(r, dict) and r.get("approver_group") in who.groups]
+        items = [_row(item) for item in await service.pending_for(ctx, who.email)]
         return _html(render.list_page(who.email, groups, items, logout_csrf=logout_token(ctx, who)))
 
     async def detail(request: Request) -> Response:
@@ -123,29 +88,25 @@ def build_review_routes(ctx: ReviewContext) -> list[Route]:
         rev = _rev_id(request.path_params["rev"])
         if rev is None or not who.groups:
             return _not_found(who)
-        async with review_tx(ctx, who) as conn:
-            view = await _view(conn, rev)
-            if view is None or view.get("approver_group") not in who.groups:
-                return _not_found(who)
-            base_id = view.get("base_revision")
-            base = await _view(conn, str(base_id)) if base_id else None
-            authorities = await _authorities(conn, str(view.get("max_authority") or ""))
-        if ctx.blobs is None:
+        try:
+            prop = await service.proposal(ctx, who.email, rev)
+        except service.NotFound:
+            return _not_found(who)
+        except service.Unavailable:
             return _html(render.message_page("Unavailable", UNAVAILABLE, who=who.email,
                                              logout_csrf=logout_token(ctx, who)), 503)
-        try:
-            new_text = await _body_text(ctx.blobs, view)
-            old_text = await _body_text(ctx.blobs, base) if base else ""
-        except BlobIntegrityError as exc:
+        except service.IntegrityFailed as exc:
             log.error("review: blob integrity check failed for %s", exc)
             return _html(render.message_page("Integrity check failed", INTEGRITY, who=who.email,
                                              logout_csrf=logout_token(ctx, who)), 500)
+        view = prop.view
         processing = (view.get("processing") or {}) if render.is_processed(view) else None
         rendition = str((processing or {}).get("rendition") or "")
-        csrf = decision_token(ctx.key, who.iat, who.email, rev, str(view.get("digest") or ""), rendition)
+        csrf = decision_token(ctx.key, who.iat, who.email, rev, prop.digest, rendition)
         return _html(
             render.detail_page(
-                who.email, view, base, old_text, new_text, authorities=authorities, csrf=csrf,
+                who.email, view, prop.base, prop.old_text, prop.new_text,
+                authorities=list(prop.authorities), csrf=csrf,
                 logout_csrf=logout_token(ctx, who), processing=processing,
             )
         )
