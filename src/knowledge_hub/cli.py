@@ -25,10 +25,12 @@ async def _serve(settings: Settings, config: KhConfig, port: int) -> int:
 
     from knowledge_hub.app import build_app
     from knowledge_hub.deps import build_deps, close_deps
+    from knowledge_hub.mcp.audit import configure_audit_logger
 
     deps = await build_deps(settings, config)
     try:
         app = build_app(settings, deps)
+        configure_audit_logger()
         server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=port, log_level="info"))
         changed: list[bool] = []
 

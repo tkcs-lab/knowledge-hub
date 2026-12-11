@@ -21,6 +21,7 @@ from psycopg import AsyncConnection
 
 from knowledge_hub.auth.claims import Call, Caller
 from knowledge_hub.db.caller_tx import caller_tx
+from knowledge_hub.mcp.audit import returned_ids, write_line
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.usage import UsageEvent, write_events
 
@@ -138,27 +139,43 @@ def tool_guard(name: str, deps: Deps) -> Callable[[_Tool], _Tool]:
             state = (request.scope.get("state") if request is not None else None) or {}
             caller = state.get("kh_caller")
             call = state.get("kh_call")
+            request_id = state.get("kh_request_id", "")
+
+            def audit(outcome: str, seconds: float = 0.0, ids: list[str] | None = None) -> None:
+                settings = getattr(deps, "settings", None)  # test doubles may carry none
+                if isinstance(caller, Caller) and settings is not None:
+                    write_line(
+                        settings=settings, caller=caller, request_id=request_id, tool=name,
+                        outcome=outcome, seconds=seconds, ids=ids or [],
+                    )  # fmt: skip
+
             if not isinstance(caller, Caller):
                 raise _refuse("no verified caller")
             if not isinstance(call, Call):
+                audit("internal")
                 raise _refuse("not a tools/call")
             if call.name != name:
+                audit("internal")
                 raise _refuse("tool name differs from the hashed call")
             if caller.tools is not None and name not in caller.tools:
-                METRICS.tool_call(name, "error", 0.0)
+                METRICS.tool_call(name, "denied", 0.0)
+                audit("denied")
                 raise ToolError(TOOL_NOT_ALLOWED)
             expected = {**defaults, **call.arguments}
             if not _same(kwargs, expected):
+                audit("internal")
                 raise _refuse("arguments differ from the hashed call")
             limiter = deps.ratelimiter
             if limiter is not None:
                 allowed, retry = limiter.allow(caller.sub, time.monotonic())
                 if not allowed:
                     METRICS.tool_call(name, "rate_limited", 0.0)
+                    audit("rate_limited")
                     raise ToolError(RATE_LIMIT.format(n=retry))
             started = time.monotonic()
             outcome = "ok"
             events: list[UsageEvent] = []
+            ids: list[str] = []
             try:
                 async with caller_tx(deps.app_pool, caller) as conn:
                     result = await fn(ToolCall(conn, caller, deps, events), **kwargs)
@@ -176,9 +193,12 @@ def tool_guard(name: str, deps: Deps) -> Callable[[_Tool], _Tool]:
                 raise ToolError(INTERNAL.format(ref=ref)) from None
             else:
                 await write_events(deps, caller, events)
+                ids = returned_ids(name, result)
                 return result
             finally:
-                METRICS.tool_call(name, outcome, time.monotonic() - started)
+                elapsed = time.monotonic() - started
+                METRICS.tool_call(name, outcome, elapsed)
+                audit(outcome, elapsed, ids)
 
         wrapper.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
             [

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import uuid
 from typing import Any, Protocol
 
 from knowledge_hub.auth.claims import Call, Caller
@@ -16,6 +18,7 @@ __all__ = ["CallerMiddleware", "CallerResolver"]
 log = logging.getLogger("knowledge_hub.auth")
 
 MCP_PATHS = frozenset({"/mcp", "/mcp/"})
+REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource/mcp"
 
 
@@ -23,6 +26,17 @@ class CallerResolver(Protocol):
     async def resolve(self, token: str) -> tuple[Caller | None, str]:
         """The caller of a bearer token, or ``(None, <rejection code>)``."""
         ...
+
+
+def make_request_id(scope: dict[str, Any]) -> str:
+    """The inbound ``X-Request-ID`` when it is well formed, else a fresh 32-hex id."""
+    for name, value in scope.get("headers", []):
+        if name.lower() == b"x-request-id":
+            text = value.decode("latin-1")
+            if REQUEST_ID_RE.fullmatch(text):
+                return text
+            break
+    return uuid.uuid4().hex
 
 
 class _Refuse(Exception):
@@ -77,15 +91,26 @@ class CallerMiddleware:
         if scope["type"] != "http" or scope["path"] not in MCP_PATHS:
             await self.app(scope, receive, send)
             return
+        rid = make_request_id(scope)
+        scope.setdefault("state", {})["kh_request_id"] = rid
+
+        async def send_with_id(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                headers = [*message.get("headers", []), (b"x-request-id", rid.encode())]
+                message = {**message, "headers": headers}
+            await send(message)
+
         try:
-            await self._handle(scope, receive, send)
+            await self._handle(scope, receive, send_with_id)
         except _Refuse as exc:
             if exc.status == 401:
-                log.warning("auth refused: %s", exc.code)
+                log.warning("auth refused: %s request_id=%s", exc.code, rid)
                 METRICS.auth_rejection(exc.code)
-                await self._empty(send, 401, www=self._www_authenticate(exc.code != "missing_credentials"))
+                await self._empty(
+                    send_with_id, 401, www=self._www_authenticate(exc.code != "missing_credentials")
+                )
                 return
-            await self._empty(send, exc.status)
+            await self._empty(send_with_id, exc.status)
 
     def _www_authenticate(self, token_sent: bool) -> str:
         if self.public_url:

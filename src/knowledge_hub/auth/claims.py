@@ -24,6 +24,7 @@ class Caller:
     token_id: str | None
     tools: frozenset[str] | None = None
     policy: str | None = None  # the ingestion policy of a hub key (plan 109, 3.6); None for people
+    client_id: str | None = None
 
 
 @dataclass(frozen=True)

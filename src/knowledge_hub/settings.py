@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     rate_limit_per_min: int = 120
     metrics_token_file: Path | None = None
     usage_log: bool = True
+    mcp_audit_log: bool = True
     usage_retention_days: int = Field(default=180, ge=1, le=3650)
     query_timeout_ms: int = Field(3000, ge=100, le=5000)
     query_max_rows: int = Field(1000, ge=1, le=5000)
