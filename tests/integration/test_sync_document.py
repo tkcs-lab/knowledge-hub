@@ -184,28 +184,23 @@ async def test_update_waits_for_approval(mcp_client, admin):
 async def test_review_url_names_the_review_page_when_it_is_on(mcp_client, admin, deps, tmp_path):
     key_file = tmp_path / "review-db-password"
     key_file.write_text("x")
-    review_key = tmp_path / "review.key"
-    review_key.write_bytes(b"r" * 48)
     secret = tmp_path / "oidc.secret"
     secret.write_text("s")
     on = {
         "public_url": "https://hub.example.test", "oidc_issuer": "https://idp.example.test",
         "oidc_client_id": "cid", "oidc_client_secret_file": secret,
     }
-    # the state `kh setup` leaves: password file set, review key not yet -> no page, no url
+    # the state `kh setup` leaves: password file set, session key not yet -> no page, no url
     deps.settings = deps.settings.model_copy(update={**on, "db_review_password_file": key_file})
     assert (await _sync(mcp_client, manual, ref="specs/q.md"))["review_url"] == ""
-    deps.settings = deps.settings.model_copy(update={"review_key_file": review_key})
-    first = await _sync(mcp_client, manual)
-    assert first["state"] == "pending"
-    assert first["review_url"] == f"https://hub.example.test/review/{first['revision']}"
-    assert (await _sync(mcp_client, auto, ref="specs/p.md"))["review_url"] == ""
     # with the web application on, the link is the application's review page
     session = tmp_path / "session.key"
     session.write_bytes(b"s" * 48)
     deps.settings = deps.settings.model_copy(update={"session_key_file": session})
-    web = await _sync(mcp_client, manual, ref="specs/w.md")
+    web = await _sync(mcp_client, manual)
+    assert web["state"] == "pending"
     assert web["review_url"] == f"https://hub.example.test/reviews/{web['revision']}"
+    assert (await _sync(mcp_client, auto, ref="specs/p.md"))["review_url"] == ""
 
 
 async def test_source_deletion_withdraws_document(mcp_client, admin):

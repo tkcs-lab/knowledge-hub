@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
 from pathlib import Path
 from typing import Literal
@@ -10,6 +12,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+log = logging.getLogger(__name__)
 
 
 class DevIdentity(BaseModel):
@@ -94,7 +98,6 @@ class Settings(BaseSettings):
     oauth_register_per_min: int = Field(30, ge=1, le=1000)
     oauth_authorize_per_min: int = Field(600, ge=1, le=100000)
 
-    review_key_file: Path | None = None
     review_session_minutes: int = Field(60, ge=5, le=60)
 
     session_key_file: Path | None = None
@@ -164,8 +167,6 @@ class Settings(BaseSettings):
             self.admin_url = None
         if self.session_key_file is not None and self.session_key_file.is_file():
             self.read_session_key()
-        if self.review_key_file is not None and self.db_review_password_file is None:
-            raise ValueError("KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together")
         if self.converter_url == "":
             self.converter_url = None
         if (self.converter_url is None) != (self.converter_token_file is None):
@@ -204,11 +205,7 @@ class Settings(BaseSettings):
 
     @property
     def review_enabled(self) -> bool:
-        return (
-            self.oauth_enabled
-            and self.db_review_password_file is not None
-            and (self.review_key_file is not None or self.web_enabled)
-        )
+        return self.web_enabled and self.db_review_password_file is not None
 
     @property
     def web_enabled(self) -> bool:
@@ -295,5 +292,13 @@ def _quote(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
+_review_key_warned = False
+
+
 def load_settings() -> Settings:
-    return Settings()
+    global _review_key_warned
+    settings = Settings()
+    if os.environ.get("KH_REVIEW_KEY_FILE") and not _review_key_warned:
+        _review_key_warned = True
+        log.warning("KH_REVIEW_KEY_FILE is no longer used")
+    return settings

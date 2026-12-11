@@ -7,6 +7,7 @@ like the application sends them: ``Origin`` of ``KH_PUBLIC_URL``, ``X-KH-CSRF`` 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import time
 import uuid
@@ -19,7 +20,6 @@ import pytest
 from knowledge_hub.app import build_app
 from knowledge_hub.db.pool import make_review_pool
 from tests.integration.conftest import PERSON, PUBLIC_URL, session_cookie, web_config
-from tests.integration.test_review_page import add_policy, sha
 from tests.support.blobs import MemoryBlobStore
 from tests.support.pg import FRESH_DB
 from tests.support.processed import make_upload
@@ -28,6 +28,21 @@ pytestmark = pytest.mark.integration
 
 BROWSER = {"origin": PUBLIC_URL, "sec-fetch-site": "same-origin"}
 SUBMITTER = "n8n-token:feed"
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def add_policy(conn: psycopg.Connection, name: str, audience: str, approver_group: str) -> None:
+    row = dict(name=name, audience=audience, kind="document", sources=["drive"], scope=[],
+               content_types=["text/markdown"], authority="unverified", max_authority="reference",
+               labels=[], operations=["create", "update", "withdraw"], publish="approval",
+               on_update="approval", reduced_authority=None, on_source_delete="withdraw",
+               approver_group=approver_group)
+    cols = list(row)
+    conn.execute(f"INSERT INTO kh.policies ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",
+                 list(row.values()))
 
 
 class Rig:

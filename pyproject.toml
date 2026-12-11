@@ -36,7 +36,7 @@ where = ["src"]
 include = ["knowledge_hub*"]
 
 [tool.setuptools.package-data]
-knowledge_hub = ["migrations/*.sql", "panel/static/*", "review/static/*", "distribution/bundle/*"]
+knowledge_hub = ["migrations/*.sql", "panel/static/*", "distribution/bundle/*"]
 "knowledge_hub.webui" = ["dist/**/*"]
 "knowledge_hub.panel.webui" = ["dist/**/*"]
 
