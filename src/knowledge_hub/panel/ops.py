@@ -14,6 +14,7 @@ from typing import Any
 
 from knowledge_hub.config import GROUP_RE, LABEL_RE, LOGIN_RE
 from knowledge_hub.datasets.model import COLUMN_RE, COLUMN_TYPES, DATASET_RE, MAX_TEXT
+from knowledge_hub.processing.formats import PROCESSED_TYPES
 
 MAX_LIST = 50
 MAX_IDS = 100
@@ -25,6 +26,9 @@ ITEM_ID_RE = re.compile(
     r"(doc|rec):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 )
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
+DOC_ID_RE = re.compile(r"doc:[0-9a-f-]{36}")
+KEY_ID_RE = re.compile(r"[a-z2-7]{10}")
+MAX_REPROCESS_LIMIT = 10000
 
 
 class OpError(ValueError):
@@ -44,6 +48,7 @@ class Op:
     build: Callable[[dict[str, Any]], list[str]]
     config_op: bool = True
     needs_by: bool = False
+    native_dry_run: bool = False  # the command has its own ``--dry-run`` (not the config-edit one)
 
     @property
     def is_config_op(self) -> bool:
@@ -186,6 +191,19 @@ def _percent(value: Any) -> int:
     return value
 
 
+def _content_type(value: Any) -> str:
+    if value not in PROCESSED_TYPES:
+        raise OpError("content_type is not valid")
+    return value
+
+
+def _reprocess_limit(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_REPROCESS_LIMIT:
+        raise OpError(f"limit must be an integer from 1 to {MAX_REPROCESS_LIMIT}")
+    return value
+
+
+_key_id = _pattern("key id", KEY_ID_RE)
 _dataset = _pattern("dataset name", DATASET_RE)
 _column = _pattern("column name", COLUMN_RE)
 _item_id = _pattern("item id", ITEM_ID_RE)
@@ -224,6 +242,12 @@ RULES: dict[str, Callable[[Any], Any]] = {
     "sensitive": _bool,
     "indexed": _bool,
     "history": _bool,
+    "doc": _pattern("document id", DOC_ID_RE),
+    "content_type": _content_type,
+    "all": _bool,
+    "limit": _reprocess_limit,
+    "retry_failed": _bool,
+    "cancel_queued": _bool,
 }
 
 # ``name`` means a label or a group depending on the op.
@@ -316,6 +340,14 @@ def _set_choices(a: dict[str, Any]) -> list[str]:
     return ["dataset", "set-choices", CFG, BY, "--", a["dataset"], a["column"], _csv(a["choices"])]
 
 
+def _reprocess_cmd(args: dict[str, Any]) -> list[str]:
+    out = ["reprocess", CFG]
+    out += _opt(args, "doc") + _opt(args, "content_type", "content-type")
+    out += _flag(args, "all", "--all") + _flag(args, "retry_failed", "--retry-failed")
+    out += _flag(args, "cancel_queued", "--cancel-queued")
+    return out + _opt(args, "limit")
+
+
 def _inproc(_args: dict[str, Any]) -> list[str]:
     raise OpError("this operation runs in the panel process and has no command line")
 
@@ -335,8 +367,9 @@ def _cli(
     optional: tuple[str, ...] = (),
     config_op: bool = True,
     needs_by: bool = False,
+    native_dry_run: bool = False,
 ) -> Op:
-    return Op(name, "cli", keys, optional, build, config_op, needs_by)
+    return Op(name, "cli", keys, optional, build, config_op, needs_by, native_dry_run)
 
 
 def _in(name: str, optional: tuple[str, ...] = ()) -> Op:
@@ -490,6 +523,20 @@ def _build_ops() -> dict[str, Op]:
             needs_by=True,
         ),
         _cli("documents.reindex", (), _plain(["reindex"]), config_op=False),
+        _cli(
+            "documents.reprocess",
+            (),
+            _reprocess_cmd,
+            optional=("doc", "content_type", "all", "limit", "retry_failed", "cancel_queued"),
+            config_op=False,
+            native_dry_run=True,
+        ),
+        _cli(
+            "key.revoke",
+            ("id", "confirm"),
+            lambda a: ["key", "revoke", "--", a["id"]],
+            config_op=False,
+        ),
         _in("jobs.retry", optional=("ids",)),
         _in("jobs.reclaim"),
         _in("embeddings.requeue"),
@@ -528,12 +575,21 @@ def validate(op: str, args: object, dry_run: object, config_sha256: object) -> V
         raise OpError(f"missing argument: {missing[0]}")
     clean: dict[str, Any] = {}
     for key, value in args.items():
-        rule = _NAME_RULES[_NAME_KIND[op]] if key == "name" else RULES[key]
+        if key == "name":
+            rule = _NAME_RULES[_NAME_KIND[op]]
+        elif key == "id" and op == "key.revoke":
+            rule = _key_id
+        else:
+            rule = RULES[key]
         clean[key] = rule(value)
     if not isinstance(dry_run, bool):
         raise OpError("dry_run must be true or false")
-    if dry_run and not spec.is_config_op:
+    if dry_run and not (spec.is_config_op or spec.native_dry_run):
         raise OpError("dry_run is not available for this operation")
+    if op == "key.revoke" and clean["confirm"] is not True:
+        raise OpError("confirm must be true")
+    if op == "documents.reprocess":
+        _check_reprocess(clean, dry_run)
     sha: str | None = None
     if config_sha256 is not None:
         if not spec.is_config_op:
@@ -542,6 +598,18 @@ def validate(op: str, args: object, dry_run: object, config_sha256: object) -> V
             raise OpError("config_sha256 must be 64 lower case hex digits")
         sha = config_sha256
     return ValidatedOp(spec, clean, dry_run, sha)
+
+
+def _check_reprocess(args: dict[str, Any], dry_run: bool) -> None:
+    if args.get("cancel_queued"):
+        if set(args) != {"cancel_queued"}:
+            raise OpError("cancel_queued takes no other argument")
+        if dry_run:
+            raise OpError("dry_run is not available with cancel_queued")
+        return
+    chosen = [k for k in ("doc", "content_type") if k in args] + (["all"] if args.get("all") else [])
+    if len(chosen) != 1:
+        raise OpError("give exactly one of doc, content_type or all")
 
 
 def argv(valid: ValidatedOp, config_file: str, by: str | None = None) -> list[str]:
@@ -557,6 +625,8 @@ def argv(valid: ValidatedOp, config_file: str, by: str | None = None) -> list[st
             common.append("--dry-run")
         if valid.config_sha256 is not None:
             common.append(f"--if-sha256={valid.config_sha256}")
+    if valid.op.native_dry_run and valid.dry_run:
+        common.append("--dry-run")
     if CFG not in built:
         return built
     i = built.index(CFG)

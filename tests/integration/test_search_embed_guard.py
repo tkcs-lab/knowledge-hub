@@ -86,6 +86,8 @@ async def test_multi_group_caller_without_audience_is_full_text_only(mcp_client,
     assert stub.calls == []
     assert {h["id"] for h in out} == {f"doc:{doc}", f"rec:{rec}"}
     assert all(h["similarity"] is None for h in out)
+    res = await mcp_client.call(multi, "search", {"query": "quokka"})
+    assert res.data["mode"] == "keyword"
 
 
 async def test_audience_all_embeds_the_query(mcp_client, db, stub):
@@ -97,7 +99,8 @@ async def test_audience_all_embeds_the_query(mcp_client, db, stub):
 
 async def test_single_embeddable_group_embeds(mcp_client, db, stub):
     _seed(db)
-    await hits(mcp_client, alice_all, query="quokka")
+    res = await mcp_client.call(alice_all, "search", {"query": "quokka"})
+    assert res.data["mode"] == "hybrid"
     assert len(stub.calls) == 1
 
 

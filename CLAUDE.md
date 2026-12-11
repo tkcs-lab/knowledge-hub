@@ -6,6 +6,7 @@ caller's groups inside Postgres. Python package `knowledge_hub`, command line `k
 ## Layout
 
 - `src/knowledge_hub/`: the hub (`mcp/`, `tools/`, `search/`, `indexer/`, `datasets/`, `panel/`, `setup/`, `cli.py`)
+- `web/`: the browser application (React, built into the image)
 - `tests/unit/`, `tests/integration/`: pytest suites (`-m unit` is the fast one)
 - `deploy/`: the example governance config and a rollback script; the product bundle is in `src/knowledge_hub/distribution/bundle/`
 - `docs/`: documentation, see below; `sysml/`, `openspec/`: architecture model and specs
@@ -16,6 +17,7 @@ caller's groups inside Postgres. Python package `knowledge_hub`, command line `k
 - `.venv/bin/python -m ruff check .`: lint
 - `.venv/bin/python -m pytest -q -m unit`: fast tests
 - `.venv/bin/python -m pytest -q`: full tests (the definition of done)
+- `npm --prefix web run verify`: the browser application's lint, typecheck, tests and build
 
 ## Rules
 

@@ -4,7 +4,7 @@ version: 1                      # required, must be 1
 hub:
   bind_address: 127.0.0.1       # IPv4 or IPv6 literal; a non-loopback address needs public_bind: true
   port: 8080                    # 1..65535
-  public_url: null              # https URL without path; sign-in and the review page need it
+  public_url: null              # https URL without path; sign-in and the web application need it
   allowed_hosts: []             # extra host[:port] values for KH_ALLOWED_HOSTS
   oidc: null                    # {issuer, client_id, allowed_domains: [..], hosted_domains: [..]}; secret file secrets/kh_oidc_client_secret
   # oidc:
@@ -12,7 +12,7 @@ hub:
   #   client_id: example-client-id.apps.example.com
   #   allowed_domains: [example.com]
   #   hosted_domains: [example.com]   # required for a Google issuer
-  review_page: false            # true needs public_url and oidc
+  web_app: false                # true needs public_url and oidc; mounts secrets/kh_session_key (generated)
   metrics: false                # true mounts kh_metrics_token
 panel:
   enabled: false

@@ -6,6 +6,7 @@ every other label value is checked against a closed set and falls back to ``othe
 
 from __future__ import annotations
 
+import re
 import threading
 
 TOOL_OUTCOMES = frozenset({"ok", "error", "internal", "rate_limited"})
@@ -18,6 +19,9 @@ REJECTION_CODES = frozenset(
 WRITE_FAILURE_REASONS = frozenset({"refused"})
 RENDITION_STATES = frozenset({"passed", "degraded", "failed"})
 UPLOAD_RESULTS = frozenset({"ok", "refused", "too_large", "unsupported", "busy", "unavailable"})
+SIGNIN_RESULTS = frozenset({"ok", "refused", "no_access", "error"})
+DOWNLOAD_RESULTS = frozenset({"ok", "not_found", "limited"})
+ROUTE_RE = re.compile(r"^/api/v1/[a-z0-9_/{}]*$")
 JOB_STATES = ("queued", "running", "done", "failed")
 
 
@@ -41,6 +45,10 @@ class Metrics:
             self._renditions: dict[str, int] = {}
             self._conversion = [0.0, 0]  # [sum, count]
             self._uploads: dict[str, int] = {}
+            self._keyword_fallback = 0
+            self._signins: dict[str, int] = {}
+            self._downloads: dict[str, int] = {}
+            self._web_requests: dict[tuple[str, int], int] = {}
 
     def tool_call(self, tool: str, outcome: str, seconds: float) -> None:
         outcome = outcome if outcome in TOOL_OUTCOMES else "error"
@@ -75,6 +83,27 @@ class Metrics:
         with self._lock:
             self._uploads[result] = self._uploads.get(result, 0) + 1
 
+    def search_keyword_fallback(self) -> None:
+        with self._lock:
+            self._keyword_fallback += 1
+
+    def web_signin(self, result: str) -> None:
+        result = result if result in SIGNIN_RESULTS else "error"
+        with self._lock:
+            self._signins[result] = self._signins.get(result, 0) + 1
+
+    def download(self, result: str) -> None:
+        """An original download attempt: ``ok``, ``not_found`` or ``limited`` (slots taken)."""
+        result = result if result in DOWNLOAD_RESULTS else "not_found"
+        with self._lock:
+            self._downloads[result] = self._downloads.get(result, 0) + 1
+
+    def web_request(self, route: str, status: int) -> None:
+        """A REST answer; ``route`` is the registered path template (never a concrete id)."""
+        route = route if ROUTE_RE.fullmatch(route) else "other"
+        with self._lock:
+            self._web_requests[(route, status)] = self._web_requests.get((route, status), 0) + 1
+
     def usage_dropped(self, n: int) -> None:
         with self._lock:
             self._usage_dropped += n
@@ -100,6 +129,10 @@ class Metrics:
             conv_sum, conv_count = self._conversion
             uploads = sorted(self._uploads.items())
             dropped = self._usage_dropped
+            fallback = self._keyword_fallback
+            signins = sorted(self._signins.items())
+            downloads = sorted(self._downloads.items())
+            web_requests = sorted(self._web_requests.items())
             directory_age = self._directory_age
         block(
             "kh_tool_calls_total",
@@ -127,6 +160,12 @@ class Metrics:
             "counter",
             "Usage events dropped before they were stored.",
             [("kh_usage_events_dropped_total", dropped)],
+        )
+        block(
+            "kh_search_keyword_fallback_total",
+            "counter",
+            "Searches answered by keyword only because the embedder failed.",
+            [("kh_search_keyword_fallback_total", fallback)],
         )
         block(
             "kh_tool_seconds_sum",
@@ -163,6 +202,27 @@ class Metrics:
             "counter",
             "Upload requests by result.",
             [(f'kh_uploads_total{{result="{r}"}}', n) for r, n in uploads],
+        )
+        block(
+            "kh_web_signins_total",
+            "counter",
+            "Browser sign-ins by result.",
+            [(f'kh_web_signins_total{{result="{r}"}}', n) for r, n in signins],
+        )
+        block(
+            "kh_downloads_total",
+            "counter",
+            "Original downloads of the browser application by result.",
+            [(f'kh_downloads_total{{result="{r}"}}', n) for r, n in downloads],
+        )
+        block(
+            "kh_web_requests_total",
+            "counter",
+            "REST answers of the browser application by route and status.",
+            [
+                (f'kh_web_requests_total{{route="{_escape(r)}",status="{st}"}}', n)
+                for (r, st), n in web_requests
+            ],
         )
         if directory_age is not None:
             block(

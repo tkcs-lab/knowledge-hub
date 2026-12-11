@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from knowledge_hub.panel import ops
+from knowledge_hub.panel import audit, ops
 from knowledge_hub.panel.context import PanelContext
 from knowledge_hub.panel.ops import OpError, ValidatedOp
 
@@ -181,6 +181,7 @@ class Runner:
         try:
             secrets = secret_values(self._env, os.environ)
             if valid.kind == "inproc":
+                audit.ACTOR.set(email)
                 ok, exit_code, output = await self._run_inproc(valid, secrets)
             else:
                 exit_code, output = await self._run_cli(valid, secrets, email)
@@ -200,7 +201,12 @@ class Runner:
                     finished_at=_iso(self._now()),
                 )
             self._audit(job_id, valid, email, exit_code)
-            self._lock.release()
+            try:
+                if valid.kind != "inproc":  # an in-process op audits itself (pipeline_ops)
+                    pool = getattr(self._ctx, "pool", None)
+                    await audit.record_op(pool, email, valid.name, valid.args, valid.dry_run, exit_code)
+            finally:
+                self._lock.release()
 
     async def _run_inproc(self, valid: ValidatedOp, secrets: list[str]) -> tuple[bool, int, str]:
         if self._inproc is None:

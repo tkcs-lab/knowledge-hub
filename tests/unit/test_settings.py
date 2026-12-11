@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from knowledge_hub import cli
+from knowledge_hub import settings as settings_module
 from knowledge_hub.settings import Settings, load_settings
 
 pytestmark = pytest.mark.unit
@@ -324,8 +325,16 @@ def test_review_enabled_and_session_minutes(monkeypatch, tmp_path):
     f.write_text("x")
     assert Settings().review_enabled is False
     assert Settings().review_session_minutes == 60
-    _oauth(monkeypatch, KH_REVIEW_KEY_FILE=str(f), KH_DB_REVIEW_PASSWORD_FILE=str(f))
-    assert Settings().review_enabled is True
+    # the review pool needs the web application (session key) and the kh_review password
+    _oauth(monkeypatch, KH_DB_REVIEW_PASSWORD_FILE=str(f))
+    assert Settings().review_enabled is False
+    key = tmp_path / "session.key"
+    key.write_bytes(b"s" * 48)
+    monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    monkeypatch.setenv("KH_CURSOR_KEY_FILE", str(f))
+    assert Settings().web_enabled is True and Settings().review_enabled is True
+    monkeypatch.delenv("KH_DB_REVIEW_PASSWORD_FILE")
+    assert Settings().review_enabled is False
     for bad in ("4", "61"):
         monkeypatch.setenv("KH_REVIEW_SESSION_MINUTES", bad)
         with pytest.raises(ValidationError):
@@ -334,18 +343,21 @@ def test_review_enabled_and_session_minutes(monkeypatch, tmp_path):
     assert Settings().review_session_minutes == 5
 
 
-def test_review_page_partly_configured(monkeypatch, tmp_path):
+def test_review_key_file_is_no_longer_used(monkeypatch, tmp_path, caplog):
     f = tmp_path / "f"
     f.write_text("x")
+    monkeypatch.setattr(settings_module, "_review_key_warned", False)
+    monkeypatch.delenv("KH_REVIEW_KEY_FILE", raising=False)
+    with caplog.at_level("WARNING", logger="knowledge_hub.settings"):
+        load_settings()
+    assert "KH_REVIEW_KEY_FILE" not in caplog.text
+    # set without the password file: no start-up error any more, one warning, no effect
     monkeypatch.setenv("KH_REVIEW_KEY_FILE", str(f))
-    both = "KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together"
-    with pytest.raises(ValidationError, match=both):
-        Settings()
-    monkeypatch.delenv("KH_REVIEW_KEY_FILE")
-    monkeypatch.setenv("KH_DB_REVIEW_PASSWORD_FILE", str(f))
-    assert Settings().review_enabled is False
-    _oauth(monkeypatch, KH_REVIEW_KEY_FILE=str(f))
-    assert Settings().review_enabled is True
+    with caplog.at_level("WARNING", logger="knowledge_hub.settings"):
+        loaded = load_settings()
+        load_settings()
+    assert "review_key_file" not in Settings.model_fields and loaded.review_enabled is False
+    assert caplog.text.count("KH_REVIEW_KEY_FILE is no longer used") == 1
 
 
 def test_defaults_without_forgejo(monkeypatch):
@@ -402,3 +414,64 @@ def test_processing_disabled_and_bounds(monkeypatch):
     monkeypatch.setenv("KH_PROCESSING_MAX_TOKENS", "64")
     with pytest.raises(ValidationError):
         load_settings()
+
+
+def test_short_session_key(monkeypatch, tmp_path):
+    key = tmp_path / "session.key"
+    key.write_bytes(b"k" * 16 + b"\n")
+    monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    with pytest.raises(ValidationError, match="KH_SESSION_KEY_FILE must hold at least 32 bytes"):
+        Settings()
+    key.write_bytes(b"k" * 32 + b"\n")
+    assert Settings().read_session_key() == b"k" * 32
+
+
+def test_web_enabled_needs_oauth_and_key(monkeypatch, tmp_path):
+    key = tmp_path / "session.key"
+    key.write_bytes(b"k" * 32)
+    secret = tmp_path / "secret"
+    secret.write_text("s")
+    monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    assert Settings().web_enabled is False
+    monkeypatch.setenv("KH_PUBLIC_URL", "https://hub.example.test")
+    monkeypatch.setenv("KH_OIDC_ISSUER", "https://idp.example.test")
+    monkeypatch.setenv("KH_OIDC_CLIENT_ID", "id")
+    monkeypatch.setenv("KH_OIDC_CLIENT_SECRET_FILE", str(secret))
+    monkeypatch.setenv("KH_OIDC_ALLOWED_DOMAINS", "example.test")
+    monkeypatch.setenv("KH_CURSOR_KEY_FILE", str(secret))
+    assert Settings().web_enabled is True
+    monkeypatch.delenv("KH_SESSION_KEY_FILE")
+    assert Settings().web_enabled is False
+
+
+def test_session_settings_bounds(monkeypatch):
+    s = Settings()
+    assert s.session_minutes == 480 and s.download_concurrency == 4 and s.admin_url is None
+    for name, value in (
+        ("KH_SESSION_MINUTES", "14"),
+        ("KH_SESSION_MINUTES", "721"),
+        ("KH_DOWNLOAD_CONCURRENCY", "0"),
+        ("KH_DOWNLOAD_CONCURRENCY", "33"),
+        ("KH_ADMIN_URL", "https://admin.example.test/x"),
+    ):
+        monkeypatch.setenv(name, value)
+        with pytest.raises(ValidationError):
+            Settings()
+        monkeypatch.delenv(name)
+    for ok in ("15", "720"):
+        monkeypatch.setenv("KH_SESSION_MINUTES", ok)
+        assert Settings().session_minutes == int(ok)
+
+
+def test_web_application_needs_the_cursor_key(monkeypatch, tmp_path):
+    key = tmp_path / "session.key"
+    key.write_bytes(b"s" * 48)
+    cursor = tmp_path / "cursor.key"
+    cursor.write_bytes(b"c" * 32)
+    _oauth(monkeypatch)
+    monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    monkeypatch.delenv("KH_CURSOR_KEY_FILE", raising=False)
+    with pytest.raises(ValidationError, match="KH_CURSOR_KEY_FILE is required"):
+        Settings()
+    monkeypatch.setenv("KH_CURSOR_KEY_FILE", str(cursor))
+    assert Settings().web_enabled is True

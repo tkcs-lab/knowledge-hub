@@ -1,7 +1,9 @@
 """``search``: hybrid vector and full-text search under the caller's row-level security (plan 3.8)."""
 
+import asyncio
 import datetime as dt
 import hashlib
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -9,14 +11,21 @@ from mcp.server.mcpserver import MCPServer
 from psycopg.rows import dict_row
 
 from knowledge_hub.config import KhConfig
+from knowledge_hub.embed.ollama import EmbeddingError
+from knowledge_hub.links import doc_url
 from knowledge_hub.mcp import errors
 from knowledge_hub.mcp.errors import ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
+from knowledge_hub.metrics import METRICS
 from knowledge_hub.search.cursor import decode_cursor, encode_cursor
 from knowledge_hub.search.sql import SearchFilters, build_search_query
+from knowledge_hub.settings import Settings
 from knowledge_hub.usage import UsageEvent
 
+log = logging.getLogger(__name__)
+
 MAX_LIMIT = 50
+EMBED_TIMEOUT_SECONDS = 3.0
 SNIPPET_CHARS = 400
 
 
@@ -58,7 +67,9 @@ async def _content_types(call: ToolCall, rows: list[dict[str, Any]]) -> dict[Any
         return dict(await cur.fetchall())
 
 
-def _hit(row: dict[str, Any], config: KhConfig, content_type: str | None = None) -> dict[str, Any]:
+def _hit(
+    row: dict[str, Any], config: KhConfig, settings: Settings, content_type: str | None = None
+) -> dict[str, Any]:
     is_doc = row["doc_title"] is not None
     pre = "doc_" if is_doc else "rec_"
     when = None if is_doc else row["rec_occurred_at"]
@@ -89,6 +100,7 @@ def _hit(row: dict[str, Any], config: KhConfig, content_type: str | None = None)
         "page_from": row["page_from"],
         "page_to": row["page_to"],
         "heading_path": row["heading_path"],
+        "url": doc_url(settings, row["document_id"], page=row["page_from"]) if is_doc else None,
     }
 
 
@@ -125,7 +137,7 @@ async def search(
     deps, settings = call.deps, call.deps.settings
     limit = max(1, min(MAX_LIMIT, limit))
     if set(labels) & deps.config.archived_label_set:
-        return {"hits": [], "next_cursor": ""}
+        return {"hits": [], "next_cursor": "", "mode": "keyword"}
     scope = _cursor_scope(query, min_authority, authority, labels, audience, include_outdated)
     offset, as_of = 0, _today()
     if cursor:
@@ -139,7 +151,13 @@ async def search(
         )
     covered = ({audience} & call.caller.audiences) if audience else call.caller.audiences
     embed = bool(covered) and all(deps.embedder.may_embed(g) for g in covered)
-    vector = (await deps.embedder.embed([query]))[0] if embed else None
+    vector = None
+    if embed:
+        try:
+            vector = (await asyncio.wait_for(deps.embedder.embed([query]), EMBED_TIMEOUT_SECONDS))[0]
+        except (EmbeddingError, TimeoutError):
+            log.warning("search: embedder unavailable, keyword only")
+            METRICS.search_keyword_fallback()
     searched, below, minimum = await _authority_sets(call, min_authority, authority)
     filters = SearchFilters(
         query=query,
@@ -166,7 +184,9 @@ async def search(
         rows = await cur.fetchall()
     meta = rows[0]  # the statement always returns at least the aggregate row
     types = await _content_types(call, rows)
-    hits = [_hit(r, deps.config, types.get(r["document_id"])) for r in rows if r["id"] is not None]
+    hits = [
+        _hit(r, deps.config, deps.settings, types.get(r["document_id"])) for r in rows if r["id"] is not None
+    ]
     if offset == 0:
         call.events.append(
             UsageEvent.searched(
@@ -185,7 +205,11 @@ async def search(
         next_cursor = encode_cursor(
             _cursor_key(deps), call.caller.sub, call.caller.audiences, scope, next_offset, as_of
         )
-    return {"hits": hits, "next_cursor": next_cursor}
+    return {
+        "hits": hits,
+        "next_cursor": next_cursor,
+        "mode": "hybrid" if vector is not None else "keyword",
+    }
 
 
 def register(server: MCPServer, deps: Deps) -> None:

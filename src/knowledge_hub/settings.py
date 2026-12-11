@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
 from pathlib import Path
 from typing import Literal
@@ -10,6 +12,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+log = logging.getLogger(__name__)
 
 
 class DevIdentity(BaseModel):
@@ -37,6 +41,8 @@ class Settings(BaseSettings):
 
     config_file: Path | None = None
     config_watch_seconds: int = Field(10, ge=0, le=3600)
+    branding_dir: Path | None = None
+    webui_dir: Path | None = None
 
     embed_provider: Literal["ollama", "http", "fake"] = "ollama"
     ollama_url: str | None = None
@@ -92,8 +98,12 @@ class Settings(BaseSettings):
     oauth_register_per_min: int = Field(30, ge=1, le=1000)
     oauth_authorize_per_min: int = Field(600, ge=1, le=100000)
 
-    review_key_file: Path | None = None
     review_session_minutes: int = Field(60, ge=5, le=60)
+
+    session_key_file: Path | None = None
+    session_minutes: int = Field(480, ge=15, le=720)
+    admin_url: str | None = None
+    download_concurrency: int = Field(4, ge=1, le=32)
 
     directory_view_seconds: int = Field(30, ge=5, le=600)
     directory_google_credentials_file: Path | None = None
@@ -151,8 +161,14 @@ class Settings(BaseSettings):
                 raise ValueError("KH_OIDC_HOSTED_DOMAINS is required for a Google issuer")
             if self.dev_identity is not None:
                 raise ValueError("KH_DEV_IDENTITY must not be set while OAuth is on")
-        if self.review_key_file is not None and self.db_review_password_file is None:
-            raise ValueError("KH_REVIEW_KEY_FILE and KH_DB_REVIEW_PASSWORD_FILE are set together")
+        if self.admin_url:
+            check_public_url(self.admin_url, self.env, "KH_ADMIN_URL")
+        elif self.admin_url == "":
+            self.admin_url = None
+        if self.session_key_file is not None and self.session_key_file.is_file():
+            self.read_session_key()
+        if self.web_enabled and self.cursor_key_file is None:
+            raise ValueError("KH_CURSOR_KEY_FILE is required when the web application is on")
         if self.converter_url == "":
             self.converter_url = None
         if (self.converter_url is None) != (self.converter_token_file is None):
@@ -170,16 +186,41 @@ class Settings(BaseSettings):
         check_public_url(url, self.env, "KH_PUBLIC_URL")
 
     @property
+    def branding_directory(self) -> Path | None:
+        """``KH_BRANDING_DIR``, else ``<directory of KH_CONFIG_FILE>/branding``; None without either."""
+        if self.branding_dir is not None:
+            return self.branding_dir
+        if self.config_file is not None:
+            return self.config_file.parent / "branding"
+        return None
+
+    @property
+    def webui_directory(self) -> Path:
+        """``KH_WEBUI_DIR``, else the ``knowledge_hub/webui/dist`` package directory."""
+        if self.webui_dir is not None:
+            return self.webui_dir
+        return Path(__file__).parent / "webui" / "dist"
+
+    @property
     def processing_enabled(self) -> bool:
         return bool(self.converter_url)
 
     @property
     def review_enabled(self) -> bool:
-        return (
-            self.oauth_enabled
-            and self.review_key_file is not None
-            and self.db_review_password_file is not None
-        )
+        return self.web_enabled and self.db_review_password_file is not None
+
+    @property
+    def web_enabled(self) -> bool:
+        return self.oauth_enabled and self.session_key_file is not None
+
+    def read_session_key(self) -> bytes:
+        """The browser session key: ``KH_SESSION_KEY_FILE``, at least 32 bytes after stripping whitespace."""
+        if self.session_key_file is None:
+            raise ValueError("KH_SESSION_KEY_FILE is required")
+        key = self.session_key_file.read_bytes().strip()
+        if len(key) < 32:
+            raise ValueError("KH_SESSION_KEY_FILE must hold at least 32 bytes")
+        return key
 
     @property
     def oauth_enabled(self) -> bool:
@@ -253,5 +294,13 @@ def _quote(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
+_review_key_warned = False
+
+
 def load_settings() -> Settings:
-    return Settings()
+    global _review_key_warned
+    settings = Settings()
+    if os.environ.get("KH_REVIEW_KEY_FILE") and not _review_key_warned:
+        _review_key_warned = True
+        log.warning("KH_REVIEW_KEY_FILE is no longer used")
+    return settings

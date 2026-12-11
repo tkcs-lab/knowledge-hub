@@ -1,0 +1,201 @@
+"""REST reviews of the browser application (plan 115, 3.6, 3.7 and 3.13).
+
+The three routes run inside ``rest_guard`` (sign-in, rate limit, usage) and use ``review/service.py`` on the
+``kh_review`` pool as the person; the guard's own ``kh_app`` transaction stays unused. A person without
+approver groups is refused (403 ``forbidden``). A decision fails closed: it needs the CSRF check of
+``web/csrf.py`` (403 ``csrf``), then approver groups (403 ``forbidden``), then a sign-in not older than
+``KH_REVIEW_SESSION_MINUTES`` (401 ``reauth``), then a valid body (400) before the database is touched.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+from pydantic import ValidationError
+from starlette.requests import Request
+from starlette.responses import Response
+
+from knowledge_hub.api.models import DecisionRequest
+from knowledge_hub.mcp.errors import KhError, ToolCall
+from knowledge_hub.review import service
+from knowledge_hub.review.auth import ReviewContext
+from knowledge_hub.web.csrf import CsrfError, check_write
+from knowledge_hub.web.guard import FORBIDDEN, NOT_FOUND, error_response, rest_guard
+from knowledge_hub.web.people import WebUser
+from knowledge_hub.web.reads import parse_uuid
+from knowledge_hub.web.session import WebContext
+
+REAUTH = "sign in again to decide"
+CHANGED = "This proposal changed since you opened it. Reload to see the new version."
+AUTHORITY_ABOVE = "authority above the policy maximum"
+EXTRACTION_UNUSABLE = "the extraction is not usable"
+UNAVAILABLE = "the proposal text cannot be read now"
+MAX_DECISION_BYTES = 16 * 1024
+BAD_DECISION = "decision: not allowed for this proposal"
+
+
+def review_context(web: WebContext) -> ReviewContext:
+    return ReviewContext(
+        settings=web.settings,
+        config=web.config,
+        signer=web.signer,
+        key=web.key,
+        upstream=web.upstream,
+        pool=web.review_pool,
+        membership=web.membership,
+        blobs=web.blobs,
+        now=web.now,
+    )
+
+
+def _extraction(e: service.Extraction | None) -> dict[str, Any] | None:
+    return None if e is None else {"rendition": e.rendition, "state": e.state, "reasons": list(e.reasons)}
+
+
+def _row(item: service.ReviewItem) -> dict[str, Any]:
+    return {
+        "revision": item.revision,
+        "document": item.document,
+        "title": item.title,
+        "group": item.group,
+        "approver_group": item.approver_group,
+        "policy": item.policy,
+        "number": item.number,
+        "submitted_at": item.submitted_at,
+        "submitter": item.submitter,
+        "content_type": item.content_type,
+        "extraction": _extraction(item.extraction),
+    }
+
+
+def _detail(p: service.ReviewProposal) -> dict[str, Any]:
+    v = p.view
+
+    def s(key: str) -> str:
+        value = v.get(key)
+        return "" if value is None else str(value)
+
+    return {
+        "revision": p.revision,
+        "document": s("document_id"),
+        "title": s("title"),
+        "number": int(v.get("number") or 0),
+        "state": s("state"),
+        "group": s("audience"),
+        "approver_group": s("approver_group"),
+        "policy": s("policy"),
+        "source": s("source"),
+        "source_ref": s("source_ref"),
+        "submitter": s("submitted_by_sub"),
+        "submitter_type": s("submitted_by_type"),
+        "submitted_at": s("created_at"),
+        "summary": s("summary"),
+        "content_type": s("content_type"),
+        "sha256": s("sha256"),
+        "authority": s("authority"),
+        "meta": [
+            {"field": m.field, "published": service.mark(m.published), "proposed": service.mark(m.proposed),
+             "changed": m.changed}
+            for m in p.meta
+        ],
+        "diff": {
+            "lines": [{"kind": ln.kind, "text": ln.text} for ln in p.diff.lines],
+            "truncated": p.diff.truncated,
+        },
+        "extraction": _extraction(p.extraction),
+        "decisions": list(p.decisions),
+        "authorities": list(p.authorities),
+        "digest": p.digest,
+    }
+
+
+def _forbidden() -> Response:
+    return error_response(403, "forbidden", FORBIDDEN)
+
+
+def _failure(exc: service.ReviewError) -> Response:
+    """A review failure as the fixed REST answer (the texts of plan 3.13)."""
+    if isinstance(exc, service.NotFound):
+        return error_response(404, "not_found", NOT_FOUND)
+    if isinstance(exc, service.ProposalChanged):
+        return error_response(409, "proposal_changed", CHANGED)
+    if isinstance(exc, service.AuthorityNotPermitted):
+        return error_response(400, "bad_request", AUTHORITY_ABOVE)
+    if isinstance(exc, service.ExtractionUnusable):
+        return error_response(400, "bad_request", EXTRACTION_UNUSABLE)
+    if isinstance(exc, service.InvalidDecision):
+        return error_response(400, "bad_request", BAD_DECISION)
+    if isinstance(exc, service.Unavailable):
+        return error_response(503, "internal", UNAVAILABLE)
+    raise exc  # IntegrityFailed and unknown failures: the guard answers 500 with a ref
+
+
+def build_review_handlers(web: WebContext, settings: Any) -> dict[str, Any]:
+    ctx = review_context(web)
+
+    async def listing(call: ToolCall, request: Request, user: WebUser) -> Any:
+        if not user.approver_groups:
+            return _forbidden()
+        items = await service.pending_for(ctx, user.email)
+        return {"items": [_row(i) for i in items]}
+
+    async def detail(call: ToolCall, request: Request, user: WebUser) -> Any:
+        if not user.approver_groups:
+            return _forbidden()
+        rev = str(parse_uuid(request.path_params["rev"]))
+        try:
+            return _detail(await service.proposal(ctx, user.email, rev))
+        except service.ReviewError as exc:
+            return _failure(exc)
+
+    async def decision(call: ToolCall, request: Request, user: WebUser) -> Any:
+        try:
+            check_write(request, settings, user, key=web.key)
+        except CsrfError as exc:
+            return exc.response()
+        if not user.approver_groups:
+            return _forbidden()
+        if web.now() - user.iat > int(settings.review_session_minutes) * 60:
+            return error_response(401, "reauth", REAUTH)
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_DECISION_BYTES:
+            return error_response(413, "too_large", "the request body is too large")
+        rev = str(parse_uuid(request.path_params["rev"]))
+        try:
+            body = DecisionRequest.model_validate(json.loads(await request.body()))
+        except (ValueError, ValidationError) as exc:
+            field = "body"
+            if isinstance(exc, ValidationError) and exc.errors():
+                field = ".".join(str(p) for p in exc.errors()[0]["loc"]) or "body"
+            raise KhError("bad_request", f"{field}: invalid") from None
+        if body.rendition:
+            try:
+                uuid.UUID(body.rendition)
+            except ValueError:
+                raise KhError("bad_request", "rendition: invalid") from None
+        wanted = service.Decision(
+            body.decision, body.digest, body.rendition or "", body.authority or "", body.note
+        )
+        try:
+            out = await service.decide(ctx, user.email, rev, wanted)
+        except service.ReviewError as exc:
+            return _failure(exc)
+        return {"state": out.state, "revision": out.revision, "number": out.number}
+
+    return {"listing": listing, "detail": detail, "decision": decision}
+
+
+def review_routes(web: WebContext, deps: Any, settings: Any) -> list[tuple[str, str, Any]]:
+    """``(path, method, endpoint)`` of the three routes."""
+    h = build_review_handlers(web, settings)
+    return [
+        ("/api/v1/reviews", "GET", rest_guard(web, deps, "/api/v1/reviews", h["listing"])),
+        ("/api/v1/reviews/{rev}", "GET", rest_guard(web, deps, "/api/v1/reviews/{rev}", h["detail"])),
+        (
+            "/api/v1/reviews/{rev}/decision",
+            "POST",
+            rest_guard(web, deps, "/api/v1/reviews/{rev}/decision", h["decision"]),
+        ),
+    ]

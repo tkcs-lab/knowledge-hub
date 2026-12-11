@@ -14,7 +14,11 @@ Trust is an attribute of an item, not of its format or its storage. `kh.yaml` de
 | `reference` | 2 | 0.7 | documents from a trusted source, published without review |
 | `unverified` | 1 | 0.4 | raw records that n8n puts in with `ingest_record` |
 
-An administrator writes **ingestion policies** in `kh.yaml` (which group, which sources, up to which authority, publish at once or wait for approval) and binds every hub key to one policy with `kh key set-policy`. Nothing reaches the top category without an approver: a document that waits for approval is reviewed on the hub's own page, `/review`, where an approver reads the text and metadata diff and approves, rejects or asks for changes. Approval binds to one exact revision. A key without a policy cannot write. See the [governance guide](docs/guides/governance.md).
+An administrator writes **ingestion policies** in `kh.yaml` (which group, which sources, up to which authority, publish at once or wait for approval) and binds every hub key to one policy with `kh key set-policy`. Nothing reaches the top category without an approver: a document that waits for approval is reviewed in the hub's web application, at `/reviews`, where an approver reads the text and metadata diff and approves, rejects or asks for changes. Approval binds to one exact revision. A key without a policy cannot write. See the [governance guide](docs/guides/governance.md).
+
+## The browser application
+
+People who do not use Claude read the same knowledge in a browser at the hub's public address: Home, Library (with facets from the `ui` section of `kh.yaml`), Search, documents with a preview of the original, history and processing details, datasets, and Reviews for approvers. It signs in with the same company account (`/auth/callback`), reads through a REST API under `/api/v1/` as the signed-in person, so row-level security applies, and carries the name, colours and logo of your organisation (`ui.branding`). It is on when `KH_SESSION_KEY_FILE` is set (`hub.web_app: true` in the product). Administrators use the admin application the panel serves on its own host name. See the [deployment guide](docs/guides/deployment.md), the [governance guide](docs/guides/governance.md) and [design](docs/architecture/design.md).
 
 ## Groups
 
@@ -61,8 +65,8 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 
 | Command | Use |
 |---|---|
-| `kh serve` | Run the HTTP app (`/mcp`, the OAuth paths, the review page when it is configured, `/healthz` and `/metrics` when `KH_METRICS_TOKEN_FILE` is set) and the job worker. |
-| `kh panel serve` | Run the admin panel (sign-in with `admins` in `kh.yaml`; labels, groups, datasets, pipeline and health). |
+| `kh serve` | Run the HTTP app (`/mcp`, the OAuth paths, the web application and its REST API when it is configured, `/healthz` and `/metrics` when `KH_METRICS_TOKEN_FILE` is set) and the job worker. |
+| `kh panel serve` | Run the admin panel and its admin application (sign-in with `admins` in `kh.yaml`; labels, groups, people, datasets, pipeline and health, plus the Processing, Hub keys, Audit and Usage views). |
 | `kh migrate` | Apply the pending SQL migrations as `kh_migrator`. |
 | `kh setup plan` / `kh setup apply` | Check or build the environment from `kh.yaml`: Postgres roles and tables, labels, the authority categories, policies and approvers, the Ollama model, S3. |
 | `kh label`, `kh group`, `kh person` | Manage `kh.yaml` and apply the change. |
@@ -84,11 +88,11 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 ## Documentation
 
 - [Deployment guide](docs/guides/deployment.md): the product install with `khctl`: what is inside, the install layout, `deployment.yaml`, secrets, ports, first setup, status, scheduled backups, the converter and verify.
-- [Governance guide](docs/guides/governance.md): authority categories, ingestion policies with one example per publication mode, the review page and the audit log.
+- [Governance guide](docs/guides/governance.md): authority categories, ingestion policies with one example per publication mode, reviewing in the application and the audit log.
 - [Feed guide](docs/guides/feeds.md): feed datasets, records and documents from n8n, with the Git repository pattern and the Salesforce reference recipe.
 - [Design](docs/architecture/design.md): authority and policies, revisions, the access model, schema, search and rejected alternatives.
 - [Configuration](docs/reference/configuration.md): every `KH_*` variable, every `kh.yaml` key, `kh setup`.
 - [Runbook](docs/guides/runbook.md): routine tasks, alerts, moves, restore, rotation and releasing.
-- [Admin panel](docs/guides/runbook.md#admin-panel): first start, the five tabs, how a change reaches the hub and what to do when something fails.
+- [Admin panel](docs/guides/runbook.md#admin-panel): first start, the admin application on its own host name, how a change reaches the hub and what to do when something fails.
 - [Document processing](docs/guides/document-processing.md): PDFs, Office files, HTML and images: formats, pipeline, quality rules, citations, reprocessing and limits.
 - [Identity runbook](docs/guides/runbook-identity.md): sign-in, the directory, hub keys and the move to them.

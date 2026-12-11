@@ -110,6 +110,14 @@ EXAMPLES = [
     ("health.index_check", {}, False, None, ["check"]),
     ("documents.reindex", {}, False, None, ["reindex"]),
     (
+        "documents.reprocess",
+        {"content_type": "application/pdf", "limit": 7},
+        True,
+        None,
+        ["reprocess", "--config=/etc/kh.yaml", "--dry-run", "--content-type=application/pdf", "--limit=7"],
+    ),
+    ("key.revoke", {"id": "abcdefghij", "confirm": True}, False, None, ["key", "revoke", "--", "abcdefghij"]),
+    (
         "item.move",
         {"id": MOVE_ID, "from_group": "mgmt", "to_group": "all"},
         False,
@@ -280,8 +288,8 @@ def test_dataset_argv_parses_with_the_dataset_parser(op, args, expected):
     assert str(ns.config) == "/etc/kh.yaml"
 
 
-def test_ops_table_has_29_operations():
-    assert len(OPS) == 29
+def test_ops_table_has_31_operations():
+    assert len(OPS) == 31
 
 
 def test_repo_rebuild_is_unknown():
@@ -455,6 +463,7 @@ def parsed(op, ns):
     raise AssertionError(op)
 
 
+NOT_CONFIG_PREFIXES = ("health.", "item.", "documents.", "key.")
 HOSTILE = [
     ("person.add", {"login": "alice", "email": "--config=/x@y"}),
     ("person.add", {"login": "alice", "email": "-x@y"}),
@@ -468,7 +477,7 @@ HOSTILE = [
 
 @pytest.mark.parametrize(
     ("op", "args", "dry", "sha"),
-    [(e[0], e[1], e[2], e[3]) for e in EXAMPLES if not e[0].startswith(("health.", "item.", "documents."))]
+    [(e[0], e[1], e[2], e[3]) for e in EXAMPLES if not e[0].startswith(NOT_CONFIG_PREFIXES)]
     + [(op, args, True, SHA) for op, args in HOSTILE]
     + [(op, args, False, None) for op, args in HOSTILE],
 )
@@ -484,7 +493,7 @@ def test_argv_round_trips_through_the_real_parser(op, args, dry, sha):
 
 def test_every_config_op_is_round_tripped():
     cli_ops = {n for n, o in OPS.items() if o.is_config_op}
-    assert cli_ops == {e[0] for e in EXAMPLES if not e[0].startswith(("health.", "item.", "documents."))}
+    assert cli_ops == {e[0] for e in EXAMPLES if not e[0].startswith(NOT_CONFIG_PREFIXES)}
 
 
 def test_ops_module_exports():
@@ -541,3 +550,95 @@ def test_item_move_needs_the_signed_in_email():
         "--",
         MOVE_ID,
     ]
+
+
+# ---- documents.reprocess and key.revoke (plan 115, 3.14) ----
+
+DOC_ID = "doc:11111111-2222-3333-4444-555555555555"
+
+
+def test_reprocess_one_document_and_its_argv():
+    valid = validate("documents.reprocess", {"doc": DOC_ID, "limit": 5, "retry_failed": True}, False, None)
+    assert OPS["documents.reprocess"].is_config_op is False
+    assert argv(valid, "/c.yaml") == [
+        "reprocess", "--config=/c.yaml", f"--doc={DOC_ID}", "--retry-failed", "--limit=5",
+    ]
+
+
+def test_reprocess_preview_is_the_native_dry_run():
+    valid = validate("documents.reprocess", {"all": True}, True, None)
+    assert argv(valid, "/c.yaml") == ["reprocess", "--config=/c.yaml", "--dry-run", "--all"]
+
+
+def test_reprocess_content_type_must_be_processed():
+    valid = validate("documents.reprocess", {"content_type": "application/pdf"}, False, None)
+    assert "--content-type=application/pdf" in argv(valid, "/c.yaml")
+    with pytest.raises(OpError, match="content_type is not valid"):
+        validate("documents.reprocess", {"content_type": "text/plain"}, False, None)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},
+        {"all": False},
+        {"doc": DOC_ID, "all": True},
+        {"doc": DOC_ID, "content_type": "application/pdf"},
+    ],
+)
+def test_reprocess_needs_exactly_one_selector(args):
+    with pytest.raises(OpError, match="exactly one of doc, content_type or all"):
+        validate("documents.reprocess", args, False, None)
+
+
+@pytest.mark.parametrize(
+    ("args", "match"),
+    [
+        ({"doc": "doc:xyz"}, "document id is not valid"),
+        ({"doc": "rec:11111111-2222-3333-4444-555555555555"}, "document id is not valid"),
+        ({"all": True, "limit": 0}, "limit must be"),
+        ({"all": True, "limit": 10001}, "limit must be"),
+        ({"all": True, "limit": True}, "limit must be"),
+        ({"all": "yes"}, "value must be true or false"),
+        ({"all": True, "dry": True}, "unexpected argument: dry"),
+    ],
+)
+def test_reprocess_refuses_bad_values(args, match):
+    with pytest.raises(OpError, match=match):
+        validate("documents.reprocess", args, False, None)
+
+
+def test_reprocess_cancel_queued_stands_alone_and_has_no_preview():
+    valid = validate("documents.reprocess", {"cancel_queued": True}, False, None)
+    assert argv(valid, "/c.yaml") == ["reprocess", "--config=/c.yaml", "--cancel-queued"]
+    with pytest.raises(OpError, match="cancel_queued takes no other argument"):
+        validate("documents.reprocess", {"cancel_queued": True, "all": True}, False, None)
+    with pytest.raises(OpError, match="dry_run is not available with cancel_queued"):
+        validate("documents.reprocess", {"cancel_queued": True}, True, None)
+
+
+def test_reprocess_takes_no_config_sha256():
+    with pytest.raises(OpError, match="config_sha256 is not available"):
+        validate("documents.reprocess", {"all": True}, False, SHA)
+
+
+def test_key_revoke_argv():
+    valid = validate("key.revoke", {"id": "abcdefghij", "confirm": True}, False, None)
+    assert argv(valid, "/c.yaml") == ["key", "revoke", "--", "abcdefghij"]
+
+
+@pytest.mark.parametrize(
+    "key_id", ["ABCDEFGHIJ", "abcdefghi", "abcdefghijk", "abcdefghi1", "-abcdefghi", "doc:x"]
+)
+def test_key_revoke_refuses_a_bad_id(key_id):
+    with pytest.raises(OpError, match="key id is not valid"):
+        validate("key.revoke", {"id": key_id, "confirm": True}, False, None)
+
+
+def test_key_revoke_is_previewless_and_needs_the_confirm():
+    with pytest.raises(OpError, match="dry_run is not available"):
+        validate("key.revoke", {"id": "abcdefghij", "confirm": True}, True, None)
+    with pytest.raises(OpError, match="confirm must be true"):
+        validate("key.revoke", {"id": "abcdefghij", "confirm": False}, False, None)
+    with pytest.raises(OpError, match="missing argument: confirm"):
+        validate("key.revoke", {"id": "abcdefghij"}, False, None)
