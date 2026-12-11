@@ -1,6 +1,7 @@
 import { Alert, Button, Group, NumberInput, Stack, Text } from "@mantine/core";
 import type { DocumentInitParameters } from "pdfjs-dist/types/src/display/api";
 import { useEffect, useRef, useState } from "react";
+import { pdfjsScriptUrl } from "../../shared/security/trustedTypes";
 
 interface Props {
   /** The bytes of the original (`/original`). */
@@ -18,7 +19,6 @@ interface Page {
 interface Doc {
   numPages: number;
   getPage(n: number): Promise<Page>;
-  destroy(): Promise<void>;
 }
 
 export function PdfPreview({ data, page = 1 }: Props) {
@@ -29,14 +29,16 @@ export function PdfPreview({ data, page = 1 }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    let loaded: Doc | null = null;
+    let task: { destroy(): Promise<void> } | null = null;
+    let worker: Worker | null = null;
     (async () => {
       try {
         const pdfjs = await import("pdfjs-dist");
-        pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-          "pdfjs-dist/build/pdf.worker.min.mjs",
-          import.meta.url,
-        ).toString();
+        const workerUrl = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+        pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+        // The worker is a script-URL sink: create it through the `pdfjs` policy, which accepts only this URL.
+        worker = new Worker(pdfjsScriptUrl(workerUrl), { type: "module" });
+        pdfjs.GlobalWorkerOptions.workerPort = worker;
         // getDocument transfers the buffer to the worker: give it a copy.
         const bytes = new Uint8Array(data instanceof Uint8Array ? data : new Uint8Array(data)).slice();
         // pdfjs-dist 6 has no eval code path left and dropped the option from its types; it is
@@ -46,13 +48,10 @@ export function PdfPreview({ data, page = 1 }: Props) {
           isEvalSupported: false,
           enableXfa: false,
         };
-        const task = pdfjs.getDocument(params);
-        const d = (await task.promise) as unknown as Doc;
-        if (cancelled) {
-          void d.destroy();
-          return;
-        }
-        loaded = d;
+        const t = pdfjs.getDocument(params);
+        task = t;
+        const d = (await t.promise) as unknown as Doc;
+        if (cancelled) return;
         setDoc(d);
         setCurrent((n) => Math.min(Math.max(1, n), d.numPages));
       } catch {
@@ -61,7 +60,9 @@ export function PdfPreview({ data, page = 1 }: Props) {
     })();
     return () => {
       cancelled = true;
-      if (loaded) void loaded.destroy();
+      // The loading task owns the document and the worker connection; a cancelled load rejects, which is fine.
+      void task?.destroy().catch(() => {});
+      worker?.terminate();
     };
   }, [data]);
 

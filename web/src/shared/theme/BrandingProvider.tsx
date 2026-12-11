@@ -2,7 +2,7 @@ import { localStorageColorSchemeManager, MantineProvider } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { staleTime } from "../api/queries";
-import { buildTheme, defaultUiConfig, getStyleNonce, themeStorageKey, type UiConfig } from "./theme";
+import { buildTheme, cssVariablesResolver, defaultUiConfig, getStyleNonce, themeStorageKey, type UiConfig } from "./theme";
 
 const BrandingContext = createContext<UiConfig>(defaultUiConfig);
 
@@ -45,6 +45,7 @@ function Branded({ ui, children }: { ui: UiConfig; children: ReactNode }) {
       <MantineProvider
         theme={theme}
         getStyleNonce={getStyleNonce}
+        cssVariablesResolver={cssVariablesResolver}
         colorSchemeManager={schemeManager}
         defaultColorScheme={ui.default_theme}
       >

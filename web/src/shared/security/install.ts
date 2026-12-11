@@ -1,4 +1,5 @@
 // Imported first by both main.tsx files, so the policy exists before any other module runs.
-import { installTrustedTypes } from "./trustedTypes";
+import { installStyleNonce, installTrustedTypes } from "./trustedTypes";
 
 installTrustedTypes();
+installStyleNonce();

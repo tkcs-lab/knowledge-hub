@@ -81,7 +81,9 @@ export const handlers = [
     const job: OpJob = {
       id: String(params.id), op: entry.req.op, dry_run: entry.req.dry_run, state: done ? "done" : "running",
       started_at: "2026-12-10T08:00:00Z", finished_at: done ? "2026-12-10T08:00:02Z" : null,
-      exit_code: done ? 0 : null, ok: done ? true : null, restart_expected: false,
+      exit_code: done ? 0 : null, ok: done ? true : null,
+      // A membership change is read at startup: the applied (not the dry) run announces the restart.
+      restart_expected: entry.req.op === "member.add" && !entry.req.dry_run,
       output: done ? opOutput(entry.req) : "",
     };
     return HttpResponse.json(job);
