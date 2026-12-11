@@ -289,3 +289,27 @@ async def test_get_doc_carries_the_application_link(
         "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session})
     got = (await mcp_client.call(alice_all, "get_doc", {"id": ident})).data
     assert got["url"] == f"https://hub.example.test/doc/{res.document_id}"
+
+
+async def test_get_doc_read_budget_is_per_person(mcp_client, seeded_db, deps):
+    from knowledge_hub.ratelimit import RateLimiter
+
+    deps.opens_limiter = RateLimiter(2, 3600)
+    ident = f"doc:{seeded_db['documents']['all']}"
+    for _ in range(2):
+        assert not (await mcp_client.call(alice_all, "get_doc", {"id": ident})).is_error
+    res = await mcp_client.call(alice_all, "get_doc", {"id": ident})
+    assert res.is_error and "read budget exceeded; retry in" in res.text
+    other = f"doc:{seeded_db['documents']['mgmt']}"  # bob holds mgmt, so his own bucket is untouched
+    assert not (await mcp_client.call(bob_mgmt, "get_doc", {"id": other})).is_error
+
+
+async def test_get_doc_cuts_a_long_body_at_the_setting(mcp_client, seeded_db, blobs, fresh_db, deps):
+    deps.settings = deps.settings.model_copy(update={"mcp_max_body_bytes": 1024})
+    key = seeded_db["records"]["all"]
+    blobs.objects[f"records/{key}"] = (b"x" * 5000, "text/plain")
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        conn.execute("UPDATE kh.records SET blob_key = %s WHERE id = %s", (f"records/{key}", key))
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"rec:{key}"})
+    assert not res.is_error, res.text
+    assert len(res.data["body"]) == 1024 and res.data["truncated"] is True

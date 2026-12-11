@@ -114,6 +114,10 @@ class Metrics:
         with self._lock:
             self._usage_dropped += n
 
+    def directory_age(self) -> float | None:
+        with self._lock:
+            return self._directory_age
+
     def directory_snapshot_age(self, seconds: float) -> None:
         with self._lock:
             self._directory_age = max(0.0, float(seconds))

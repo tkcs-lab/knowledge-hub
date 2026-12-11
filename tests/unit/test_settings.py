@@ -481,3 +481,9 @@ def test_mcp_audit_log_defaults_to_true(monkeypatch):
     assert Settings().mcp_audit_log is True
     monkeypatch.setenv("KH_MCP_AUDIT_LOG", "false")
     assert Settings().mcp_audit_log is False
+
+
+def test_retrieval_limit_defaults_and_read_page_needs_the_session_key():
+    s = load_settings()
+    assert (s.mcp_max_hits, s.mcp_max_body_bytes, s.mcp_opens_per_hour) == (50, 1048576, 300)
+    assert s.read_page is True and s.read_enabled is False

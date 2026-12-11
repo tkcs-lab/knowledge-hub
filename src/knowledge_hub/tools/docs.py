@@ -8,6 +8,7 @@ import datetime
 import hashlib
 import hmac
 import json
+import time
 import uuid
 from collections.abc import Iterable
 from pathlib import Path
@@ -29,7 +30,6 @@ from knowledge_hub.revisions.store import read_verified
 from knowledge_hub.usage import UsageEvent
 
 MAX_LIST_LIMIT = 50
-MAX_BODY_BYTES = 1048576
 NATIVE_TYPES = ("text/markdown", "text/plain")
 
 _DOC_SQL = """
@@ -82,15 +82,20 @@ async def _one(call: ToolCall, sql: str, key: uuid.UUID) -> dict[str, Any]:
     return row
 
 
-async def _record_body(call: ToolCall, row: dict[str, Any]) -> str:
-    """The full body from the blob store; the excerpt when there is no store or no blob."""
+async def _record_body(call: ToolCall, row: dict[str, Any]) -> tuple[str, bool]:
+    """The body from the blob store, cut to the body limit; the excerpt when there is no store or no blob.
+
+    The flag says whether the body was cut.
+    """
+    limit = call.deps.settings.mcp_max_body_bytes
     blobs = call.deps.blobs
     if blobs is None or not row["blob_key"]:
-        return row["excerpt"]
+        return _cut(row["excerpt"], limit)
     try:
-        return (await blobs.get(row["blob_key"])).decode("utf-8", errors="replace")
+        text = (await blobs.get(row["blob_key"])).decode("utf-8", errors="replace")
     except BlobNotFound:
-        return row["excerpt"]
+        return _cut(row["excerpt"], limit)
+    return _cut(text, limit)
 
 
 def _row_title(ds: Dataset, row: dict[str, Any]) -> str:
@@ -175,12 +180,12 @@ async def _visible_links(call: ToolCall, targets: Iterable[str]) -> list[str]:
     return [t for t in targets if t in seen]
 
 
-def _cut(text: str) -> tuple[str, bool]:
-    """``text`` cut to ``MAX_BODY_BYTES`` of UTF-8 on a character boundary, and whether it was cut."""
+def _cut(text: str, limit: int) -> tuple[str, bool]:
+    """``text`` cut to ``limit`` bytes of UTF-8 on a character boundary, and whether it was cut."""
     raw = text.encode()
-    if len(raw) <= MAX_BODY_BYTES:
+    if len(raw) <= limit:
         return text, False
-    return raw[:MAX_BODY_BYTES].decode("utf-8", errors="ignore"), True
+    return raw[:limit].decode("utf-8", errors="ignore"), True
 
 
 async def _extracted(call: ToolCall, rev: dict[str, Any]) -> dict[str, Any]:
@@ -196,7 +201,9 @@ async def _extracted(call: ToolCall, rev: dict[str, Any]) -> dict[str, Any]:
         got = await cur.fetchone()
     ref = {"key": rendition["markdown_key"], "sha256": rendition["markdown_sha256"]}
     markdown = await read_artifact(blobs, ref)
-    body, truncated = _cut(markdown.decode("utf-8", errors="replace"))
+    body, truncated = _cut(
+        markdown.decode("utf-8", errors="replace"), call.deps.settings.mcp_max_body_bytes
+    )
     out: dict[str, Any] = {
         "body": body,
         "content_type": rev["content_type"],
@@ -232,7 +239,10 @@ async def _get_document(call: ToolCall, key: uuid.UUID) -> dict[str, Any]:
         raise RuntimeError("no blob store configured")
     if rev["content_type"] in NATIVE_TYPES:
         extra: dict[str, Any] = {"content_type": rev["content_type"]}
-        body = (await read_verified(blobs, rev["blob_key"], rev["sha256"])).decode("utf-8", errors="replace")
+        text = (await read_verified(blobs, rev["blob_key"], rev["sha256"])).decode("utf-8", errors="replace")
+        body, cut = _cut(text, call.deps.settings.mcp_max_body_bytes)
+        if cut:
+            extra["truncated"] = True
     else:  # the original's bytes are never returned: the body is the extracted Markdown
         extra = await _extracted(call, rev)
         body = extra.pop("body")
@@ -274,17 +284,23 @@ async def get_doc(call: ToolCall, id: str) -> dict[str, Any]:
     if parsed is None:
         raise kh_error("bad_get_id", errors.BAD_GET_ID)
     kind, key = parsed
+    limiter = call.deps.opens_limiter
+    if call.budget and limiter is not None:
+        allowed, retry = limiter.allow(call.caller.sub, time.monotonic())
+        if not allowed:
+            raise kh_error("read_budget", errors.READ_BUDGET, n=retry)
     if kind == "doc":
         return await _get_document(call, key)
     row = await _one(call, _REC_SQL, key)
     call.events.append(UsageEvent.opened(f"rec:{row['id']}"))
-    return {
+    body, cut = await _record_body(call, row)
+    out: dict[str, Any] = {
         "id": f"rec:{row['id']}",
         "authority": row["authority"],
         "audience": row["audience"],
         "labels": call.deps.config.visible_labels(row["labels"] or []),
         "title": row["title"],
-        "body": await _record_body(call, row),
+        "body": body,
         "source": row["source"],
         "source_ref": row["source_ref"],
         "source_url": row["source_url"] or "",
@@ -296,6 +312,9 @@ async def get_doc(call: ToolCall, id: str) -> dict[str, Any]:
         "note": row["outdated_note"],
         "row": row["dataset_row"] or "",
     }
+    if cut:
+        out["truncated"] = True
+    return out
 
 
 def cursor_key(deps: Deps) -> bytes:

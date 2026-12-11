@@ -27,6 +27,7 @@ class Deps:
     membership: Any = None
     oauth: Any = None
     ratelimiter: Any = None
+    opens_limiter: Any = None
     worker: Any = None
     processing_worker: Any = None
     web: WebContext | None = None
