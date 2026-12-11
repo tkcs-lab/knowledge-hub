@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.mcpserver import MCPServer
 from psycopg_pool import AsyncConnectionPool
 
 from knowledge_hub.config import KhConfig
 from knowledge_hub.settings import Settings
+
+if TYPE_CHECKING:
+    from knowledge_hub.web.session import WebContext
 
 
 @dataclass
@@ -26,6 +29,7 @@ class Deps:
     ratelimiter: Any = None
     worker: Any = None
     processing_worker: Any = None
+    web: WebContext | None = None
 
 
 def register_tools(server: MCPServer, deps: Deps) -> None:
