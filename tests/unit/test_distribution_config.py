@@ -56,12 +56,18 @@ def test_port_range():
     assert err("version: 1\npanel: {port: 70000}\n")[0].startswith("deployment.yaml: panel.port:")
 
 
-def test_review_page_needs_oidc():
+def test_review_page_was_renamed():
     assert err("version: 1\nhub: {review_page: true}\n") == [
-        "deployment.yaml: hub.review_page needs hub.public_url and hub.oidc"
+        "deployment.yaml: hub.review_page was renamed to hub.web_app"
     ]
-    ok = f"version: 1\nhub: {{review_page: true, public_url: 'https://kh.example.com', oidc: {OIDC}}}\n"
-    assert load_deployment(ok).hub.review_page
+
+
+def test_web_app_needs_oidc():
+    assert err("version: 1\nhub: {web_app: true}\n") == [
+        "deployment.yaml: hub.web_app needs hub.public_url and hub.oidc"
+    ]
+    ok = f"version: 1\nhub: {{web_app: true, public_url: 'https://kh.example.com', oidc: {OIDC}}}\n"
+    assert load_deployment(ok).hub.web_app
 
 
 def test_panel_enabled_needs_oidc():

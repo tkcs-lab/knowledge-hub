@@ -169,12 +169,15 @@ def render(
     if hub.oidc:
         sign_in.update(_oidc("KH_OIDC", "hub.oidc", hub.oidc, "kh_oidc_client_secret"))
         external.append(("kh_oidc_client_secret", "hub.oidc"))
-    review: dict[str, str] = {}
-    if hub.review_page:
-        review["KH_DB_REVIEW_PASSWORD_FILE"] = _secret("pg_kh_review")
-        review["KH_REVIEW_KEY_FILE"] = _secret("kh_review_key")
+    web: dict[str, str] = {}
+    if hub.web_app:
+        web["KH_DB_REVIEW_PASSWORD_FILE"] = _secret("pg_kh_review")
+        web["KH_SESSION_KEY_FILE"] = _secret("kh_session_key")
+        if panel.enabled and panel.public_url:
+            web["KH_ADMIN_URL"] = _safe("panel.public_url", panel.public_url)
+        external.append(("kh_session_key", "hub.web_app"))
 
-    hub_env = {**db_core, **review, **services, "KH_ALLOWED_HOSTS": allowed_hosts, **optional, **sign_in}
+    hub_env = {**db_core, **web, **services, "KH_ALLOWED_HOSTS": allowed_hosts, **optional, **sign_in}
 
     panel_env = {**db_core, **services}
     if panel.enabled and panel.public_url and panel.oidc:

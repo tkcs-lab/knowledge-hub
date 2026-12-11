@@ -80,18 +80,30 @@ def test_optional_oidc_keys_absent_when_off():
     assert not [
         k
         for k in hub
-        if k.startswith(("KH_OIDC", "KH_PUBLIC_URL", "KH_REVIEW", "KH_METRICS", "KH_CONVERTER"))
+        if k.startswith(
+            ("KH_OIDC", "KH_PUBLIC_URL", "KH_REVIEW", "KH_SESSION", "KH_ADMIN", "KH_METRICS", "KH_CONVERTER")
+        )
     ]
     assert "KH_DB_REVIEW_PASSWORD_FILE" not in hub
     on = dep(
-        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, review_page: true, metrics: true}}\n"
+        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, web_app: true, metrics: true}}\n"
     )
     hub = env(render(on, kh()), "hub.env")
     assert hub["KH_OIDC_CLIENT_SECRET_FILE"] == "/run/secrets/kh_oidc_client_secret"
     assert hub["KH_PUBLIC_URL"] == "https://kh.example.com"
-    assert hub["KH_REVIEW_KEY_FILE"] == "/run/secrets/kh_review_key"
+    assert hub["KH_SESSION_KEY_FILE"] == "/run/secrets/kh_session_key"
+    assert "KH_REVIEW_KEY_FILE" not in hub and "KH_ADMIN_URL" not in hub
     assert hub["KH_METRICS_TOKEN_FILE"] == "/run/secrets/kh_metrics_token"
     assert not any(k.startswith("KH_SETUP_") for k in env(render(dep(), kh()), "panel.env"))
+
+
+def test_admin_url_follows_the_panel():
+    text = (
+        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, web_app: true}}\n"
+        f"panel: {{enabled: true, public_url: 'https://admin.example.com', oidc: {OIDC}}}\n"
+    )
+    assert env(render(dep(text), kh()), "hub.env")["KH_ADMIN_URL"] == "https://admin.example.com"
+    assert render(dep(text), kh())["required-secrets.txt"].splitlines()[1] == "kh_session_key hub.web_app"
 
 
 def test_required_secrets_lists_external_files():
