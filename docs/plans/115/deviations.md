@@ -89,6 +89,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p18-rest-catalog
 
 - worker: CHANGELOG.md and src/knowledge_hub/mcp/server.py were outside touches; the latter only adds the optional Deps.web field (type-checking import), needed by deps.py; accepted. The worker had no tld CLI; the orchestrator ran roles (none required), scope check and diff review.
+- worker: Reported by the worker and not fixed in p18 (open items for the final review): (1) list_documents needs KH_CURSOR_KEY_FILE and answers 500 without it, but web_enabled does not require that key; (2) GET /api/v1/ui/config sets font_family to the empty string because branding.ui_config_answer returns None and the p1 model wants a string (p14/p1 mismatch, worked around in web/routes.py); (3) DocumentRow.url is built inline in read/documents.py and p24 links.py should replace it if p24 can; (4) the s
 
 ## p19-rest-document-reads
 
