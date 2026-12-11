@@ -402,3 +402,49 @@ def test_processing_disabled_and_bounds(monkeypatch):
     monkeypatch.setenv("KH_PROCESSING_MAX_TOKENS", "64")
     with pytest.raises(ValidationError):
         load_settings()
+
+
+def test_short_session_key(monkeypatch, tmp_path):
+    key = tmp_path / "session.key"
+    key.write_bytes(b"k" * 16 + b"\n")
+    monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    with pytest.raises(ValidationError, match="KH_SESSION_KEY_FILE must hold at least 32 bytes"):
+        Settings()
+    key.write_bytes(b"k" * 32 + b"\n")
+    assert Settings().read_session_key() == b"k" * 32
+
+
+def test_web_enabled_needs_oauth_and_key(monkeypatch, tmp_path):
+    key = tmp_path / "session.key"
+    key.write_bytes(b"k" * 32)
+    secret = tmp_path / "secret"
+    secret.write_text("s")
+    monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    assert Settings().web_enabled is False
+    monkeypatch.setenv("KH_PUBLIC_URL", "https://hub.example.test")
+    monkeypatch.setenv("KH_OIDC_ISSUER", "https://idp.example.test")
+    monkeypatch.setenv("KH_OIDC_CLIENT_ID", "id")
+    monkeypatch.setenv("KH_OIDC_CLIENT_SECRET_FILE", str(secret))
+    monkeypatch.setenv("KH_OIDC_ALLOWED_DOMAINS", "example.test")
+    assert Settings().web_enabled is True
+    monkeypatch.delenv("KH_SESSION_KEY_FILE")
+    assert Settings().web_enabled is False
+
+
+def test_session_settings_bounds(monkeypatch):
+    s = Settings()
+    assert s.session_minutes == 480 and s.download_concurrency == 4 and s.admin_url is None
+    for name, value in (
+        ("KH_SESSION_MINUTES", "14"),
+        ("KH_SESSION_MINUTES", "721"),
+        ("KH_DOWNLOAD_CONCURRENCY", "0"),
+        ("KH_DOWNLOAD_CONCURRENCY", "33"),
+        ("KH_ADMIN_URL", "https://admin.example.test/x"),
+    ):
+        monkeypatch.setenv(name, value)
+        with pytest.raises(ValidationError):
+            Settings()
+        monkeypatch.delenv(name)
+    for ok in ("15", "720"):
+        monkeypatch.setenv("KH_SESSION_MINUTES", ok)
+        assert Settings().session_minutes == int(ok)

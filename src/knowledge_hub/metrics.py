@@ -18,6 +18,7 @@ REJECTION_CODES = frozenset(
 WRITE_FAILURE_REASONS = frozenset({"refused"})
 RENDITION_STATES = frozenset({"passed", "degraded", "failed"})
 UPLOAD_RESULTS = frozenset({"ok", "refused", "too_large", "unsupported", "busy", "unavailable"})
+SIGNIN_RESULTS = frozenset({"ok", "refused", "no_access", "error"})
 JOB_STATES = ("queued", "running", "done", "failed")
 
 
@@ -42,6 +43,7 @@ class Metrics:
             self._conversion = [0.0, 0]  # [sum, count]
             self._uploads: dict[str, int] = {}
             self._keyword_fallback = 0
+            self._signins: dict[str, int] = {}
 
     def tool_call(self, tool: str, outcome: str, seconds: float) -> None:
         outcome = outcome if outcome in TOOL_OUTCOMES else "error"
@@ -80,6 +82,11 @@ class Metrics:
         with self._lock:
             self._keyword_fallback += 1
 
+    def web_signin(self, result: str) -> None:
+        result = result if result in SIGNIN_RESULTS else "error"
+        with self._lock:
+            self._signins[result] = self._signins.get(result, 0) + 1
+
     def usage_dropped(self, n: int) -> None:
         with self._lock:
             self._usage_dropped += n
@@ -106,6 +113,7 @@ class Metrics:
             uploads = sorted(self._uploads.items())
             dropped = self._usage_dropped
             fallback = self._keyword_fallback
+            signins = sorted(self._signins.items())
             directory_age = self._directory_age
         block(
             "kh_tool_calls_total",
@@ -175,6 +183,12 @@ class Metrics:
             "counter",
             "Upload requests by result.",
             [(f'kh_uploads_total{{result="{r}"}}', n) for r, n in uploads],
+        )
+        block(
+            "kh_web_signins_total",
+            "counter",
+            "Browser sign-ins by result.",
+            [(f'kh_web_signins_total{{result="{r}"}}', n) for r, n in signins],
         )
         if directory_age is not None:
             block(
