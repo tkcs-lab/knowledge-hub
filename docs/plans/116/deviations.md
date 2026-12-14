@@ -20,6 +20,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - review: Plan step 1 named the settings key review_key_file, which main removed with the review page; the orchestrator corrected the worker brief so read_enabled is web_enabled and read_page.
 - worker: none beyond the correction above; diff reviewed, full unit and integration suites pass after the merge.
+- final: Final review: the browser application's detail views (rest_guard) were charged to the MCP opens budget because ToolCall.budget defaulted to true. fix-1 makes budget default to false and only tool_guard turns it on; a REST integration test shows detail views stay uncharged (tests/integration/test_rest_documents.py, outside the plan's touches).
 
 ## p4-client-ceiling
 
@@ -66,7 +67,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: REST detail views were charged to the MCP opens budget (p3 seam with the browser application); fixed by fix-1, merged.
 
 ## Finishing
 
