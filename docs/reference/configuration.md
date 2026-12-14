@@ -120,6 +120,8 @@ The subprocesses of the panel get every `KH_*` variable except `KH_PANEL_*`, so 
 | `KH_EMBED_MODEL` | `bge-m3` | Model name. Vectors are compared only with chunks of the same model. |
 | `KH_OLLAMA_PULL` | `true` | Read by `kh distribution embed-check` and the model pull of setup: `true` lets `--pull` pull a missing model onto the Ollama at `KH_OLLAMA_URL`. The distribution renders it from `embedding.pull_missing`; do not set it by hand. |
 | `KH_EMBED_DIM` | `1024` | Vector size; the provider refuses any other. The column is `vector(1024)`. |
+| `KH_EMBED_ALLOWED_AUDIENCES` | unset (all) | Comma list of groups. The `ollama` provider embeds only chunks whose group is in it; others are found by full text only. The distribution renders it from `embedding.groups`. |
+| `KH_EMBED_MODEL_DIGEST` | none | Read by `kh distribution embed-check`: the digest the model on the Ollama must have, as `sha256:` plus hex or as the 12 characters `ollama list` shows; a replaced model fails the check. Rendered from `embedding.model_digest`. |
 | `KH_EMBED_HTTP_URL`, `KH_EMBED_HTTP_TOKEN_FILE` | none | Endpoint of the `http` provider, which must serve the same model as `KH_EMBED_MODEL`, and its token file. |
 | `KH_EMBED_HTTP_ALLOWED_AUDIENCES` | `all` | Comma list of groups. The `http` provider embeds only chunks whose group is in it; others are found by full text only. |
 
@@ -129,8 +131,7 @@ The subprocesses of the panel get every `KH_*` variable except `KH_PANEL_*`, so 
 |---|---|---|
 | `KH_S3_ENDPOINT` | none | Endpoint URL, path-style addressing. |
 | `KH_S3_BUCKET` | none | Bucket for record bodies (`records/<uuid>`) and document revisions (`docs/<document uuid>/<revision uuid>/<sha256>` for a published document; a revision of a never-published draft may carry a different uuid in its key, written once and checked against the SHA-256 on every read). |
-| `KH_S3_ACCESS_KEY_FILE` | none | File with the access key. |
-| `KH_S3_SECRET_KEY_FILE` | none | File with the secret key. |
+| `KH_S3_ACCESS_KEY_FILE`, `KH_S3_SECRET_KEY_FILE` | none | Files with the access key and the secret key. |
 | `KH_S3_REGION` | `garage` | Region used when signing requests. |
 
 A partial S3 setting is a startup error. With no S3 setting `ingest_record`, `sync_document` and `get_doc` of a record or document are unavailable.
@@ -147,8 +148,7 @@ A partial S3 setting is a startup error. With no S3 setting `ingest_record`, `sy
 | `KH_STALE_WEIGHT` | `0.5` | Multiplier for a stale hit (while `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` is 0) or an included outdated or superseded hit. |
 | `KH_REVIEW_OVERDUE_HALF_LIFE_DAYS` | `0` | 0 to 36500. Above 0, a search hit on a document past its `review_by` is weighted `floor + (1 - floor) * 0.5^(days overdue / half-life)` instead of `KH_STALE_WEIGHT`; 0 switches this off. Records are not weighted by age; superseded and outdated hits keep `KH_STALE_WEIGHT`. Start with `180`. |
 | `KH_REVIEW_OVERDUE_FLOOR` | `0.5` | 0 to 1: the weight an overdue document approaches as it gets further overdue. `0.5` keeps every overdue document at or above today's stale weight. |
-| `KH_SIMILAR_LIMIT` | `3` | Most `similar` items `ingest_record` returns, 0 to 10; 0 switches the lookup off. |
-| `KH_SIMILAR_MIN_SCORE` | `0.5` | Smallest `similarity` (0 to 1) an item needs to be listed as similar. |
+| `KH_SIMILAR_LIMIT`, `KH_SIMILAR_MIN_SCORE` | `3`, `0.5` | Most `similar` items `ingest_record` returns, 0 to 10 (0 switches the lookup off), and the smallest `similarity` (0 to 1) an item needs to be listed. |
 | `KH_SEARCH_MAX_OFFSET` | `100` | Largest offset a `search` cursor may carry; above it `CURSOR_FOREIGN`. |
 | `KH_MAX_RECORD_BYTES` | `1048576` | Largest `ingest_record` body and `sync_document` text (was `KH_MAX_RAW_BYTES`). |
 | `KH_RATE_LIMIT_PER_MIN` | `120` | Tool calls per minute per caller `sub`. The bucket is in memory, so the limit is per process. |
