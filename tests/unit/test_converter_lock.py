@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from kh_convert import __version__ as convert_version
 from knowledge_hub.distribution import versions
@@ -73,3 +74,16 @@ def test_workflow_runs_the_offline_self_test() -> None:
     assert "--network none" in text
     assert "kh_convert.selftest" in text
     assert "pull_request" not in text
+
+
+def test_workflow_permission_split() -> None:
+    wf = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    assert wf["permissions"] == {"contents": "read"}
+    jobs = wf["jobs"]
+    assert jobs["build"]["permissions"] == {"contents": "read"}
+    assert "environment" not in jobs["build"]
+    for name in ("push", "publish"):
+        assert jobs[name]["permissions"] == {"contents": "read", "packages": "write"}, name
+        assert jobs[name]["environment"] == "release", name
+        assert "inputs.dry_run == false" in jobs[name]["if"], name
+    assert [n for n, j in jobs.items() if "packages" in j.get("permissions", {})] == ["push", "publish"]
