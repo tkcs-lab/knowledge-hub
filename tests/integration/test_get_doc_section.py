@@ -62,6 +62,18 @@ async def test_section_by_exact_heading_path(mcp_client, md_doc):
     assert "rendition" not in res.data and "original_sha256" not in res.data
 
 
+async def test_section_does_not_read_the_whole_body(mcp_client, md_doc, deps):
+    class NoReads(MemoryBlobStore):
+        async def get(self, key: str) -> bytes:
+            raise AssertionError("a section read must not fetch the body")
+
+    deps.blobs = NoReads()
+    res = await _get(mcp_client, alice_all, md_doc, "Intro")
+    assert not res.is_error, res.text
+    assert res.data["body"] == "intro text" and "truncated" not in res.data
+    assert res.data["content_type"]
+
+
 async def test_section_by_prefix_includes_nested_and_ignores_other_revisions(mcp_client, md_doc):
     res = await _get(mcp_client, alice_all, md_doc, "Setup")
     assert res.data["body"] == "setup text\n\ninstall text"

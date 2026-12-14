@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import uuid
 
 import httpx
@@ -181,3 +183,18 @@ async def test_read_page_off_has_no_route(db_settings, fresh_db, seeded_db, tmp_
         assert (await s.hub.get("/read/login")).status_code == 404
     finally:
         await teardown()
+
+
+async def test_a_page_read_leaves_one_audit_line(read_stack, caplog):
+    s = read_stack
+    await signed_in(s)
+    item = s.doc("all")
+    with caplog.at_level(logging.INFO, logger="knowledge_hub.audit"):
+        assert (await s.hub.get(f"/read/{item}")).status_code == 200
+        assert (await s.hub.get(f"/read/{s.doc('hr')}")).status_code == 404
+    lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "knowledge_hub.audit"]
+    assert [(line["tool"], line["outcome"], line["ids"]) for line in lines] == [
+        ("read_page", "ok", [item]),
+        ("read_page", "error", []),
+    ]
+    assert ALICE not in caplog.text and "Body all" not in caplog.text
