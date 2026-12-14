@@ -2,7 +2,8 @@
 # Build: docker build -f Dockerfile.convert -t kh-convert:test .
 # Self-test: docker run --rm --network none --entrypoint python kh-convert:test -m kh_convert.selftest
 # Nothing is downloaded at run time. The token is a file named by KHC_TOKEN_FILE; none is baked in.
-FROM python:3.13-slim
+# base image pinned by digest (plan 118)
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-hun \

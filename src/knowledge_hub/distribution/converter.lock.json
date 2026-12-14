@@ -1,0 +1,11 @@
+{
+ "image": "ghcr.io/tkcs-lab/knowledge-hub-convert",
+ "version": "0.1.0",
+ "digest": null,
+ "docling": "2.156.0",
+ "platforms": [
+  "linux/amd64",
+  "linux/arm64"
+ ],
+ "inputs_sha256": "6e02902b37175585301102e01697ee22265aef9f36895a93854ea8169b0a7589"
+}

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from importlib import resources
+
 from knowledge_hub import __version__
 
 PRODUCT = __version__
@@ -17,6 +20,16 @@ EMBED_DIM = 1024
 BUCKET = "kh-blobs"
 S3_REGION = "garage"
 
+_CONVERT_LOCK = json.loads(
+    (resources.files("knowledge_hub.distribution") / "converter.lock.json").read_text(encoding="utf-8")
+)
+CONVERT_VERSION: str = _CONVERT_LOCK["version"]
+CONVERT_DIGEST: str | None = _CONVERT_LOCK["digest"]
+DOCLING_VERSION: str = _CONVERT_LOCK["docling"]
+CONVERT_IMAGE: str | None = (
+    f"{_CONVERT_LOCK['image']}:{CONVERT_VERSION}@{CONVERT_DIGEST}" if CONVERT_DIGEST else None
+)
+
 
 def as_dict() -> dict[str, object]:
     return {
@@ -30,4 +43,8 @@ def as_dict() -> dict[str, object]:
         "embed_dim": EMBED_DIM,
         "bucket": BUCKET,
         "s3_region": S3_REGION,
+        "converter_image": CONVERT_IMAGE,
+        "converter_version": CONVERT_VERSION,
+        "converter_digest": CONVERT_DIGEST,
+        "docling_version": DOCLING_VERSION,
     }
