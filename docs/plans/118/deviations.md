@@ -46,7 +46,12 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p9-khctl-home
 
-- pending
+- worker: khctl was at the 560-line cap; existing one-statement functions were compacted onto single lines without behaviour change (now 555 lines, cap unchanged).
+- worker: WRAPPER also resolves its own directory through readlink -f, otherwise a symlinked wrapper never finds current/.
+- worker: the one-install check accepts both $H and $H/current as this install's working dir (compose runs with --project-directory $H).
+- worker: FAKE_RENDER_FAIL_IMAGE fails only while the deployment.yaml it reads contains `new: key`, so a rollback's later restore render with the same image does not fail.
+- worker: render_to is now a thin wrapper over a new render_try that returns 2 instead of calling die.
+- review: the full pytest -q run in the worker's sandbox had no Postgres (17 failed, 1062 errors, all integration); the unit suite passes.
 
 ## p10-oauth-redirect-uris
 
