@@ -92,6 +92,26 @@ def test_postgres_major_change_refused(installed: Env) -> None:
     assert not any("pg_dump" in c for c in installed.calls())
 
 
+def test_upgrade_hints_a_converter_change(installed: Env) -> None:
+    hint = "khctl: the converter changes from none to 0.2.0; run"
+    r = installed.run("upgrade", NEW, FAKE_CONVERTER_VERSION="0.2.0")
+    assert r.returncode == 0, r.stderr
+    assert hint in r.stdout
+    assert 'run "kh reprocess" as docs/guides/runbook.md says' in r.stdout
+
+
+def test_upgrade_without_a_converter_change_prints_no_hint(installed: Env) -> None:
+    (installed.home / "releases" / VERSION / "VERSIONS.json").write_text(
+        '{\n "converter_version": "0.2.0",\n "postgres_major": 16,\n "product": "x"\n}\n'
+    )
+    r = installed.run("upgrade", NEW, FAKE_CONVERTER_VERSION="0.2.0")
+    assert r.returncode == 0, r.stderr
+    assert "the converter changes" not in r.stdout
+    assert (
+        "the converter changes" not in installed.run("upgrade", "1.4.0", FAKE_EXPORT_VERSION="1.4.0").stdout
+    )
+
+
 def test_pre_upgrade_backup_before_switch(installed: Env) -> None:
     r = installed.run("upgrade", NEW)
     assert r.returncode == 0, r.stderr

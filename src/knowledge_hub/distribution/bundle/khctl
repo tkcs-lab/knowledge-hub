@@ -482,22 +482,22 @@ cmd_upgrade() {
   # a file, not a pipe: POSIX sh has no pipefail, so a failed docker run would go unnoticed
   docker run --rm --network none "$UPGRADE_IMAGE" distribution export >"$NEW_REL.tar" ||
     die 1 "upgrade: exporting the release from $UPGRADE_IMAGE failed"
-  tar -x -C "$NEW_REL" -f "$NEW_REL.tar"
-  rm -f "$NEW_REL.tar"
+  tar -x -C "$NEW_REL" -f "$NEW_REL.tar"; rm -f "$NEW_REL.tar"
   render_to "$H/generated.check"
   a="$(version_key "$H/current/VERSIONS.json" postgres_major)"
   b="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" postgres_major)"
   [ "$a" = "$b" ] ||
     die 2 "upgrade: PostgreSQL major changes from $a to $b; this upgrade needs a dump and restore (see the release notes)"
+  oc="$(version_key "$H/current/VERSIONS.json" converter_version)"
+  nc="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" converter_version)"
+  [ -z "$nc" ] || [ "$nc" = null ] || [ "$nc" = "$oc" ] ||
+    echo "khctl: the converter changes from ${oc:-none} to $nc; run \"kh reprocess\" as docs/guides/runbook.md says"
   rm -rf "$H/releases/$target"
-  mv "$NEW_REL/releases/$target" "$H/releases/$target"
-  mv "$NEW_REL/khctl" "$H/khctl"
-  rm -rf "$NEW_REL" "$H/generated.check"
-  UPGRADE_IMAGE=""
+  mv "$NEW_REL/releases/$target" "$H/releases/$target"; mv "$NEW_REL/khctl" "$H/khctl"
+  rm -rf "$NEW_REL" "$H/generated.check"; UPGRADE_IMAGE=""
   do_backup -pre-upgrade
   printf '%s\n%s\n' "$cur" "$H/backups/$name.tar.gz" >"$H/.previous"
-  ln -s "releases/$target" "$H/current.new"
-  mv -T "$H/current.new" "$H/current"
+  ln -s "releases/$target" "$H/current.new"; mv -T "$H/current.new" "$H/current"
   unlock
   exec "$H/current/khctl" setup
 }

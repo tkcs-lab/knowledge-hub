@@ -26,6 +26,7 @@ directory:                      # non-secret provider settings; the provider its
   keycloak_realm: null
   keycloak_client_id: null
 converter:
+  enabled: false                # true uses the converter image this release pins; image is a custom override and excludes it
   image: null                   # e.g. kh-convert:0.11.0 built per docs/guides/deployment.md; null = no converter
 embedding:
   mode: managed                 # managed (bundled Ollama) | external (an Ollama you run elsewhere)

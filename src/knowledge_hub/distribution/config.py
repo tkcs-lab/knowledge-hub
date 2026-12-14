@@ -122,9 +122,35 @@ class DirectorySettings(BaseModel):
     keycloak_client_id: str | None = None
 
 
+_MEMORY_UNITS = {
+    "": 1,
+    "b": 1,
+    "k": 1024,
+    "kb": 1024,
+    "m": 1024**2,
+    "mb": 1024**2,
+    "g": 1024**3,
+    "gb": 1024**3,
+    "tb": 1024**4,
+}
+
+
+def memory_bytes(text: str) -> int:
+    """Bytes in a size such as ``7g`` or ``256MB`` (powers of 1024, no unit means bytes)."""
+    digits = text.rstrip("bBkKmMgGtT")
+    return int(digits) * _MEMORY_UNITS[text[len(digits) :].lower()]
+
+
 class ConverterConfig(BaseModel):
     model_config = _strict()
+    enabled: bool = False
     image: str | None = None
+
+    @model_validator(mode="after")
+    def _exclusive(self) -> ConverterConfig:
+        if self.enabled and self.image:
+            raise ValueError("converter.enabled and converter.image are mutually exclusive")
+        return self
 
 
 def _bad_embedding_url(url: str) -> bool:
@@ -184,6 +210,12 @@ class ResourcesConfig(BaseModel):
     ollama_memory: str = Field("3g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
     converter_memory: str = Field("7g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
     postgres_shared_buffers: str = Field("256MB", pattern=r"^[1-9][0-9]*(kB|MB|GB|TB)?$")
+
+    @model_validator(mode="after")
+    def _converter_floor(self) -> ResourcesConfig:
+        if memory_bytes(self.converter_memory) < 3 * 1024**3:
+            raise ValueError("resources.converter_memory must be at least 3g")
+        return self
 
 
 class BackupConfig(BaseModel):

@@ -173,6 +173,12 @@ services:
     pids_limit: 256
     cpus: 6
     tmpfs: ["/tmp:size=1g,mode=1777"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; t=open('/run/secrets/kh_convert_token').read().strip(); r=urllib.request.Request('http://127.0.0.1:8090/v1/info', headers={'Authorization': 'Bearer '+t}); sys.exit(0 if urllib.request.urlopen(r, timeout=15).status==200 else 1)"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 60s
     secrets:
       - kh_convert_token
 

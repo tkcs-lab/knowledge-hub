@@ -1,7 +1,7 @@
 import pytest
 
 from knowledge_hub.distribution import versions
-from knowledge_hub.distribution.config import DeploymentError, load_deployment
+from knowledge_hub.distribution.config import DeploymentError, load_deployment, memory_bytes
 
 pytestmark = pytest.mark.unit
 
@@ -207,3 +207,29 @@ def test_embedding_url_refused(url):
 @pytest.mark.parametrize("url", ["http://mac.lan:11434/", "https://mac.lan", "http://10.0.0.5:11434"])
 def test_embedding_url_accepted(url):
     assert load_deployment(EXT.replace("http://mac.lan:11434", url)).embedding.url == url
+
+
+def test_converter_enabled_and_image_exclude_each_other():
+    assert load_deployment("version: 1\nconverter: {enabled: true}\n").converter.enabled
+    assert not load_deployment("version: 1\n").converter.enabled
+    lines = err("version: 1\nconverter: {enabled: true, image: 'kh-convert:1'}\n")
+    assert any("converter.enabled and converter.image are mutually exclusive" in x for x in lines)
+
+
+def test_converter_memory_below_3g_refused():
+    lines = err("version: 1\nresources: {converter_memory: 2g}\n")
+    assert any("resources.converter_memory must be at least 3g" in x for x in lines)
+    assert (
+        load_deployment("version: 1\nresources: {converter_memory: 3g}\n").resources.converter_memory == "3g"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("7g", 7516192768), ("7G", 7516192768), ("512", 512), ("5b", 5), ("2k", 2048), ("2m", 2 * 1024**2),
+        ("256MB", 256 * 1024**2), ("1kB", 1024), ("1GB", 1024**3), ("1TB", 1024**4), ("3gb", 3 * 1024**3),
+    ],
+)  # fmt: skip
+def test_memory_bytes(text, expected):
+    assert memory_bytes(text) == expected
