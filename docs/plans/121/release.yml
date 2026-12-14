@@ -1,0 +1,587 @@
+name: release
+
+# One release operation for the whole product (plan 121). It resolves the converter by the fingerprint of its build
+# inputs (reusing the approved image, or building, self-testing and pushing a candidate), writes the release metadata
+# into the hub build, builds and tests the hub image and the installed product, and after the one approval of the
+# release environment approves the converter, tags the images and publishes the GitHub release as its last step.
+# A dry run builds and tests and pushes, tags and publishes nothing. Nothing is committed back to the repository.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Resolve, build and test everything; publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: release-validate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      fingerprint: ${{ steps.plan.outputs.fingerprint }}
+      converter_repository: ${{ steps.plan.outputs.converter_repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Source definitions
+        run: |
+          set -euo pipefail
+          python3 scripts/release_metadata.py check
+
+      - name: Release plan
+        id: plan
+        run: |
+          set -euo pipefail
+          python3 scripts/release_metadata.py plan | tee -a "$GITHUB_OUTPUT"
+
+      - name: Check changelog heading
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          grep -q "^## \[$VERSION\] - " CHANGELOG.md || { echo "CHANGELOG.md has no heading '## [$VERSION] - <date>'"; exit 1; }
+
+      - name: The version is not released yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/$REPO/releases/tags/v$VERSION" --silent 2>/dev/null; then
+            echo "v$VERSION is already released: bump the version"
+            exit 1
+          fi
+          if ref=$(gh api "repos/$REPO/git/ref/tags/v$VERSION" --jq '.object.type + " " + .object.sha' 2>/dev/null); then
+            type="${ref%% *}"
+            commit="${ref#* }"
+            if [ "$type" = tag ]; then
+              commit=$(gh api "repos/$REPO/git/tags/$commit" --jq .object.sha)
+            fi
+            [ "$commit" = "$SHA" ] || { echo "tag v$VERSION points at $commit, not $SHA"; exit 1; }
+          fi
+
+      - name: Require green checks on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          bad=$(gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+            --jq '.check_runs[] | select(.name | startswith("release-") | not) | select(.status != "completed" or (.conclusion | IN("success","skipped","neutral") | not)) | "\(.name): \(.status)/\(.conclusion)"')
+          if [ -n "$bad" ]; then
+            echo "Checks not green:"
+            echo "$bad"
+            exit 1
+          fi
+
+      - name: Require the ci checks on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+            --jq '.check_runs[] | select(.status == "completed" and .conclusion == "success") | .name' > "$RUNNER_TEMP/ci-green.txt"
+          missing=""
+          for name in "lint" "test (3.12)" "test (3.13)" "web" "image" "convert-image (amd64)" "convert-image (arm64)" "distribution" "distribution-external"; do
+            grep -Fxq "$name" "$RUNNER_TEMP/ci-green.txt" || missing="$missing [$name]"
+          done
+          if [ -n "$missing" ]; then
+            echo "Required ci checks not green on this commit:$missing"
+            exit 1
+          fi
+
+  converter-resolve:
+    name: release-converter-resolve
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      digest: ${{ steps.resolve.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Look up the approved converter for these inputs
+        id: resolve
+        env:
+          REF: ${{ needs.validate.outputs.converter_repository }}:fp-${{ needs.validate.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect --raw "$REF" >"$RUNNER_TEMP/index.json" 2>"$RUNNER_TEMP/inspect.err"; then
+            docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' >"$RUNNER_TEMP/manifest.json"
+            python3 scripts/release_metadata.py verify-index "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/manifest.json" | tee -a "$GITHUB_OUTPUT"
+            echo "reusing the approved converter $REF" >>"$GITHUB_STEP_SUMMARY"
+          elif grep -qi "not found" "$RUNNER_TEMP/inspect.err"; then
+            echo "digest=" >>"$GITHUB_OUTPUT"
+            echo "no approved converter for these inputs: building one" >>"$GITHUB_STEP_SUMMARY"
+          else
+            cat "$RUNNER_TEMP/inspect.err"
+            exit 1
+          fi
+
+  converter:
+    name: release-converter (${{ matrix.arch }})
+    needs: [validate, converter-resolve]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    env:
+      REPO: ${{ needs.validate.outputs.converter_repository }}
+      FP: ${{ needs.validate.outputs.fingerprint }}
+      FOUND: ${{ needs.converter-resolve.outputs.digest }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify the reused converter (no network)
+        if: env.FOUND != ''
+        run: |
+          set -euo pipefail
+          docker pull --platform "linux/$ARCH" "$REPO@$FOUND"
+          test "$(docker image inspect --format '{{.Architecture}}' "$REPO@$FOUND")" = "$ARCH"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.tkcs.kh-convert.fingerprint"}}' "$REPO@$FOUND")" = "$FP"
+          docker run --rm --network none --entrypoint python "$REPO@$FOUND" -m kh_convert.selftest
+
+      - name: Build the converter
+        if: env.FOUND == ''
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile.convert
+          load: true
+          tags: kh-convert:release-test
+          labels: |
+            org.tkcs.kh-convert.fingerprint=${{ env.FP }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Self-test (no network)
+        if: env.FOUND == ''
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint python kh-convert:release-test -m kh_convert.selftest
+
+      - name: Push by digest
+        id: push
+        if: env.FOUND == '' && inputs.dry_run == false
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile.convert
+          labels: |
+            org.tkcs.kh-convert.fingerprint=${{ env.FP }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          outputs: type=image,name=${{ env.REPO }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Self-test the pushed digest (no network)
+        if: steps.push.outcome == 'success'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker pull "$REPO@$DIGEST"
+          test "$(docker image inspect --format '{{.Architecture}}' "$REPO@$DIGEST")" = "$ARCH"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.tkcs.kh-convert.fingerprint"}}' "$REPO@$DIGEST")" = "$FP"
+          docker run --rm --network none --entrypoint python "$REPO@$DIGEST" -m kh_convert.selftest
+          printf '%s' "$DIGEST" >"$RUNNER_TEMP/digest-$ARCH"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.push.outcome == 'success'
+        with:
+          name: converter-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digest-${{ matrix.arch }}
+          if-no-files-found: error
+
+  converter-candidate:
+    # Joins the pushed platform images into one index under a run-scoped candidate tag. Reuse trusts only fp-* tags,
+    # which the publish job creates after the approval, so an unapproved run never makes an image reusable.
+    name: release-converter-candidate
+    needs: [validate, converter-resolve, converter]
+    if: needs.converter-resolve.outputs.digest == '' && inputs.dry_run == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: converter-digest-*
+          path: digests
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and verify the candidate index
+        id: index
+        env:
+          REPO: ${{ needs.validate.outputs.converter_repository }}
+          FP: ${{ needs.validate.outputs.fingerprint }}
+          RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          amd64=$(cat digests/converter-digest-amd64/digest-amd64)
+          arm64=$(cat digests/converter-digest-arm64/digest-arm64)
+          ref="$REPO:cand-$FP-$RUN"
+          docker buildx imagetools create -t "$ref" "$REPO@$amd64" "$REPO@$arm64"
+          docker buildx imagetools inspect --raw "$ref" >"$RUNNER_TEMP/index.json"
+          docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' >"$RUNNER_TEMP/manifest.json"
+          python3 scripts/release_metadata.py verify-index "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/manifest.json" \
+            --expect "linux/amd64=$amd64" --expect "linux/arm64=$arm64" | tee -a "$GITHUB_OUTPUT"
+
+  hub:
+    name: release-hub
+    needs: [validate, converter-resolve, converter, converter-candidate]
+    if: ${{ !cancelled() && needs.converter.result == 'success' && (needs.converter-candidate.result == 'success' || needs.converter-candidate.result == 'skipped') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      converter_digest: ${{ steps.meta.outputs.converter_digest }}
+    env:
+      HUB: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Write the release metadata
+        id: meta
+        env:
+          DIGEST: ${{ needs.converter-resolve.outputs.digest || needs.converter-candidate.outputs.digest }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DIGEST" ] && [ "$DRY_RUN" != true ]; then
+            echo "no converter digest: the converter jobs did not produce one"
+            exit 1
+          fi
+          python3 scripts/release_metadata.py write --commit "$GITHUB_SHA" ${DIGEST:+--converter-digest "$DIGEST"} \
+            --out src/knowledge_hub/distribution/release.json
+          cat src/knowledge_hub/distribution/release.json
+          echo "converter_digest=$DIGEST" >>"$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          platforms: amd64
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build image (arm64)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          push: false
+          tags: knowledge-hub:release-test-arm64
+
+      - name: Build image (amd64)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: knowledge-hub:release-test-amd64
+
+      - name: Smoke test and release metadata
+        env:
+          DIGEST: ${{ steps.meta.outputs.converter_digest }}
+        run: |
+          set -euo pipefail
+          for arch in arm64 amd64; do
+            image="knowledge-hub:release-test-$arch"
+            docker run --rm --platform "linux/$arch" "$image" --help
+            test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$arch"
+            docker run --rm --platform "linux/$arch" --network none "$image" distribution version >"$RUNNER_TEMP/versions-$arch.json"
+            python3 scripts/release_metadata.py check-versions "$RUNNER_TEMP/versions-$arch.json" \
+              --commit "$GITHUB_SHA" ${DIGEST:+--converter-digest "$DIGEST"}
+          done
+
+      - name: Build and smoke-test the wheel
+        env:
+          DIGEST: ${{ steps.meta.outputs.converter_digest }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/build-venv"
+          "$RUNNER_TEMP/build-venv/bin/pip" install build
+          "$RUNNER_TEMP/build-venv/bin/python" -m build --wheel --outdir dist
+          python3 -m venv "$RUNNER_TEMP/check-venv"
+          "$RUNNER_TEMP/check-venv/bin/pip" install dist/*.whl
+          "$RUNNER_TEMP/check-venv/bin/kh" --help
+          "$RUNNER_TEMP/check-venv/bin/kh" distribution version >"$RUNNER_TEMP/versions-wheel.json"
+          python3 scripts/release_metadata.py check-versions "$RUNNER_TEMP/versions-wheel.json" \
+            --commit "$GITHUB_SHA" ${DIGEST:+--converter-digest "$DIGEST"}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist/
+          if-no-files-found: error
+
+      - name: Log in to GHCR
+        if: inputs.dry_run == false
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image by digest
+        id: push
+        if: inputs.dry_run == false
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/arm64,linux/amd64
+          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Verify and test the pushed image
+        if: inputs.dry_run == false
+        env:
+          PUSHED: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.meta.outputs.converter_digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect --raw "$HUB@$PUSHED" >"$RUNNER_TEMP/hub-index.json"
+          docker buildx imagetools inspect "$HUB@$PUSHED" --format '{{json .Manifest}}' >"$RUNNER_TEMP/hub-manifest.json"
+          python3 scripts/release_metadata.py verify-index "$RUNNER_TEMP/hub-index.json" "$RUNNER_TEMP/hub-manifest.json" \
+            --platforms linux/arm64,linux/amd64
+          for arch in arm64 amd64; do
+            docker pull --platform "linux/$arch" "$HUB@$PUSHED"
+            docker run --rm --platform "linux/$arch" --network none "$HUB@$PUSHED" distribution version >"$RUNNER_TEMP/pushed-$arch.json"
+            python3 scripts/release_metadata.py check-versions "$RUNNER_TEMP/pushed-$arch.json" \
+              --commit "$GITHUB_SHA" --converter-digest "$DIGEST"
+          done
+
+  product-test:
+    # Installs the product from the hub image this run built (pushed by digest unless a dry run) with the converter
+    # enabled from the release metadata, then ingests, backs up, resets and restores it. Nothing is built locally
+    # for the converter.
+    name: release-product-test
+    needs: [validate, hub]
+    if: ${{ !cancelled() && needs.hub.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    env:
+      KH_CI_IMAGE: ${{ inputs.dry_run == false && format('ghcr.io/{0}@{1}', github.repository, needs.hub.outputs.digest) || '' }}
+      KH_CI_DEPLOYMENT: ${{ needs.hub.outputs.converter_digest != '' && 'tests/fixtures/distribution/deployment.converter.yaml' || 'tests/fixtures/distribution/deployment.ci.yaml' }}
+      DIGEST: ${{ needs.hub.outputs.converter_digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install the test tools
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e ".[dev]"
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Write the release metadata (dry run builds the hub here)
+        if: inputs.dry_run == true
+        run: |
+          set -euo pipefail
+          python3 scripts/release_metadata.py write --commit "$GITHUB_SHA" ${DIGEST:+--converter-digest "$DIGEST"} \
+            --out src/knowledge_hub/distribution/release.json
+
+      - name: Install, ingest, back up, reset and restore the released product
+        run: |
+          set -euo pipefail
+          bash scripts/ci_distribution.sh
+
+      - name: The installed release reports its components
+        run: |
+          set -euo pipefail
+          sudo env KHCTL_HOME=/var/lib/kh-ci KHCTL_IMAGE="${KH_CI_IMAGE:-knowledge-hub:ci}" /var/lib/kh-ci/khctl version \
+            >"$RUNNER_TEMP/khctl-version.txt"
+          cat "$RUNNER_TEMP/khctl-version.txt"
+          grep -F "\"source_commit\": \"$GITHUB_SHA\"" "$RUNNER_TEMP/khctl-version.txt"
+          if [ -n "$DIGEST" ]; then
+            grep -F "\"converter_digest\": \"$DIGEST\"" "$RUNNER_TEMP/khctl-version.txt"
+          fi
+
+  publish:
+    # The one approval. The GitHub release is published as the very last step, so a failed or interrupted run never
+    # shows a released version; every earlier step can run again on a retry of the same commit.
+    name: release-publish
+    needs: [validate, converter-resolve, converter-candidate, hub, product-test]
+    if: ${{ !cancelled() && inputs.dry_run == false && needs.product-test.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      FP: ${{ needs.validate.outputs.fingerprint }}
+      CONVERT: ${{ needs.validate.outputs.converter_repository }}
+      CANDIDATE: ${{ needs.converter-candidate.outputs.digest }}
+      CONVERTER_DIGEST: ${{ needs.hub.outputs.converter_digest }}
+      HUB: ghcr.io/${{ github.repository }}
+      HUB_DIGEST: ${{ needs.hub.outputs.digest }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: The version is still unreleased
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/$REPO/releases/tags/v$VERSION" --silent 2>/dev/null; then
+            echo "v$VERSION is already released"
+            exit 1
+          fi
+
+      - name: Approve the converter and keep the images of this release
+        run: |
+          set -euo pipefail
+          if [ -n "$CANDIDATE" ]; then
+            bash scripts/release_tag.sh "$CONVERT" "fp-$FP" "$CANDIDATE" immutable
+          fi
+          bash scripts/release_tag.sh "$CONVERT" "hub-$VERSION" "$CONVERTER_DIGEST" immutable
+          bash scripts/release_tag.sh "$HUB" "$VERSION" "$HUB_DIGEST" movable
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: dist
+
+      - name: Release files
+        run: |
+          set -euo pipefail
+          rm -f dist/SHA256SUMS
+          docker run --rm --network none "$HUB@$HUB_DIGEST" distribution version >"$RUNNER_TEMP/image-versions.json"
+          python3 scripts/release_metadata.py product-versions "$RUNNER_TEMP/image-versions.json" \
+            --hub-digest "$HUB_DIGEST" --out dist/VERSIONS.json
+          cp deploy/kh.example.yaml dist/kh.example.yaml
+          (cd dist && sha256sum ./*.whl VERSIONS.json kh.example.yaml >SHA256SUMS)
+          awk -v v="$VERSION" '
+            /^## \[/ { if (on) exit; if (index($0, "## [" v "] - ") == 1) { on = 1; next } }
+            on { print }
+          ' CHANGELOG.md >"$RUNNER_TEMP/release-notes.md"
+          test -s "$RUNNER_TEMP/release-notes.md"
+          python3 scripts/release_metadata.py notes dist/VERSIONS.json >>"$RUNNER_TEMP/release-notes.md"
+
+      - name: Tag the source commit
+        env:
+          GH_TOKEN: ${{ secrets.TLD_RELEASE_TOKEN }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/$REPO/git/ref/tags/v$VERSION" --silent 2>/dev/null; then
+            echo "tag v$VERSION exists (the validate job checked that it points at $SHA)"
+          else
+            TAG_SHA=$(gh api -X POST "repos/$REPO/git/tags" \
+              -f tag="v$VERSION" -f message="Release $VERSION" -f object="$SHA" -f type=commit \
+              --jq .sha)
+            gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$TAG_SHA"
+          fi
+
+      - name: Publish the GitHub release last
+        env:
+          GH_TOKEN: ${{ secrets.TLD_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          for id in $(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"v$VERSION\") | .id"); do
+            gh api -X DELETE "repos/$REPO/releases/$id"
+          done
+          gh release create "v$VERSION" --repo "$REPO" --draft --verify-tag --title "v$VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" dist/*.whl dist/VERSIONS.json dist/kh.example.yaml dist/SHA256SUMS
+          id=$(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"v$VERSION\") | .id")
+          test -n "$id"
+          gh api "repos/$REPO/releases/$id/assets?per_page=100" --jq '.[] | "\(.name) \(.size)"' | sort >"$RUNNER_TEMP/uploaded.txt"
+          (cd dist && for f in *.whl VERSIONS.json kh.example.yaml SHA256SUMS; do echo "$f $(stat -c %s "$f")"; done) | sort >"$RUNNER_TEMP/expected.txt"
+          diff -u "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/uploaded.txt"
+          gh api -X PATCH "repos/$REPO/releases/$id" -F draft=false >/dev/null
+          echo "released v$VERSION: $HUB:$VERSION@$HUB_DIGEST" >>"$GITHUB_STEP_SUMMARY"
