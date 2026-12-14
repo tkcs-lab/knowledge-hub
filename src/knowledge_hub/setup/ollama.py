@@ -26,6 +26,7 @@ class OllamaStep:
         self._model = settings.embed_model
         self._dim = settings.embed_dim
         self._url = settings.ollama_url.rstrip("/")
+        self._pull = settings.ollama_pull
         self._transport = transport
 
     def _client(self, timeout: float | None) -> httpx.AsyncClient:
@@ -46,10 +47,16 @@ class OllamaStep:
             return Change("!", f"model {self._model}: returns {n} dimensions, expected {self._dim}")
         return None
 
+    def _missing(self) -> Change:
+        return Change(
+            "!",
+            f"model {self._model}: missing on {self._url}; pull it there or set embedding.pull_missing: true",
+        )
+
     async def plan(self) -> list[Change]:
         async with self._client(60.0) as client:
             if not await self._listed(client):
-                return [Change("+", f"model {self._model}")]
+                return [Change("+", f"model {self._model}")] if self._pull else [self._missing()]
             line = await self._dimension_line(client)
             return [line] if line else []
 
@@ -58,6 +65,8 @@ class OllamaStep:
             if await self._listed(client):
                 line = await self._dimension_line(client)
                 return [line] if line else []
+            if not self._pull:
+                return [self._missing()]
             response = await client.post("/api/pull", json={"model": self._model, "stream": False})
             response.raise_for_status()
             out = [Change("+", f"model {self._model}")]

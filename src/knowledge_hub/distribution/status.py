@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
@@ -24,7 +25,7 @@ HTTP_TIMEOUT = 5.0
 MESSAGE_CHARS = 200
 HUB_URL = "http://knowledge-hub:8080"
 PANEL_URL = "http://knowledge-hub-panel:8081"
-CORE_SERVICES = ("postgres", "garage", "ollama", "knowledge-hub", "knowledge-hub-jobs")
+CORE_SERVICES = ("postgres", "garage", "knowledge-hub", "knowledge-hub-jobs")
 KH_SERVICES = ("knowledge-hub", "knowledge-hub-panel", "knowledge-hub-directory", "knowledge-hub-jobs")
 
 Check = dict[str, str]
@@ -63,6 +64,8 @@ def parse_ps(text: str) -> list[dict[str, Any]]:
 
 def expected_services(config: KhConfig, env: Mapping[str, str]) -> list[str]:
     names = list(CORE_SERVICES)
+    if env.get("KH_DISTRIBUTION_EMBEDDING", "managed") == "managed":
+        names.insert(2, "ollama")
     if env.get("KH_DISTRIBUTION_PANEL") == "true":
         names.append("knowledge-hub-panel")
     if config.directory.provider != "none":
@@ -70,6 +73,31 @@ def expected_services(config: KhConfig, env: Mapping[str, str]) -> list[str]:
     if env.get("KH_DISTRIBUTION_CONVERTER") == "true":
         names.append("kh-convert")
     return names
+
+
+EMBED_RESULT_CHARS = 300
+_NO_RESULT = "no result from the embedding check"
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def parse_embed_result(raw: str | None) -> Check:
+    """The embedding-external check from ``KH_EMBED_CHECK_RESULT`` (untrusted: it comes from a LAN host)."""
+    fail = _check("embedding-external", "fail", _NO_RESULT)
+    if not raw:
+        return fail
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return fail
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"id", "status", "detail"}
+        or data["status"] not in ("ok", "fail")
+        or not isinstance(data["detail"], str)
+    ):
+        return fail
+    detail = _CONTROL.sub("", data["detail"])[:EMBED_RESULT_CHARS]
+    return _check("embedding-external", data["status"], detail)
 
 
 def superuser_dsn(settings: Settings, password: str, dbname: str | None = None) -> str:
@@ -109,6 +137,7 @@ async def run_status(
     own_http = http is None
     client = http or httpx.AsyncClient(timeout=HTTP_TIMEOUT)
     pending_fn = pending or migrate.pending
+    external = env.get("KH_DISTRIBUTION_EMBEDDING", "managed") == "external"
 
     async def containers() -> Check:
         rows = parse_ps(ps_json)
@@ -155,6 +184,8 @@ async def run_status(
         builders = steps if steps is not None else build_steps(settings, config, False)
         drift: list[str] = []
         for name in STEP_NAMES:
+            if name == "ollama" and external:
+                continue
             step = builders[name]()
             for change in await step.plan():
                 if change.prefix in DRIFT:
@@ -178,6 +209,9 @@ async def run_status(
                 f"model {settings.embed_model} answers {n} dimensions, expected {versions.EMBED_DIM}",
             )
         return _check("embedding", "ok", settings.embed_model)
+
+    async def embedding_external() -> Check:
+        return parse_embed_result(env.get("KH_EMBED_CHECK_RESULT"))
 
     async def garage_check() -> Check:
         if garage is None:
@@ -215,7 +249,7 @@ async def run_status(
         ("database", db),
         ("migrations", migrations),
         ("setup", setup),
-        ("embedding", embedding),
+        ("embedding-external", embedding_external) if external else ("embedding", embedding),
         ("garage", garage_check),
         ("hub", hub),
         ("panel", panel),
