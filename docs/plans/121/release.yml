@@ -66,17 +66,26 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if gh api "repos/$REPO/releases/tags/v$VERSION" --silent 2>/dev/null; then
+          err="$RUNNER_TEMP/gh.err"
+          if gh api "repos/$REPO/releases/tags/v$VERSION" --silent 2>"$err"; then
             echo "v$VERSION is already released: bump the version"
             exit 1
+          elif ! grep -q "HTTP 404" "$err"; then
+            cat "$err" >&2
+            echo "cannot tell whether v$VERSION is released: stopping"
+            exit 1
           fi
-          if ref=$(gh api "repos/$REPO/git/ref/tags/v$VERSION" --jq '.object.type + " " + .object.sha' 2>/dev/null); then
+          if ref=$(gh api "repos/$REPO/git/ref/tags/v$VERSION" --jq '.object.type + " " + .object.sha' 2>"$err"); then
             type="${ref%% *}"
             commit="${ref#* }"
             if [ "$type" = tag ]; then
               commit=$(gh api "repos/$REPO/git/tags/$commit" --jq .object.sha)
             fi
             [ "$commit" = "$SHA" ] || { echo "tag v$VERSION points at $commit, not $SHA"; exit 1; }
+          elif ! grep -q "HTTP 404" "$err"; then
+            cat "$err" >&2
+            echo "cannot read the tag v$VERSION: stopping"
+            exit 1
           fi
 
       - name: Require green checks on this commit
@@ -531,8 +540,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh api "repos/$REPO/releases/tags/v$VERSION" --silent 2>/dev/null; then
+          err="$RUNNER_TEMP/gh.err"
+          if gh api "repos/$REPO/releases/tags/v$VERSION" --silent 2>"$err"; then
             echo "v$VERSION is already released"
+            exit 1
+          elif ! grep -q "HTTP 404" "$err"; then
+            cat "$err" >&2
+            echo "cannot tell whether v$VERSION is released: stopping"
             exit 1
           fi
 
