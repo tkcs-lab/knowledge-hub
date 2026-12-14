@@ -30,11 +30,11 @@ Secrets only as `*_FILE`. OAuth is on only when `KH_PUBLIC_URL` and all three `K
 | `KH_OIDC_HOSTED_DOMAINS` | none | Comma list; when set the ID token's `hd` must be in it. Required for a Google issuer (`accounts.google.com`): `KH_OIDC_HOSTED_DOMAINS is required for a Google issuer`. |
 | `KH_OAUTH_DCR` | `true` | Mount dynamic client registration (`/register`). |
 | `KH_OAUTH_REDIRECT_ALLOWLIST` | `https://claude.ai/api/mcp/auth_callback,http://localhost,http://127.0.0.1` | Comma list. An `https` entry matches only the identical URI; an `http://localhost` or `http://127.0.0.1` entry matches any port and path on that exact host, with no userinfo or fragment. Checked at registration, at `/authorize` and in the callback. |
+| `KH_OAUTH_SCOPES` | `kh:read,kh:write` | Scopes the hub grants and advertises to OAuth clients: a subset of `kh:read,kh:write` that includes `kh:read` (else `KH_OAUTH_SCOPES must be a subset of kh:read,kh:write that includes kh:read`). `kh:read` alone makes every OAuth client read-only, tokens already issued included; the default tool list otherwise shows write tools that are refused at call time. The distribution renders it from `hub.oauth_scopes`. |
 | `KH_OAUTH_ACCESS_TTL_SECONDS` | `3600` | 300 to 86400. |
 | `KH_OAUTH_REFRESH_TTL_DAYS` | `30` | 1 to 365; also the length of a refresh family counted from the first sign-in. |
 | `KH_OAUTH_MAX_CLIENTS` | `200` | Registered clients that were authorised plus unauthorised ones younger than one hour; more is refused. `kh daily` purges old ones. |
-| `KH_OAUTH_REGISTER_PER_MIN` | `30` | Registration requests per minute for the whole hub. |
-| `KH_OAUTH_AUTHORIZE_PER_MIN` | `600` | Requests per minute for the whole hub to `/authorize`, `/oauth/callback` and `/oauth/consent` together (429 above it). |
+| `KH_OAUTH_REGISTER_PER_MIN`, `KH_OAUTH_AUTHORIZE_PER_MIN` | `30`, `600` | Requests per minute for the whole hub: to `/register`, and to `/authorize`, `/oauth/callback` and `/oauth/consent` together (429 above it). |
 
 ### Directory
 
@@ -118,9 +118,9 @@ The subprocesses of the panel get every `KH_*` variable except `KH_PANEL_*`, so 
 | `KH_EMBED_PROVIDER` | `ollama` | `ollama`, `http` or `fake`. `fake` is allowed only with `KH_ENV` `dev` or `test`. Chosen once per deployment, for documents and queries alike. |
 | `KH_OLLAMA_URL` | none | Ollama base URL (`POST /api/embed`). Required for `ollama`. |
 | `KH_EMBED_MODEL` | `bge-m3` | Model name. Vectors are compared only with chunks of the same model. |
+| `KH_OLLAMA_PULL` | `false` | Read by `kh distribution embed-check` and the model pull of setup: `true` lets `--pull` pull a missing model onto the Ollama at `KH_OLLAMA_URL`. The distribution renders it from `embedding.pull_missing`; do not set it by hand. |
 | `KH_EMBED_DIM` | `1024` | Vector size; the provider refuses any other. The column is `vector(1024)`. |
-| `KH_EMBED_HTTP_URL` | none | Endpoint of the `http` provider; it must serve the same model as `KH_EMBED_MODEL`. |
-| `KH_EMBED_HTTP_TOKEN_FILE` | none | Token file for the `http` provider. |
+| `KH_EMBED_HTTP_URL`, `KH_EMBED_HTTP_TOKEN_FILE` | none | Endpoint of the `http` provider, which must serve the same model as `KH_EMBED_MODEL`, and its token file. |
 | `KH_EMBED_HTTP_ALLOWED_AUDIENCES` | `all` | Comma list of groups. The `http` provider embeds only chunks whose group is in it; others are found by full text only. |
 
 ### Blob storage (S3-compatible)
