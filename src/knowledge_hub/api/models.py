@@ -210,6 +210,11 @@ class DocumentDetail(Answer):
     url: str | None
     superseded_by_title: str | None
     history_count: int
+    hub_url: str
+    authority_rank: int | None
+    lifecycle: Literal["current", "stale", "superseded", "outdated"]
+    updated_at: str
+    citation: str
 
 
 class RevisionRow(Answer):
@@ -284,6 +289,12 @@ class SearchHit(Answer):
     page_to: int | None
     heading_path: Any  # tools/search.py _hit: row["heading_path"], the chunk's heading trail from SQL
     url: str | None
+    hub_url: str
+    authority_rank: int | None
+    lifecycle: Literal["current", "stale", "superseded", "outdated"]
+    published_at: str
+    updated_at: str
+    citation: str
 
 
 class SearchAnswer(Answer):
@@ -314,6 +325,10 @@ class RecordDetail(Answer):
     replaced_by: str | None  # tools/docs.py get_doc: row["replaced_by"]
     note: str | None  # tools/docs.py get_doc: row["outdated_note"]
     row: str
+    hub_url: str
+    authority_rank: int | None
+    lifecycle: Literal["current", "stale", "superseded", "outdated"]
+    citation: str
 
 
 # --- datasets ----------------------------------------------------------------------------------------

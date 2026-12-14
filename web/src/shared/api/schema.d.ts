@@ -477,16 +477,27 @@ export interface components {
             audience: string;
             /** Authority */
             authority: string;
+            /** Authority Rank */
+            authority_rank: number | null;
+            /** Citation */
+            citation: string;
             /** Content Type */
             content_type: string;
             /** Derived From */
             derived_from: string[];
             /** History Count */
             history_count: number;
+            /** Hub Url */
+            hub_url: string;
             /** Id */
             id: string;
             /** Labels */
             labels: string[];
+            /**
+             * Lifecycle
+             * @enum {string}
+             */
+            lifecycle: "current" | "stale" | "superseded" | "outdated";
             /**
              * Original Sha256
              * @default null
@@ -537,6 +548,8 @@ export interface components {
              * @default null
              */
             truncated: boolean | null;
+            /** Updated At */
+            updated_at: string;
             /** Url */
             url: string | null;
         };
@@ -765,12 +778,23 @@ export interface components {
             audience: string;
             /** Authority */
             authority: string;
+            /** Authority Rank */
+            authority_rank: number | null;
             /** Body */
             body: string;
+            /** Citation */
+            citation: string;
+            /** Hub Url */
+            hub_url: string;
             /** Id */
             id: string;
             /** Labels */
             labels: string[];
+            /**
+             * Lifecycle
+             * @enum {string}
+             */
+            lifecycle: "current" | "stale" | "superseded" | "outdated";
             /** Note */
             note: string | null;
             /** Occurred At */
@@ -959,6 +983,10 @@ export interface components {
             audience: string;
             /** Authority */
             authority: string;
+            /** Authority Rank */
+            authority_rank: number | null;
+            /** Citation */
+            citation: string;
             /** Content Type */
             content_type: string | null;
             /** Dataset Row */
@@ -967,10 +995,17 @@ export interface components {
             extraction: ("passed" | "degraded") | null;
             /** Heading Path */
             heading_path: unknown;
+            /** Hub Url */
+            hub_url: string;
             /** Id */
             id: string;
             /** Labels */
             labels: string[];
+            /**
+             * Lifecycle
+             * @enum {string}
+             */
+            lifecycle: "current" | "stale" | "superseded" | "outdated";
             /** Occurred At */
             occurred_at: string;
             /** Outdated */
@@ -979,6 +1014,8 @@ export interface components {
             page_from: number | null;
             /** Page To */
             page_to: number | null;
+            /** Published At */
+            published_at: string;
             /** Rendition */
             rendition: string | null;
             /** Replaced By */
@@ -999,6 +1036,8 @@ export interface components {
             stale: boolean;
             /** Title */
             title: string;
+            /** Updated At */
+            updated_at: string;
             /** Url */
             url: string | null;
         };

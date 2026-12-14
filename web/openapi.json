@@ -528,6 +528,21 @@
             "title": "Authority",
             "type": "string"
           },
+          "authority_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authority Rank"
+          },
+          "citation": {
+            "title": "Citation",
+            "type": "string"
+          },
           "content_type": {
             "title": "Content Type",
             "type": "string"
@@ -543,6 +558,10 @@
             "title": "History Count",
             "type": "integer"
           },
+          "hub_url": {
+            "title": "Hub Url",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -553,6 +572,16 @@
             },
             "title": "Labels",
             "type": "array"
+          },
+          "lifecycle": {
+            "enum": [
+              "current",
+              "stale",
+              "superseded",
+              "outdated"
+            ],
+            "title": "Lifecycle",
+            "type": "string"
           },
           "original_sha256": {
             "anyOf": [
@@ -683,6 +712,10 @@
             "default": null,
             "title": "Truncated"
           },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
           "url": {
             "anyOf": [
               {
@@ -719,7 +752,12 @@
           "content_type",
           "url",
           "superseded_by_title",
-          "history_count"
+          "history_count",
+          "hub_url",
+          "authority_rank",
+          "lifecycle",
+          "updated_at",
+          "citation"
         ],
         "title": "DocumentDetail",
         "type": "object"
@@ -1353,8 +1391,27 @@
             "title": "Authority",
             "type": "string"
           },
+          "authority_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authority Rank"
+          },
           "body": {
             "title": "Body",
+            "type": "string"
+          },
+          "citation": {
+            "title": "Citation",
+            "type": "string"
+          },
+          "hub_url": {
+            "title": "Hub Url",
             "type": "string"
           },
           "id": {
@@ -1367,6 +1424,16 @@
             },
             "title": "Labels",
             "type": "array"
+          },
+          "lifecycle": {
+            "enum": [
+              "current",
+              "stale",
+              "superseded",
+              "outdated"
+            ],
+            "title": "Lifecycle",
+            "type": "string"
           },
           "note": {
             "anyOf": [
@@ -1443,7 +1510,11 @@
           "outdated_at",
           "replaced_by",
           "note",
-          "row"
+          "row",
+          "hub_url",
+          "authority_rank",
+          "lifecycle",
+          "citation"
         ],
         "title": "RecordDetail",
         "type": "object"
@@ -1941,6 +2012,21 @@
             "title": "Authority",
             "type": "string"
           },
+          "authority_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authority Rank"
+          },
+          "citation": {
+            "title": "Citation",
+            "type": "string"
+          },
           "content_type": {
             "anyOf": [
               {
@@ -1974,6 +2060,10 @@
           "heading_path": {
             "title": "Heading Path"
           },
+          "hub_url": {
+            "title": "Hub Url",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1984,6 +2074,16 @@
             },
             "title": "Labels",
             "type": "array"
+          },
+          "lifecycle": {
+            "enum": [
+              "current",
+              "stale",
+              "superseded",
+              "outdated"
+            ],
+            "title": "Lifecycle",
+            "type": "string"
           },
           "occurred_at": {
             "title": "Occurred At",
@@ -2014,6 +2114,10 @@
               }
             ],
             "title": "Page To"
+          },
+          "published_at": {
+            "title": "Published At",
+            "type": "string"
           },
           "rendition": {
             "anyOf": [
@@ -2076,6 +2180,10 @@
             "title": "Title",
             "type": "string"
           },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
           "url": {
             "anyOf": [
               {
@@ -2111,7 +2219,13 @@
           "page_from",
           "page_to",
           "heading_path",
-          "url"
+          "url",
+          "hub_url",
+          "authority_rank",
+          "lifecycle",
+          "published_at",
+          "updated_at",
+          "citation"
         ],
         "title": "SearchHit",
         "type": "object"
