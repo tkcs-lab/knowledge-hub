@@ -35,7 +35,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-converter-enable-health
 
-- pending
+- worker: khctl is at the 560-line cap; the worker compacted three of its own lines rather than raise the cap.
+- None.
 
 ## p8-resource-limits
 
