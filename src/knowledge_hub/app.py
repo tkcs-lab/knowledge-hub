@@ -25,6 +25,7 @@ from knowledge_hub.ingest.upload import UploadEndpoint
 from knowledge_hub.mcp.server import Deps, build_mcp
 from knowledge_hub.metrics import JOB_STATES, METRICS
 from knowledge_hub.oauth.routes import build_oauth_routes
+from knowledge_hub.read.app import build_read_routes
 from knowledge_hub.settings import Settings
 from knowledge_hub.web.routes import build_web_routes
 
@@ -227,6 +228,9 @@ def build_app(
         routes = [*build_oauth_routes(settings, deps.oauth["provider"], deps.oauth["flow"]), *routes]
     if deps.web is not None:
         routes = [*build_review_redirects(), *build_web_routes(deps.web, deps, settings), *routes]
+    if deps.read is not None:
+        # Before the browser application's routes; none of them matches /read/... (no catch-all).
+        routes = [*build_read_routes(deps.read, deps), *routes]
     app = Starlette(routes=routes, lifespan=lifespan)
     if settings.public_url:
         return PublicHostGuard(app, urlsplit(settings.public_url).hostname or "", PUBLIC_PATHS)

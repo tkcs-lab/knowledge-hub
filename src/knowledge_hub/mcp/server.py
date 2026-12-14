@@ -21,6 +21,7 @@ INSTRUCTIONS = (
 )
 
 if TYPE_CHECKING:
+    from knowledge_hub.read.app import ReadContext
     from knowledge_hub.web.session import WebContext
 
 
@@ -40,6 +41,7 @@ class Deps:
     worker: Any = None
     processing_worker: Any = None
     web: WebContext | None = None
+    read: ReadContext | None = None
 
 
 def register_tools(server: MCPServer, deps: Deps) -> None:
