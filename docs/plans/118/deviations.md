@@ -53,7 +53,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p12-two-user-oauth-test
 
-- pending
+- worker: Test (e) asserts call-time refusal (TOOL_NOT_ALLOWED) of ingest_record, sync_document and upsert_rows for an OAuth token, because tools/list shows every tool to every caller by default; the plan wording of a filtered list holds only with hub.oauth_scopes read-only (p11). The Open WebUI guide must not claim a filtered default list.
+- worker: The stack boots with read=True through the existing booted_stack helper because get_doc needs a blob store; the fixture is unchanged.
+- None.
 
 ## p13-docs-embedding-and-host
 
