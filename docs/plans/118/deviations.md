@@ -1,0 +1,80 @@
+# Deviations: deployment-readiness
+
+Written by the implement orchestrator after each phase merge; workers never edit this file.
+Every deviation from the plan is listed under its phase. "None." means the phase followed the plan.
+
+## p1-embedding-config
+
+- pending
+
+## p2-embedding-outage-resilience
+
+- pending
+
+## p3-converter-publish
+
+- pending
+
+## p4-embedding-compose-khctl
+
+- pending
+
+## p5-external-embedding-check
+
+- pending
+
+## p6-stale-model-safety
+
+- pending
+
+## p7-converter-enable-health
+
+- pending
+
+## p8-resource-limits
+
+- pending
+
+## p9-khctl-home
+
+- pending
+
+## p10-oauth-redirect-uris
+
+- pending
+
+## p11-oauth-readonly-scopes
+
+- pending
+
+## p12-two-user-oauth-test
+
+- pending
+
+## p13-docs-embedding-and-host
+
+- pending
+
+## p14-docs-capacity-and-open-webui
+
+- pending
+
+## p15-ci-external-embedding
+
+- pending
+
+## p16-release-gate
+
+- pending
+
+## p17-retire
+
+- pending
+
+## Final review
+
+- pending
+
+## Finishing
+
+- pending
