@@ -16,7 +16,14 @@ def make_embedder(settings: Settings) -> EmbeddingProvider:
     if provider == "ollama":
         if not settings.ollama_url:
             raise ValueError("KH_OLLAMA_URL is required when KH_EMBED_PROVIDER=ollama")
-        return OllamaEmbedder(settings.ollama_url, settings.embed_model, settings.embed_dim)
+        allowed = (
+            None
+            if settings.embed_allowed_audiences is None
+            else {a.strip() for a in settings.embed_allowed_audiences.split(",") if a.strip()}
+        )
+        return OllamaEmbedder(
+            settings.ollama_url, settings.embed_model, settings.embed_dim, allowed_audiences=allowed
+        )
     if provider == "http":
         if not settings.embed_http_url or settings.embed_http_token_file is None:
             raise ValueError(

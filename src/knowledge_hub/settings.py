@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     embed_http_url: str | None = None
     embed_http_token_file: Path | None = None
     embed_http_allowed_audiences: str = "all"
+    embed_allowed_audiences: str | None = None  # Ollama: groups whose text may be embedded; None is all
 
     s3_endpoint: str | None = None
     s3_bucket: str | None = None

@@ -6,7 +6,7 @@ import pytest
 from knowledge_hub.embed.base import FakeEmbedder
 from knowledge_hub.embed.factory import make_embedder
 from knowledge_hub.embed.http import HttpEmbedder
-from knowledge_hub.embed.ollama import EmbeddingError, OllamaEmbedder
+from knowledge_hub.embed.ollama import EmbeddingError, EmbeddingUnavailable, OllamaEmbedder
 from knowledge_hub.settings import Settings
 
 DIM = 4
@@ -95,3 +95,89 @@ def test_factory_selection(tmp_path):
         make_embedder(Settings(env="test", embed_provider="ollama"))
     with pytest.raises(ValueError):
         make_embedder(Settings(env="test", embed_provider="http"))
+
+
+def _outage(kind):
+    def handler(req: httpx.Request) -> httpx.Response:
+        if kind == "connect":
+            raise httpx.ConnectError("refused", request=req)
+        if kind == "timeout":
+            raise httpx.ReadTimeout("slow", request=req)
+        if isinstance(kind, int):
+            return httpx.Response(kind, json={})
+        if kind == "html":
+            return httpx.Response(200, content=b"<html>")
+        if kind == "short":
+            return httpx.Response(
+                200, json={"embeddings": [[0.1] * (DIM - 1)], "data": [{"embedding": [0.1] * (DIM - 1)}]}
+            )
+        raise AssertionError(kind)
+
+    return httpx.MockTransport(handler)
+
+
+def _providers(kind):
+    return [
+        OllamaEmbedder("http://o", "m", DIM, transport=_outage(kind)),
+        HttpEmbedder("http://e/v1", "t", "m", DIM, {"all"}, transport=_outage(kind)),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["connect", "timeout", 503, 500, 404, 429, 401, 403])
+async def test_outage_is_unavailable(kind):
+    for p in _providers(kind):
+        with pytest.raises(EmbeddingUnavailable):
+            await p.embed(["a"])
+
+
+@pytest.mark.parametrize("kind", [400, 422, "html", "short"])
+async def test_permanent_errors_are_not_unavailable(kind):
+    for p in _providers(kind):
+        with pytest.raises(EmbeddingError) as info:
+            await p.embed(["a"])
+        assert not isinstance(info.value, EmbeddingUnavailable)
+
+
+async def test_unavailable_messages_name_no_url():
+    o, h = _providers("connect")
+    with pytest.raises(EmbeddingUnavailable, match=r"^ollama unreachable: ConnectError$"):
+        await o.embed(["a"])
+    with pytest.raises(EmbeddingUnavailable, match=r"^embedding endpoint unreachable: ConnectError$"):
+        await h.embed(["a"])
+    o, h = _providers(503)
+    with pytest.raises(EmbeddingUnavailable, match=r"^ollama returned status 503$"):
+        await o.embed(["a"])
+    with pytest.raises(EmbeddingUnavailable, match=r"^embedding endpoint returned status 503$"):
+        await h.embed(["a"])
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+async def test_non_finite_values_are_refused(bad):
+    def handler(req):
+        return httpx.Response(200, content=json.dumps({"embeddings": [[bad] * DIM]}).encode())
+
+    e = OllamaEmbedder("http://o", "m", DIM, transport=httpx.MockTransport(handler))
+    with pytest.raises(EmbeddingError) as info:
+        await e.embed(["a"])
+    assert not isinstance(info.value, EmbeddingUnavailable)
+
+
+def test_ollama_default_timeout_has_a_short_connect():
+    e = OllamaEmbedder("http://o", "m", DIM)
+    assert e._client.timeout.connect == 5 and e._client.timeout.read == 120
+
+
+@pytest.mark.parametrize(
+    ("allowed", "audience", "expected"),
+    [(None, "hr", True), ({"eng", "all"}, "eng", True), ({"eng", "all"}, "hr", False)],
+)
+def test_ollama_may_embed_follows_allowed_audiences(allowed, audience, expected):
+    e = OllamaEmbedder("http://o", "m", DIM, allowed_audiences=allowed)
+    assert e.may_embed(audience) is expected
+
+
+def test_factory_wires_ollama_allowed_audiences():
+    base = {"env": "test", "embed_provider": "ollama", "ollama_url": "http://o"}
+    assert make_embedder(Settings(**base)).allowed_audiences is None
+    e = make_embedder(Settings(**base, embed_allowed_audiences="eng, ops"))
+    assert e.allowed_audiences == {"eng", "ops"} and e.may_embed("hr") is False
