@@ -21,7 +21,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-embedding-compose-khctl
 
-- pending
+- worker: khctl was compacted to stay within the 560-line cap of test_khctl_stays_short; that test is unchanged.
+- None.
 
 ## p5-external-embedding-check
 
