@@ -18,7 +18,7 @@ def normalize_host(value: str) -> str:
 
 PREFIXES = (
     "/.well-known/", "/oauth/", "/review/", "/auth/", "/api/v1/",
-    "/assets/", "/branding/", "/library", "/doc/", "/rec/", "/reviews", "/datasets",
+    "/assets/", "/branding/", "/library", "/doc/", "/rec/", "/reviews", "/datasets", "/read/",
 )
 
 
