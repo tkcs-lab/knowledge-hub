@@ -53,7 +53,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p10-docs-new
 
-- pending
+- review: The plan was written before the review page was retired and the migration renumbered; the orchestrator added a note to the worker brief (browser application owns review, read page active only when web_enabled and read_page, migration 0025).
 
 ## p11-docs-reference
 
