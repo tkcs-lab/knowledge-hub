@@ -10,6 +10,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p2-release-pipeline
 
 - review: worker had no tld in its container; orchestrator ran roles required (none required), scope check (11 in scope, 0 out) and the release/khctl tests, all green
+- worker: fix-1: the missing-tag grep of scripts/release_tag.sh now matches only registry missing-tag forms instead of the text of plan 3.6 (F2)
+- retry: fix round fix-1 for the security-reviewer findings F1 to F4 (released-version checks, tag grep, repository validation, index digest), all fixed; worker had no tld, orchestrator ran roles (none required) and the checks
 
 ## p3-docs-and-spec
 
