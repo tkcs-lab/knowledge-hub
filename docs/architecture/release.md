@@ -72,7 +72,7 @@ The converter push steps also set provenance and SBOM off, for the same reason a
 | Registry push, missing platform, bad digest | Untagged digests or a `cand-*` tag. | Run again; nothing is reusable until approved. |
 | Hub build, metadata check, product test | A candidate converter, an untagged hub digest. | Run again on the same commit. A code fix is a new commit and a new release run. |
 | Approval rejected | The same as above. | Run again later. |
-| `publish` partway | Possibly `fp-*`, `hub-<V>`, `:<V>`, the tag `v<V>`, a draft. | "Re-run failed jobs" or a new run: immutable tags are confirmed, `:<V>` moves, the tag is kept, drafts are replaced. The release becomes visible only by the final publish step. |
+| `publish` partway | Possibly `fp-*`, `hub-<V>`, `:<V>`, the tag `v<V>`, a draft. | "Re-run failed jobs" or a new run: immutable tags are confirmed, `:<V>` moves, the tag is kept, drafts are replaced. The release becomes visible only by the final publish step. If the attempt reached the tagging of `hub-<V>` but failed before the tag `v<V>` exists, a later run for the same version from a new commit with changed converter inputs is refused after the approval by the immutable-tag check, so a partly published version needs a version bump when the converter inputs change. |
 
 A version is released only when its GitHub release is published. A tag, an image tag or a draft alone does not make it released, and a published version is never replaced.
 
