@@ -44,7 +44,6 @@ class HubAccessToken(AccessToken):
     client_host: str | None = None
 
 
-DEFAULT_SCOPES = ["kh:read", "kh:write"]
 PENDING_SECONDS = 600
 REFRESH_GRACE_SECONDS = 10
 _GRANT_TYPES = {"authorization_code", "refresh_token"}
@@ -108,6 +107,11 @@ class HubAuthProvider:
 
     # --- authorize --------------------------------------------------------------------------------------
 
+    def _grant_scopes(self, requested: list[str] | None) -> list[str]:
+        configured = list(self._settings.oauth_scopes_tuple)
+        granted = [s for s in requested or [] if s in configured]
+        return granted or configured
+
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
         if not self._allowed(params.redirect_uri):
             raise AuthorizeError("invalid_request", "redirect_uri is not allowed")
@@ -118,7 +122,7 @@ class HubAuthProvider:
             "redirect_uri": str(params.redirect_uri),
             "redirect_uri_provided_explicitly": params.redirect_uri_provided_explicitly,
             "state": params.state,
-            "scopes": list(params.scopes) if params.scopes else list(DEFAULT_SCOPES),
+            "scopes": self._grant_scopes(params.scopes),
             "code_challenge": params.code_challenge,
             "resource": resource,
         }

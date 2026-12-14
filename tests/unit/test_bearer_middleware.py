@@ -376,3 +376,11 @@ async def test_client_host_limits_the_groups_a_token_holds(parts, host, audience
     caller, _ = await resolver.resolve("kha_ok")
     assert caller.audiences == frozenset(audiences)
     assert caller.client_id == "cl9"
+
+
+async def test_configured_read_only_limits_a_token_that_carries_both_scopes(parts):
+    provider, membership = parts
+    provider.tokens["kha_s"] = access(scopes=["kh:read", "kh:write"])
+    bearer = BearerResolver(None, CONFIG, provider, membership, RESOURCE, ("kh:read",))
+    caller, _ = await bearer.resolve("kha_s")
+    assert caller.tools == READ_TOOLS

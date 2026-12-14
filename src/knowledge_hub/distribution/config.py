@@ -57,6 +57,7 @@ class HubConfig(BaseModel):
     allowed_hosts: list[str] = []
     oidc: OidcConfig | None = None
     oauth_redirect_uris: list[str] = []
+    oauth_scopes: list[Literal["kh:read", "kh:write"]] = ["kh:read", "kh:write"]
     web_app: bool = False
     metrics: bool = False
 
@@ -87,6 +88,8 @@ class HubConfig(BaseModel):
         if self.web_app and not (self.public_url and self.oidc):
             errors.append("hub.web_app needs hub.public_url and hub.oidc")
         errors += _oidc_errors(self.oidc, "hub")
+        if "kh:read" not in self.oauth_scopes:
+            errors.append("hub.oauth_scopes must include kh:read")
         if self.oauth_redirect_uris and not self.oidc:
             errors.append("hub.oauth_redirect_uris needs hub.oidc")
         for i, uri in enumerate(self.oauth_redirect_uris):
