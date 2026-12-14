@@ -115,6 +115,8 @@ The hub and the panel are published on `hub.bind_address` at `hub.port` (default
 
 The paths that may be reachable from the internet are listed in the [identity runbook](runbook-identity.md), "Public paths". Do not copy that list into a proxy rule set from here.
 
+**Read page.** Citation links (`hub_url`) point to `<KH_PUBLIC_URL>/read/<id>`, so the proxy must also forward the path prefix `/read/` to the hub (the page, `/read/login`, `/read/callback` and its stylesheet), and the identity provider's client for the hub needs the redirect URI `<KH_PUBLIC_URL>/read/callback` next to `<KH_PUBLIC_URL>/auth/callback` (Keycloak: Clients, the hub client, Valid redirect URIs; Google: the OAuth client's Authorized redirect URIs). The page exists only while the web application is on and `KH_READ_PAGE` is not `false`. `/readyz` (readiness, used by the panel's `mcp` health check) stays internal like `/healthz` and `/metrics`: do not forward it; the hub answers 404 for it on the public name.
+
 ## Components
 
 | Component | Version | Where pinned | How verified |

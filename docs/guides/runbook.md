@@ -36,7 +36,7 @@ The admin panel is `kh panel serve`, a separate service of the same image (`know
 | Labels | The labels with their document and record counts. Add, describe, archive, unarchive and remove a label. |
 | Datasets | The datasets with title, groups, column count and estimated rows; per dataset its columns with flags. New dataset, Add column, Edit flags (one toggle per flag), Rename and Drop (asks to confirm). Changes run `kh dataset ...` as the signed-in administrator. |
 | Pipeline | The job counts and failed jobs. Reindex documents, Retry a failed job or every dead job, reclaim jobs stuck in `running`, requeue missing embeddings, move an item. |
-| Health | Checks for `config`, `database`, `migrations`, `hub`, `queue`, `embeddings` and `directory`, plus the button `setup plan`. |
+| Health | Checks for `config`, `database`, `migrations`, `hub`, `mcp`, `queue`, `embeddings` and `directory` (`mcp` calls the hub's `/readyz`: `fail` with `not ready: database` when the hub cannot reach Postgres, or `readyz answered <status>`), plus the button `setup plan`. |
 
 The panel also serves read-only `/api/authority` and `/api/policies` (with `in_sync`, whether the database copy matches `kh.yaml`), `/api/renditions`, `/api/keys` (no secret hash; keys are created and revoked with `kh key`, the page revokes), `/api/audit` and `/api/usage` (counts only, no query text). Every operation the panel runs writes one `admin_op` audit event with the argument names, never the values. The Hub keys page needs `KH_DB_MIGRATOR_PASSWORD_FILE` in the panel, which it has in the product.
 
@@ -186,6 +186,14 @@ There is no alert table. Look in three places:
 - The Health tab shows the queue, embeddings and directory checks.
 
 A revision that fails `read_verified` (its stored bytes differ from the SHA-256 in the database) is never served: `get_doc` answers an internal error and the indexing job fails. Restore the blob from the bucket mirror, or send the document again from its source.
+
+### MCP service
+
+- **`/readyz`** answers JSON `{"status", "checks", "directory_snapshot_age_seconds"}` with `checks` `database` (`ok` after `SELECT 1` within 2 seconds, else `fail` and HTTP 503), `blobs` and `embedder` (`ok` or `missing`) and `oauth` (`on` or `off`). A stale directory snapshot is reported by its age, never failed: membership already falls back to the static entries. It is internal only: the hub answers 404 for it on the public name, so probe it on the container address or `hub.port`. `/healthz` stays the liveness check.
+- **Request id.** Every `/mcp` response carries `X-Request-ID` (the caller's value when it matches `^[A-Za-z0-9._-]{8,64}$`, else a new one), also on 401, 405 and 413; a refused request logs it as `request_id=<id>`.
+- **Audit line.** One JSON line per tool call that reached the tool guard, on the logger `knowledge_hub.audit` at INFO (printed to stdout by `kh serve`; `KH_MCP_AUDIT_LOG=false` switches it off). Shape: `{"caller":"<32 hex>","client_id":"<oauth client or null>","count":2,"ids":["doc:...","rec:..."],"ms":41,"outcome":"ok","principal":"person","request_id":"...","tool":"search","ts":"2026-12-14T09:30:00Z"}`. `outcome` is `ok`, `error`, `internal`, `rate_limited`, `denied` or `budget`; `ids` holds at most 100 ids returned by `search` and `get_doc` only; `caller` is a keyed hash of the sub (empty without `KH_CURSOR_KEY_FILE`). It never holds query text, titles, snippets, bodies, emails or the sub. Retention is that of your log pipeline.
+- **Metrics** (`/metrics`): `kh_tool_calls_total{tool,outcome}` gains the outcomes `denied` (tool outside the credential's allowlist) and `budget` (read budget exhausted); `kh_tool_seconds` is now a histogram with `kh_tool_seconds_bucket{tool,le}` for `le` 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0 and `+Inf`, next to the existing `_sum` and `_count`; `kh_auth_rejections_total{code}` is unchanged.
+- **Alert rules to set** (there is no alert table in the product): `increase(kh_tool_calls_total{outcome="denied"}[15m]) > 0` for a client that calls tools its credential does not hold; a sustained rate of `kh_auth_rejections_total` (for example `bearer_resource` or `bearer_unknown` after a client change); `histogram_quantile(0.95, sum by (le, tool) (rate(kh_tool_seconds_bucket[5m]))) > 2.5` for slow tools; and `kh_tool_calls_total{outcome="budget"}` rising for one workload, which means a bulk reader or a tight `KH_MCP_OPENS_PER_HOUR`.
 
 ### Moving an item between groups
 
