@@ -67,7 +67,11 @@ async def _db():
     return {"id": "database", "status": "ok", "detail": ""}
 
 
-async def run(ps_json=None, dims=1024, env=None, steps=None):
+async def _no_stale():
+    return 0
+
+
+async def run(ps_json=None, dims=1024, env=None, steps=None, models=_no_stale):
     return await status.run_status(
         Settings(),
         KhConfig(),
@@ -78,6 +82,7 @@ async def run(ps_json=None, dims=1024, env=None, steps=None):
         steps=steps or {n: (lambda: FakeStep()) for n in STEPS},
         pending=lambda dsn: [],
         database=_db,
+        models=models,
     )
 
 
@@ -89,7 +94,7 @@ async def test_all_ok_exit_0():
     checks = await run()
     assert [c["id"] for c in checks] == [
         "containers", "images", "database", "migrations", "setup",
-        "embedding", "garage", "hub", "panel", "exposure",
+        "embedding", "embedding-models", "garage", "hub", "panel", "exposure",
     ]
     assert all(c["status"] == "ok" for c in checks)
     assert status.exit_code(checks) == 0
@@ -220,3 +225,27 @@ async def test_external_setup_skips_ollama_step():
     ok = json.dumps({"id": "a", "status": "ok", "detail": ""})
     assert by_id(await run(ps_external(), env=ext_env(ok), steps=steps))["setup"]["status"] == "ok"
     assert by_id(await run(steps=steps))["setup"]["status"] == "fail"
+
+
+async def test_embedding_models_ok_for_zero():
+    c = by_id(await run())["embedding-models"]
+    assert (c["status"], c["detail"]) == ("ok", "bge-m3:567m")
+
+
+async def test_embedding_models_warns_with_count_and_keeps_exit_code():
+    async def stale():
+        return 7
+
+    checks = await run(models=stale)
+    c = by_id(checks)["embedding-models"]
+    assert c["status"] == "warn"
+    assert c["detail"] == (
+        '7 chunks were embedded with another model; run "kh requeue-embeddings --stale-model"'
+    )
+    assert status.exit_code(checks) == 0
+
+
+async def test_embedding_models_runs_in_external_mode():
+    ok = json.dumps({"id": "embedding-external", "status": "ok", "detail": "x"})
+    ids = [c["id"] for c in await run(ps_external(), env=ext_env(ok))]
+    assert ids.index("embedding-models") == ids.index("embedding-external") + 1
