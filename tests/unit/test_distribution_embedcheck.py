@@ -96,6 +96,16 @@ async def test_digest_match():
     assert (await run(transport, digest="aaa"))["status"] == "ok"
 
 
+async def test_digest_short_and_full_forms_match():
+    full = "a1b2c3d4e5f6" + "0" * 52
+    transport, _ = server([{"name": "bge-m3", "digest": full}])
+    assert (await run(transport, digest="A1B2C3D4E5F6"))["status"] == "ok"
+    transport, _ = server([{"name": "bge-m3", "digest": "a1b2c3d4e5f6"}])
+    assert (await run(transport, digest=f"sha256:{full}"))["status"] == "ok"
+    transport, _ = server([{"name": "bge-m3", "digest": full}])
+    assert (await run(transport, digest="a1b2c3d4e5f7"))["status"] == "fail"
+
+
 @pytest.fixture
 def env(monkeypatch):
     for name in ("KH_OLLAMA_URL", "KH_EMBED_MODEL", "KH_OLLAMA_PULL", "KH_EMBED_MODEL_DIGEST"):

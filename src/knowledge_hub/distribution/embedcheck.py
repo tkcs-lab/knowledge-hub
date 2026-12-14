@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import httpx
 
 from knowledge_hub.setup.ollama import _same_model
@@ -13,6 +15,19 @@ _PROBE_TEXT = "kh setup probe"
 
 def _result(status: str, detail: str) -> dict[str, str]:
     return {"id": ID, "status": status, "detail": detail}
+
+
+def _hex(digest: str) -> str:
+    """A digest as bare lower-case hex: ``ollama list`` shows 12 characters, the API the full sha256."""
+    return digest.strip().lower().removeprefix("sha256:")
+
+
+def _same_digest(actual: str, expected: str) -> bool:
+    a, e = _hex(actual), _hex(expected)
+    if not a or not e:
+        return False
+    short, long_ = sorted((a, e), key=len)
+    return long_.startswith(short)
 
 
 def _fail(detail: str) -> dict[str, str]:
@@ -64,7 +79,7 @@ async def check(
                     return _fail(error)
             if digest:
                 actual = str((entry or {}).get("digest", ""))
-                if actual != digest:
+                if not _same_digest(actual, digest):
                     return _fail(
                         f"model {model} on {url} has digest {actual}, expected {digest}: "
                         "the model was replaced"
