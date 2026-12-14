@@ -13,8 +13,8 @@ pytestmark = pytest.mark.unit
 
 OIDC = "{issuer: 'https://sso.example.com', client_id: cid, allowed_domains: [example.com]}"
 FILES = {
-    "compose.env", "hub.env", "panel.env", "directory.env", "jobs.env", "init.env", "convert.env",
-    "garage.toml", "required-secrets.txt",
+    "compose.env", "hub.env", "panel.env", "directory.env", "jobs.env", "init.env", "embed.env",
+    "convert.env", "garage.toml", "required-secrets.txt",
 }  # fmt: skip
 
 
@@ -63,16 +63,19 @@ def test_compose_env_images_come_from_versions():
 
 
 def test_profiles_follow_config():
-    assert env(render(dep(), kh()), "compose.env")["COMPOSE_PROFILES"] == ""
+    assert env(render(dep(), kh()), "compose.env")["COMPOSE_PROFILES"] == "managed-ollama"
     panel = f"panel: {{enabled: true, public_url: 'https://p.example.com', oidc: {OIDC}}}\n"
-    assert env(render(dep(panel), kh()), "compose.env")["COMPOSE_PROFILES"] == "panel"
+    assert env(render(dep(panel), kh()), "compose.env")["COMPOSE_PROFILES"] == "panel,managed-ollama"
     d = dep("directory: {google_subject: a@example.com}\n")
-    assert env(render(d, kh("google")), "compose.env")["COMPOSE_PROFILES"] == "directory"
+    assert env(render(d, kh("google")), "compose.env")["COMPOSE_PROFILES"] == "directory,managed-ollama"
     conv = dep("converter: {image: 'kh-convert:1.0.0'}\n")
     e = env(render(conv, kh()), "compose.env")
-    assert (e["COMPOSE_PROFILES"], e["KH_CONVERTER_IMAGE"]) == ("convert", "kh-convert:1.0.0")
+    assert (e["COMPOSE_PROFILES"], e["KH_CONVERTER_IMAGE"]) == ("convert,managed-ollama", "kh-convert:1.0.0")
     both = dep(panel + "converter: {image: 'kh-convert:1.0.0'}\ndirectory: {google_subject: a@example.com}\n")
-    assert env(render(both, kh("google")), "compose.env")["COMPOSE_PROFILES"] == "panel,directory,convert"
+    assert (
+        env(render(both, kh("google")), "compose.env")["COMPOSE_PROFILES"]
+        == "panel,directory,convert,managed-ollama"
+    )
 
 
 def test_optional_oidc_keys_absent_when_off():
@@ -85,9 +88,7 @@ def test_optional_oidc_keys_absent_when_off():
         )
     ]
     assert "KH_DB_REVIEW_PASSWORD_FILE" not in hub
-    on = dep(
-        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, web_app: true, metrics: true}}\n"
-    )
+    on = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, web_app: true, metrics: true}}\n")
     hub = env(render(on, kh()), "hub.env")
     assert hub["KH_OIDC_CLIENT_SECRET_FILE"] == "/run/secrets/kh_oidc_client_secret"
     assert hub["KH_PUBLIC_URL"] == "https://kh.example.com"
@@ -228,3 +229,59 @@ def test_render_tar_reports_config_errors(capsys):
 def test_ipv6_bind_address_is_bracketed_for_compose_ports():
     d = dep("hub: {bind_address: '::1', port: 9000}\n")
     assert env(render(d, kh()), "compose.env")["KH_BIND_ADDRESS"] == "[::1]"
+
+
+EXTERNAL = "embedding: {mode: external, url: 'http://mac.lan:11434/', model: 'bge-m3'}\n"
+ENV_FILES = ("hub.env", "jobs.env", "panel.env", "init.env", "embed.env")
+
+
+def test_embedding_managed_default():
+    files = render(dep(), kh())
+    for name in ENV_FILES:
+        e = env(files, name)
+        assert e["KH_OLLAMA_URL"] == "http://ollama:11434"
+        assert e["KH_OLLAMA_PULL"] == "true"
+        assert e["KH_EMBED_MODEL"] == versions.EMBED_MODEL
+    assert "managed-ollama" in env(files, "compose.env")["COMPOSE_PROFILES"].split(",")
+    assert env(files, "init.env")["KH_DISTRIBUTION_EMBEDDING"] == "managed"
+    assert env(files, "compose.env")["KH_EMBED_MODEL"] == versions.EMBED_MODEL
+    assert env(files, "embed.env")["KH_ENV"] == "prod"
+    assert "KH_EMBED_ALLOWED_AUDIENCES" not in env(files, "hub.env")
+    assert "KH_EMBED_MODEL_DIGEST" not in env(files, "embed.env")
+
+
+def test_embedding_external():
+    files = render(dep(EXTERNAL), kh())
+    assert "managed-ollama" not in env(files, "compose.env")["COMPOSE_PROFILES"]
+    assert env(files, "compose.env")["KH_EMBED_MODEL"] == "bge-m3"
+    for name in ENV_FILES:
+        e = env(files, name)
+        assert e["KH_OLLAMA_URL"] == "http://mac.lan:11434"
+        assert e["KH_OLLAMA_PULL"] == "false"
+        assert e["KH_EMBED_MODEL"] == "bge-m3"
+    assert env(files, "init.env")["KH_DISTRIBUTION_EMBEDDING"] == "external"
+
+
+def test_embedding_external_pull_missing():
+    files = render(dep(EXTERNAL.replace("}\n", ", pull_missing: true}\n")), kh())
+    for name in ENV_FILES:
+        assert env(files, name)["KH_OLLAMA_PULL"] == "true"
+
+
+def test_embedding_groups_render_in_env_files():
+    files = render(dep(EXTERNAL.replace("}\n", ", groups: [eng, ops]}\n")), kh())
+    for name in ("hub.env", "jobs.env", "panel.env", "embed.env"):
+        assert env(files, name)["KH_EMBED_ALLOWED_AUDIENCES"] == "eng,ops"
+    assert "KH_EMBED_ALLOWED_AUDIENCES" not in env(files, "init.env")
+
+
+def test_embedding_digest_renders_in_env_files():
+    digest = "sha256:" + "ab" * 32
+    files = render(dep(EXTERNAL.replace("}\n", f", model_digest: '{digest}'}}\n")), kh())
+    for name in ("hub.env", "jobs.env", "panel.env", "embed.env"):
+        assert env(files, name)["KH_EMBED_MODEL_DIGEST"] == digest
+
+
+def test_embedding_unsafe_group_refused():
+    with pytest.raises(DeploymentError):
+        render(dep(EXTERNAL.replace("}\n", ", groups: ['a$b']}\n")), kh())
