@@ -26,7 +26,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-external-embedding-check
 
-- pending
+- None.
+- None.
 
 ## p6-stale-model-safety
 
