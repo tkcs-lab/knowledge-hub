@@ -73,7 +73,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p16-release-gate
 
-- pending
+- None.
+- review: The protected-change diff for .github/workflows/release.yml is outside the protected-changes flow (release workflow of the profile), so it is not applied by the run; the owner applies it by hand (manual step).
 
 ## p17-retire
 
