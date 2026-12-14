@@ -71,9 +71,27 @@ def test_superuser_and_admin_token_only_in_init():
 
 def test_tools_profile():
     services = _compose()["services"]
-    for name in ("kh-init", "ollama-pull"):
-        assert services[name]["profiles"] == ["tools"]
+    for name, profiles in (
+        ("kh-init", ["tools"]),
+        ("kh-embed-check", ["tools"]),
+        ("ollama-pull", ["managed-tools"]),
+    ):
+        assert services[name]["profiles"] == profiles
         assert "restart" not in services[name]
+
+
+def test_ollama_is_managed_only_and_optional_for_the_hub():
+    services = _compose()["services"]
+    assert services["ollama"]["profiles"] == ["managed-ollama"]
+    dep = services["knowledge-hub"]["depends_on"]["ollama"]
+    assert dep == {"condition": "service_healthy", "required": False}
+
+
+def test_embed_check_holds_nothing_but_egress():
+    svc = _compose()["services"]["kh-embed-check"]
+    assert svc["networks"] == ["egress"]
+    assert "secrets" not in svc and "volumes" not in svc
+    assert svc["cap_drop"] == ["ALL"]
 
 
 def test_ports_templated():
@@ -157,7 +175,7 @@ def test_export_tar_members():
 
 def test_tool_services_are_hardened():
     services = _compose()["services"]
-    for name in ("kh-init", "ollama-pull"):
+    for name in ("kh-init", "kh-embed-check", "ollama-pull"):
         assert services[name]["cap_drop"] == ["ALL"], name
         assert services[name]["security_opt"] == ["no-new-privileges:true"], name
     assert services["kh-init"]["read_only"] is True

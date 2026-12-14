@@ -128,9 +128,14 @@ def test_missing_external_secret_named(env: Env) -> None:
 
 def test_setup_pull_policy(env: Env) -> None:
     env.configured()
-    assert env.run("setup").returncode == 0
-    pulls = [c for c in env.calls() if "--profile tools pull" in c]
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama").returncode == 0
+    pulls = [c for c in env.calls() if "--profile tools --profile managed-tools pull" in c]
     assert pulls and all("--policy" not in c for c in pulls)
+    env.log.write_text("")
+    r = env.run("setup", KHCTL_IMAGE="knowledge-hub:ci", FAKE_COMPOSE_PROFILES="managed-ollama")
+    assert r.returncode == 0
+    pulls = [c for c in env.calls() if "--profile tools --profile managed-tools pull" in c]
+    assert pulls and all("pull --policy missing" in c for c in pulls)
     env.log.write_text("")
     assert env.run("setup", KHCTL_IMAGE="knowledge-hub:ci").returncode == 0
     pulls = [c for c in env.calls() if "--profile tools pull" in c]
@@ -139,12 +144,12 @@ def test_setup_pull_policy(env: Env) -> None:
 
 def test_setup_order(env: Env) -> None:
     env.configured()
-    assert env.run("setup", FAKE_COMPOSE_PROFILES="directory").returncode == 0
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama,directory").returncode == 0
     calls = env.calls()
     wanted = [
-        "--profile tools pull",
+        "--profile tools --profile managed-tools pull",
         "stop ollama",
-        "run --rm ollama-pull",
+        "--profile managed-tools run --rm ollama-pull",
         "up -d --wait postgres garage ollama",
         "distribution bootstrap",
         "distribution setup --only postgres",
@@ -164,6 +169,47 @@ def test_setup_order(env: Env) -> None:
             ends.append(found[0])
         pos = max(ends)
     assert any("distribution render" in c for c in calls[:pos])
+
+
+def test_setup_external_starts_no_ollama(env: Env) -> None:
+    env.configured()
+    assert env.run("setup").returncode == 0
+    calls = env.calls()
+    joined = "\n".join(calls)
+    for absent in ("ollama-pull", "stop ollama", "postgres garage ollama"):
+        assert absent not in joined
+    assert any("--profile managed-ollama rm -sf ollama" in c for c in calls)
+    check = [i for i, c in enumerate(calls) if "run --rm -T kh-embed-check distribution embed-check" in c]
+    up = [i for i, c in enumerate(calls) if "up -d --wait postgres garage" in c]
+    assert check and up and check[0] < up[0]
+    assert all("--pull" not in calls[i] for i in check)
+
+
+def test_setup_external_pull_only_when_configured(env: Env) -> None:
+    env.configured()
+    assert env.run("setup", FAKE_OLLAMA_PULL="true").returncode == 0
+    assert any("kh-embed-check distribution embed-check --pull" in c for c in env.calls())
+
+
+def test_setup_external_fails_before_anything_starts(env: Env) -> None:
+    env.configured()
+    r = env.run("setup", FAKE_FAIL_MATCH="kh-embed-check")
+    assert r.returncode == 1
+    assert "khctl: the external embedding service is not ready; see the line above" in r.stderr
+    assert not any(" up " in c for c in env.calls())
+
+
+def test_status_external_passes_the_check_result(env: Env) -> None:
+    env.configured()
+    assert env.run("status").returncode == 0
+    calls = env.calls()
+    assert any("-e KH_EMBED_CHECK_RESULT=" in c and "kh-init distribution status" in c for c in calls)
+
+
+def test_status_managed_runs_no_embed_check(env: Env) -> None:
+    env.configured()
+    assert env.run("status", FAKE_COMPOSE_PROFILES="managed-ollama").returncode == 0
+    assert not any("kh-embed-check" in c or "KH_EMBED_CHECK_RESULT" in c for c in env.calls())
 
 
 def test_setup_fails_when_status_fails(env: Env) -> None:

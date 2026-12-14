@@ -47,6 +47,7 @@ services:
   # the one-off ollama-pull service.
   ollama:
     image: ${KH_OLLAMA_IMAGE}
+    profiles: [managed-ollama]
     restart: unless-stopped
     networks: [kh]
     mem_limit: ${KH_OLLAMA_MEMORY}
@@ -90,7 +91,7 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       garage: {condition: service_started}
-      ollama: {condition: service_healthy}
+      ollama: {condition: service_healthy, required: false}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).read().strip()==b'ok' else 1)"]
       interval: 30s
@@ -206,7 +207,7 @@ services:
 
   ollama-pull:
     image: ${KH_OLLAMA_IMAGE}
-    profiles: [tools]
+    profiles: [managed-tools]
     entrypoint: ["sh", "-c"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -216,6 +217,19 @@ services:
     networks: [egress]
     volumes:
       - ollama-models:/root/.ollama
+
+  # Checks the external embedding service (setup and status). It holds no secret, no volume and no
+  # database access: only the embedding settings of generated/embed.env, on the egress network.
+  kh-embed-check:
+    image: ${KH_IMAGE}
+    profiles: [tools]
+    entrypoint: ["kh"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [egress]
+    env_file: ./generated/embed.env
 
 networks:
   db: {internal: true}

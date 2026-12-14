@@ -210,10 +210,21 @@ profile_on() {
   return 1
 }
 
+embedding_managed() { profile_on managed-ollama; }
+
+embed_check() { compose run --rm -T kh-embed-check distribution embed-check "$@" </dev/null; }
+
 # run_status [--json]: the status of every component (step 12 of setup); returns its exit code.
 run_status() {
   rc=0
-  compose ps --all --format json | init_run status "$@" || rc=$?
+  if embedding_managed; then
+    compose ps --all --format json | init_run status "$@" || rc=$?
+    return "$rc"
+  fi
+  emb="$(embed_check --json 2>/dev/null || true)"
+  case "$emb" in *'"embedding-external"'*) ;; *) emb="" ;; esac
+  [ -n "$emb" ] || emb='{"id":"embedding-external","status":"fail","detail":"the embedding check could not run"}'
+  compose ps --all --format json | compose run --rm -T -e "KH_EMBED_CHECK_RESULT=$emb" kh-init distribution status "$@" || rc=$?
   return "$rc"
 }
 
@@ -278,14 +289,21 @@ cmd_setup() {
   fi
   render
   setup_secrets
-  if [ -n "${KHCTL_IMAGE:-}" ]; then
-    compose --profile tools pull --policy missing
+  cp="" pol="" pullarg=""
+  ! profile_on convert || cp="--profile convert"
+  [ -z "${KHCTL_IMAGE:-}" ] || pol="--policy missing"
+  if embedding_managed; then
+    compose --profile tools --profile managed-tools $cp pull $pol
+    compose stop ollama
+    compose --profile managed-tools run --rm ollama-pull
+    compose up -d --wait postgres garage ollama
   else
-    compose --profile tools pull
+    compose --profile tools $cp pull $pol
+    compose --profile managed-ollama rm -sf ollama
+    ! grep -q "^KH_OLLAMA_PULL='true'" "$H/generated/embed.env" 2>/dev/null || pullarg="--pull"
+    embed_check $pullarg || die 1 "khctl: the external embedding service is not ready; see the line above"
+    compose up -d --wait postgres garage
   fi
-  compose stop ollama
-  compose run --rm ollama-pull
-  compose up -d --wait postgres garage ollama
   setup_tail
 }
 

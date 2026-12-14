@@ -15,6 +15,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- External embedding mode in `khctl` (plan 118, p4): `setup` starts no Ollama, removes a managed install's leftover `ollama` container (never its volume), runs the one-off `kh-embed-check` before anything starts, and `status` reports the check. Compose profiles `managed-ollama` and `managed-tools` replace the always-on Ollama and `ollama-pull` under `tools`.
 - `deployment.yaml` gains an `embedding` block (plan 118, p1): `mode` managed or external, `url`, `model`, `pull_missing`, `model_digest` and `groups`, with the rules checked on load. The renderer adds the `managed-ollama` profile in managed mode, `KH_OLLAMA_PULL`, `KH_DISTRIBUTION_EMBEDDING`, optional `KH_EMBED_ALLOWED_AUDIENCES` and `KH_EMBED_MODEL_DIGEST`, and the new generated file `embed.env`.
 
 - AI consumption through MCP (plan 116): MCP citation fields (`hub_url`, `revision`, `authority_rank`, `lifecycle`, `citation`), a `section` argument of `get_doc`, server instructions, request ids and a structured audit line, tool latency buckets and `denied`/`budget` outcomes, `/readyz` and a panel check, retrieval limits (`KH_MCP_MAX_HITS`, `KH_MCP_MAX_BODY_BYTES`, `KH_MCP_OPENS_PER_HOUR`), a per-group clients limit stored on OAuth tokens (migration 0025, `client_host`), a read page at `/read/<id>`, and the [Open WebUI guide](docs/guides/open-webui.md).
