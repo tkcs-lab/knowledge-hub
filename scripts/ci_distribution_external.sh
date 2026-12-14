@@ -4,7 +4,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="${RUNNER_TEMP:-$(mktemp -d)}"
-export KHCTL_HOME="$TMP/kh"
+# khctl refuses a home that is not root-owned, or has a parent that is not: the runner temp directory is owned by the runner user
+export KHCTL_HOME="/opt/kh-ci"
 export KHCTL_IMAGE=knowledge-hub:ci
 PY="${PYTHON:-$ROOT/.venv/bin/python}"
 H="$KHCTL_HOME"
