@@ -70,7 +70,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p15-ci-external-embedding
 
-- pending
+- worker: ci_distribution_check.py neither prints the search mode nor ingests a second record, so the script writes a small inline MCP helper that imports it and handles both.
+- worker: the distribution-external job is not run yet; the egress network reaching the runner address on port 11555 (hostname -I) is unverified until CI runs it on the pull request.
 
 ## p16-release-gate
 
