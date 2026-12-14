@@ -61,7 +61,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p12-retire
 
-- pending
+- gate: tld is not installed in worker containers: the worker did the content edits (index rows, changelog, reconciling the openspec and sysml change files) and the orchestrator ran the mechanical tld ops commands (spec archive and validate, sysml archive, check and render --check, docs-index check) on the feature branch.
+- worker: The first archive run failed: the MODIFIED get_doc requirement of the change omitted two scenarios that main's current spec has; the worker restored them. After the archive, spec validate warned that the requirement text exceeded 500 characters; the orchestrator shortened it in openspec/specs/mcp-search-and-read/spec.md without changing what it requires.
 
 ## Final review
 

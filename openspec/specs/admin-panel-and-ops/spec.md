@@ -173,7 +173,7 @@ The system SHALL run command operations as kh subprocesses with a minimal enviro
 - **THEN** the job is not ok even if the exit code was 0
 
 ### Requirement: Health checks
-The system SHALL serve GET /api/health with a generated_at time and nine independent checks (config, database, migrations, hub, queue, alerts, indexed, embeddings, directory), each with an id, a status of ok, warn, fail or n/a, and a detail, where one failing check does not stop the others.
+The system SHALL serve GET /api/health with a generated_at time and eight independent checks (config, database, migrations, hub, mcp, queue, embeddings, directory), each with an id, a status of ok, warn, fail or n/a, and a detail, where one failing check does not stop the others.
 
 #### Scenario: Pending migrations
 - **WHEN** shipped migrations are not applied
@@ -190,6 +190,10 @@ The system SHALL serve GET /api/health with a generated_at time and nine indepen
 #### Scenario: No directory provider
 - **WHEN** directory.provider is none
 - **THEN** the directory check is n/a
+
+#### Scenario: MCP service not ready
+- **WHEN** the hub's /readyz answers 503
+- **THEN** the mcp check is fail with the failing parts
 
 ### Requirement: Read API without repositories
 The system SHALL serve to signed-in administrators GET /api/me, /api/labels, /api/groups (archived state, members, approvers, directory references and document and record counts per authority), /api/authority, /api/policies (the database copy and whether it matches kh.yaml), /api/pipeline and /api/health.
@@ -247,3 +251,22 @@ The system SHALL answer administrators the renditions with state, quality, diagn
 #### Scenario: Usage without query text
 - **WHEN** an administrator requests GET /api/usage
 - **THEN** no item carries a query text or a searcher hash
+
+### Requirement: Readiness endpoint
+The system SHALL serve GET /readyz on the internal host only (never on the public host) with a JSON body of named checks and the answer 200 when the database answers and 503 otherwise, reporting without failing on it whether the blob store and the embedder are configured, whether OAuth is on and the age of the directory snapshot.
+
+#### Scenario: Ready
+- **WHEN** the database answers
+- **THEN** the status is 200 and the body lists every check
+
+#### Scenario: Database down
+- **WHEN** the database does not answer within two seconds
+- **THEN** the status is 503 and the database check is fail
+
+#### Scenario: Stale snapshot does not fail readiness
+- **WHEN** the directory snapshot is older than its limit
+- **THEN** the status stays 200 and the check reports the age
+
+#### Scenario: Not on the public host
+- **WHEN** /readyz is requested with the public host name
+- **THEN** the answer is 404
