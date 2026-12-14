@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="${RUNNER_TEMP:-$(mktemp -d)}"
 # khctl refuses a home that is not root-owned, or has a parent that is not: the runner temp directory is owned by the runner user
-export KHCTL_HOME="/opt/kh-ci"
+export KHCTL_HOME="/var/lib/kh-ci"
 export KHCTL_IMAGE=knowledge-hub:ci
 PY="${PYTHON:-$ROOT/.venv/bin/python}"
 H="$KHCTL_HOME"
@@ -30,7 +30,7 @@ state() { # container ids and secret checksums: must not change on a second setu
 
 docker build -t "$KHCTL_IMAGE" "$ROOT"
 
-sudo mkdir -p "$H"
+sudo install -d -m 0755 -o root -g root "$H"
 docker run --rm "$KHCTL_IMAGE" distribution export | sudo tar -x --no-overwrite-dir -C "$H"
 sudo install -m 0600 -o root -g root "$ROOT/tests/fixtures/distribution/deployment.ci.yaml" "$H/deployment.yaml"
 sudo install -d -m 0750 -o 10001 -g 10001 "$H/config"

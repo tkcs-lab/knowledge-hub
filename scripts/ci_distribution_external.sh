@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="${RUNNER_TEMP:-$(mktemp -d)}"
 # khctl refuses a home that is not root-owned, or has a parent that is not: the runner temp directory is owned by the runner user
-export KHCTL_HOME="/opt/kh-ci"
+export KHCTL_HOME="/var/lib/kh-ci"
 export KHCTL_IMAGE=knowledge-hub:ci
 PY="${PYTHON:-$ROOT/.venv/bin/python}"
 H="$KHCTL_HOME"
@@ -107,7 +107,7 @@ curl -fsS "http://127.0.0.1:$PORT/api/tags" >/dev/null
 
 docker build -t "$KHCTL_IMAGE" "$ROOT"
 
-sudo mkdir -p "$H"
+sudo install -d -m 0755 -o root -g root "$H"
 docker run --rm "$KHCTL_IMAGE" distribution export | sudo tar -x --no-overwrite-dir -C "$H"
 sed "s/FAKE_OLLAMA:11434/$ADDR:$PORT/" "$ROOT/tests/fixtures/distribution/deployment.ci-external.yaml" >"$TMP/deployment.yaml"
 grep -q "$ADDR:$PORT" "$TMP/deployment.yaml"
