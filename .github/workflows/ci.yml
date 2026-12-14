@@ -134,12 +134,22 @@ jobs:
           docker run --rm knowledge-hub:ci --help
 
   convert-image:
-    runs-on: ubuntu-24.04-arm
+    name: convert-image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Converter inputs match the lock file
+        run: python3 scripts/convert_inputs_hash.py --check
 
       - name: Build converter image
         run: |
