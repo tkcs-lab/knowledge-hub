@@ -86,7 +86,7 @@ Archives go to `/srv/tkcs/knowledge-hub/backups/` (`backup.keep` of them stay). 
 
 ## n8n and sign-in
 
-n8n reaches the hub through the reverse proxy at `hub.public_url` with a hub key (`Authorization: Bearer khk_<id>.<secret>`); add the host n8n uses to `hub.allowed_hosts` only if it calls an internal name. Browser and OAuth sign-in go out through `egress` to the OIDC issuer, and the identity provider needs the redirect URIs of the [deployment guide](deployment.md). To let another OAuth client than Claude connect, add its callback URL to `hub.oauth_redirect_uris`; `hub.oauth_scopes: [kh:read]` limits every OAuth client to read-only tools (without it the tool list shows every tool and write tools are refused when called).
+n8n reaches the hub through the reverse proxy at `hub.public_url` with a hub key (`Authorization: Bearer khk_<id>.<secret>`); add the host n8n uses to `hub.allowed_hosts` only if it calls an internal name. Browser and OAuth sign-in go out through `egress` to the OIDC issuer, and the identity provider needs the redirect URIs of the [deployment guide](deployment.md). To let another OAuth client than Claude connect, add its callback URL to `hub.oauth_redirect_uris`; `hub.oauth_scopes: [kh:read]` limits every OAuth client to the read tools: the tool list still shows every tool, and a write tool is refused when called with `TOOL_NOT_ALLOWED`.
 
 ## `deployment.yaml` for the Dell
 
