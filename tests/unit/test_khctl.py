@@ -573,6 +573,15 @@ def test_restore_takes_the_work_directory_back_and_refuses_a_planted_source(env:
     assert (env.home / "config/kh.yaml").read_text() == "x: 1\n"
 
 
+@pytest.mark.skipif(os.geteuid() != 0, reason="without the test hooks khctl needs the real root")
+def test_skip_owner_is_ignored_without_khctl_test(env: Env) -> None:
+    env.configured()
+    env.home.chmod(0o777)
+    r = env.run("config", "check", hooks=False, KHCTL_SKIP_OWNER="1")
+    assert r.returncode == 2
+    assert f"khctl: {env.home} must be owned by root and not writable by others" in r.stderr
+
+
 @pytest.mark.skipif(os.geteuid() != 0, reason="the real chown needs root")
 def test_test_hooks_are_ignored_without_khctl_test(env: Env, tmp_path: Path) -> None:
     _ready(env)
