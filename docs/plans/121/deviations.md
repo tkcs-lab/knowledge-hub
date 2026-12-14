@@ -9,7 +9,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-release-pipeline
 
-- pending
+- review: worker had no tld in its container; orchestrator ran roles required (none required), scope check (11 in scope, 0 out) and the release/khctl tests, all green
 
 ## p3-docs-and-spec
 
