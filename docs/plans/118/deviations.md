@@ -93,7 +93,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p17-retire
 
-- pending
+- orchestrator: the worker had no tld; the orchestrator ran `tld ops spec archive`, `spec validate` (15 passed) and `docs-index check` (0 errors) itself and committed the archived change with the specs.
+- worker: openspec deltas were not edited; none of them states a tool-list claim, so no deviation changed what they say.
+- worker: docs/README.md got rows for embedding.md, shared-host.md and capacity.md only; open-webui.md already had its row.
 
 ## Final review
 
