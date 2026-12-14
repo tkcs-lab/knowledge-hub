@@ -472,10 +472,11 @@ cmd_upgrade() {
   b="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" postgres_major)"
   [ "$a" = "$b" ] ||
     die 2 "upgrade: PostgreSQL major changes from $a to $b; this upgrade needs a dump and restore (see the release notes)"
-  oc="$(version_key "$H/current/VERSIONS.json" converter_version)"
-  nc="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" converter_version)"
+  oc="$(version_key "$H/current/VERSIONS.json" converter_fingerprint)"
+  nc="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" converter_fingerprint)"
+  [ "$oc" != null ] || oc=""
   [ -z "$nc" ] || [ "$nc" = null ] || [ "$nc" = "$oc" ] ||
-    echo "khctl: the converter changes from ${oc:-none} to $nc; run \"kh reprocess\" as docs/guides/runbook.md says"
+    echo "khctl: the converter changes from $(printf '%.12s' "${oc:-none}") to $(printf '%.12s' "$nc"); run \"kh reprocess\" as docs/guides/runbook.md says"
   embedding_managed || KH_IMAGE="$UPGRADE_IMAGE" embed_check ||
     die 1 "upgrade: the external embedding service is not ready for $target; see the line above"
   rm -rf "$H/releases/$target"; mv "$NEW_REL/releases/$target" "$H/releases/$target"; mv "$NEW_REL/khctl" "$H/khctl"

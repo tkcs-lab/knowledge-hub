@@ -16,3 +16,8 @@ def test_ci_fixtures_validate_and_render() -> None:
     deployment = load_deployment((FIXTURES / "deployment.ci.yaml").read_text())
     kh = load_config(FIXTURES / "kh.ci.yaml")
     assert "compose.env" in render(deployment, kh, image_override="knowledge-hub:ci")
+
+
+def test_converter_fixture_loads_with_the_converter_enabled() -> None:
+    deployment = load_deployment((FIXTURES / "deployment.converter.yaml").read_text())
+    assert deployment.converter.enabled is True

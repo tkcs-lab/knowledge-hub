@@ -92,19 +92,31 @@ def test_postgres_major_change_refused(installed: Env) -> None:
     assert not any("pg_dump" in c for c in installed.calls())
 
 
+FP = "0123456789ab" + "c" * 52
+
+
 def test_upgrade_hints_a_converter_change(installed: Env) -> None:
-    hint = "khctl: the converter changes from none to 0.2.0; run"
-    r = installed.run("upgrade", NEW, FAKE_CONVERTER_VERSION="0.2.0")
+    hint = "khctl: the converter changes from none to 0123456789ab; run"
+    r = installed.run("upgrade", NEW, FAKE_CONVERTER_FINGERPRINT=FP)
     assert r.returncode == 0, r.stderr
     assert hint in r.stdout
     assert 'run "kh reprocess" as docs/guides/runbook.md says' in r.stdout
 
 
+def test_upgrade_hint_with_a_null_installed_fingerprint(installed: Env) -> None:
+    (installed.home / "releases" / VERSION / "VERSIONS.json").write_text(
+        '{\n "converter_fingerprint": null,\n "postgres_major": 16,\n "product": "x"\n}\n'
+    )
+    r = installed.run("upgrade", NEW, FAKE_CONVERTER_FINGERPRINT=FP)
+    assert r.returncode == 0, r.stderr
+    assert "khctl: the converter changes from none to 0123456789ab; run" in r.stdout
+
+
 def test_upgrade_without_a_converter_change_prints_no_hint(installed: Env) -> None:
     (installed.home / "releases" / VERSION / "VERSIONS.json").write_text(
-        '{\n "converter_version": "0.2.0",\n "postgres_major": 16,\n "product": "x"\n}\n'
+        f'{{\n "converter_fingerprint": "{FP}",\n "postgres_major": 16,\n "product": "x"\n}}\n'
     )
-    r = installed.run("upgrade", NEW, FAKE_CONVERTER_VERSION="0.2.0")
+    r = installed.run("upgrade", NEW, FAKE_CONVERTER_FINGERPRINT=FP)
     assert r.returncode == 0, r.stderr
     assert "the converter changes" not in r.stdout
     assert (

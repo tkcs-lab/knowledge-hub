@@ -2,8 +2,8 @@
 """Release metadata of the one release operation (plan 121). Stdlib only.
 
 Subcommands: `check` (the source definitions), `fingerprint` (the converter inputs hash), `plan`
-(version, fingerprint and repository for the release workflow) and `write` (the generated, never
-committed `release.json`).
+(version, fingerprint and repository for the release workflow), `write` (the generated, never
+committed `release.json`), `verify-index`, `check-versions`, `product-versions` and `notes`.
 """
 
 from __future__ import annotations
@@ -162,6 +162,71 @@ def release_document(root: Path, commit: str, converter_digest: str | None) -> d
     }
 
 
+INDEX_TYPES = {
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+}
+
+
+def verify_index(index: dict, manifest: dict, platforms: list[str], expect: dict[str, str]) -> str:
+    """Check a raw image index against the declared platforms; return the index digest."""
+    if not isinstance(index, dict) or index.get("mediaType") not in INDEX_TYPES:
+        raise ValueError("not an image index")
+    entries = index.get("manifests") or []
+    present: dict[str, str] = {}
+    for entry in entries:
+        plat = entry.get("platform") or {}
+        present[f"{plat.get('os')}/{plat.get('architecture')}"] = entry.get("digest", "")
+    missing = [p for p in platforms if p not in present]
+    if missing:
+        raise ValueError(f"missing platforms: {', '.join(missing)}")
+    for plat, digest in expect.items():
+        if present.get(plat) != digest:
+            raise ValueError(f"{plat} is {present.get(plat)}, expected {digest}")
+    digest = manifest.get("digest", "") if isinstance(manifest, dict) else ""
+    if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
+        raise ValueError(f"unexpected digest: {digest}")
+    return digest
+
+
+def check_versions(listing: dict, root: Path, commit: str, converter_digest: str | None) -> list[str]:
+    root = Path(root)
+    found: list[str] = []
+    version = _product_version(root)
+    expected_fp = fingerprint(root) if converter_digest else None
+    for key, got, want in (
+        ("source_commit", listing.get("source_commit"), commit),
+        ("product", listing.get("product"), version),
+        ("converter_digest", listing.get("converter_digest"), converter_digest),
+        ("converter_fingerprint", listing.get("converter_fingerprint"), expected_fp),
+    ):
+        if got != want:
+            found.append(f"{key} is {got}, expected {want}")
+    return found
+
+
+def product_versions(listing: dict, hub_digest: str) -> dict:
+    if not DIGEST_RE.fullmatch(hub_digest):
+        raise ValueError("--hub-digest must be sha256:<64 hex>")
+    return {
+        **listing,
+        "hub_image_digest": hub_digest,
+        "hub_image_pinned": f"{listing['hub_image']}@{hub_digest}",
+    }
+
+
+def notes(versions: dict) -> str:
+    image = versions.get("converter_image")
+    if image:
+        converter = f"`{image}` (fingerprint `{versions.get('converter_fingerprint')}`)"
+    else:
+        converter = "none"
+    return (
+        f"\n## Images\n\n- Hub: `{versions['hub_image_pinned']}`\n- Converter: {converter}\n"
+        f"- Source commit: `{versions.get('source_commit')}`\n"
+    )
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="release_metadata.py", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -172,6 +237,21 @@ def main(argv: list[str]) -> int:
     write.add_argument("--commit", required=True)
     write.add_argument("--converter-digest")
     write.add_argument("--out", required=True)
+    vi = sub.add_parser("verify-index", help="check an image index against the declared platforms")
+    vi.add_argument("index")
+    vi.add_argument("manifest")
+    vi.add_argument("--platforms")
+    vi.add_argument("--expect", action="append", default=[])
+    cv = sub.add_parser("check-versions", help="compare `kh distribution version` with the release inputs")
+    cv.add_argument("listing")
+    cv.add_argument("--commit", required=True)
+    cv.add_argument("--converter-digest")
+    pv = sub.add_parser("product-versions", help="write the VERSIONS.json release asset")
+    pv.add_argument("listing")
+    pv.add_argument("--hub-digest", required=True)
+    pv.add_argument("--out", required=True)
+    nt = sub.add_parser("notes", help="print the Markdown images block")
+    nt.add_argument("versions")
     args = parser.parse_args(argv)
 
     if args.command == "check":
@@ -185,6 +265,35 @@ def main(argv: list[str]) -> int:
     elif args.command == "plan":
         for key, value in release_plan(ROOT).items():
             print(f"{key}={value}")
+    elif args.command == "verify-index":
+        try:
+            platforms = (
+                args.platforms.split(",") if args.platforms else _components(ROOT)["converter"]["platforms"]
+            )
+            expect = dict(item.split("=", 1) for item in args.expect)
+            index = json.loads(Path(args.index).read_text(encoding="utf-8"))
+            manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+            print(f"digest={verify_index(index, manifest, platforms, expect)}")
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+    elif args.command == "check-versions":
+        listing = json.loads(Path(args.listing).read_text(encoding="utf-8"))
+        found = check_versions(listing, ROOT, args.commit, args.converter_digest)
+        if found:
+            print("\n".join(found), file=sys.stderr)
+            return 1
+        print("release versions: ok")
+    elif args.command == "product-versions":
+        listing = json.loads(Path(args.listing).read_text(encoding="utf-8"))
+        try:
+            doc = product_versions(listing, args.hub_digest)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        Path(args.out).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    elif args.command == "notes":
+        sys.stdout.write(notes(json.loads(Path(args.versions).read_text(encoding="utf-8"))))
     else:
         try:
             doc = release_document(ROOT, args.commit, args.converter_digest)
