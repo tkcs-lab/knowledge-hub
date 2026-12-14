@@ -60,7 +60,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p11-oauth-readonly-scopes
 
-- pending
+- worker: authorize also clamps a requested scope list to the configured scopes and falls back to the configured set when nothing is left (plan 3.10 item 2 says to clamp new grants; the brief named only the default). New helper HubAuthProvider._grant_scopes.
+- worker: DEFAULT_SCOPES (oauth/provider.py) and routes.SCOPES removed; nothing else imported them.
+- review: security-sensitive (auth/bearer.py, oauth/provider.py); no role is required at implement_phase, so security-reviewer covers it at the final review.
 
 ## p12-two-user-oauth-test
 
