@@ -1,8 +1,8 @@
 name: convert-release
 
 # Builds the kh-convert image natively on amd64 and arm64, self-tests it offline, and (when dry_run is false)
-# publishes a two-platform index as ghcr.io/<repository>-convert:<version>. The index digest is printed to the
-# step summary; the owner pins it in src/knowledge_hub/distribution/converter.lock.json (plan 118, 3.7).
+# publishes a two-platform index as ghcr.io/<repository>-convert:<version>. Only the push and publish jobs hold
+# packages: write, both behind the release environment. The index digest is printed to the step summary; the owner pins it in src/knowledge_hub/distribution/converter.lock.json (plan 118, 3.7).
 
 on:
   workflow_dispatch:
@@ -27,7 +27,6 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-      packages: write
     strategy:
       fail-fast: true
       matrix:
@@ -74,8 +73,50 @@ jobs:
           set -euo pipefail
           docker run --rm --network none --entrypoint python kh-convert:release-test -m kh_convert.selftest
 
+  push:
+    # Only this job and publish hold packages: write, and both sit behind the release environment approval.
+    # It rebuilds from the same locked inputs (the build job checked the lock hash; the layer cache keeps the
+    # bits identical), self-tests the rebuilt image offline, and only then pushes that same build by digest.
+    if: github.ref == 'refs/heads/main' && inputs.dry_run == false
+    needs: build
+    name: push (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Converter inputs match the lock file
+        run: python3 scripts/convert_inputs_hash.py --check
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build converter image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: Dockerfile.convert
+          load: true
+          tags: kh-convert:release-test
+          cache-to: type=local,dest=${{ runner.temp }}/buildcache,mode=max
+
+      - name: Self-test (no network)
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint python kh-convert:release-test -m kh_convert.selftest
+
       - name: Log in to GHCR
-        if: inputs.dry_run == false
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
@@ -84,15 +125,14 @@ jobs:
 
       - name: Push image by digest
         id: push
-        if: inputs.dry_run == false
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: Dockerfile.convert
+          cache-from: type=local,src=${{ runner.temp }}/buildcache
           outputs: type=image,name=ghcr.io/${{ github.repository }}-convert,push-by-digest=true,name-canonical=true,push=true
 
       - name: Record the digest
-        if: inputs.dry_run == false
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
@@ -100,7 +140,6 @@ jobs:
           printf '%s' "$DIGEST" > "$RUNNER_TEMP/digest-${{ matrix.arch }}"
 
       - uses: actions/upload-artifact@v4
-        if: inputs.dry_run == false
         with:
           name: digest-${{ matrix.arch }}
           path: ${{ runner.temp }}/digest-${{ matrix.arch }}
@@ -108,7 +147,7 @@ jobs:
 
   publish:
     if: github.ref == 'refs/heads/main' && inputs.dry_run == false
-    needs: build
+    needs: [build, push]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -157,8 +196,9 @@ jobs:
         run: |
           set -euo pipefail
           docker buildx imagetools inspect --raw "$IMAGE:$VERSION" > "$RUNNER_TEMP/index.json"
-          python3 - "$RUNNER_TEMP/index.json" <<'PY'
-          import json, sys
+          docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' > "$RUNNER_TEMP/manifest.json"
+          digest=$(python3 - "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/manifest.json" <<'PY'
+          import json, re, sys
           index = json.load(open(sys.argv[1]))
           found = {
               m["platform"]["os"] + "/" + m["platform"]["architecture"]
@@ -167,6 +207,10 @@ jobs:
           missing = {"linux/amd64", "linux/arm64"} - found
           if missing:
               sys.exit("missing platforms: " + ", ".join(sorted(missing)))
+          digest = json.load(open(sys.argv[2]))["digest"]
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              sys.exit("unexpected digest: " + digest)
+          print(digest)
           PY
-          digest="sha256:$(sha256sum "$RUNNER_TEMP/index.json" | cut -d' ' -f1)"
+          )
           echo "converter digest: $digest" >> "$GITHUB_STEP_SUMMARY"
