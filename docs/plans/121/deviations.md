@@ -26,4 +26,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- worker: fix-3: the missing-tag grep of scripts/release_tag.sh now matches `"$repo:$tag: not found"` plus the registry codes `manifest unknown|name unknown` instead of the text of plan 3.6 (security re-run finding)
+- fix round: 7 fixed, 5 declined (the findings round fix-3; one is the CLI error text for a malformed release.json, which needs a change in src/knowledge_hub/distribution/cli.py, outside the round's touches; the others are informational)
+- review: worker had no tld; orchestrator ran roles required (none required), the diff-path check (8 files, all in the round's list), the full test suite (3021 passed), ruff and the docs-index check
+- scope: p1 scope check was skipped (merged before the run resumed); every other phase and fix round is in scope
