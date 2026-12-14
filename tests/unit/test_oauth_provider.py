@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -49,6 +50,19 @@ class FakeStore:
 
     async def token_put(self, *args):
         self.tokens.append(args)
+
+    async def refresh_use(self, digest, grace):
+        return "ok"
+
+    async def token_get(self, digest, kind):
+        return SimpleNamespace(
+            client_id="c1",
+            email="sam@x.org",
+            resource=RESOURCE,
+            family_id=uuid.uuid4(),
+            family_started_at=datetime.now(UTC),
+            client_host=None,
+        )
 
 
 class FakeUpstream:
@@ -213,6 +227,42 @@ async def test_read_only_deployment_grants_only_read():
     assert store.pending[0][3]["scopes"] == ["kh:read"]
     await provider.authorize(client(), params(scopes=["kh:read", "kh:write"]))
     assert store.pending[1][3]["scopes"] == ["kh:read"]
+
+
+def _refresh_token(scopes):
+    return SimpleNamespace(token="r", client_id="c1", scopes=scopes)
+
+
+async def test_refresh_under_read_only_returns_only_read():
+    provider, store = make(oauth_scopes="kh:read")
+    token = await provider.exchange_refresh_token(
+        client(), _refresh_token(["kh:read", "kh:write"]), ["kh:read", "kh:write"]
+    )
+    assert token.scope == "kh:read"
+    assert [t[6] for t in store.tokens] == [["kh:read"]] * 2
+
+
+async def test_refresh_under_default_scopes_returns_both():
+    provider, store = make()
+    token = await provider.exchange_refresh_token(
+        client(), _refresh_token(["kh:read", "kh:write"]), ["kh:read", "kh:write"]
+    )
+    assert token.scope == "kh:read kh:write"
+    assert [t[6] for t in store.tokens] == [["kh:read", "kh:write"]] * 2
+
+
+async def test_code_exchange_under_read_only_returns_only_read():
+    provider, store = make(oauth_scopes="kh:read")
+    code = SimpleNamespace(
+        client_id="c1",
+        subject="sam@x.org",
+        scopes=["kh:read", "kh:write"],
+        resource=RESOURCE,
+        redirect_uri=AnyUrl("https://claude.ai/api/mcp/auth_callback"),
+    )
+    token = await provider.exchange_authorization_code(client(), code)
+    assert token.scope == "kh:read"
+    assert [t[6] for t in store.tokens] == [["kh:read"]] * 2
 
 
 @pytest.mark.parametrize("value", ["kh:write", "kh:read,kh:admin", ""])
