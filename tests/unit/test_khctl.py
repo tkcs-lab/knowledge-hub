@@ -739,6 +739,16 @@ def test_home_owned_by_another_user_is_refused(env: Env) -> None:
     assert f"khctl: {env.home} must be owned by root and not writable by others" in r.stderr
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root every directory the test creates is root-owned")
+def test_user_owned_install_directory_and_parent_are_refused_without_root(env: Env) -> None:
+    env.configured()
+    env.home.chmod(0o755)  # strict mode, but owned by the user that runs the test, not by root
+    for home in (env.home, env.home / "config"):
+        r = env.run("config", "check", KHCTL_SKIP_OWNER="", KHCTL_HOME=str(home))
+        assert r.returncode == 2
+        assert f"khctl: {home} must be owned by root and not writable by others" in r.stderr
+
+
 def test_one_install_check_matches_the_path_literally(env: Env, tmp_path: Path) -> None:
     # the "." in the home path must not match the other install's "home" directory
     r = env.run("setup", KHCTL_HOME=str(tmp_path / "h.me"), FAKE_PS_WORKDIRS=str(env.home))
