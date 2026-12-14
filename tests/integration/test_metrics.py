@@ -175,9 +175,12 @@ def test_bucket_rows_and_histogram_header():
     assert 'kh_tool_seconds_bucket{tool="search",le="+Inf"} 1' in text
 
 
-async def test_tool_outside_the_allowlist_is_denied(mcp_client):
+async def test_tool_outside_the_allowlist_is_denied(mcp_client, caplog):
     restricted = replace(alice_all, tools=frozenset({"list_labels"}))
-    await mcp_client.call(restricted, "search", {"query": "x"})
+    with caplog.at_level(logging.INFO, logger="knowledge_hub.audit"):
+        await mcp_client.call(restricted, "search", {"query": "x"})
+    lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "knowledge_hub.audit"]
+    assert [(line["tool"], line["outcome"]) for line in lines] == [("search", "denied")]
     text = (await scrape(mcp_client.http)).text
     assert 'kh_tool_calls_total{tool="search",outcome="denied"} 1' in text
     assert 'kh_tool_seconds_bucket{tool="search",le="+Inf"} 0' not in text

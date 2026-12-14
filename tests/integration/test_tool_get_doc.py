@@ -296,15 +296,21 @@ async def test_get_doc_carries_the_application_link(
     assert got["url"] == f"https://hub.example.test/doc/{res.document_id}"
 
 
-async def test_get_doc_read_budget_is_per_person(mcp_client, seeded_db, deps):
+async def test_get_doc_read_budget_is_per_person(mcp_client, seeded_db, deps, caplog):
+    import json
+    import logging
+
     from knowledge_hub.ratelimit import RateLimiter
 
     deps.opens_limiter = RateLimiter(2, 3600)
     ident = f"doc:{seeded_db['documents']['all']}"
     for _ in range(2):
         assert not (await mcp_client.call(alice_all, "get_doc", {"id": ident})).is_error
-    res = await mcp_client.call(alice_all, "get_doc", {"id": ident})
+    with caplog.at_level(logging.INFO, logger="knowledge_hub.audit"):
+        res = await mcp_client.call(alice_all, "get_doc", {"id": ident})
     assert res.is_error and "read budget exceeded; retry in" in res.text
+    lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "knowledge_hub.audit"]
+    assert [(line["tool"], line["outcome"]) for line in lines] == [("get_doc", "budget")]
     other = f"doc:{seeded_db['documents']['mgmt']}"  # bob holds mgmt, so his own bucket is untouched
     assert not (await mcp_client.call(bob_mgmt, "get_doc", {"id": other})).is_error
 
