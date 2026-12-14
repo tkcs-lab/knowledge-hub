@@ -95,3 +95,21 @@ def test_configure_audit_logger_is_idempotent():
     configure_audit_logger()
     assert audit.log.getEffectiveLevel() == logging.INFO
     assert len(audit.log.handlers) == 1
+
+
+def test_audit_key_is_read_once(tmp_path):
+    key_file = tmp_path / "cursor.key"
+    key_file.write_bytes(b"k" * 48)
+    settings = Settings(cursor_key_file=key_file)
+    assert audit.audit_key(settings) == b"k" * 48
+    key_file.unlink()  # a second call must not read the file again
+    assert audit.audit_key(settings) == b"k" * 48
+
+
+def test_unreadable_audit_key_warns_once(tmp_path, caplog):
+    settings = Settings(cursor_key_file=tmp_path / "missing.key")
+    with caplog.at_level(logging.WARNING, logger="knowledge_hub.audit"):
+        assert audit.audit_key(settings) is None
+        assert audit.audit_key(settings) is None
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == ["audit key unreadable: caller is empty in audit lines"]
