@@ -17,6 +17,9 @@ def _same_model(listed: str, wanted: str) -> bool:
     return ":" not in wanted and listed == f"{wanted}:latest"
 
 
+PULL_TIMEOUT = 1800.0  # a non-streamed pull answers when the download ends; a stalled one must not hang setup
+
+
 class OllamaStep:
     name = "ollama"
 
@@ -61,13 +64,15 @@ class OllamaStep:
             return [line] if line else []
 
     async def apply(self, prune: bool) -> list[Change]:
-        async with self._client(None) as client:
+        async with self._client(60.0) as client:
             if await self._listed(client):
                 line = await self._dimension_line(client)
                 return [line] if line else []
             if not self._pull:
                 return [self._missing()]
-            response = await client.post("/api/pull", json={"model": self._model, "stream": False})
+            response = await client.post(
+                "/api/pull", json={"model": self._model, "stream": False}, timeout=PULL_TIMEOUT
+            )
             response.raise_for_status()
             out = [Change("+", f"model {self._model}")]
             line = await self._dimension_line(client)
