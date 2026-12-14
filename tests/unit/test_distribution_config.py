@@ -198,7 +198,7 @@ URL_MESSAGE = (
 @pytest.mark.parametrize(
     "url",
     ["ftp://mac.lan", "http://", "mac.lan:11434", "http://u:p@mac.lan", "http://mac.lan/x", "http://mac.lan?a=1",
-     "http://mac.lan#f"],
+     "http://mac.lan#f", "http://mac.lan:abc", "http://mac.lan:99999", "http://mac.lan:0"],
 )  # fmt: skip
 def test_embedding_url_refused(url):
     assert err(EXT.replace("http://mac.lan:11434", url)) == [URL_MESSAGE]

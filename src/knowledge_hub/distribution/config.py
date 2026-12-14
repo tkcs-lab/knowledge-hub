@@ -188,11 +188,13 @@ def _bad_embedding_url(url: str) -> bool:
     try:
         parts = urlsplit(url)
         host = parts.hostname
+        port = parts.port  # raises ValueError for a non-numeric or out-of-range port
     except ValueError:
         return True
     return (
         parts.scheme not in ("http", "https")
         or not host
+        or port == 0
         or "@" in parts.netloc
         or parts.path not in ("", "/")
         or bool(parts.query)
