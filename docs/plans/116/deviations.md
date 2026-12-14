@@ -44,7 +44,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-reader-page
 
-- pending
+- review: The plan was written before main retired the review page; the orchestrator adapted the worker brief: no review/app.py, review/auth.py helpers or review_key_file. The read page keeps its own Lax-cookie sign-in built from weblogin.build_login_routes with the web application's session key; ReadContext is carried on Deps inside the web_enabled block.
+- scope: src/knowledge_hub/mcp/server.py (the Deps field read) is outside the plan's touches; added by the orchestrator to the adapted brief.
 
 ## p9-consumer-tests
 
