@@ -6,10 +6,11 @@ import asyncio
 import logging
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from knowledge_hub.config import KhConfig
-from knowledge_hub.embed.ollama import EmbeddingError
+from knowledge_hub.embed.ollama import EmbeddingError, OllamaEmbedder
 from knowledge_hub.mcp.errors import ToolCall
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.tools import search as search_tool
@@ -88,11 +89,18 @@ def run(monkeypatch):
     METRICS.reset()
 
     async def go(behaviour):
+        if behaviour == "unreachable":
+            def refuse(req):
+                raise httpx.ConnectError("refused", request=req)
+
+            embedder = OllamaEmbedder("http://o", "m", 4, transport=httpx.MockTransport(refuse))
+        else:
+            embedder = _Embedder(behaviour)
         settings = SimpleNamespace(search_max_offset=100, search_pool=10, search_min_similarity=0.0,
                                    rrf_k=60, stale_weight=1.0, review_overdue_half_life_days=30,
                                    review_overdue_floor=0.1, mcp_max_hits=50)
         deps = SimpleNamespace(settings=settings, config=KhConfig.model_construct(),
-                               embedder=_Embedder(behaviour))
+                               embedder=embedder)
         caller = SimpleNamespace(sub="s", audiences=frozenset({"all"}))
         call = ToolCall(conn=_Conn(), caller=caller, deps=deps)
         out = await search_tool.search(call, SECRET_QUERY)
@@ -134,3 +142,10 @@ async def test_counter_increments(run):
     await run("ok")
     text = METRICS.render()
     assert "kh_search_keyword_fallback_total 2" in text
+
+
+async def test_unreachable_ollama_falls_back_and_counts(run):
+    out, seen = await run("unreachable")
+    assert out["mode"] == "keyword"
+    assert seen["vector"] is None
+    assert "kh_search_keyword_fallback_total 1" in METRICS.render()

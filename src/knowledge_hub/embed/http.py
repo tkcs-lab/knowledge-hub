@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import httpx
 
-from knowledge_hub.embed.ollama import BATCH_SIZE, EmbeddingError, check_vectors
+from knowledge_hub.embed.ollama import (
+    BATCH_SIZE,
+    DEFAULT_TIMEOUT,
+    EmbeddingError,
+    EmbeddingUnavailable,
+    check_vectors,
+    is_unavailable_status,
+)
 
 
 class HttpEmbedder:
@@ -17,7 +24,7 @@ class HttpEmbedder:
         allowed_audiences: set[str] | frozenset[str] | list[str],
         *,
         transport: httpx.AsyncBaseTransport | None = None,
-        timeout: float = 120.0,
+        timeout: float | httpx.Timeout = DEFAULT_TIMEOUT,
     ) -> None:
         self.url = url
         self.model = model
@@ -34,8 +41,13 @@ class HttpEmbedder:
         out: list[list[float]] = []
         for i in range(0, len(texts), BATCH_SIZE):
             batch = texts[i : i + BATCH_SIZE]
-            resp = await self._client.post(self.url, json={"model": self.model, "input": batch})
+            try:
+                resp = await self._client.post(self.url, json={"model": self.model, "input": batch})
+            except httpx.TransportError as exc:
+                raise EmbeddingUnavailable(f"embedding endpoint unreachable: {type(exc).__name__}") from exc
             if resp.status_code != 200:
+                if is_unavailable_status(resp.status_code):
+                    raise EmbeddingUnavailable(f"embedding endpoint returned status {resp.status_code}")
                 raise EmbeddingError(f"embedding endpoint returned status {resp.status_code}")
             try:
                 vectors = [d["embedding"] for d in resp.json()["data"]]

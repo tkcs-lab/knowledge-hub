@@ -10,7 +10,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-embedding-outage-resilience
 
-- pending
+- None.
+- None.
 
 ## p3-converter-publish
 
