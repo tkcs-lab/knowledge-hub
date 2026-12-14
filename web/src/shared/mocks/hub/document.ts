@@ -57,6 +57,11 @@ function detail(doc: (typeof catalogDocuments)[number], extra: Partial<DocumentD
     url: doc.url,
     superseded_by_title: null,
     history_count: 1,
+    hub_url: "",
+    authority_rank: 2,
+    lifecycle: doc.stale ? "stale" : "current",
+    updated_at: "2026-11-20T10:00:00Z",
+    citation: doc.title,
     ...extra,
   };
 }
