@@ -18,7 +18,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: security-reviewer: reuse of fp-* trusts a mutable registry tag; the owner decided to accept the residual risk and document it, with the narrowing settings in the runbook, instead of adding attestations
 
 ## Finishing
 
