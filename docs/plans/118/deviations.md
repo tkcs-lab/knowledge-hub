@@ -72,7 +72,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p13-docs-embedding-and-host
 
-- pending
+- worker: the brief did not name the three `khctl setup` failure messages for embedding.md; the worker chose unreachable, model missing and wrong dimension, and lists the digest-mismatch and HTTP-status messages beneath them.
+- worker: shared-host.md states that tools/list shows every tool and write tools are refused at call time; only hub.oauth_scopes [kh:read] makes OAuth clients read-only (plan 118 p12 finding).
 
 ## p14-docs-capacity-and-open-webui
 
