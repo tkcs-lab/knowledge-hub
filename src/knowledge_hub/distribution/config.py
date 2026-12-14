@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
@@ -209,7 +209,7 @@ class EmbeddingConfig(BaseModel):
     model: str = Field(versions.EMBED_MODEL, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
     pull_missing: bool = False
     model_digest: str | None = Field(None, pattern=r"^(sha256:)?[0-9a-f]{12,64}$")
-    groups: list[str] | None = None
+    groups: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")]] | None = None
 
     @model_validator(mode="after")
     def _rules(self) -> EmbeddingConfig:

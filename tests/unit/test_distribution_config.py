@@ -184,6 +184,12 @@ def test_embedding_digest_and_groups_only_external():
     assert (cfg.embedding.model_digest, cfg.embedding.groups) == (DIGEST, ["eng"])
 
 
+@pytest.mark.parametrize("group", ["a,b", "Eng", "a b", "", "-x", "x" * 64])
+def test_embedding_groups_entry_shape(group):
+    out = err(EXT.replace("}\n", f", groups: ['{group}']}}\n"))
+    assert out and out[0].startswith("deployment.yaml: embedding.groups")
+
+
 def test_embedding_digest_shape():
     assert err(EXT.replace("}\n", ", model_digest: nothex}\n"))[0].startswith(
         "deployment.yaml: embedding.model_digest:"
