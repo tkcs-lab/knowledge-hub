@@ -22,7 +22,7 @@ pytestmark = pytest.mark.unit
 COMPONENTS = {
     "schema": 1,
     "converter": {
-        "repository": "ghcr.io/x/convert",
+        "repository": "ghcr.io/tkcs-lab/convert",
         "dockerfile": "Dockerfile.convert",
         "docling": "2.1.0",
         "platforms": ["linux/amd64", "linux/arm64"],
@@ -130,6 +130,34 @@ def test_platforms(tmp_path, bad):
     assert rm.problems(root) == ["components.json: platforms must be a non-empty list of linux/<arch>"]
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "ghcr.io/other/convert",
+        "ghcr.io/tkcs-lab/",
+        "ghcr.io/tkcs-lab/Convert",
+        "ghcr.io/tkcs-lab/c,push=true",
+        "ghcr.io/tkcs-lab/c\nx=1",
+        "ghcr.io/tkcs-lab/c d",
+        7,
+    ],
+)
+def test_repository(tmp_path, bad):
+    root = _tree(tmp_path, repository=bad)
+    assert rm.problems(root) == ["components.json: repository must be ghcr.io/tkcs-lab/<name>"]
+
+
+@pytest.mark.parametrize("bad", ["ghcr.io/tkcs-lab/a,b", "ghcr.io/tkcs-lab/a\nb=1"])
+def test_plan_refuses_a_comma_or_newline(monkeypatch, capsys, bad):
+    monkeypatch.setattr(
+        rm, "release_plan", lambda root: {"version": "1", "fingerprint": "f", "converter_repository": bad}
+    )
+    assert rm.main(["plan"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.count("\n") == 1
+
+
 @pytest.mark.parametrize("bad", [0, -1, True, "1", 1.5])
 def test_build_epoch(tmp_path, bad):
     root = _tree(tmp_path, build_epoch=bad)
@@ -174,7 +202,7 @@ def test_release_plan(tmp_path, capsys):
     assert plan == {
         "version": "4.5.6",
         "fingerprint": rm.fingerprint(root),
-        "converter_repository": "ghcr.io/x/convert",
+        "converter_repository": "ghcr.io/tkcs-lab/convert",
     }
     assert rm.main(["plan"]) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -194,7 +222,7 @@ def test_release_document_without_a_digest(tmp_path):
 def test_release_document_with_a_digest(tmp_path):
     root = _tree(tmp_path)
     assert rm.release_document(root, COMMIT, DIGEST)["converter"] == {
-        "image": f"ghcr.io/x/convert@{DIGEST}",
+        "image": f"ghcr.io/tkcs-lab/convert@{DIGEST}",
         "digest": DIGEST,
         "fingerprint": rm.fingerprint(root),
         "version": "1.2.3",
