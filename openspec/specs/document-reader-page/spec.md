@@ -43,7 +43,7 @@ The system SHALL show a document or record only to a person whose current groups
 - **THEN** the next request answers 404
 
 ### Requirement: The page is read-only and safe to render
-The system SHALL accept only GET, render all text escaped with a content security policy that allows no script, link a source URL only when it uses https, send no-store and no-referrer headers, and write no usage event.
+The system SHALL accept only GET, render all text escaped with a content security policy that allows no script, link a source URL only when it uses https, send no-store and no-referrer headers, write no usage event and write one audit line with the tool name `read_page`, the outcome and the id read.
 
 #### Scenario: Escaped text
 - **WHEN** a document body contains markup
