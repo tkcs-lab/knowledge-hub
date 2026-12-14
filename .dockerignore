@@ -12,3 +12,6 @@ web/test-results
 web/playwright-report
 src/knowledge_hub/webui/dist
 src/knowledge_hub/panel/webui/dist
+*.egg-info
+build
+dist

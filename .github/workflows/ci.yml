@@ -148,8 +148,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Converter inputs match the lock file
-        run: python3 scripts/convert_inputs_hash.py --check
+      - name: Source definitions
+        run: |
+          set -euo pipefail
+          python3 scripts/release_metadata.py check
+
+      - name: Fingerprint
+        run: |
+          set -euo pipefail
+          python3 scripts/release_metadata.py fingerprint
 
       - name: Build converter image
         run: |
