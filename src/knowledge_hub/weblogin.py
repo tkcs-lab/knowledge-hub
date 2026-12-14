@@ -134,7 +134,7 @@ def build_login_routes(
         ):
             return refuse(INVALID, 400, "bad flow cookie or state", "refused")
         if q.get("error"):
-            return refuse(REFUSED, 403, f"idp_error:{q.get('error', '')[:40]}", "refused")
+            return refuse(REFUSED, 403, f"idp_error:{q.get('error', '')[:40]!r}", "refused")
         code = q.get("code")
         if not code:
             return refuse(REFUSED, 403, "missing_code", "refused")
