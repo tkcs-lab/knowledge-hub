@@ -597,6 +597,29 @@ def test_test_hooks_are_ignored_without_khctl_test(env: Env, tmp_path: Path) -> 
     assert not log.exists()
 
 
+def test_created_home_ignores_a_permissive_umask(env: Env, tmp_path: Path) -> None:
+    home = tmp_path / "new" / "home"
+    full = {
+        "KHCTL_TEST": "1",
+        "KHCTL_SKIP_OWNER": "1",
+        "PATH": f"{env.bin}:/usr/bin:/bin",
+        "KHCTL_HOME": str(home),
+        "KHCTL_UID": "0",
+        "KHCTL_CHOWN": "true",
+        "FAKE_DOCKER_LOG": str(env.log),
+    }
+    subprocess.run(
+        ["env", "-i", *[f"{k}={v}" for k, v in full.items()], SH, "-c", 'umask 0; exec "$@"', "sh", SH,
+         str(env.release / "khctl"), "down"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )  # fmt: skip
+    assert home.is_dir()
+    for d in (home, home.parent):
+        assert d.stat().st_mode & 0o022 == 0, d
+
+
 def run_without_home(
     env: Env, *args: str, script: Path | None = None, **extra: str
 ) -> subprocess.CompletedProcess[str]:

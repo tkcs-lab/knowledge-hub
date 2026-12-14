@@ -8,6 +8,7 @@
 #   KHCTL_SKIP_OWNER TEST ONLY: 1 skips the check that the install directory and its parents are root-owned and not writable by others
 #   KHCTL_UID, KHCTL_CHOWN  TEST ONLY: replace `id -u` in the root check, and `chown`
 set -eu
+umask 022 # directories khctl creates (mkdir -p) are never group- or world-writable, whatever the caller's umask
 
 SELF_DIR="$(cd -P "$(dirname "$0")" && pwd)"
 # default_home: the directory two levels above SELF_DIR (<home>/releases/<version>) when it holds releases/.
@@ -30,13 +31,7 @@ EXTERNAL_SECRETS="kh_oidc_client_secret kh_panel_oidc_client_secret kh_directory
 die() { c="$1"; shift; echo "$*" >&2; exit "$c"; }
 
 release_image() {
-  if [ -n "${UPGRADE_IMAGE:-}" ]; then
-    printf '%s\n' "$UPGRADE_IMAGE"
-  elif [ -n "${KHCTL_IMAGE:-}" ]; then
-    printf '%s\n' "$KHCTL_IMAGE"
-  else
-    printf 'ghcr.io/tkcs-lab/knowledge-hub:%s\n' "$(basename "$SELF_DIR")"
-  fi
+  printf '%s\n' "${UPGRADE_IMAGE:-${KHCTL_IMAGE:-ghcr.io/tkcs-lab/knowledge-hub:$(basename "$SELF_DIR")}}"
 }
 
 version_key() {
