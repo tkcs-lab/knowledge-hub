@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -388,9 +389,11 @@ async def _boot(
     oauth: bool,
     read: bool = False,
     extra: dict[str, Any] | None = None,
+    config: KhConfig | None = None,
 ):
-    """``read=True`` turns the browser application on (a session key), so the read page is on unless
-    ``extra`` sets ``read_page`` false, and serves the seeded bodies from a ``MemoryBlobStore``."""
+    """``config`` replaces ``stack_config()``. ``read=True`` turns the browser application on (a session
+    key), so the read page is on unless ``extra`` sets ``read_page`` false, and serves the seeded bodies
+    from a ``MemoryBlobStore``."""
     cursor_key = tmp_path / "cursor.key"
     cursor_key.write_bytes(b"k" * 32)
     update: dict[str, Any] = {
@@ -418,7 +421,7 @@ async def _boot(
     update.update(extra or {})
     settings = db_settings.model_copy(update=update)
     assert settings.oauth_enabled is oauth
-    config = stack_config()
+    config = config or stack_config()
     deps = await build_deps(settings, config, upstream_http=idp)
     if read and deps.blobs is None:
         deps.blobs = MemoryBlobStore()
@@ -454,6 +457,7 @@ async def _boot(
         ids=ids,
         migrator_dsn=fresh_db.dsn("kh_migrator", FRESH_DB),
     )
+    stack.app = app  # the ASGI app, for clients other than ``hub`` (the MCP SDK client)
 
     async def teardown() -> None:
         stop.set()
@@ -463,6 +467,28 @@ async def _boot(
         await idp.aclose()
 
     return stack, teardown
+
+
+@contextlib.asynccontextmanager
+async def booted_stack(
+    db_settings: Settings,
+    fresh_db: Any,
+    ids: dict[str, dict[str, str]],
+    tmp_path: Any,
+    *,
+    read: bool = False,
+    extra: dict[str, Any] | None = None,
+    config: KhConfig | None = None,
+) -> AsyncIterator[OAuthStack]:
+    """An OAuth stack with its own settings (``extra``) and config, synced once; for tests that need both."""
+    stack, teardown = await _boot(
+        db_settings, fresh_db, ids, tmp_path, oauth=True, read=read, extra=extra, config=config
+    )
+    try:
+        await stack.sync()
+        yield stack
+    finally:
+        await teardown()
 
 
 @pytest.fixture
