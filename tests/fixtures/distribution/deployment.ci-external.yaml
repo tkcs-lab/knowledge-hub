@@ -1,0 +1,14 @@
+# Defaults for the CI distribution-external job: as deployment.ci.yaml, embedding from a fake Ollama.
+# The script replaces the token FAKE_OLLAMA:11434 with <runner ip>:<port>.
+version: 1
+hub:
+  bind_address: 127.0.0.1
+  port: 8080
+panel:
+  enabled: false
+converter:
+  image: null
+embedding:
+  mode: external
+  url: http://FAKE_OLLAMA:11434
+  model: bge-m3
