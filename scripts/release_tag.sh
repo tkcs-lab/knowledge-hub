@@ -10,7 +10,7 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 current() {
   if docker buildx imagetools inspect "$repo:$tag" --format '{{json .Manifest}}' >"$tmp/m.json" 2>"$tmp/err"; then
     python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$tmp/m.json"
-  elif grep -qi "not found" "$tmp/err"; then
+  elif grep -Eq "(: not found$|manifest unknown|name unknown)" "$tmp/err"; then
     echo ""
   else
     cat "$tmp/err" >&2; exit 1
