@@ -118,7 +118,7 @@ The subprocesses of the panel get every `KH_*` variable except `KH_PANEL_*`, so 
 | `KH_EMBED_PROVIDER` | `ollama` | `ollama`, `http` or `fake`. `fake` is allowed only with `KH_ENV` `dev` or `test`. Chosen once per deployment, for documents and queries alike. |
 | `KH_OLLAMA_URL` | none | Ollama base URL (`POST /api/embed`). Required for `ollama`. |
 | `KH_EMBED_MODEL` | `bge-m3` | Model name. Vectors are compared only with chunks of the same model. |
-| `KH_OLLAMA_PULL` | `false` | Read by `kh distribution embed-check` and the model pull of setup: `true` lets `--pull` pull a missing model onto the Ollama at `KH_OLLAMA_URL`. The distribution renders it from `embedding.pull_missing`; do not set it by hand. |
+| `KH_OLLAMA_PULL` | `true` | Read by `kh distribution embed-check` and the model pull of setup: `true` lets `--pull` pull a missing model onto the Ollama at `KH_OLLAMA_URL`. The distribution renders it from `embedding.pull_missing`; do not set it by hand. |
 | `KH_EMBED_DIM` | `1024` | Vector size; the provider refuses any other. The column is `vector(1024)`. |
 | `KH_EMBED_HTTP_URL`, `KH_EMBED_HTTP_TOKEN_FILE` | none | Endpoint of the `http` provider, which must serve the same model as `KH_EMBED_MODEL`, and its token file. |
 | `KH_EMBED_HTTP_ALLOWED_AUDIENCES` | `all` | Comma list of groups. The `http` provider embeds only chunks whose group is in it; others are found by full text only. |
