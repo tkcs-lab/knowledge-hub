@@ -285,3 +285,26 @@ def test_embedding_digest_renders_in_env_files():
 def test_embedding_unsafe_group_refused():
     with pytest.raises(DeploymentError):
         render(dep(EXTERNAL.replace("}\n", ", groups: ['a$b']}\n")), kh())
+
+
+def test_converter_enabled_uses_the_pinned_image(monkeypatch):
+    monkeypatch.setattr(versions, "CONVERT_IMAGE", "ghcr.io/x/convert:1.0.0@sha256:" + "a" * 64)
+    files = render(dep("converter: {enabled: true}\n"), kh())
+    e = env(files, "compose.env")
+    assert e["KH_CONVERTER_IMAGE"] == versions.CONVERT_IMAGE
+    assert "convert" in e["COMPOSE_PROFILES"].split(",")
+    assert env(files, "convert.env")["KHC_MEMORY_BYTES"] == "6442450944"
+    small = render(dep("converter: {enabled: true}\nresources: {converter_memory: 4g}\n"), kh())
+    assert env(small, "convert.env")["KHC_MEMORY_BYTES"] == str(3 * 1024**3)
+
+
+def test_converter_enabled_without_a_published_image(monkeypatch):
+    monkeypatch.setattr(versions, "CONVERT_IMAGE", None)
+    with pytest.raises(DeploymentError) as exc:
+        render(dep("converter: {enabled: true}\n"), kh())
+    assert str(exc.value) == (
+        "deployment.yaml: converter.enabled needs a published converter image; "
+        "this release pins none: build one and set converter.image"
+    )
+    custom = render(dep("converter: {image: 'kh-convert:1.0.0'}\n"), kh())
+    assert env(custom, "compose.env")["KH_CONVERTER_IMAGE"] == "kh-convert:1.0.0"

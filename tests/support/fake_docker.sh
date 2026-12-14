@@ -3,7 +3,7 @@
 # FAKE_DOCKER_LOG (log file), FAKE_DOCKER_VOLUMES (existing volumes, space separated),
 # FAKE_REQUIRED_SECRETS (content of required-secrets.txt), FAKE_COMPOSE_PROFILES, FAKE_BACKUP_KEEP, FAKE_STATUS_EXIT,
 # FAKE_PG_DUMP_EXIT (exit code of pg_dump, default 0), FAKE_RENDER_EXIT (exit code of distribution render, default 0),
-# FAKE_OLLAMA_PULL (KH_OLLAMA_PULL in the rendered embed.env, default false), FAKE_EXPORT_VERSION, FAKE_PG_MAJOR (default 16) and FAKE_KHCTL_SRC (the khctl copied into the export) for
+# FAKE_OLLAMA_PULL (KH_OLLAMA_PULL in the rendered embed.env, default false), FAKE_EXPORT_VERSION, FAKE_PG_MAJOR (default 16), FAKE_CONVERTER_VERSION (adds converter_version to the exported VERSIONS.json) and FAKE_KHCTL_SRC (the khctl copied into the export) for
 # `distribution export`; pg_dump and pull log the target of $KHCTL_HOME/current.
 echo "$*" >>"$FAKE_DOCKER_LOG"
 # FAKE_FAIL_MATCH: a substring of the argv; a call that holds it exits 1.
@@ -36,7 +36,9 @@ case "$1" in
         chmod 755 "$d/khctl" "$r/khctl"
         printf 'services: {}\n' >"$r/compose.yaml"
         for f in deployment.example.yaml kh.example.yaml; do echo "x: 1" >"$r/$f"; done
-        printf '{\n "postgres_major": %s,\n "product": "%s"\n}\n' "${FAKE_PG_MAJOR:-16}" "$FAKE_EXPORT_VERSION" >"$r/VERSIONS.json"
+        cv=""
+        [ -z "${FAKE_CONVERTER_VERSION:-}" ] || cv=" \"converter_version\": \"$FAKE_CONVERTER_VERSION\","
+        printf '{\n%s\n "postgres_major": %s,\n "product": "%s"\n}\n' "$cv" "${FAKE_PG_MAJOR:-16}" "$FAKE_EXPORT_VERSION" >"$r/VERSIONS.json"
         tar -C "$d" -cf - khctl releases
         rm -rf "$d"
         ;;

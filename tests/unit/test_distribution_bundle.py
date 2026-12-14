@@ -199,3 +199,11 @@ def test_wrapper_runs_the_release_before_current_exists(tmp_path):
     (tmp_path / "current").symlink_to(f"releases/{versions.PRODUCT}")
     r = subprocess.run([str(tmp_path / "khctl"), "status"], capture_output=True, text=True)
     assert (r.returncode, r.stdout) == (0, "ran status\n"), r.stderr
+
+
+def test_kh_convert_has_a_health_check():
+    hc = _compose()["services"]["kh-convert"]["healthcheck"]
+    cmd = " ".join(hc["test"])
+    assert "/v1/info" in cmd
+    assert "kh_convert_token" in cmd
+    assert (hc["interval"], hc["timeout"], hc["retries"], hc["start_period"]) == ("30s", "20s", 3, "60s")
