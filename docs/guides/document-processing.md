@@ -51,6 +51,8 @@ A hit of a processed document carries `content_type`, `rendition` (id), `extract
 
 A new converter, new models or a changed `KH_PROCESSING_*` setting changes the configuration hash, and no rendition has the new hash. `kh reprocess` queues the conversion again; a passed result **activates automatically**, with no new approval (the revision, its approver and its authority stay). A degraded or failed result changes nothing that is published.
 
+**The converter is a published image.** In the product install the converter is the image `ghcr.io/tkcs-lab/knowledge-hub-convert`, pinned by digest inside the hub release (`converter.enabled: true`; `converter.image` stays as an override for an image you built). The converter version is part of the release, so `khctl upgrade X` starts the new converter with the new hub and prints `khctl: the converter changes from <old> to <new>; run "kh reprocess" as the runbook says` when it differs. Rollback rule: `khctl rollback --yes` switches back to the old release and so to the old converter pin; never change the converter alone. Renditions already made stay as they are; a different converter version is a different configuration, so to get the old converter's output again run `kh reprocess` as below.
+
 Upgrade order:
 
 1. Build a new converter image and deploy it (`kh-convert` first, see the [deployment guide](deployment.md)).

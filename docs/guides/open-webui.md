@@ -7,27 +7,45 @@ For the operator of the hub and of Open WebUI. The reasons and the checks behind
 
 Each person signs in once at the shared identity provider. After that the model in Open WebUI can call the hub's read tools, mainly `search` and `get_doc`. Every hit and every opened document carries a `citation` line (title, revision, heading or page, link), an authority category with its rank, a lifecycle word and a `hub_url` that opens the item on the hub's read page. The hub filters by the person's groups on every call, so one person never receives content of a group they do not hold. Open WebUI itself is not part of the hub: nothing in the hub names it, and the same steps fit any MCP client that speaks OAuth 2.1.
 
+## Why no middleware
+
+The hub's MCP endpoint and OAuth already meet what Open WebUI needs (authorization server and protected-resource metadata, dynamic client registration, PKCE S256, a token per person, refresh rotation) and keep the person's identity, groups and row-level security. A proxy or plugin between them would add a second place that decides who sees what, so none is built and the hub has no Open WebUI specific endpoint. The only hub-side work is to allow Open WebUI's callback URL and, if wanted, to make the clients read-only.
+
 ## Prerequisites
 
-- The hub runs with OAuth on: `KH_PUBLIC_URL` (`https://<hub host>`, no path) and the `KH_OIDC_*` settings; see the [identity runbook](runbook-identity.md), "Sign-in and OAuth". Open WebUI and the hub must use the same identity provider, so a person's verified email is the same in both.
-- `KH_OAUTH_REDIRECT_ALLOWLIST` holds the Open WebUI callback (next section). The default holds only Claude's callback and the loopback hosts, so the hub refuses Open WebUI until you add it.
-- For citation links the browser application must be on (`KH_SESSION_KEY_FILE` set) and `KH_READ_PAGE` not `false`; the read page `/read/<id>` exists only then. Without it `hub_url` is an empty string and the citation line has no link.
-- The reverse proxy forwards these public paths to the hub: `/mcp`, `/authorize`, `/token`, `/register`, `/revoke`, `/.well-known/`, `/oauth/` and `/read/` (the full list is in the identity runbook, "Public paths"). `/healthz`, `/readyz` and `/metrics` stay internal.
-- An Open WebUI release with native MCP support (Streamable HTTP, OAuth 2.1 with dynamic client registration). Check the release notes of your version; the steps below follow its documentation of 2026-12-11 and the menu names can change.
+In `deployment.yaml` (reference: [distribution](../reference/distribution.md)); `khctl restart` applies a change:
+
+```yaml
+hub:
+  public_url: https://kh.example.com        # no path; the public address of the hub
+  oidc: {issuer: ..., client_id: ..., allowed_domains: [...]}
+  oauth_redirect_uris: []                   # Open WebUI's callback goes here (see "Register the connection")
+  oauth_scopes: [kh:read]                   # optional, recommended: every OAuth client is read-only
+```
+
+- `hub.public_url` and `hub.oidc` turn OAuth on; see the [identity runbook](runbook-identity.md), "Sign-in and OAuth". Open WebUI and the hub must use the same identity provider, so a person's verified email is the same in both.
+- **Open WebUI must reach the hub through `hub.public_url`.** The issuer, the resource (`<hub.public_url>/mcp`) and the allowed hosts are the public URL; the internal service name (`http://knowledge-hub:8080`) does not work, because the metadata and the token binding name the public address. The reverse proxy forwards `/mcp`, `/authorize`, `/token`, `/register`, `/revoke`, `/.well-known/`, `/oauth/` and `/read/`; `/healthz`, `/readyz` and `/metrics` stay internal.
+- `hub.oauth_redirect_uris`: each entry `https`, with a host, no credentials, query or fragment (else `hub.oauth_redirect_uris[<i>] must be an https URL without query, fragment or credentials`); it needs `hub.oidc`. The entries are added to the defaults (Claude's callback and the loopback hosts); Open WebUI is refused until its callback is listed.
+- `hub.oauth_scopes: [kh:read]` (default `[kh:read, kh:write]`; `kh:read` is required). **`tools/list` shows every tool to every caller, and write tools are refused at call time with `TOOL_NOT_ALLOWED`.** Only with `[kh:read]` is the tool list read-only: the OAuth write tools (`mark_record_outdated`, `save_query`) are then neither listed nor callable for any OAuth client, tokens already issued included. Ingestion stays with n8n and the policy engine. Without it a person sees the write tools and the hub refuses them when called.
+- Open WebUI's `WEBUI_URL` must be set and `https` (its callback is built from it). What Open WebUI does without it, or with `http`, is unverified.
+- For citation links the web application must be on (`hub.web_app`) and the read page not turned off; without it `hub_url` is empty and the citation line has no link.
+- An Open WebUI release with native MCP support (Streamable HTTP, OAuth 2.1 with dynamic client registration). The steps follow v0.14.0, the version of the research of 2026-12-14; labels and menus can differ in yours.
 
 ## Register the connection
 
-The order matters: the allowlist needs the connection ID, because Open WebUI builds its callback URL from it.
+The callback URL comes from Open WebUI, so the order is: add the connection, copy the URL, allow it.
 
-1. **Choose the connection ID.** This guide uses `kh`.
-2. **Allow the callback.** Add `<WEBUI_URL>/oauth/clients/mcp:kh/callback` to `KH_OAUTH_REDIRECT_ALLOWLIST` (comma separated, keep the existing entries) and restart the hub. An `https` entry matches only the identical URI.
-3. **Add the connection.** In Open WebUI open Admin Settings → Integrations and add an MCP (Streamable HTTP) connection: URL `<KH_PUBLIC_URL>/mcp`, connection ID `kh`, authentication OAuth 2.1, resource parameter Include. The hub binds every token to `<KH_PUBLIC_URL>/mcp`, so Open WebUI must send that resource.
-4. **Each person signs in once.** The person presses Connect on the connection, signs in at the identity provider, and on the first time confirms the hub's consent page (client name, redirect host, email). Open WebUI keeps a token per person and refreshes it.
-5. **Register the read page callback.** At the identity provider add `<KH_PUBLIC_URL>/read/callback` to the valid redirect URIs of the hub's client, next to `/oauth/callback` and `/auth/callback` (Keycloak: Clients → the hub client → Settings; Google: Credentials → the OAuth client). Without it the link in a citation cannot sign a person in.
+1. **Add the connection.** In Open WebUI open Admin Settings, Integrations, and add an MCP (Streamable HTTP) server: URL `<hub.public_url>/mcp`, authentication OAuth 2.1 with dynamic client registration, resource parameter included (the hub binds every token to `<hub.public_url>/mcp`).
+2. **Copy the callback URL Open WebUI shows for the server.** It is built from `WEBUI_URL` and the server's id (the pattern is `<WEBUI_URL>/oauth/clients/<type>:<server_id>/callback`). Copy it as shown; do not type it, because the `<type>` literal is not verified.
+3. **Allow it.** Add the URL to `hub.oauth_redirect_uris` in `deployment.yaml`, run `khctl config check` (prints `config: ok`) and `khctl restart`. An `https` entry matches only the identical URI.
+4. **Each person signs in once.** Connect on the server, sign in at the identity provider, and on the first time confirm the hub's consent page (client name, redirect host, email). Open WebUI keeps a token per person and refreshes it.
+5. **Register the read page callback.** At the identity provider add `<hub.public_url>/read/callback` to the valid redirect URIs of the hub's client, next to `/oauth/callback` and `/auth/callback`. Without it the link in a citation cannot sign a person in.
 
-Open WebUI's own "OAuth" and "Session" modes forward an identity provider token or a session token. The hub accepts only its own `khk_` keys and `kha_` tokens, so use the OAuth 2.1 mode above.
+The hub needs a public client with PKCE S256 and no secret, with the grant types authorization code and refresh token. If registration or sign-in fails, see "Troubleshooting".
 
-The hub needs a public OAuth client with PKCE S256 and no client secret. If registration or sign-in fails with Open WebUI, see "Troubleshooting".
+### Modes not to use
+
+Open WebUI also offers a static bearer key, "session" (forwards Open WebUI's own JWT) and "system OAuth" (forwards the identity provider's access token). The hub accepts only its own `kha_` tokens and `khk_` hub keys, so the last two are refused, and a static key is one shared identity for everybody, which loses each person's groups. Use OAuth 2.1 with dynamic registration.
 
 ## What each person sees
 
@@ -43,7 +61,7 @@ Every hit and every `get_doc` answer for a document or record carries:
 | Field | Meaning |
 |---|---|
 | `citation` | one line the model can quote: `Travel policy (rev 3, Meals > Per diem, p. 7) https://hub.example/read/doc:<uuid>` |
-| `hub_url` | `<KH_PUBLIC_URL>/read/<id>`; empty when the read page is off |
+| `hub_url` | `<hub.public_url>/read/<id>`; empty when the read page is off |
 | `revision`, `published_at`, `updated_at` | the published revision of a document |
 
 A person who follows `hub_url` lands on the read page. It has its own sign-in (a cookie that survives the cross-site click from Open WebUI), shows the document as escaped text with authority, lifecycle, revision and dates, and applies the person's groups again: a link shared with a colleague who lacks the group shows the same "not found" page as a wrong id. The read page grants no approver rights.
@@ -108,16 +126,34 @@ The secret is shown once. See "Hub keys" in the [identity runbook](runbook-ident
 
 The opens budget is charged once per `get_doc` call over MCP; `search` and the read page do not use it. The read page has its own per-minute limit and answers 429. Section text is rebuilt from the stored chunks, so whitespace and repeated table headers can differ from the original. A section is served only for the published revision; a document indexed before migration 0011 answers `no such section; use a heading_path or page:<n> from a search hit` until it is reindexed.
 
+## Verify with two people
+
+Do this once after the first setup, and after an Open WebUI upgrade. You need two company accounts that hold different groups in `kh.yaml` (call them A and B), with at least one published item in each group that the other group lacks (a title only that group knows is easiest to recognise).
+
+1. Connect the hub as above and let person A connect and sign in. In a new chat with a tool-calling model, enable the server's tools and ask: `Search the company knowledge for <a phrase that appears in A's item>.` Note the tool names that run and the hits.
+2. Expected for A: the `search` tool runs, A's item is among the hits, and every hit shows its authority category and rank, its lifecycle and a document reference (`citation`, `hub_url`). No item of B's group appears.
+3. Person B signs in (another browser profile) and repeats with a phrase of B's item. Expected: B sees B's item and none of A's.
+4. Ask B for A's item by title. Expected: no hit. If you know A's document id, `get_doc` of it answers `not found`, the same as for an id that does not exist.
+5. Look at the tool list of the server in Open WebUI. With `hub.oauth_scopes: [kh:read]` it has no write tool (`ingest_record`, `sync_document`, `upsert_rows`, `mark_record_outdated`, `save_query` and the others are absent). Without that setting the list still shows them, and a call is refused with `TOOL_NOT_ALLOWED`. Note whether Open WebUI offers a scope field for the server.
+
+Report one line: `ma3: pass` when steps 2 to 5 hold, or `ma3: fail, <what a user saw>`, and add the Open WebUI version. A person who sees the other group's item is a security failure: disconnect the server, run `khctl status` and stop.
+
+The automated companion is `tests/integration/test_two_users_oauth_search.py`: a client registered the way Open WebUI does, two people of different groups, each seeing only their own items.
+
+## Unverified
+
+The guide follows a research report on v0.14.0 and the hub's own tests, not a run of Open WebUI against this hub (the two-person check above settles it). Not verified: whether Open WebUI's admin screen has a field for the scopes of an MCP server (the hub advertises its scopes, so `hub.oauth_scopes` is the way to make it read-only); the literal `<type>` in the callback URL (hence "copy it"); and what Open WebUI does when `WEBUI_URL` is not set or not `https`. If a check fails, report the exact text Open WebUI and the hub show.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
-| Registration refused with `invalid_redirect_uri` | The callback is not in `KH_OAUTH_REDIRECT_ALLOWLIST`, or the connection ID differs from the one in the entry. Match `<WEBUI_URL>/oauth/clients/mcp:<ID>/callback` exactly and restart. |
-| Registration refused with `invalid_client_metadata` | Open WebUI must register as a public client (`token_endpoint_auth_method` none, grant types authorization code and refresh token). `too many registered clients`: the hub holds `KH_OAUTH_MAX_CLIENTS` (200); idle clients are purged by `kh daily`, or raise the setting. |
-| Sign-in fails before the identity provider | The authorize request needs a PKCE `code_challenge` (S256) and, if sent, `resource` equal to `<KH_PUBLIC_URL>/mcp`. Report the exact error text of the hub's page. |
-| 401 `bearer_resource` (metric `kh_auth_rejections_total{code="bearer_resource"}`) | The token was issued for another resource. Set the resource parameter to Include and sign in again. |
+| Registration refused with `invalid_redirect_uri` | The callback is not in `hub.oauth_redirect_uris`, or it differs from the one Open WebUI shows (for example the server id changed). Copy it again exactly and restart. |
+| Registration refused with `invalid_client_metadata` | Open WebUI must register as a public client (`token_endpoint_auth_method` none, grant types authorization code and refresh token). `too many registered clients`: the hub holds 200 clients (`KH_OAUTH_MAX_CLIENTS`); idle clients are purged by `kh daily`. |
+| Sign-in fails before the identity provider | The authorize request needs a PKCE `code_challenge` (S256) and, if sent, `resource` equal to `<hub.public_url>/mcp`. Report the exact error text of the hub's page. |
+| 401 `bearer_resource` (metric `kh_auth_rejections_total{code="bearer_resource"}`) | The token was issued for another resource. Set the resource parameter to include and connect through `hub.public_url`, then sign in again. |
 | 401 `bearer_unknown` (same metric) | The token is expired, revoked, malformed or of another kind. Reconnect; a person who lost every group cannot refresh. |
-| Tool calls answer `this credential may not call this tool` | The token's scopes or the key's tool list lack the tool; counted as outcome `denied` in `kh_tool_calls_total`. |
+| Tool calls answer `this credential may not call this tool` | The token's scopes (see `hub.oauth_scopes`) or the key's tool list lack the tool, or it is a write tool of a read-only setup; counted as outcome `denied` in `kh_tool_calls_total`. |
 | `not found` for a document the person believes exists | The person does not hold its group (also for tokens of a limited client), or it is withdrawn or has no published revision. The hub does not tell which. Check `people`, the directory and `clients`. |
 | A group is unreadable after `clients` was set | The token has another host or none. Sign in again through the approved client. |
 | `read budget exceeded` | More than `KH_MCP_OPENS_PER_HOUR` opens by one person. Wait the stated seconds or raise the setting; counted as outcome `budget`. |
