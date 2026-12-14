@@ -11,7 +11,7 @@ Embedding details are in the [embedding guide](embedding.md); the general instal
    n8n (hub key), Claude           127.0.0.1:8481 panel (when enabled)
  Open WebUI, OpenCode, code-server, Bifrost, Grafana: their own projects, untouched
 
- knowledge-hub, -jobs, kh-embed-check --egress--> http://192.168.121.100:11434  (the Mac mini, Ollama, bge-m3)
+ knowledge-hub, -panel, kh-embed-check --egress--> http://192.168.121.100:11434  (the Mac mini, Ollama, bge-m3)
  knowledge-hub --egress--> the OIDC issuer
 ```
 
