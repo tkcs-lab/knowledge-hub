@@ -128,7 +128,7 @@ scrape_configs:
       - targets: ['127.0.0.1:8480']                         # hub.port
 ```
 
-By hand: `curl -s -H "Authorization: Bearer $(sudo cat secrets/kh_metrics_token)" http://127.0.0.1:8480/metrics`. Chart these:
+By hand, with the token passed to curl as a config on standard input, so that it never shows in the process list: `sudo cat secrets/kh_metrics_token | tr -d '\n' | { printf 'header = "Authorization: Bearer '; cat; echo '"'; } | curl -s -K - http://127.0.0.1:8480/metrics`. Chart these:
 
 | Metric | What it shows |
 |---|---|
