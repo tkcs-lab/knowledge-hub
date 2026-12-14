@@ -597,6 +597,26 @@ def test_test_hooks_are_ignored_without_khctl_test(env: Env, tmp_path: Path) -> 
     assert not log.exists()
 
 
+def test_home_must_be_absolute(env: Env) -> None:
+    r = env.run("config", "check", KHCTL_HOME="relative/home")
+    assert r.returncode == 2
+    assert "khctl: KHCTL_HOME must be an absolute path, not relative/home" in r.stderr
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="without the test hooks khctl needs the real root")
+def test_owner_walk_follows_the_physical_path_of_a_symlinked_home(env: Env, tmp_path: Path) -> None:
+    real = tmp_path / "loose" / "real"
+    real.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    walked = tmp_path / "walked.log"
+    (env.bin / "find").write_text(f'#!/bin/sh\necho "$2" >>{walked}\nexit 0\n')
+    (env.bin / "find").chmod(0o755)
+    env.run("config", "check", hooks=False, KHCTL_HOME=str(link))
+    paths = walked.read_text().splitlines()
+    assert str(real.resolve().parent) in paths and str(link) not in paths
+
+
 def test_created_home_ignores_a_permissive_umask(env: Env, tmp_path: Path) -> None:
     home = tmp_path / "new" / "home"
     full = {

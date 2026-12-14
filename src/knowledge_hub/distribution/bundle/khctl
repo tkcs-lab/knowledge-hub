@@ -90,7 +90,10 @@ USAGE
 
 preconditions() {
   [ "${KHCTL_UID:-$(id -u)}" = 0 ] || die 2 "khctl: run as root (sudo)"
+  case "$H" in /*) ;; *) die 2 "khctl: KHCTL_HOME must be an absolute path, not $H" ;; esac
   d="$H"
+  while [ ! -e "$d" ]; do d="$(dirname "$d")"; done # the nearest existing part, then its physical path
+  d="$(cd -P "$d" && pwd)" || die 2 "khctl: $H is not a directory"
   while [ "${KHCTL_SKIP_OWNER:-}" != 1 ]; do # $H and every parent: root-owned, not group- or world-writable
     [ ! -e "$d" ] || [ -z "$(find -L "$d" -maxdepth 0 \( ! -user 0 -o -perm -g+w -o -perm -o+w \) 2>&1)" ] ||
       die 2 "khctl: $H must be owned by root and not writable by others"
