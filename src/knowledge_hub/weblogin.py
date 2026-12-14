@@ -11,6 +11,7 @@ import hmac
 import html
 import logging
 import secrets
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -20,11 +21,14 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from knowledge_hub.oauth.upstream import UpstreamError
+from knowledge_hub.ratelimit import RateLimiter
 
 _log = logging.getLogger(__name__)
 
 REFUSED = "sign-in refused"
 INVALID = "invalid request"
+SLOW_DOWN = "too many requests"
+LOGINS_PER_MINUTE = 20
 
 
 @dataclass(frozen=True)
@@ -91,7 +95,15 @@ def build_login_routes(
     def ttl_now() -> int:
         return int(session_ttl() if callable(session_ttl) else session_ttl)
 
+    login_limiter = RateLimiter(LOGINS_PER_MINUTE)
+
     async def login_route(request: Request) -> Response:
+        address = request.client.host if request.client else ""
+        allowed, retry = login_limiter.allow(address, time.monotonic())
+        if not allowed:
+            resp = page(SLOW_DOWN, 429)
+            resp.headers["Retry-After"] = str(retry)
+            return resp
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         verifier, challenge = upstream.new_pkce()
