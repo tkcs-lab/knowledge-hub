@@ -288,7 +288,7 @@ def test_embedding_unsafe_group_refused():
 
 
 def test_converter_enabled_uses_the_pinned_image(monkeypatch):
-    monkeypatch.setattr(versions, "CONVERT_IMAGE", "ghcr.io/x/convert:1.0.0@sha256:" + "a" * 64)
+    monkeypatch.setattr(versions, "CONVERT_IMAGE", "ghcr.io/x/convert@sha256:" + "a" * 64)
     files = render(dep("converter: {enabled: true}\n"), kh())
     e = env(files, "compose.env")
     assert e["KH_CONVERTER_IMAGE"] == versions.CONVERT_IMAGE
@@ -304,7 +304,7 @@ def test_converter_enabled_without_a_published_image(monkeypatch):
         render(dep("converter: {enabled: true}\n"), kh())
     assert str(exc.value) == (
         "deployment.yaml: converter.enabled needs a published converter image; "
-        "this release pins none: build one and set converter.image"
+        "this build carries no release metadata: install a released version or set converter.image"
     )
     custom = render(dep("converter: {image: 'kh-convert:1.0.0'}\n"), kh())
     assert env(custom, "compose.env")["KH_CONVERTER_IMAGE"] == "kh-convert:1.0.0"

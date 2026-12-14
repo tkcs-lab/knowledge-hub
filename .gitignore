@@ -9,3 +9,4 @@ web/test-results/
 web/playwright-report/
 src/knowledge_hub/webui/dist/
 src/knowledge_hub/panel/webui/dist/
+src/knowledge_hub/distribution/release.json
