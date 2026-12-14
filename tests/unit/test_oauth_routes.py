@@ -58,6 +58,7 @@ def settings(**kw: Any) -> SimpleNamespace:
         "public_url": PUBLIC,
         "resource_url": f"{PUBLIC}/mcp",
         "oauth_dcr": True,
+        "oauth_scopes_tuple": ("kh:read", "kh:write"),
         "oauth_register_per_min": 2,
         "oauth_authorize_per_min": 3,
     }
@@ -226,3 +227,21 @@ async def test_post_oversized_is_413() -> None:
             cookies={"__Host-kh_flow": "t"},
         )
     assert r.status_code == 413 and flow.decided == []
+
+
+async def test_read_only_scopes_in_metadata_and_registration() -> None:
+    client, _, _ = make(oauth_scopes_tuple=("kh:read",))
+    body = {
+        "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+        "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+    }
+    async with client:
+        am = (await client.get("/.well-known/oauth-authorization-server")).json()
+        pr = (await client.get("/.well-known/oauth-protected-resource/mcp")).json()
+        refused = await client.post("/register", json={**body, "scope": "kh:write"})
+    assert am["scopes_supported"] == ["kh:read"]
+    assert pr["scopes_supported"] == ["kh:read"]
+    assert refused.status_code == 400
+    assert refused.json()["error"] == "invalid_client_metadata"

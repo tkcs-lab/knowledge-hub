@@ -130,3 +130,16 @@ def test_removed_commands_are_unknown(command):
     with pytest.raises(SystemExit) as exc:
         cli.main([command])
     assert exc.value.code == 2
+
+
+def test_requeue_stale_model_flag(monkeypatch, capsys, stubs):
+    stubs.deps.settings.embed_model = "m"
+
+    async def stale(pool, model):
+        assert pool == "pool" and model == "m"
+        return 2, 3
+
+    monkeypatch.setattr(requeue_mod, "requeue_stale_model", stale)
+    assert cli.main(["requeue-embeddings", "--stale-model"]) == 0
+    out = capsys.readouterr().out.strip()
+    assert out == "queued 2 embed_record jobs, 3 index_document jobs (stale model)"

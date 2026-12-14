@@ -47,7 +47,7 @@ class Env:
         self, *args: str, uid: str = "0", hooks: bool = True, **env: str
     ) -> subprocess.CompletedProcess[str]:
         full = {
-            **({"KHCTL_TEST": "1"} if hooks else {}),
+            **({"KHCTL_TEST": "1", "KHCTL_SKIP_OWNER": "1"} if hooks else {}),
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "KHCTL_HOME": str(self.home),
             "KHCTL_UID": uid,
@@ -128,23 +128,40 @@ def test_missing_external_secret_named(env: Env) -> None:
 
 def test_setup_pull_policy(env: Env) -> None:
     env.configured()
-    assert env.run("setup").returncode == 0
-    pulls = [c for c in env.calls() if "--profile tools pull" in c]
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama").returncode == 0
+    pulls = [c for c in env.calls() if "--profile tools --profile managed-tools pull" in c]
     assert pulls and all("--policy" not in c for c in pulls)
+    env.log.write_text("")
+    r = env.run("setup", KHCTL_IMAGE="knowledge-hub:ci", FAKE_COMPOSE_PROFILES="managed-ollama")
+    assert r.returncode == 0
+    pulls = [c for c in env.calls() if "--profile tools --profile managed-tools pull" in c]
+    assert pulls and all("pull --policy missing" in c for c in pulls)
     env.log.write_text("")
     assert env.run("setup", KHCTL_IMAGE="knowledge-hub:ci").returncode == 0
     pulls = [c for c in env.calls() if "--profile tools pull" in c]
     assert pulls and all("pull --policy missing" in c for c in pulls)
 
 
+def test_setup_pulls_the_converter_image_when_enabled(env: Env) -> None:
+    env.configured()
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="convert").returncode == 0
+    assert any("--profile tools --profile convert pull" in c for c in env.calls())
+    env.log.write_text("")
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama,convert").returncode == 0
+    assert any("--profile tools --profile managed-tools --profile convert pull" in c for c in env.calls())
+    env.log.write_text("")
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama").returncode == 0
+    assert all("--profile convert" not in c for c in env.calls())
+
+
 def test_setup_order(env: Env) -> None:
     env.configured()
-    assert env.run("setup", FAKE_COMPOSE_PROFILES="directory").returncode == 0
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama,directory").returncode == 0
     calls = env.calls()
     wanted = [
-        "--profile tools pull",
+        "--profile tools --profile managed-tools pull",
         "stop ollama",
-        "run --rm ollama-pull",
+        "--profile managed-tools run --rm ollama-pull",
         "up -d --wait postgres garage ollama",
         "distribution bootstrap",
         "distribution setup --only postgres",
@@ -164,6 +181,47 @@ def test_setup_order(env: Env) -> None:
             ends.append(found[0])
         pos = max(ends)
     assert any("distribution render" in c for c in calls[:pos])
+
+
+def test_setup_external_starts_no_ollama(env: Env) -> None:
+    env.configured()
+    assert env.run("setup").returncode == 0
+    calls = env.calls()
+    joined = "\n".join(calls)
+    for absent in ("ollama-pull", "stop ollama", "postgres garage ollama"):
+        assert absent not in joined
+    assert any("--profile managed-ollama rm -sf ollama" in c for c in calls)
+    check = [i for i, c in enumerate(calls) if "run --rm -T kh-embed-check distribution embed-check" in c]
+    up = [i for i, c in enumerate(calls) if "up -d --wait postgres garage" in c]
+    assert check and up and check[0] < up[0]
+    assert all("--pull" not in calls[i] for i in check)
+
+
+def test_setup_external_pull_only_when_configured(env: Env) -> None:
+    env.configured()
+    assert env.run("setup", FAKE_OLLAMA_PULL="true").returncode == 0
+    assert any("kh-embed-check distribution embed-check --pull" in c for c in env.calls())
+
+
+def test_setup_external_fails_before_anything_starts(env: Env) -> None:
+    env.configured()
+    r = env.run("setup", FAKE_FAIL_MATCH="kh-embed-check")
+    assert r.returncode == 1
+    assert "khctl: the external embedding service is not ready; see the line above" in r.stderr
+    assert not any(" up " in c for c in env.calls())
+
+
+def test_status_external_passes_the_check_result(env: Env) -> None:
+    env.configured()
+    assert env.run("status").returncode == 0
+    calls = env.calls()
+    assert any("-e KH_EMBED_CHECK_RESULT=" in c and "kh-init distribution status" in c for c in calls)
+
+
+def test_status_managed_runs_no_embed_check(env: Env) -> None:
+    env.configured()
+    assert env.run("status", FAKE_COMPOSE_PROFILES="managed-ollama").returncode == 0
+    assert not any("kh-embed-check" in c or "KH_EMBED_CHECK_RESULT" in c for c in env.calls())
 
 
 def test_setup_fails_when_status_fails(env: Env) -> None:
@@ -515,6 +573,15 @@ def test_restore_takes_the_work_directory_back_and_refuses_a_planted_source(env:
     assert (env.home / "config/kh.yaml").read_text() == "x: 1\n"
 
 
+@pytest.mark.skipif(os.geteuid() != 0, reason="without the test hooks khctl needs the real root")
+def test_skip_owner_is_ignored_without_khctl_test(env: Env) -> None:
+    env.configured()
+    env.home.chmod(0o777)
+    r = env.run("config", "check", hooks=False, KHCTL_SKIP_OWNER="1")
+    assert r.returncode == 2
+    assert f"khctl: {env.home} must be owned by root and not writable by others" in r.stderr
+
+
 @pytest.mark.skipif(os.geteuid() != 0, reason="the real chown needs root")
 def test_test_hooks_are_ignored_without_khctl_test(env: Env, tmp_path: Path) -> None:
     _ready(env)
@@ -522,6 +589,168 @@ def test_test_hooks_are_ignored_without_khctl_test(env: Env, tmp_path: Path) -> 
     shim = tmp_path / "chown.sh"
     shim.write_text(f'#!/bin/sh\necho "$*" >>{log}\n')
     shim.chmod(0o755)
+    # a `find` that reports nothing lets the real owner check pass under the world-writable temp directory
+    (env.bin / "find").write_text("#!/bin/sh\nexit 0\n")
+    (env.bin / "find").chmod(0o755)
     r = env.run("backup", hooks=False, KHCTL_CHOWN=str(shim))
     assert r.returncode == 0, r.stderr
     assert not log.exists()
+
+
+def test_home_must_be_absolute(env: Env) -> None:
+    r = env.run("config", "check", KHCTL_HOME="relative/home")
+    assert r.returncode == 2
+    assert "khctl: KHCTL_HOME must be an absolute path, not relative/home" in r.stderr
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="without the test hooks khctl needs the real root")
+def test_owner_walk_follows_the_physical_path_of_a_symlinked_home(env: Env, tmp_path: Path) -> None:
+    real = tmp_path / "loose" / "real"
+    real.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    walked = tmp_path / "walked.log"
+    (env.bin / "find").write_text(f'#!/bin/sh\necho "$2" >>{walked}\nexit 0\n')
+    (env.bin / "find").chmod(0o755)
+    env.run("config", "check", hooks=False, KHCTL_HOME=str(link))
+    paths = walked.read_text().splitlines()
+    assert str(real.resolve().parent) in paths and str(link) not in paths
+
+
+def test_created_home_ignores_a_permissive_umask(env: Env, tmp_path: Path) -> None:
+    home = tmp_path / "new" / "home"
+    full = {
+        "KHCTL_TEST": "1",
+        "KHCTL_SKIP_OWNER": "1",
+        "PATH": f"{env.bin}:/usr/bin:/bin",
+        "KHCTL_HOME": str(home),
+        "KHCTL_UID": "0",
+        "KHCTL_CHOWN": "true",
+        "FAKE_DOCKER_LOG": str(env.log),
+    }
+    subprocess.run(
+        ["env", "-i", *[f"{k}={v}" for k, v in full.items()], SH, "-c", 'umask 0; exec "$@"', "sh", SH,
+         str(env.release / "khctl"), "down"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )  # fmt: skip
+    assert home.is_dir()
+    for d in (home, home.parent):
+        assert d.stat().st_mode & 0o022 == 0, d
+
+
+def run_without_home(
+    env: Env, *args: str, script: Path | None = None, **extra: str
+) -> subprocess.CompletedProcess[str]:
+    """Runs khctl with test hooks but WITHOUT KHCTL_HOME (Env.run always sets it)."""
+    full = {
+        "KHCTL_TEST": "1",
+        "KHCTL_SKIP_OWNER": "1",
+        "PATH": f"{env.bin}:/usr/bin:/bin",
+        "KHCTL_UID": "0",
+        "KHCTL_CHOWN": "true",
+        "FAKE_DOCKER_LOG": str(env.log),
+        **env.extra,
+        **extra,
+    }
+    target = str(script or env.release / "khctl")
+    return subprocess.run(
+        ["env", "-i", *[f"{k}={v}" for k, v in full.items()], SH, target, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_home_defaults_to_the_directory_that_holds_releases(env: Env) -> None:
+    r = run_without_home(env, "config", "check")
+    assert r.returncode == 2
+    assert f"khctl: {env.home}/deployment.yaml or {env.home}/config/kh.yaml is missing" in r.stderr
+    env.configured()
+    r = run_without_home(env, "config", "check")
+    assert r.returncode == 0, r.stderr
+    assert "config: ok" in r.stdout
+
+
+def test_khctl_home_wins_over_the_default(env: Env, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    r = run_without_home(env, "config", "check", KHCTL_HOME=str(other))
+    assert r.returncode == 2
+    assert f"khctl: {other}/deployment.yaml or" in r.stderr
+
+
+def test_home_falls_back_to_opt_outside_releases(env: Env, tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    shutil.copy(KHCTL, plain / "khctl")
+    r = run_without_home(env, "config", "check", script=plain / "khctl")
+    assert r.returncode == 2
+    assert "khctl: /opt/knowledge-hub/deployment.yaml or" in r.stderr
+
+
+def test_setup_refuses_a_second_install(env: Env) -> None:
+    r = env.run("setup", FAKE_PS_WORKDIRS="/srv/other/current")
+    assert r.returncode == 2
+    assert "another install of project knowledge-hub runs from /srv/other/current;" in r.stderr
+    assert "one install per host" in r.stderr
+    assert not (env.home / "deployment.yaml").exists()
+    own = f"{env.home}\n{env.home}/current\n"
+    assert env.run("setup", FAKE_PS_WORKDIRS=own).returncode == 3
+
+
+def test_home_must_be_root_owned_and_not_writable_by_others(env: Env, tmp_path: Path) -> None:
+    env.configured()
+    env.home.chmod(0o777)
+    # the REAL check: the hooks stay on for the root check, only the owner check is not skipped
+    r = env.run("config", "check", KHCTL_SKIP_OWNER="")
+    assert r.returncode == 2
+    assert f"khctl: {env.home} must be owned by root and not writable by others" in r.stderr
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="a root-owned install needs root to create")
+def test_root_owned_home_passes_and_a_writable_parent_is_refused(env: Env, tmp_path: Path) -> None:
+    env.configured()
+    for d in (tmp_path, env.home, env.home / "config"):
+        os.chown(d, 0, 0)
+    for d in (env.home, env.home / "config"):
+        d.chmod(0o755)
+    # tmp_path and its parents may be writable by others in a sandbox: make the chain strict first
+    chain = [tmp_path, *tmp_path.parents]
+    if any(d.stat().st_uid != 0 or d.stat().st_mode & 0o022 for d in chain):
+        pytest.skip("a parent of the temporary directory is not root-owned or is writable by others")
+    r = env.run("config", "check", KHCTL_SKIP_OWNER="")
+    assert r.returncode == 0, r.stderr
+    tmp_path.chmod(0o777)
+    try:
+        r = env.run("config", "check", KHCTL_SKIP_OWNER="")
+        assert r.returncode == 2
+        assert f"khctl: {env.home} must be owned by root and not writable by others" in r.stderr
+    finally:
+        tmp_path.chmod(0o755)
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="a non-root owner needs root to set")
+def test_home_owned_by_another_user_is_refused(env: Env) -> None:
+    env.configured()
+    os.chown(env.home, 1000, 1000)
+    r = env.run("config", "check", KHCTL_SKIP_OWNER="")
+    assert r.returncode == 2
+    assert f"khctl: {env.home} must be owned by root and not writable by others" in r.stderr
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root every directory the test creates is root-owned")
+def test_user_owned_install_directory_and_parent_are_refused_without_root(env: Env) -> None:
+    env.configured()
+    env.home.chmod(0o755)  # strict mode, but owned by the user that runs the test, not by root
+    for home in (env.home, env.home / "config"):
+        r = env.run("config", "check", KHCTL_SKIP_OWNER="", KHCTL_HOME=str(home))
+        assert r.returncode == 2
+        assert f"khctl: {home} must be owned by root and not writable by others" in r.stderr
+
+
+def test_one_install_check_matches_the_path_literally(env: Env, tmp_path: Path) -> None:
+    # the "." in the home path must not match the other install's "home" directory
+    r = env.run("setup", KHCTL_HOME=str(tmp_path / "h.me"), FAKE_PS_WORKDIRS=str(env.home))
+    assert r.returncode == 2
+    assert f"another install of project knowledge-hub runs from {env.home};" in r.stderr

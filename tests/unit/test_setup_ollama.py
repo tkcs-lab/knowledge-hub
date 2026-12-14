@@ -64,7 +64,40 @@ async def test_apply_pulls():
     assert ("POST", "/api/pull") in calls
 
 
+async def test_apply_pull_has_a_finite_timeout():
+    seen = {}
+    handler, _ = server([])
+
+    def spy(request):
+        seen[request.url.path] = request.extensions["timeout"]["read"]
+        return handler(request)
+
+    await step(spy).apply(False)
+    assert seen["/api/pull"] == 1800.0
+    assert seen["/api/tags"] == 60.0
+
+
 async def test_apply_present_does_not_pull():
     handler, calls = server(["bge-m3"])
     assert await step(handler).apply(False) == []
     assert ("POST", "/api/pull") not in calls
+
+
+MISSING = "! model bge-m3: missing on http://ollama:11434; pull it there or set embedding.pull_missing: true"
+
+
+async def test_plan_without_pull_reports_missing():
+    handler, calls = server([])
+    assert lines(await step(handler, ollama_pull=False).plan()) == [MISSING]
+    assert ("POST", "/api/pull") not in calls
+
+
+async def test_apply_without_pull_reports_missing():
+    handler, calls = server([])
+    assert lines(await step(handler, ollama_pull=False).apply(False)) == [MISSING]
+    assert ("POST", "/api/pull") not in calls
+
+
+async def test_present_without_pull_is_fine():
+    handler, _ = server(["bge-m3"])
+    assert await step(handler, ollama_pull=False).plan() == []

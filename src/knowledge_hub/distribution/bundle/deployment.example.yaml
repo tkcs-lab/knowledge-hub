@@ -26,10 +26,22 @@ directory:                      # non-secret provider settings; the provider its
   keycloak_realm: null
   keycloak_client_id: null
 converter:
+  enabled: false                # true uses the converter image this release pins; image is a custom override and excludes it
   image: null                   # e.g. kh-convert:0.11.0 built per docs/guides/deployment.md; null = no converter
+embedding:
+  mode: managed                 # managed (bundled Ollama) | external (an Ollama you run elsewhere)
+  url: null                     # external only: http(s)://host[:port], no credentials, path, query or fragment
+  model: bge-m3:567m            # managed: must be the pinned model; external: a bge-m3 model name on that Ollama
+  pull_missing: false           # external only: true lets setup pull the model on that Ollama when it is missing
+  # model_digest: null          # external only, optional: the digest `ollama list` shows; a mismatch fails the check
+  # groups: null                # external only, optional: groups whose text may go to the external service; null = all
 resources:
   ollama_memory: 3g
   converter_memory: 7g
+  hub_memory: 3g                # memory ceiling of the hub container
+  postgres_memory: 2g           # memory ceiling of PostgreSQL; must exceed postgres_shared_buffers
+  garage_memory: 512m           # memory ceiling of the object store
+  converter_cpus: 4.0           # CPU ceiling of the converter, 0.5..64, not above this host's CPUs
   postgres_shared_buffers: 256MB
 backup:
   keep: 7                       # 1..365 archives kept in backups/ (pre-upgrade archives are never deleted)

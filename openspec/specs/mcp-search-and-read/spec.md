@@ -62,7 +62,7 @@ The system SHALL page `search` results with an opaque `next_cursor` bound to the
 - **THEN** the overdue weighting uses the date of the first page
 
 ### Requirement: Embedding guard
-The system SHALL embed the query only when every group covered by the search permits embedding, SHALL otherwise search by full text alone, and SHALL search by full text alone, marking the answer mode keyword, when the embedder fails or times out.
+The system SHALL embed the query only when every group covered by the search permits embedding, SHALL otherwise search by full text alone, and SHALL search by full text alone, marking the answer mode keyword, when the embedder fails, cannot be reached or takes longer than 3 seconds.
 
 #### Scenario: Multi-group caller without audience
 - **WHEN** a caller who holds several groups, not all embeddable, searches without `audience`
@@ -74,6 +74,10 @@ The system SHALL embed the query only when every group covered by the search per
 
 #### Scenario: Embedder down
 - **WHEN** the embedding service answers an error during a search
+- **THEN** the search returns full-text hits with mode keyword instead of failing
+
+#### Scenario: Embedder unreachable
+- **WHEN** the connection to the embedding service is refused or reset during a search
 - **THEN** the search returns full-text hits with mode keyword instead of failing
 
 ### Requirement: List stale documents

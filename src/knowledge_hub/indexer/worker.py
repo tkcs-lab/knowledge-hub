@@ -8,6 +8,7 @@ import logging
 from typing import Any
 
 from knowledge_hub.config import KhConfig
+from knowledge_hub.embed.ollama import EmbeddingUnavailable
 from knowledge_hub.indexer.chunker import chunk_markdown
 from knowledge_hub.indexer.index_document import index_document
 from knowledge_hub.indexer.process_revision import process_revision
@@ -16,6 +17,7 @@ log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5
 BACKOFF_SECONDS = 30
+UNAVAILABLE_BACKOFF_SECONDS = 60
 
 _CLAIM = """
 UPDATE kh.index_jobs
@@ -168,6 +170,17 @@ class Worker:
         try:
             self._job_id = job_id  # a worker runs one job at a time
             await self._run(kind, payload)
+        except EmbeddingUnavailable as exc:
+            # An outage is not the job's fault: the claim counted an attempt, give it back.
+            log.warning("index job %s: embedding service unavailable: %s", job_id, exc)
+            await self._stop_heartbeat(heartbeat)
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE kh.index_jobs SET state = 'queued', attempts = GREATEST(attempts - 1, 0),"
+                    " last_error = %s, run_after = now() + make_interval(secs => %s) WHERE id = %s",
+                    (f"{type(exc).__name__}: {exc}", UNAVAILABLE_BACKOFF_SECONDS, job_id),
+                )
+            return True
         except Exception as exc:
             log.exception("index job %s failed", job_id)
             await self._stop_heartbeat(heartbeat)

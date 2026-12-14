@@ -18,7 +18,8 @@ from knowledge_hub.distribution.secrets import KINDS, generate
 WRAPPER = """#!/bin/sh
 # Knowledge Hub host command; the release in use is the target of current/.
 # Before the first setup there is no current/: run the unpacked release, which creates it.
-d="$(dirname "$0")"
+d="$(dirname "$(readlink -f "$0")")"
+export KHCTL_HOME="${KHCTL_HOME:-$d}"
 if [ ! -e "$d/current" ] && [ ! -L "$d/current" ]; then
   for r in "$d"/releases/*/; do exec "${r}khctl" "$@"; done
 fi
@@ -164,7 +165,10 @@ def _setup(args: argparse.Namespace) -> int:
             dbname="postgres",
         )
         builders = build_steps(settings, config, create_bucket=False, admin_dsn=dsn)
-        names = [args.only] if args.only else list(STEP_NAMES)
+        external = os.environ.get("KH_DISTRIBUTION_EMBEDDING") == "external"
+        if external and args.only == "ollama":
+            raise _NotSet("the ollama step is not run with embedding.mode external; use khctl status")
+        names = [args.only] if args.only else [n for n in STEP_NAMES if not (external and n == "ollama")]
         steps = [builders[name]() for name in names]
     except (_NotSet, ValidationError, ValueError, OSError) as exc:
         return _init_failure(exc)
@@ -193,6 +197,32 @@ def _status(args: argparse.Namespace) -> int:
     )
     print(status.render_json(checks) if args.json else status.render_text(checks))
     return status.exit_code(checks)
+
+
+def _embed_check(args: argparse.Namespace) -> int:
+    from knowledge_hub.distribution import embedcheck
+
+    url = os.environ.get("KH_OLLAMA_URL")
+    model = os.environ.get("KH_EMBED_MODEL")
+    for name, value in (("KH_OLLAMA_URL", url), ("KH_EMBED_MODEL", model)):
+        if not value:
+            return _init_failure(_NotSet(f"{name} is not set"))
+    if args.pull and os.environ.get("KH_OLLAMA_PULL") != "true":
+        return _init_failure(_NotSet("--pull needs KH_OLLAMA_PULL=true"))
+    result = asyncio.run(
+        embedcheck.check(
+            url,
+            model,
+            versions.EMBED_DIM,
+            pull=args.pull,
+            digest=os.environ.get("KH_EMBED_MODEL_DIGEST") or None,
+        )
+    )
+    if args.json:
+        print(json.dumps(result))
+    else:
+        print(f"{result['status']} {result['id']}: {result['detail']}")
+    return 0 if result["status"] == "ok" else 1
 
 
 def _store(settings):
@@ -285,6 +315,10 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("status", help="check the whole stack; `compose ps --format json` on stdin")
     p.add_argument("--json", action="store_true", help="print JSON")
     p.set_defaults(func=_status)
+    p = sub.add_parser("embed-check", help="check the external embedding service")
+    p.add_argument("--json", action="store_true", help="print the result as JSON on one line")
+    p.add_argument("--pull", action="store_true", help="pull the model when it is missing")
+    p.set_defaults(func=_embed_check)
     for name, func, text in (
         ("backup", _backup, "copy the objects and write the manifest of a backup work directory"),
         ("verify", _verify, "check the manifest and checksums of an extracted backup"),

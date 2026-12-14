@@ -46,11 +46,13 @@ class Settings(BaseSettings):
 
     embed_provider: Literal["ollama", "http", "fake"] = "ollama"
     ollama_url: str | None = None
+    ollama_pull: bool = True
     embed_model: str = "bge-m3"
     embed_dim: int = 1024
     embed_http_url: str | None = None
     embed_http_token_file: Path | None = None
     embed_http_allowed_audiences: str = "all"
+    embed_allowed_audiences: str | None = None  # Ollama: groups whose text may be embedded; None is all
 
     s3_endpoint: str | None = None
     s3_bucket: str | None = None
@@ -96,6 +98,7 @@ class Settings(BaseSettings):
     oauth_redirect_allowlist: str = (
         "https://claude.ai/api/mcp/auth_callback,http://localhost,http://127.0.0.1"
     )
+    oauth_scopes: str = "kh:read,kh:write"
     oauth_access_ttl_seconds: int = Field(3600, ge=300, le=86400)
     oauth_refresh_ttl_days: int = Field(30, ge=1, le=365)
     oauth_max_clients: int = Field(200, ge=1, le=10000)
@@ -166,6 +169,9 @@ class Settings(BaseSettings):
                 raise ValueError("KH_OIDC_HOSTED_DOMAINS is required for a Google issuer")
             if self.dev_identity is not None:
                 raise ValueError("KH_DEV_IDENTITY must not be set while OAuth is on")
+        scopes = self.oauth_scopes_tuple
+        if not set(scopes) <= {"kh:read", "kh:write"} or "kh:read" not in scopes:
+            raise ValueError("KH_OAUTH_SCOPES must be a subset of kh:read,kh:write that includes kh:read")
         if self.admin_url:
             check_public_url(self.admin_url, self.env, "KH_ADMIN_URL")
         elif self.admin_url == "":
@@ -249,6 +255,10 @@ class Settings(BaseSettings):
     @property
     def hosted_domains_tuple(self) -> tuple[str, ...]:
         return _csv(self.oidc_hosted_domains)
+
+    @property
+    def oauth_scopes_tuple(self) -> tuple[str, ...]:
+        return _csv(self.oauth_scopes)
 
     @property
     def redirect_allowlist_tuple(self) -> tuple[str, ...]:

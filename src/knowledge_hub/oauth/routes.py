@@ -25,7 +25,6 @@ from knowledge_hub.oauth.consent import consent_headers, render_consent
 from knowledge_hub.oauth.flow import AuthorizationFlow, FlowError
 from knowledge_hub.ratelimit import RateLimiter
 
-SCOPES = ["kh:read", "kh:write"]
 MAX_BODY = 16 * 1024
 INVALID = "invalid request"
 
@@ -80,8 +79,9 @@ def build_oauth_routes(
     register_limiter = RateLimiter(settings.oauth_register_per_min)
     authorize_limiter = RateLimiter(settings.oauth_authorize_per_min)
 
+    scopes = list(settings.oauth_scopes_tuple)
     registration = ClientRegistrationOptions(
-        enabled=bool(settings.oauth_dcr), valid_scopes=SCOPES, default_scopes=SCOPES
+        enabled=bool(settings.oauth_dcr), valid_scopes=scopes, default_scopes=scopes
     )
     revocation = RevocationOptions(enabled=True)
 
@@ -116,7 +116,7 @@ def build_oauth_routes(
         create_protected_resource_routes(
             resource_url=AnyHttpUrl(settings.resource_url),
             authorization_servers=[issuer],
-            scopes_supported=SCOPES,
+            scopes_supported=scopes,
         )
     )
 

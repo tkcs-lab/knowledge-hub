@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.unit.test_khctl import KHCTL, VERSION, Env  # noqa: F401  (env fixture)
+from tests.unit.test_khctl import KHCTL, VERSION, Env, run_without_home  # noqa: F401  (env fixture)
 from tests.unit.test_khctl import env as env  # noqa: F401
 
 pytestmark = pytest.mark.unit
@@ -92,6 +92,26 @@ def test_postgres_major_change_refused(installed: Env) -> None:
     assert not any("pg_dump" in c for c in installed.calls())
 
 
+def test_upgrade_hints_a_converter_change(installed: Env) -> None:
+    hint = "khctl: the converter changes from none to 0.2.0; run"
+    r = installed.run("upgrade", NEW, FAKE_CONVERTER_VERSION="0.2.0")
+    assert r.returncode == 0, r.stderr
+    assert hint in r.stdout
+    assert 'run "kh reprocess" as docs/guides/runbook.md says' in r.stdout
+
+
+def test_upgrade_without_a_converter_change_prints_no_hint(installed: Env) -> None:
+    (installed.home / "releases" / VERSION / "VERSIONS.json").write_text(
+        '{\n "converter_version": "0.2.0",\n "postgres_major": 16,\n "product": "x"\n}\n'
+    )
+    r = installed.run("upgrade", NEW, FAKE_CONVERTER_VERSION="0.2.0")
+    assert r.returncode == 0, r.stderr
+    assert "the converter changes" not in r.stdout
+    assert (
+        "the converter changes" not in installed.run("upgrade", "1.4.0", FAKE_EXPORT_VERSION="1.4.0").stdout
+    )
+
+
 def test_pre_upgrade_backup_before_switch(installed: Env) -> None:
     r = installed.run("upgrade", NEW)
     assert r.returncode == 0, r.stderr
@@ -151,5 +171,55 @@ def test_rollback_restores_archive(installed: Env) -> None:
     assert not (installed.home / ".khctl.lock").exists()
 
 
+def test_upgrade_and_rollback_find_a_home_that_is_not_opt(installed: Env) -> None:
+    assert run_without_home(installed, "upgrade", NEW).returncode == 0
+    assert os.readlink(installed.home / "current") == f"releases/{NEW}"
+    assert (installed.home / ".previous").is_file()
+    r = run_without_home(installed, "rollback", "--yes", script=installed.home / "current/khctl")
+    assert r.returncode == 0, r.stderr
+    assert os.readlink(installed.home / "current") == f"releases/{VERSION}"
+    assert (installed.home / ".previous.used").is_file()
+
+
+def test_rollback_swaps_in_the_reference_file_when_the_previous_release_rejects_it(installed: Env) -> None:
+    assert installed.run("upgrade", NEW).returncode == 0
+    (installed.home / "deployment.yaml").write_text("new: key\n")
+    r = installed.run("rollback", "--yes", FAKE_RENDER_FAIL_IMAGE=f"ghcr.io/tkcs-lab/knowledge-hub:{VERSION}")
+    assert r.returncode == 0, r.stderr
+    assert "deployment.yaml.before-rollback" in r.stdout
+    assert (installed.home / "deployment.yaml").read_text() == "x: 1\n"
+    assert (installed.home / "deployment.yaml.before-rollback").read_text() == "new: key\n"
+    assert os.readlink(installed.home / "current") == f"releases/{VERSION}"
+
+
+def test_rollback_keeps_an_accepted_file(installed: Env) -> None:
+    assert installed.run("upgrade", NEW).returncode == 0
+    (installed.home / "deployment.yaml").write_text("new: key\n")
+    assert installed.run("rollback", "--yes").returncode == 0
+    assert (installed.home / "deployment.yaml").read_text() == "new: key\n"
+    assert not (installed.home / "deployment.yaml.before-rollback").exists()
+
+
+def test_external_upgrade_checks_the_embedding_before_the_switch(installed: Env) -> None:
+    r = installed.run("upgrade", NEW, FAKE_FAIL_MATCH="kh-embed-check")
+    assert r.returncode == 1
+    assert "upgrade: the external embedding service is not ready" in r.stderr
+    assert os.readlink(installed.home / "current") == f"releases/{VERSION}"
+    assert not (installed.home / ".previous").exists()
+    assert not any("pg_dump" in c for c in installed.calls())
+
+
 def test_khctl_stays_short() -> None:
     assert len(KHCTL.read_text().splitlines()) <= 560
+
+
+def test_rollback_keeps_the_file_when_the_render_fails_for_another_reason(installed: Env) -> None:
+    assert installed.run("upgrade", NEW).returncode == 0
+    (installed.home / "deployment.yaml").write_text("new: key\n")
+    r = installed.run("rollback", "--yes", FAKE_RENDER_EXIT="1")
+    assert r.returncode == 1
+    assert "not a configuration error" in r.stderr
+    assert "invalid" in r.stderr  # the render error stays visible
+    assert (installed.home / "deployment.yaml").read_text() == "new: key\n"
+    assert not (installed.home / "deployment.yaml.before-rollback").exists()
+    assert os.readlink(installed.home / "current") != f"releases/{VERSION}"

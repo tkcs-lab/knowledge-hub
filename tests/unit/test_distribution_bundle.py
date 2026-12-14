@@ -71,9 +71,32 @@ def test_superuser_and_admin_token_only_in_init():
 
 def test_tools_profile():
     services = _compose()["services"]
-    for name in ("kh-init", "ollama-pull"):
-        assert services[name]["profiles"] == ["tools"]
+    for name, profiles in (
+        ("kh-init", ["tools"]),
+        ("kh-embed-check", ["tools"]),
+        ("ollama-pull", ["managed-tools"]),
+    ):
+        assert services[name]["profiles"] == profiles
         assert "restart" not in services[name]
+
+
+def test_ollama_is_managed_only_and_optional_for_the_hub():
+    services = _compose()["services"]
+    assert services["ollama"]["profiles"] == ["managed-ollama"]
+    dep = services["knowledge-hub"]["depends_on"]["ollama"]
+    assert dep == {"condition": "service_healthy", "required": False}
+
+
+def test_embed_check_holds_nothing_but_egress():
+    svc = _compose()["services"]["kh-embed-check"]
+    assert svc["networks"] == ["egress"]
+    assert "secrets" not in svc and "volumes" not in svc
+    assert svc["cap_drop"] == ["ALL"]
+
+
+def test_embed_check_has_memory_and_pid_limits():
+    svc = _compose()["services"]["kh-embed-check"]
+    assert svc["mem_limit"] == "512m" and svc["pids_limit"] == 128
 
 
 def test_ports_templated():
@@ -157,7 +180,7 @@ def test_export_tar_members():
 
 def test_tool_services_are_hardened():
     services = _compose()["services"]
-    for name in ("kh-init", "ollama-pull"):
+    for name in ("kh-init", "kh-embed-check", "ollama-pull"):
         assert services[name]["cap_drop"] == ["ALL"], name
         assert services[name]["security_opt"] == ["no-new-privileges:true"], name
     assert services["kh-init"]["read_only"] is True
@@ -181,3 +204,20 @@ def test_wrapper_runs_the_release_before_current_exists(tmp_path):
     (tmp_path / "current").symlink_to(f"releases/{versions.PRODUCT}")
     r = subprocess.run([str(tmp_path / "khctl"), "status"], capture_output=True, text=True)
     assert (r.returncode, r.stdout) == (0, "ran status\n"), r.stderr
+
+
+def test_kh_convert_has_a_health_check():
+    hc = _compose()["services"]["kh-convert"]["healthcheck"]
+    cmd = " ".join(hc["test"])
+    assert "/v1/info" in cmd
+    assert "kh_convert_token" in cmd
+    assert (hc["interval"], hc["timeout"], hc["retries"], hc["start_period"]) == ("30s", "20s", 3, "60s")
+
+
+def test_resource_limits_are_templated():
+    services = _compose()["services"]
+    assert services["knowledge-hub"]["mem_limit"] == "${KH_HUB_MEMORY}"
+    assert services["postgres"]["mem_limit"] == "${KH_POSTGRES_MEMORY}"
+    assert services["garage"]["mem_limit"] == "${KH_GARAGE_MEMORY}"
+    assert services["kh-convert"]["cpus"] == "${KH_CONVERTER_CPUS}"
+    assert "cpus: 6" not in (BUNDLE / "compose.yaml").read_text()

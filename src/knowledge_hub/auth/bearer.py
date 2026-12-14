@@ -42,13 +42,20 @@ RESOURCE = "bearer_resource"
 
 class BearerResolver:
     def __init__(
-        self, pool: Any, config: Any, provider: Any, membership: Any, resource_url: str | None
+        self,
+        pool: Any,
+        config: Any,
+        provider: Any,
+        membership: Any,
+        resource_url: str | None,
+        oauth_scopes: tuple[str, ...] = ("kh:read", "kh:write"),
     ) -> None:
         self._pool = pool
         self._config = config
         self._provider = provider
         self._membership = membership
         self._resource_url = resource_url
+        self._oauth_scopes = frozenset(oauth_scopes)
 
     async def resolve(self, token: str) -> tuple[Caller | None, str]:
         if token.startswith("khk_"):
@@ -67,7 +74,7 @@ class BearerResolver:
         email = (access.subject or "").lower()
         if not email:
             return None, UNKNOWN
-        scopes = set(access.scopes or [])
+        scopes = set(access.scopes or []) & self._oauth_scopes
         tools: set[str] = set()
         if "kh:read" in scopes:
             tools |= READ_TOOLS

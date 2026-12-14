@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import ipaddress
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from knowledge_hub.distribution import versions
 from knowledge_hub.settings import check_public_url
 
 GOOGLE_ISSUER_HOST = "accounts.google.com"
@@ -55,6 +56,8 @@ class HubConfig(BaseModel):
     public_url: str | None = None
     allowed_hosts: list[str] = []
     oidc: OidcConfig | None = None
+    oauth_redirect_uris: list[str] = []
+    oauth_scopes: list[Literal["kh:read", "kh:write"]] = ["kh:read", "kh:write"]
     web_app: bool = False
     metrics: bool = False
 
@@ -85,9 +88,38 @@ class HubConfig(BaseModel):
         if self.web_app and not (self.public_url and self.oidc):
             errors.append("hub.web_app needs hub.public_url and hub.oidc")
         errors += _oidc_errors(self.oidc, "hub")
+        if "kh:read" not in self.oauth_scopes:
+            errors.append("hub.oauth_scopes must include kh:read")
+        if self.oauth_redirect_uris and not self.oidc:
+            errors.append("hub.oauth_redirect_uris needs hub.oidc")
+        for i, uri in enumerate(self.oauth_redirect_uris):
+            if not _redirect_uri_ok(uri):
+                errors.append(
+                    f"hub.oauth_redirect_uris[{i}] must be an https URL "
+                    "without query, fragment or credentials"
+                )
         if errors:
             raise ValueError("\n".join(errors))
         return self
+
+
+def _redirect_uri_ok(uri: str) -> bool:
+    if any(c.isspace() or c == "," for c in uri):
+        return False
+    try:
+        parts = urlsplit(uri)
+        parts.port  # noqa: B018 - raises on an invalid port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https"
+        and bool(parts.hostname)
+        and "@" not in parts.netloc
+        and not parts.query
+        and not parts.fragment
+        and "?" not in uri
+        and "#" not in uri
+    )
 
 
 class PanelConfig(BaseModel):
@@ -121,16 +153,108 @@ class DirectorySettings(BaseModel):
     keycloak_client_id: str | None = None
 
 
+_MEMORY_UNITS = {
+    "": 1,
+    "b": 1,
+    "k": 1024,
+    "kb": 1024,
+    "m": 1024**2,
+    "mb": 1024**2,
+    "g": 1024**3,
+    "gb": 1024**3,
+    "tb": 1024**4,
+}
+
+
+def memory_bytes(text: str) -> int:
+    """Bytes in a size such as ``7g`` or ``256MB`` (powers of 1024, no unit means bytes)."""
+    digits = text.rstrip("bBkKmMgGtT")
+    return int(digits) * _MEMORY_UNITS[text[len(digits) :].lower()]
+
+
 class ConverterConfig(BaseModel):
     model_config = _strict()
+    enabled: bool = False
     image: str | None = None
+
+    @model_validator(mode="after")
+    def _exclusive(self) -> ConverterConfig:
+        if self.enabled and self.image:
+            raise ValueError("converter.enabled and converter.image are mutually exclusive")
+        return self
+
+
+def _bad_embedding_url(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = parts.port  # raises ValueError for a non-numeric or out-of-range port
+    except ValueError:
+        return True
+    return (
+        parts.scheme not in ("http", "https")
+        or not host
+        or port == 0
+        or "@" in parts.netloc
+        or parts.path not in ("", "/")
+        or bool(parts.query)
+        or bool(parts.fragment)
+    )
+
+
+class EmbeddingConfig(BaseModel):
+    model_config = _strict()
+    mode: Literal["managed", "external"] = "managed"
+    url: str | None = None
+    model: str = Field(versions.EMBED_MODEL, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+    pull_missing: bool = False
+    model_digest: str | None = Field(None, pattern=r"^(sha256:)?[0-9a-f]{12,64}$")
+    groups: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")]] | None = None
+
+    @model_validator(mode="after")
+    def _rules(self) -> EmbeddingConfig:
+        errors = []
+        managed = self.mode == "managed"
+        if not managed and not self.url:
+            errors.append("embedding.url is required with embedding.mode external")
+        if managed and self.url:
+            errors.append("embedding.url is only valid with embedding.mode external")
+        if managed and self.pull_missing:
+            errors.append("embedding.pull_missing is only valid with embedding.mode external")
+        if managed and self.model != versions.EMBED_MODEL:
+            errors.append(f"embedding.model must be {versions.EMBED_MODEL} with embedding.mode managed")
+        if not managed and not (self.model == "bge-m3" or self.model.startswith("bge-m3:")):
+            errors.append("embedding.model must be a bge-m3 model (1024 dimensions)")
+        if managed and self.model_digest is not None:
+            errors.append("embedding.model_digest is only valid with embedding.mode external")
+        if managed and self.groups is not None:
+            errors.append("embedding.groups is only valid with embedding.mode external")
+        if self.url and _bad_embedding_url(self.url):
+            errors.append(
+                "embedding.url must be an http or https URL without credentials, path, query or fragment"
+            )
+        if errors:
+            raise ValueError("\n".join(errors))
+        return self
 
 
 class ResourcesConfig(BaseModel):
     model_config = _strict()
     ollama_memory: str = Field("3g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
     converter_memory: str = Field("7g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
+    hub_memory: str = Field("3g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
+    postgres_memory: str = Field("2g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
+    garage_memory: str = Field("512m", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
+    converter_cpus: float = Field(4.0, ge=0.5, le=64)
     postgres_shared_buffers: str = Field("256MB", pattern=r"^[1-9][0-9]*(kB|MB|GB|TB)?$")
+
+    @model_validator(mode="after")
+    def _converter_floor(self) -> ResourcesConfig:
+        if memory_bytes(self.converter_memory) < 3 * 1024**3:
+            raise ValueError("resources.converter_memory must be at least 3g")
+        if memory_bytes(self.postgres_shared_buffers) >= memory_bytes(self.postgres_memory):
+            raise ValueError("resources.postgres_shared_buffers must be below resources.postgres_memory")
+        return self
 
 
 class BackupConfig(BaseModel):
@@ -146,6 +270,7 @@ class DeploymentConfig(BaseModel):
     public_bind: bool = False
     directory: DirectorySettings = DirectorySettings()
     converter: ConverterConfig = ConverterConfig()
+    embedding: EmbeddingConfig = EmbeddingConfig()
     resources: ResourcesConfig = ResourcesConfig()
     backup: BackupConfig = BackupConfig()
 

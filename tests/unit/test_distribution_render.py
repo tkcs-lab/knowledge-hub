@@ -13,8 +13,8 @@ pytestmark = pytest.mark.unit
 
 OIDC = "{issuer: 'https://sso.example.com', client_id: cid, allowed_domains: [example.com]}"
 FILES = {
-    "compose.env", "hub.env", "panel.env", "directory.env", "jobs.env", "init.env", "convert.env",
-    "garage.toml", "required-secrets.txt",
+    "compose.env", "hub.env", "panel.env", "directory.env", "jobs.env", "init.env", "embed.env",
+    "convert.env", "garage.toml", "required-secrets.txt",
 }  # fmt: skip
 
 
@@ -63,16 +63,19 @@ def test_compose_env_images_come_from_versions():
 
 
 def test_profiles_follow_config():
-    assert env(render(dep(), kh()), "compose.env")["COMPOSE_PROFILES"] == ""
+    assert env(render(dep(), kh()), "compose.env")["COMPOSE_PROFILES"] == "managed-ollama"
     panel = f"panel: {{enabled: true, public_url: 'https://p.example.com', oidc: {OIDC}}}\n"
-    assert env(render(dep(panel), kh()), "compose.env")["COMPOSE_PROFILES"] == "panel"
+    assert env(render(dep(panel), kh()), "compose.env")["COMPOSE_PROFILES"] == "panel,managed-ollama"
     d = dep("directory: {google_subject: a@example.com}\n")
-    assert env(render(d, kh("google")), "compose.env")["COMPOSE_PROFILES"] == "directory"
+    assert env(render(d, kh("google")), "compose.env")["COMPOSE_PROFILES"] == "directory,managed-ollama"
     conv = dep("converter: {image: 'kh-convert:1.0.0'}\n")
     e = env(render(conv, kh()), "compose.env")
-    assert (e["COMPOSE_PROFILES"], e["KH_CONVERTER_IMAGE"]) == ("convert", "kh-convert:1.0.0")
+    assert (e["COMPOSE_PROFILES"], e["KH_CONVERTER_IMAGE"]) == ("convert,managed-ollama", "kh-convert:1.0.0")
     both = dep(panel + "converter: {image: 'kh-convert:1.0.0'}\ndirectory: {google_subject: a@example.com}\n")
-    assert env(render(both, kh("google")), "compose.env")["COMPOSE_PROFILES"] == "panel,directory,convert"
+    assert (
+        env(render(both, kh("google")), "compose.env")["COMPOSE_PROFILES"]
+        == "panel,directory,convert,managed-ollama"
+    )
 
 
 def test_optional_oidc_keys_absent_when_off():
@@ -85,9 +88,7 @@ def test_optional_oidc_keys_absent_when_off():
         )
     ]
     assert "KH_DB_REVIEW_PASSWORD_FILE" not in hub
-    on = dep(
-        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, web_app: true, metrics: true}}\n"
-    )
+    on = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, web_app: true, metrics: true}}\n")
     hub = env(render(on, kh()), "hub.env")
     assert hub["KH_OIDC_CLIENT_SECRET_FILE"] == "/run/secrets/kh_oidc_client_secret"
     assert hub["KH_PUBLIC_URL"] == "https://kh.example.com"
@@ -228,3 +229,132 @@ def test_render_tar_reports_config_errors(capsys):
 def test_ipv6_bind_address_is_bracketed_for_compose_ports():
     d = dep("hub: {bind_address: '::1', port: 9000}\n")
     assert env(render(d, kh()), "compose.env")["KH_BIND_ADDRESS"] == "[::1]"
+
+
+EXTERNAL = "embedding: {mode: external, url: 'http://mac.lan:11434/', model: 'bge-m3'}\n"
+ENV_FILES = ("hub.env", "jobs.env", "panel.env", "init.env", "embed.env")
+
+
+def test_embedding_managed_default():
+    files = render(dep(), kh())
+    for name in ENV_FILES:
+        e = env(files, name)
+        assert e["KH_OLLAMA_URL"] == "http://ollama:11434"
+        assert e["KH_OLLAMA_PULL"] == "true"
+        assert e["KH_EMBED_MODEL"] == versions.EMBED_MODEL
+    assert "managed-ollama" in env(files, "compose.env")["COMPOSE_PROFILES"].split(",")
+    assert env(files, "init.env")["KH_DISTRIBUTION_EMBEDDING"] == "managed"
+    assert env(files, "compose.env")["KH_EMBED_MODEL"] == versions.EMBED_MODEL
+    assert env(files, "embed.env")["KH_ENV"] == "prod"
+    assert "KH_EMBED_ALLOWED_AUDIENCES" not in env(files, "hub.env")
+    assert "KH_EMBED_MODEL_DIGEST" not in env(files, "embed.env")
+
+
+def test_embedding_external():
+    files = render(dep(EXTERNAL), kh())
+    assert "managed-ollama" not in env(files, "compose.env")["COMPOSE_PROFILES"]
+    assert env(files, "compose.env")["KH_EMBED_MODEL"] == "bge-m3"
+    for name in ENV_FILES:
+        e = env(files, name)
+        assert e["KH_OLLAMA_URL"] == "http://mac.lan:11434"
+        assert e["KH_OLLAMA_PULL"] == "false"
+        assert e["KH_EMBED_MODEL"] == "bge-m3"
+    assert env(files, "init.env")["KH_DISTRIBUTION_EMBEDDING"] == "external"
+
+
+def test_embedding_external_pull_missing():
+    files = render(dep(EXTERNAL.replace("}\n", ", pull_missing: true}\n")), kh())
+    for name in ENV_FILES:
+        assert env(files, name)["KH_OLLAMA_PULL"] == "true"
+
+
+def test_embedding_groups_render_in_env_files():
+    files = render(dep(EXTERNAL.replace("}\n", ", groups: [eng, ops]}\n")), kh())
+    for name in ("hub.env", "jobs.env", "panel.env", "embed.env"):
+        assert env(files, name)["KH_EMBED_ALLOWED_AUDIENCES"] == "eng,ops"
+    assert "KH_EMBED_ALLOWED_AUDIENCES" not in env(files, "init.env")
+
+
+def test_embedding_digest_renders_in_env_files():
+    digest = "sha256:" + "ab" * 32
+    files = render(dep(EXTERNAL.replace("}\n", f", model_digest: '{digest}'}}\n")), kh())
+    for name in ("hub.env", "jobs.env", "panel.env", "embed.env"):
+        assert env(files, name)["KH_EMBED_MODEL_DIGEST"] == digest
+
+
+def test_embedding_unsafe_group_refused():
+    with pytest.raises(DeploymentError):
+        render(dep(EXTERNAL.replace("}\n", ", groups: ['a$b']}\n")), kh())
+
+
+def test_converter_enabled_uses_the_pinned_image(monkeypatch):
+    monkeypatch.setattr(versions, "CONVERT_IMAGE", "ghcr.io/x/convert:1.0.0@sha256:" + "a" * 64)
+    files = render(dep("converter: {enabled: true}\n"), kh())
+    e = env(files, "compose.env")
+    assert e["KH_CONVERTER_IMAGE"] == versions.CONVERT_IMAGE
+    assert "convert" in e["COMPOSE_PROFILES"].split(",")
+    assert env(files, "convert.env")["KHC_MEMORY_BYTES"] == "6442450944"
+    small = render(dep("converter: {enabled: true}\nresources: {converter_memory: 4g}\n"), kh())
+    assert env(small, "convert.env")["KHC_MEMORY_BYTES"] == str(3 * 1024**3)
+
+
+def test_converter_enabled_without_a_published_image(monkeypatch):
+    monkeypatch.setattr(versions, "CONVERT_IMAGE", None)
+    with pytest.raises(DeploymentError) as exc:
+        render(dep("converter: {enabled: true}\n"), kh())
+    assert str(exc.value) == (
+        "deployment.yaml: converter.enabled needs a published converter image; "
+        "this release pins none: build one and set converter.image"
+    )
+    custom = render(dep("converter: {image: 'kh-convert:1.0.0'}\n"), kh())
+    assert env(custom, "compose.env")["KH_CONVERTER_IMAGE"] == "kh-convert:1.0.0"
+
+
+def test_resource_limits_default_and_custom():
+    base = env(render(dep(), kh()), "compose.env")
+    keys = ("KH_HUB_MEMORY", "KH_POSTGRES_MEMORY", "KH_GARAGE_MEMORY", "KH_CONVERTER_CPUS")
+    assert [base[k] for k in keys] == ["3g", "2g", "512m", "4.0"]
+    custom = env(
+        render(
+            dep("resources: {hub_memory: 4g, postgres_memory: 3g, garage_memory: 1g, converter_cpus: 2.5}\n"),
+            kh(),
+        ),
+        "compose.env",
+    )
+    assert (custom["KH_HUB_MEMORY"], custom["KH_POSTGRES_MEMORY"], custom["KH_GARAGE_MEMORY"]) == (
+        "4g", "3g", "1g",
+    )  # fmt: skip
+    assert custom["KH_CONVERTER_CPUS"] == "2.5"
+
+
+def test_converter_cpus_above_host_refused_only_with_converter(monkeypatch):
+    monkeypatch.setattr("os.cpu_count", lambda: 2)
+    monkeypatch.setattr(versions, "CONVERT_IMAGE", "kh-convert:1.0.0")
+    res = "resources: {converter_cpus: 3}\n"
+    render(dep(res), kh())
+    for conv in ("converter: {enabled: true}\n", "converter: {image: 'kh-convert:1.0.0'}\n"):
+        with pytest.raises(DeploymentError) as exc:
+            render(dep(conv + res), kh())
+        assert str(exc.value) == "deployment.yaml: resources.converter_cpus exceeds the CPUs of this host"
+
+
+def test_oauth_redirect_uris_extend_the_defaults():
+    uri = "https://chat.example.com/oauth/clients/mcp:kh/callback"
+    default = "https://claude.ai/api/mcp/auth_callback,http://localhost,http://127.0.0.1"
+    on = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_redirect_uris: ['{uri}', 'https://claude.ai/api/mcp/auth_callback']}}\n")
+    hub = env(render(on, kh()), "hub.env")
+    assert hub["KH_OAUTH_REDIRECT_ALLOWLIST"] == f"{default},{uri}"
+    off = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n")
+    assert "KH_OAUTH_REDIRECT_ALLOWLIST" not in env(render(off, kh()), "hub.env")
+
+
+def test_oauth_scopes_rendered_only_when_changed_and_oidc_set():
+    read = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_scopes: [kh:read]}}\n")
+    assert env(render(read, kh()), "hub.env")["KH_OAUTH_SCOPES"] == "kh:read"
+    both = dep(
+        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_scopes: [kh:write, kh:read]}}\n"
+    )
+    assert "KH_OAUTH_SCOPES" not in env(render(both, kh()), "hub.env")
+    off = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n")
+    assert "KH_OAUTH_SCOPES" not in env(render(off, kh()), "hub.env")
+    assert "KH_OAUTH_SCOPES" not in env(render(dep("hub: {oauth_scopes: [kh:read]}\n"), kh()), "hub.env")

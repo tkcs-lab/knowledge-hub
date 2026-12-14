@@ -1,6 +1,7 @@
 import pytest
 
-from knowledge_hub.distribution.config import DeploymentError, load_deployment
+from knowledge_hub.distribution import versions
+from knowledge_hub.distribution.config import DeploymentError, load_deployment, memory_bytes
 
 pytestmark = pytest.mark.unit
 
@@ -112,3 +113,184 @@ def test_backup_keep_range():
 def test_invalid_yaml_and_shape():
     assert err("version: [\n") == ["deployment.yaml: invalid YAML"]
     assert err("- 1\n") == ["deployment.yaml: top level must be a mapping"]
+
+
+EXT = "version: 1\nembedding: {mode: external, url: 'http://mac.lan:11434', model: bge-m3}\n"
+DIGEST = "sha256:" + "ab" * 32
+
+
+def test_embedding_default_is_managed_and_pinned():
+    cfg = load_deployment("version: 1\n")
+    assert (cfg.embedding.mode, cfg.embedding.model, cfg.embedding.url) == (
+        "managed",
+        versions.EMBED_MODEL,
+        None,
+    )
+
+
+def test_embedding_external_loads():
+    cfg = load_deployment(EXT)
+    assert (cfg.embedding.mode, cfg.embedding.url, cfg.embedding.model) == (
+        "external",
+        "http://mac.lan:11434",
+        "bge-m3",
+    )
+
+
+def test_embedding_managed_with_pinned_model_loads():
+    cfg = load_deployment(f"version: 1\nembedding: {{mode: managed, model: {versions.EMBED_MODEL}}}\n")
+    assert cfg.embedding.model == versions.EMBED_MODEL
+
+
+def test_embedding_external_needs_url():
+    assert err("version: 1\nembedding: {mode: external}\n")[0] == (
+        "deployment.yaml: embedding.url is required with embedding.mode external"
+    )
+
+
+def test_embedding_managed_refuses_url():
+    assert err("version: 1\nembedding: {url: 'http://x:11434'}\n") == [
+        "deployment.yaml: embedding.url is only valid with embedding.mode external"
+    ]
+
+
+def test_embedding_managed_refuses_pull_missing():
+    assert err("version: 1\nembedding: {pull_missing: true}\n") == [
+        "deployment.yaml: embedding.pull_missing is only valid with embedding.mode external"
+    ]
+
+
+def test_embedding_managed_model_must_be_pinned():
+    assert err("version: 1\nembedding: {model: bge-m3}\n") == [
+        f"deployment.yaml: embedding.model must be {versions.EMBED_MODEL} with embedding.mode managed"
+    ]
+
+
+def test_embedding_external_model_must_be_bge_m3():
+    for model in ("nomic-embed-text", "bge-m3x"):
+        text = EXT.replace("model: bge-m3", f"model: {model}")
+        assert err(text) == ["deployment.yaml: embedding.model must be a bge-m3 model (1024 dimensions)"]
+    assert load_deployment(EXT.replace("model: bge-m3", "model: 'bge-m3:latest'"))
+
+
+def test_embedding_digest_and_groups_only_external():
+    assert err(f"version: 1\nembedding: {{model_digest: '{DIGEST}'}}\n") == [
+        "deployment.yaml: embedding.model_digest is only valid with embedding.mode external"
+    ]
+    assert err("version: 1\nembedding: {groups: [eng]}\n") == [
+        "deployment.yaml: embedding.groups is only valid with embedding.mode external"
+    ]
+    cfg = load_deployment(EXT.replace("}\n", f", model_digest: '{DIGEST}', groups: [eng]}}\n"))
+    assert (cfg.embedding.model_digest, cfg.embedding.groups) == (DIGEST, ["eng"])
+
+
+@pytest.mark.parametrize("group", ["a,b", "Eng", "a b", "", "-x", "x" * 64])
+def test_embedding_groups_entry_shape(group):
+    out = err(EXT.replace("}\n", f", groups: ['{group}']}}\n"))
+    assert out and out[0].startswith("deployment.yaml: embedding.groups")
+
+
+def test_embedding_digest_shape():
+    assert err(EXT.replace("}\n", ", model_digest: nothex}\n"))[0].startswith(
+        "deployment.yaml: embedding.model_digest:"
+    )
+
+
+URL_MESSAGE = (
+    "deployment.yaml: embedding.url must be an http or https URL without credentials, path, query or fragment"
+)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["ftp://mac.lan", "http://", "mac.lan:11434", "http://u:p@mac.lan", "http://mac.lan/x", "http://mac.lan?a=1",
+     "http://mac.lan#f", "http://mac.lan:abc", "http://mac.lan:99999", "http://mac.lan:0"],
+)  # fmt: skip
+def test_embedding_url_refused(url):
+    assert err(EXT.replace("http://mac.lan:11434", url)) == [URL_MESSAGE]
+
+
+@pytest.mark.parametrize("url", ["http://mac.lan:11434/", "https://mac.lan", "http://10.0.0.5:11434"])
+def test_embedding_url_accepted(url):
+    assert load_deployment(EXT.replace("http://mac.lan:11434", url)).embedding.url == url
+
+
+def test_converter_enabled_and_image_exclude_each_other():
+    assert load_deployment("version: 1\nconverter: {enabled: true}\n").converter.enabled
+    assert not load_deployment("version: 1\n").converter.enabled
+    lines = err("version: 1\nconverter: {enabled: true, image: 'kh-convert:1'}\n")
+    assert any("converter.enabled and converter.image are mutually exclusive" in x for x in lines)
+
+
+def test_converter_memory_below_3g_refused():
+    lines = err("version: 1\nresources: {converter_memory: 2g}\n")
+    assert any("resources.converter_memory must be at least 3g" in x for x in lines)
+    assert (
+        load_deployment("version: 1\nresources: {converter_memory: 3g}\n").resources.converter_memory == "3g"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("7g", 7516192768), ("7G", 7516192768), ("512", 512), ("5b", 5), ("2k", 2048), ("2m", 2 * 1024**2),
+        ("256MB", 256 * 1024**2), ("1kB", 1024), ("1GB", 1024**3), ("1TB", 1024**4), ("3gb", 3 * 1024**3),
+    ],
+)  # fmt: skip
+def test_memory_bytes(text, expected):
+    assert memory_bytes(text) == expected
+
+
+def test_resource_limit_defaults():
+    r = load_deployment("version: 1\n").resources
+    assert (r.hub_memory, r.postgres_memory, r.garage_memory, r.converter_cpus) == ("3g", "2g", "512m", 4.0)
+
+
+def test_resource_limits_refused():
+    assert err("version: 1\nresources: {converter_cpus: 0.1}\n")[0].startswith(
+        "deployment.yaml: resources.converter_cpus:"
+    )
+    assert err("version: 1\nresources: {postgres_shared_buffers: 3GB}\n") == [
+        "deployment.yaml: resources.postgres_shared_buffers must be below resources.postgres_memory"
+    ]
+
+
+def test_oauth_redirect_uris_valid_loads():
+    uri = "https://chat.example.com/oauth/clients/mcp:kh/callback"
+    dep = load_deployment(f"version: 1\nhub: {{oidc: {OIDC}, oauth_redirect_uris: ['{uri}']}}\n")
+    assert dep.hub.oauth_redirect_uris == [uri]
+    assert load_deployment("version: 1\n").hub.oauth_redirect_uris == []
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "http://chat.example.com/cb",
+        "https://chat.example.com/cb?x=1",
+        "https://chat.example.com/cb#frag",
+        "https://user:pw@chat.example.com/cb",
+        "https:///cb",
+        "https://a.example.com/a,https://b.example.com",
+    ],
+)
+def test_oauth_redirect_uris_unsafe_refused(uri):
+    text = f"version: 1\nhub: {{oidc: {OIDC}, oauth_redirect_uris: ['https://ok.example.com/cb', '{uri}']}}\n"
+    msg = "must be an https URL without query, fragment or credentials"
+    assert err(text) == [f"deployment.yaml: hub.oauth_redirect_uris[1] {msg}"]
+
+
+def test_oauth_redirect_uris_need_oidc():
+    assert err("version: 1\nhub: {oauth_redirect_uris: ['https://chat.example.com/cb']}\n") == [
+        "deployment.yaml: hub.oauth_redirect_uris needs hub.oidc"
+    ]
+
+
+def test_oauth_scopes_default_and_rules():
+    assert load_deployment("version: 1\n").hub.oauth_scopes == ["kh:read", "kh:write"]
+    assert load_deployment("version: 1\nhub: {oauth_scopes: [kh:read]}\n").hub.oauth_scopes == ["kh:read"]
+    assert err("version: 1\nhub: {oauth_scopes: [kh:write]}\n") == [
+        "deployment.yaml: hub.oauth_scopes must include kh:read"
+    ]
+    assert err("version: 1\nhub: {oauth_scopes: [kh:read, kh:admin]}\n")[0].startswith(
+        "deployment.yaml: hub.oauth_scopes"
+    )
