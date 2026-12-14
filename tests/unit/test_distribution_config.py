@@ -1,5 +1,6 @@
 import pytest
 
+from knowledge_hub.distribution import versions
 from knowledge_hub.distribution.config import DeploymentError, load_deployment
 
 pytestmark = pytest.mark.unit
@@ -112,3 +113,97 @@ def test_backup_keep_range():
 def test_invalid_yaml_and_shape():
     assert err("version: [\n") == ["deployment.yaml: invalid YAML"]
     assert err("- 1\n") == ["deployment.yaml: top level must be a mapping"]
+
+
+EXT = "version: 1\nembedding: {mode: external, url: 'http://mac.lan:11434', model: bge-m3}\n"
+DIGEST = "sha256:" + "ab" * 32
+
+
+def test_embedding_default_is_managed_and_pinned():
+    cfg = load_deployment("version: 1\n")
+    assert (cfg.embedding.mode, cfg.embedding.model, cfg.embedding.url) == (
+        "managed",
+        versions.EMBED_MODEL,
+        None,
+    )
+
+
+def test_embedding_external_loads():
+    cfg = load_deployment(EXT)
+    assert (cfg.embedding.mode, cfg.embedding.url, cfg.embedding.model) == (
+        "external",
+        "http://mac.lan:11434",
+        "bge-m3",
+    )
+
+
+def test_embedding_managed_with_pinned_model_loads():
+    cfg = load_deployment(f"version: 1\nembedding: {{mode: managed, model: {versions.EMBED_MODEL}}}\n")
+    assert cfg.embedding.model == versions.EMBED_MODEL
+
+
+def test_embedding_external_needs_url():
+    assert err("version: 1\nembedding: {mode: external}\n")[0] == (
+        "deployment.yaml: embedding.url is required with embedding.mode external"
+    )
+
+
+def test_embedding_managed_refuses_url():
+    assert err("version: 1\nembedding: {url: 'http://x:11434'}\n") == [
+        "deployment.yaml: embedding.url is only valid with embedding.mode external"
+    ]
+
+
+def test_embedding_managed_refuses_pull_missing():
+    assert err("version: 1\nembedding: {pull_missing: true}\n") == [
+        "deployment.yaml: embedding.pull_missing is only valid with embedding.mode external"
+    ]
+
+
+def test_embedding_managed_model_must_be_pinned():
+    assert err("version: 1\nembedding: {model: bge-m3}\n") == [
+        f"deployment.yaml: embedding.model must be {versions.EMBED_MODEL} with embedding.mode managed"
+    ]
+
+
+def test_embedding_external_model_must_be_bge_m3():
+    for model in ("nomic-embed-text", "bge-m3x"):
+        text = EXT.replace("model: bge-m3", f"model: {model}")
+        assert err(text) == ["deployment.yaml: embedding.model must be a bge-m3 model (1024 dimensions)"]
+    assert load_deployment(EXT.replace("model: bge-m3", "model: 'bge-m3:latest'"))
+
+
+def test_embedding_digest_and_groups_only_external():
+    assert err(f"version: 1\nembedding: {{model_digest: '{DIGEST}'}}\n") == [
+        "deployment.yaml: embedding.model_digest is only valid with embedding.mode external"
+    ]
+    assert err("version: 1\nembedding: {groups: [eng]}\n") == [
+        "deployment.yaml: embedding.groups is only valid with embedding.mode external"
+    ]
+    cfg = load_deployment(EXT.replace("}\n", f", model_digest: '{DIGEST}', groups: [eng]}}\n"))
+    assert (cfg.embedding.model_digest, cfg.embedding.groups) == (DIGEST, ["eng"])
+
+
+def test_embedding_digest_shape():
+    assert err(EXT.replace("}\n", ", model_digest: nothex}\n"))[0].startswith(
+        "deployment.yaml: embedding.model_digest:"
+    )
+
+
+URL_MESSAGE = (
+    "deployment.yaml: embedding.url must be an http or https URL without credentials, path, query or fragment"
+)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["ftp://mac.lan", "http://", "mac.lan:11434", "http://u:p@mac.lan", "http://mac.lan/x", "http://mac.lan?a=1",
+     "http://mac.lan#f"],
+)  # fmt: skip
+def test_embedding_url_refused(url):
+    assert err(EXT.replace("http://mac.lan:11434", url)) == [URL_MESSAGE]
+
+
+@pytest.mark.parametrize("url", ["http://mac.lan:11434/", "https://mac.lan", "http://10.0.0.5:11434"])
+def test_embedding_url_accepted(url):
+    assert load_deployment(EXT.replace("http://mac.lan:11434", url)).embedding.url == url

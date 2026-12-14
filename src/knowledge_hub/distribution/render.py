@@ -109,6 +109,22 @@ def render(
         profiles.append("directory")
     if converter:
         profiles.append("convert")
+    embedding = deployment.embedding
+    managed = embedding.mode == "managed"
+    if managed:
+        profiles.append("managed-ollama")
+    ollama_url = (
+        "http://ollama:11434" if managed else _safe("embedding.url", (embedding.url or "").rstrip("/"))
+    )
+    model = _safe("embedding.model", embedding.model)
+    pull = "true" if managed else _bool(embedding.pull_missing)
+    embed_optional: dict[str, str] = {}
+    if embedding.groups is not None:
+        embed_optional["KH_EMBED_ALLOWED_AUDIENCES"] = ",".join(
+            _safe("embedding.groups", g) for g in embedding.groups
+        )
+    if embedding.model_digest:
+        embed_optional["KH_EMBED_MODEL_DIGEST"] = _safe("embedding.model_digest", embedding.model_digest)
 
     compose = {
         "KH_IMAGE": _safe("image_override", image),
@@ -116,7 +132,7 @@ def render(
         "KH_GARAGE_IMAGE": versions.GARAGE_IMAGE,
         "KH_OLLAMA_IMAGE": versions.OLLAMA_IMAGE,
         "KH_CONVERTER_IMAGE": _safe("converter.image", converter or ""),
-        "KH_EMBED_MODEL": versions.EMBED_MODEL,
+        "KH_EMBED_MODEL": model,
         "KH_BIND_ADDRESS": _host_address(_safe("hub.bind_address", hub.bind_address)),
         "KH_HUB_PORT": str(hub.port),
         "KH_PANEL_PORT": str(panel.port),
@@ -146,8 +162,9 @@ def render(
     services = {
         "KH_CONFIG_FILE": "/etc/kh/kh.yaml",
         "KH_EMBED_PROVIDER": "ollama",
-        "KH_OLLAMA_URL": "http://ollama:11434",
-        "KH_EMBED_MODEL": versions.EMBED_MODEL,
+        "KH_OLLAMA_URL": ollama_url,
+        "KH_EMBED_MODEL": model,
+        "KH_OLLAMA_PULL": pull,
         "KH_S3_ENDPOINT": "http://garage:3900",
         "KH_S3_BUCKET": versions.BUCKET,
         "KH_S3_REGION": versions.S3_REGION,
@@ -177,9 +194,17 @@ def render(
             web["KH_ADMIN_URL"] = _safe("panel.public_url", panel.public_url)
         external.append(("kh_session_key", "hub.web_app"))
 
-    hub_env = {**db_core, **web, **services, "KH_ALLOWED_HOSTS": allowed_hosts, **optional, **sign_in}
+    hub_env = {
+        **db_core,
+        **web,
+        **services,
+        "KH_ALLOWED_HOSTS": allowed_hosts,
+        **optional,
+        **embed_optional,
+        **sign_in,
+    }
 
-    panel_env = {**db_core, **services}
+    panel_env = {**db_core, **services, **embed_optional}
     if panel.enabled and panel.public_url and panel.oidc:
         panel_env["KH_PANEL_PUBLIC_URL"] = _safe("panel.public_url", panel.public_url)
         panel_env.update(_oidc("KH_PANEL_OIDC", "panel.oidc", panel.oidc, "kh_panel_oidc_client_secret"))
@@ -206,7 +231,7 @@ def render(
     if provider == "keycloak":
         external.append(("kh_directory_keycloak_secret", "directory.provider"))
 
-    jobs_env = {**db_core, **services}
+    jobs_env = {**db_core, **services, **embed_optional}
 
     init_env = {
         **db_core,
@@ -218,8 +243,17 @@ def render(
         "KH_DISTRIBUTION_GARAGE_ADMIN_TOKEN_FILE": _secret("garage_admin_token"),
         "KH_DISTRIBUTION_PANEL": _bool(panel.enabled),
         "KH_DISTRIBUTION_CONVERTER": _bool(bool(converter)),
+        "KH_DISTRIBUTION_EMBEDDING": embedding.mode,
         "KH_DISTRIBUTION_PUBLIC_BIND": _bool(deployment.public_bind),
         "KH_DISTRIBUTION_IMAGE": compose["KH_IMAGE"],
+    }
+
+    embed_env = {
+        "KH_ENV": "prod",
+        "KH_OLLAMA_URL": ollama_url,
+        "KH_EMBED_MODEL": model,
+        "KH_OLLAMA_PULL": pull,
+        **embed_optional,
     }
 
     convert_env = {
@@ -238,6 +272,7 @@ def render(
         "directory.env": _env(directory_env),
         "jobs.env": _env(jobs_env),
         "init.env": _env(init_env),
+        "embed.env": _env(embed_env),
         "convert.env": _env(convert_env),
         "garage.toml": GARAGE_TOML,
         "required-secrets.txt": required,

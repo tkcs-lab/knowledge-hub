@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from knowledge_hub.distribution import versions
 from knowledge_hub.settings import check_public_url
 
 GOOGLE_ISSUER_HOST = "accounts.google.com"
@@ -126,6 +127,58 @@ class ConverterConfig(BaseModel):
     image: str | None = None
 
 
+def _bad_embedding_url(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return True
+    return (
+        parts.scheme not in ("http", "https")
+        or not host
+        or "@" in parts.netloc
+        or parts.path not in ("", "/")
+        or bool(parts.query)
+        or bool(parts.fragment)
+    )
+
+
+class EmbeddingConfig(BaseModel):
+    model_config = _strict()
+    mode: Literal["managed", "external"] = "managed"
+    url: str | None = None
+    model: str = Field(versions.EMBED_MODEL, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+    pull_missing: bool = False
+    model_digest: str | None = Field(None, pattern=r"^(sha256:)?[0-9a-f]{12,64}$")
+    groups: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _rules(self) -> EmbeddingConfig:
+        errors = []
+        managed = self.mode == "managed"
+        if not managed and not self.url:
+            errors.append("embedding.url is required with embedding.mode external")
+        if managed and self.url:
+            errors.append("embedding.url is only valid with embedding.mode external")
+        if managed and self.pull_missing:
+            errors.append("embedding.pull_missing is only valid with embedding.mode external")
+        if managed and self.model != versions.EMBED_MODEL:
+            errors.append(f"embedding.model must be {versions.EMBED_MODEL} with embedding.mode managed")
+        if not managed and not (self.model == "bge-m3" or self.model.startswith("bge-m3:")):
+            errors.append("embedding.model must be a bge-m3 model (1024 dimensions)")
+        if managed and self.model_digest is not None:
+            errors.append("embedding.model_digest is only valid with embedding.mode external")
+        if managed and self.groups is not None:
+            errors.append("embedding.groups is only valid with embedding.mode external")
+        if self.url and _bad_embedding_url(self.url):
+            errors.append(
+                "embedding.url must be an http or https URL without credentials, path, query or fragment"
+            )
+        if errors:
+            raise ValueError("\n".join(errors))
+        return self
+
+
 class ResourcesConfig(BaseModel):
     model_config = _strict()
     ollama_memory: str = Field("3g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
@@ -146,6 +199,7 @@ class DeploymentConfig(BaseModel):
     public_bind: bool = False
     directory: DirectorySettings = DirectorySettings()
     converter: ConverterConfig = ConverterConfig()
+    embedding: EmbeddingConfig = EmbeddingConfig()
     resources: ResourcesConfig = ResourcesConfig()
     backup: BackupConfig = BackupConfig()
 

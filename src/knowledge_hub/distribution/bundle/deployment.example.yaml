@@ -27,6 +27,13 @@ directory:                      # non-secret provider settings; the provider its
   keycloak_client_id: null
 converter:
   image: null                   # e.g. kh-convert:0.11.0 built per docs/guides/deployment.md; null = no converter
+embedding:
+  mode: managed                 # managed (bundled Ollama) | external (an Ollama you run elsewhere)
+  url: null                     # external only: http(s)://host[:port], no credentials, path, query or fragment
+  model: bge-m3:567m            # managed: must be the pinned model; external: a bge-m3 model name on that Ollama
+  pull_missing: false           # external only: true lets setup pull the model on that Ollama when it is missing
+  # model_digest: null          # external only, optional: the digest `ollama list` shows; a mismatch fails the check
+  # groups: null                # external only, optional: groups whose text may go to the external service; null = all
 resources:
   ollama_memory: 3g
   converter_memory: 7g
