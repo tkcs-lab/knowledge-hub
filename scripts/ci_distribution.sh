@@ -31,7 +31,7 @@ state() { # container ids and secret checksums: must not change on a second setu
 docker build -t "$KHCTL_IMAGE" "$ROOT"
 
 sudo mkdir -p "$H"
-docker run --rm "$KHCTL_IMAGE" distribution export | sudo tar -x -C "$H"
+docker run --rm "$KHCTL_IMAGE" distribution export | sudo tar -x --no-overwrite-dir -C "$H"
 sudo install -m 0600 -o root -g root "$ROOT/tests/fixtures/distribution/deployment.ci.yaml" "$H/deployment.yaml"
 sudo install -d -m 0750 -o 10001 -g 10001 "$H/config"
 sudo install -m 0640 -o 10001 -g 10001 "$ROOT/tests/fixtures/distribution/kh.ci.yaml" "$H/config/kh.yaml"

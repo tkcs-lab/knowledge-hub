@@ -108,7 +108,7 @@ curl -fsS "http://127.0.0.1:$PORT/api/tags" >/dev/null
 docker build -t "$KHCTL_IMAGE" "$ROOT"
 
 sudo mkdir -p "$H"
-docker run --rm "$KHCTL_IMAGE" distribution export | sudo tar -x -C "$H"
+docker run --rm "$KHCTL_IMAGE" distribution export | sudo tar -x --no-overwrite-dir -C "$H"
 sed "s/FAKE_OLLAMA:11434/$ADDR:$PORT/" "$ROOT/tests/fixtures/distribution/deployment.ci-external.yaml" >"$TMP/deployment.yaml"
 grep -q "$ADDR:$PORT" "$TMP/deployment.yaml"
 sudo install -m 0600 -o root -g root "$TMP/deployment.yaml" "$H/deployment.yaml"
