@@ -106,6 +106,29 @@ async def test_digest_short_and_full_forms_match():
     assert (await run(transport, digest="a1b2c3d4e5f7"))["status"] == "fail"
 
 
+async def test_malformed_bodies_fail_the_check():
+    def tags_garbage(request):
+        return httpx.Response(200, content=b"not json")
+
+    r = await run(httpx.MockTransport(tags_garbage))
+    assert (r["status"], r["detail"]) == ("fail", "http://x answered a malformed body on /api/tags")
+
+    def embed_garbage(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "bge-m3"}]})
+        return httpx.Response(200, content=b"<html>")
+
+    r = await run(httpx.MockTransport(embed_garbage))
+    assert (r["status"], r["detail"]) == ("fail", "http://x answered a malformed body on /api/embed")
+
+    def embed_list(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "bge-m3"}]})
+        return httpx.Response(200, json=["x"])
+
+    assert (await run(httpx.MockTransport(embed_list)))["status"] == "fail"
+
+
 @pytest.fixture
 def env(monkeypatch):
     for name in ("KH_OLLAMA_URL", "KH_EMBED_MODEL", "KH_OLLAMA_PULL", "KH_EMBED_MODEL_DIGEST"):

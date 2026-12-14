@@ -42,7 +42,11 @@ async def _listed(client: httpx.AsyncClient, url: str, model: str) -> tuple[dict
         return None, f"cannot reach {url}: {type(exc).__name__}"
     if response.status_code != 200:
         return None, f"{url} answered {response.status_code} on /api/tags"
-    for entry in response.json().get("models", []):
+    try:
+        entries = [e for e in response.json().get("models", []) if isinstance(e, dict)]
+    except (ValueError, AttributeError):
+        return None, f"{url} answered a malformed body on /api/tags"
+    for entry in entries:
         if _same_model(str(entry.get("name", "")), model):
             return entry, None
     return {}, None
@@ -87,8 +91,11 @@ async def check(
             response = await client.post("/api/embed", json={"model": model, "input": _PROBE_TEXT})
             if response.status_code != 200:
                 return _fail(f"{url} answered {response.status_code} on /api/embed")
-            vectors = response.json().get("embeddings") or [[]]
-            n = len(vectors[0])
+            try:
+                vectors = response.json().get("embeddings") or [[]]
+                n = len(vectors[0])
+            except (ValueError, AttributeError, TypeError, IndexError):
+                return _fail(f"{url} answered a malformed body on /api/embed")
             if n != dim:
                 return _fail(f"model {model} answers {n} dimensions, expected {dim}")
     except httpx.TransportError as exc:
