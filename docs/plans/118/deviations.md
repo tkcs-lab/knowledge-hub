@@ -41,7 +41,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-resource-limits
 
-- pending
+- worker: CHANGELOG.md was not in touches; one line added under Unreleased (rule 2).
+- conflict: CHANGELOG.md conflicted with p6's entry under Added (both added lines); both kept.
 
 ## p9-khctl-home
 
