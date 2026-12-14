@@ -145,7 +145,7 @@ jobs:
             docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' >"$RUNNER_TEMP/manifest.json"
             python3 scripts/release_metadata.py verify-index "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/manifest.json" | tee -a "$GITHUB_OUTPUT"
             echo "reusing the approved converter $REF" >>"$GITHUB_STEP_SUMMARY"
-          elif grep -qi "not found" "$RUNNER_TEMP/inspect.err"; then
+          elif grep -Eqi "not found|name unknown|manifest unknown" "$RUNNER_TEMP/inspect.err"; then
             echo "digest=" >>"$GITHUB_OUTPUT"
             echo "no approved converter for these inputs: building one" >>"$GITHUB_STEP_SUMMARY"
           else
@@ -224,6 +224,8 @@ jobs:
             org.tkcs.kh-convert.fingerprint=${{ env.FP }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          provenance: false
+          sbom: false
           outputs: type=image,name=${{ env.REPO }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Self-test the pushed digest (no network)
@@ -246,7 +248,7 @@ jobs:
           if-no-files-found: error
 
   converter-candidate:
-    # Joins the pushed platform images into one index under a run-scoped candidate tag. Reuse trusts only fp-* tags,
+    # Joins the pushed platform images into one index under a run-scoped candidate tag. Reuse trusts only the fingerprint tag,
     # which the publish job creates after the approval, so an unapproved run never makes an image reusable.
     name: release-converter-candidate
     needs: [validate, converter-resolve, converter]
@@ -402,6 +404,8 @@ jobs:
         with:
           context: .
           platforms: linux/arm64,linux/amd64
+          provenance: false
+          sbom: false
           outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Verify and test the pushed image
@@ -417,6 +421,7 @@ jobs:
             --platforms linux/arm64,linux/amd64
           for arch in arm64 amd64; do
             docker pull --platform "linux/$arch" "$HUB@$PUSHED"
+            docker run --rm --platform "linux/$arch" "$HUB@$PUSHED" --help
             docker run --rm --platform "linux/$arch" --network none "$HUB@$PUSHED" distribution version >"$RUNNER_TEMP/pushed-$arch.json"
             python3 scripts/release_metadata.py check-versions "$RUNNER_TEMP/pushed-$arch.json" \
               --commit "$GITHUB_SHA" --converter-digest "$DIGEST"
@@ -462,6 +467,14 @@ jobs:
           set -euo pipefail
           python3 scripts/release_metadata.py write --commit "$GITHUB_SHA" ${DIGEST:+--converter-digest "$DIGEST"} \
             --out src/knowledge_hub/distribution/release.json
+
+      - name: Pull the released converter (the login above is the runner user's; khctl runs as root)
+        if: env.DIGEST != ''
+        env:
+          CONVERT: ${{ needs.validate.outputs.converter_repository }}
+        run: |
+          set -euo pipefail
+          docker pull "$CONVERT@$DIGEST"
 
       - name: Install, ingest, back up, reset and restore the released product
         run: |
@@ -579,7 +592,7 @@ jobs:
           gh release create "v$VERSION" --repo "$REPO" --draft --verify-tag --title "v$VERSION" \
             --notes-file "$RUNNER_TEMP/release-notes.md" dist/*.whl dist/VERSIONS.json dist/kh.example.yaml dist/SHA256SUMS
           id=$(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"v$VERSION\") | .id")
-          test -n "$id"
+          test "$(printf '%s\n' "$id" | grep -c .)" = 1
           gh api "repos/$REPO/releases/$id/assets?per_page=100" --jq '.[] | "\(.name) \(.size)"' | sort >"$RUNNER_TEMP/uploaded.txt"
           (cd dist && for f in *.whl VERSIONS.json kh.example.yaml SHA256SUMS; do echo "$f $(stat -c %s "$f")"; done) | sort >"$RUNNER_TEMP/expected.txt"
           diff -u "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/uploaded.txt"

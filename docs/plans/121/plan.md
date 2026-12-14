@@ -4,19 +4,15 @@
 
 ## Summary
 
-**Use it:** The product owner merges the change, starts the `release` workflow once (with `/tld:release`, or from Actions with `dry_run` false), approves the `release` environment once, and then installs the released version. The workflow reuses the converter image when its build inputs are unchanged, or builds, self-tests and pushes a new one. It pins that image by digest inside the released hub image. `khctl version` shows the source commit, the converter digest and the converter fingerprint. With `converter.enabled: true`, `khctl setup`, `up`, `upgrade` and `rollback` use the converter that belongs to that release. Nothing is committed after publication.
+**Use it:** The product owner merges the change, starts the `release` workflow once (with `/tld:release`, or from Actions with `dry_run` false), approves the `release` environment once, and installs the released version. The workflow reuses the converter image when its build inputs are unchanged, or builds, self-tests and pushes a new one, and pins it by digest inside the released hub image. With `converter.enabled: true`, `khctl setup`, `up`, `upgrade` and `rollback` use that release's converter. `khctl version` shows the source commit and the converter digest and fingerprint. Nothing is committed after publication.
 
-**Scope:** `converter.lock.json`, the inputs-hash and pin-check scripts and `convert-release.yml` are removed. They are replaced by a declarative `components.json`, a stdlib script `scripts/release_metadata.py` that computes the fingerprint and writes a generated, gitignored `release.json`, `versions.py` reading it, a tag helper, a converter-enabled product test, and a new `release.yml`. The owner applies `release.yml` by hand, because it is a guarded workflow. The plan provides the exact file at `docs/plans/121/release.yml`. Other changes: the khctl reprocess hint follows the fingerprint, and the docs, changelog and distribution spec are updated. Hub runtime, knowledge model, governance, UI and Ollama modes do not change. The architecture model does not change.
+**Scope:** `converter.lock.json`, the inputs-hash and pin-check scripts and `convert-release.yml` go. A declarative `components.json`, a stdlib script `scripts/release_metadata.py` (fingerprint, generated gitignored `release.json`), `versions.py`, a tag helper, a converter-enabled product test and a new `release.yml` replace them. The owner applies `release.yml` by hand (guarded workflow); the exact file is `docs/plans/121/release.yml`. User-visible: `kh distribution version` gains `converter_fingerprint` and `source_commit` (null in a build without release metadata); the render error for an unpinned converter changes; releases gain a `VERSIONS.json` asset and an Images block in the notes; the upgrade hint prints 12-character converter fingerprints. Hub runtime, knowledge model, governance, UI, Ollama modes and the architecture model do not change.
 
-**Security:** Converter images are pushed by digest before the approval, under a run-scoped `cand-*` tag. Only the approved publish job creates the `fp-*` tag that later releases trust (3.5). Version and retention tags are immutable once a release is published (3.6). The diff changes `.github/workflows/ci.yml` and deletes `.github/workflows/convert-release.yml`.
+**Security:** Converter images are pushed before the approval under a run-scoped `cand-*` tag; only the approved publish job creates the tag later releases trust (3.5). Version and retention tags are immutable once released (3.6). The diff changes `.github/workflows/ci.yml` and deletes `.github/workflows/convert-release.yml`.
 
-**Performance:** A release with unchanged converter inputs skips the converter build, which takes about 90 minutes per platform. It only pulls and self-tests the image. The release adds an installed-product test of about 60 minutes.
+**Performance:** A release with unchanged converter inputs skips the converter build of about 90 minutes per platform and only pulls and self-tests it. The release adds an installed-product test of about 60 minutes.
 
-**Review focus:**
-- The trust and tag rules: `fp-*` only after approval, `cand-*` before it, `hub-<V>` and `:V` immutability (3.5, 3.6).
-- Retry and failure semantics: the GitHub release is a draft until the last step (3.7).
-- The fingerprint inputs and the `build_epoch` escape hatch for floating upstream content (3.2).
-- The owner-applied `release.yml` and its sequencing (3.8, 5).
+**Review focus:** the trust and tag rules, `fp-*` only after approval (3.5, 3.6); retry semantics and the draft-then-publish release (3.7); whether the tested hub image is the published one and the product test pulls the converter (3.7, 3.9); the fingerprint inputs and `build_epoch` (3.2); the owner-applied `release.yml` (3.8, 5).
 
 ## 1. Goal
 
@@ -25,9 +21,9 @@ Today a release cannot enable the converter, because the source tree pins `"dige
 ## 2. Current state
 
 - `src/knowledge_hub/distribution/converter.lock.json:1-11` holds `image`, `version` 0.1.0, `digest` null, `docling`, `platforms` and `inputs_sha256`. `versions.py:23-31` reads it into `CONVERT_IMAGE`, which is `None` while the digest is null; `as_dict()` (`versions.py:34-50`) is what `kh distribution version` prints and what `cli.py:58-59` exports as `releases/<V>/VERSIONS.json`.
-- `render.py:111-118` refuses `converter.enabled` with "this release pins none: build one and set converter.image" when `CONVERT_IMAGE` is `None`.
+- `render.py:111-118` (message at 115-118) refuses `converter.enabled` with "this release pins none: build one and set converter.image" when `CONVERT_IMAGE` is `None`.
 - `.github/workflows/convert-release.yml` builds, self-tests and pushes the converter as `ghcr.io/<repo>-convert:<kh_convert.__version__>` behind the `release` environment and prints the digest "the owner pins" (line 5) in `converter.lock.json`: that is the post-publication commit the ask rejects.
-- `scripts/convert_inputs_hash.py` hashes `Dockerfile.convert`, the two `convert/requirements*.txt` and `src/kh_convert/**` into `inputs_sha256`; `ci.yml:150` (`convert-image` job) and `tests/unit/test_converter_lock.py:53-59` fail until the hash is committed and `kh_convert.__version__` is bumped. `scripts/check_release_pins.py` is a pin check used only by `tests/unit/test_check_release_pins.py`.
+- `scripts/convert_inputs_hash.py` hashes `Dockerfile.convert`, the two `convert/requirements*.txt` and `src/kh_convert/**` into `inputs_sha256`; `ci.yml:151-152` (`convert-image` job) and `tests/unit/test_converter_lock.py:53-59` fail until the hash is committed and `kh_convert.__version__` is bumped. `scripts/check_release_pins.py` is a pin check used only by `tests/unit/test_check_release_pins.py`.
 - `.github/workflows/release.yml` (guarded: `release.workflow` in `.tld/toolkit.yaml`, so no agent may edit it, not even through the protected-change flow) builds the hub image with whatever `converter.lock.json` says, pushes it by digest before the approval, and after the approval tags `:<V>`, creates `v<V>` and the GitHub release in one step (`release.yml:184-217`). It never checks that `v<V>` is unreleased, and a failure after the tag leaves a tag without a release that blocks a retry.
 - `khctl` (`bundle/khctl:33-35`, `461-468`, `498`) pulls `ghcr.io/tkcs-lab/knowledge-hub:<V>` by tag and runs `distribution export/render/version` from it; `khctl version` (`khctl:518-525`) prints `distribution version` of the current release. The upgrade hint (`khctl:475-478`) compares `converter_version`.
 - `scripts/ci_distribution.sh:9,31,35` always builds `knowledge-hub:ci` from the checkout and installs `tests/fixtures/distribution/deployment.ci.yaml` (converter off).
@@ -229,8 +225,8 @@ The full proposed file is [`docs/plans/121/release.yml`](release.yml). Job names
 | `converter-resolve` | always | looks up `fp-<fp>`; prints the index digest or nothing (a registry error other than not-found fails) |
 | `converter (amd64, arm64)` | always | reuse: pull, verify, offline self-test; else build and offline self-test, and when not a dry run push by digest and self-test the pushed digest |
 | `converter-candidate` | not dry run, nothing reused | `cand-*` index, verified against both pushed digests |
-| `hub` | always | `write` the release metadata, build both platforms, check `distribution version` of each image and of the wheel, and when not a dry run push by digest, verify its platforms and re-check the pushed images |
-| `product-test` | always | `scripts/ci_distribution.sh` with `KH_CI_IMAGE` the pushed hub digest (dry run: built locally from the same metadata) and the converter fixture when a converter digest exists; then `khctl version` must show the commit and the converter digest |
+| `hub` | always | `write` the release metadata, build both platforms, check `distribution version` of each image and of the wheel, and when not a dry run push by digest (`provenance: false`, `sbom: false`, so a pushed digest is the manifest that was tested), verify its platforms, and run `--help` and `distribution version` on each pushed platform |
+| `product-test` | always | pulls the converter digest as the runner user (khctl runs as root and the converter package may still be private), then `scripts/ci_distribution.sh` with `KH_CI_IMAGE` the pushed hub digest (dry run: built locally from the same metadata) and the converter fixture when a converter digest exists; then `khctl version` must show the commit and the converter digest |
 | `publish` | not dry run, `release` environment | still unreleased; `fp-<fp>` (when a candidate was built), `hub-<V>`, `:<V>`; `VERSIONS.json`, `kh.example.yaml`, wheel, `SHA256SUMS`; tag `v<V>` if missing; delete stale drafts; create a draft with all assets; compare asset names and sizes; publish the draft as the last step |
 
 | Failure | What exists afterwards | Retry |
@@ -240,6 +236,8 @@ The full proposed file is [`docs/plans/121/release.yml`](release.yml). Job names
 | hub build, metadata check, product test | candidate converter, untagged hub digest | run again on the same commit (fix the code first: that is a new commit and a new release run) |
 | approval rejected | same as above | run again later |
 | `publish` partway | possibly `fp-*`, `hub-<V>`, `:<V>`, tag `v<V>`, a draft | "Re-run failed jobs" or a new run: immutable tags are confirmed, `:<V>` moves, the tag is kept, drafts are replaced; the release is published only by the final PATCH |
+
+The converter push steps also set `provenance: false` and `sbom: false`: otherwise each pushed digest is an index with an attestation entry and the `--expect` check of `converter-candidate` would compare a child digest with an index digest. The wheel step builds in the checkout, so `.dockerignore` gets `*.egg-info`, `build` and `dist`: the hub push must reuse the cache of the tested build, not rebuild it with build output in the context.
 
 A dry run pushes nothing, tags nothing and creates no release; if no approved converter exists it builds and self-tests the converter but the product test runs with the converter off (it cannot prove a digest that was never pushed). `concurrency: release` serializes runs.
 
@@ -278,7 +276,7 @@ A dry run pushes nothing, tags nothing and creates no release; if no approved co
     converter_cpus: 2
   ```
 - `ci.yml` `convert-image` job: the step `Converter inputs match the lock file` becomes two steps, `Source definitions` (`python3 scripts/release_metadata.py check`) and `Fingerprint` (`python3 scripts/release_metadata.py fingerprint`), each with `set -euo pipefail`. Nothing else in `ci.yml` changes. Pull request CI therefore validates the definitions, builds and self-tests the converter and runs both distribution jobs without publishing anything.
-- `.gitignore` gets `src/knowledge_hub/distribution/release.json`.
+- `.gitignore` gets `src/knowledge_hub/distribution/release.json`; `.dockerignore` gets the lines `*.egg-info`, `build` and `dist`.
 
 ### 3.10 Operations after this plan
 
@@ -288,7 +286,7 @@ A dry run pushes nothing, tags nothing and creates no release; if no approved co
 
 ### 3.11 The spec change
 
-`openspec/changes/single-release-operation/` (committed with this plan; `tld ops spec validate --change single-release-operation` exits 0) modifies "Published converter image" (scenarios: Enabling needs only configuration; Release without a published converter; Image and enabled switch exclude each other; Unchanged converter inputs are reused; Converter change needs a version change, now meaning a fingerprint change; Component listing names the release inputs) and adds "One release operation" (scenarios: Dry run publishes nothing; Failed release is not published; Published version is not replaced).
+`openspec/changes/single-release-operation/` (committed with this plan; `tld ops spec validate --change single-release-operation` exits 0) modifies "Published converter image" (scenarios: Enabling needs only configuration; Release without a published converter; Image and enabled switch exclude each other; Unchanged converter inputs are reused; Converter change needs a version change (its scenario title is kept because a modified requirement must keep its scenarios; the body now says the fingerprint changes); Component listing names the release inputs) and adds "One release operation" (scenarios: Dry run publishes nothing; Failed release is not published; Published version is not replaced).
 
 No architecture model change: no component, port or dependency changes; the release tooling is not part of the runtime model.
 
@@ -298,7 +296,7 @@ Not used in this repository (no `docs.adr_dir`).
 
 ## 5. Manual steps
 
-The release workflow is guarded, so its change and the checks that need it on `main` happen after the feature pull request merges. implement lists ma1-ma3 as unchecked items in the feature pull request; open ma1's pull request before merging the feature and merge it right after.
+The release workflow is guarded, so its change and the first release that needs it on `main` happen around the feature merge. implement lists ma1 and ma2 as unchecked items in the feature pull request; ma1's pull request is opened before the feature merges and merged right after it; ma2 is a follow-up tracked on #121 that cannot gate the feature pull request, because it needs the new version and the merged workflow.
 
 ### Before implementation
 
@@ -315,22 +313,14 @@ None.
 5. Merge it right after the feature pull request. You see `ci` green on it; the `release` workflow is not run by a pull request.
 6. Report: `ma1: pass` with the pull request link.
 
-**ma2 - Dry run (about 2-3 hours on the first run, because the converter is built).**
+**ma2 - First release, dry run first (with the next version; about 3 hours the first time, because the converter is built).**
 
-1. When `ci` is green on the merge commit on `main`, open [Actions, release](https://github.com/tkcs-lab/knowledge-hub/actions/workflows/release.yml), "Run workflow", branch `main`, `dry_run` checked.
-2. Expect: `release-validate` green only if the version has a changelog heading and is unreleased: on an already released version it stops with `v<V> is already released: bump the version`, which also proves that check; then run it after the next `/tld:release` version pull request instead.
-3. Expect `release-converter-resolve` to say `no approved converter for these inputs: building one`, both `release-converter` jobs green, `release-converter-candidate` and `release-publish` skipped, `release-hub` and `release-product-test` green.
-4. Check [the converter package](https://github.com/orgs/tkcs-lab/packages/container/package/knowledge-hub-convert) and [the hub package](https://github.com/tkcs-lab/knowledge-hub/pkgs/container/knowledge-hub): no new version from this run.
-5. Report: `ma2: pass` or the first red job and its last 20 log lines.
-
-**ma3 - First release (with the next version).**
-
-1. Run `/tld:release` as the runbook says; it opens the version pull request and dispatches the dry run and then the release.
+1. Run `/tld:release` as the runbook says; it opens the version pull request and dispatches the dry run and then the release. The dry run must show `no approved converter for these inputs: building one`, both `release-converter` jobs green, `release-converter-candidate` and `release-publish` skipped, `release-hub` and `release-product-test` green, and no new version in [the converter package](https://github.com/orgs/tkcs-lab/packages/container/package/knowledge-hub-convert) or [the hub package](https://github.com/tkcs-lab/knowledge-hub/pkgs/container/knowledge-hub).
 2. Approve the `release` environment once (the run, "Review deployments").
-3. The first time a converter is pushed, open the [package settings](https://github.com/orgs/tkcs-lab/packages/container/knowledge-hub-convert/settings): set visibility to Public (operators pull without a login, like the hub image) and under "Manage Actions access" make sure `tkcs-lab/knowledge-hub` has Write.
+3. After the first release, open the [package settings](https://github.com/orgs/tkcs-lab/packages/container/knowledge-hub-convert/settings): set visibility to Public (operators pull without a login, like the hub image) and under "Manage Actions access" make sure `tkcs-lab/knowledge-hub` has Write. The release itself does not need this: the product test pulls the converter with the run's own login.
 4. Check on any host: `docker run --rm ghcr.io/tkcs-lab/knowledge-hub:<V> distribution version` shows a `converter_digest` and `source_commit`, and `docker pull ghcr.io/tkcs-lab/knowledge-hub-convert:hub-<V>` works without a login.
 5. On the release after that (no converter change): the `release-converter-resolve` summary says `reusing the approved converter`.
-6. Report: `ma3: pass` with the release link.
+6. Report: `ma2: pass` with the release link, or the first red job and its last 20 log lines.
 
 ## 6. Risks and open questions
 
@@ -341,6 +331,8 @@ None.
 - **Pre-approval pushes.** Converter and hub digests and `cand-*` tags exist before approval; nothing trusts them. If the owner wants no push before approval, the converter push moves behind a second approval (rejected in 3.5 for one approval per release).
 - **Attestations.** Build provenance attestations could later replace the label check; not needed for this plan.
 - **A worker sees** `versions.py` raising at import in the test suite: a stray `src/knowledge_hub/distribution/release.json` exists in the working tree; delete it, never commit it. A worker who finds that `kh distribution version` output or `test_distribution_cli.py` depends on `converter_version` being a string stops with `status=blocked` and names the test.
+- **First run lookups.** GHCR may answer a lookup on a package that was never published with `denied`, which `converter-resolve` and `release_tag.sh` do not treat as missing; the run then fails closed at `converter-resolve`. Fallback: extend the grep in both with the text the log shows and run again. `validate` also treats any API error on its release and tag lookups as "not there"; the run still fails closed later (a 422 at the tag or the release).
+- **Disk.** The converter is several GB and is held in the buildx cache, loaded into Docker and pulled again after the push; if `ubuntu-24.04` runs out of space, add a free-disk step to the `converter` job.
 - **Required ci check names.** `validate` requires `web`, `convert-image (amd64|arm64)`, `distribution`, `distribution-external` in addition to today's four; if ci.yml renames a job, the release stops with the missing name.
 
 ## Implementation manifest
@@ -356,12 +348,9 @@ manual_after:
   - id: ma1-apply-release-workflow
     title: Copy docs/plans/121/release.yml to .github/workflows/release.yml in one pull request and merge it right after the feature
     why: release.yml is the guarded release workflow; no agent may change it, and the one release operation lives there
-  - id: ma2-release-dry-run
-    title: Run the release workflow with dry_run on main and check that it builds and tests everything and publishes nothing
-    why: only a dispatched run on main exercises the registry lookups, the converter build and the installed-product test
-  - id: ma3-first-release
-    title: Release the next version with one approval, make the converter package public, and check reuse on the release after
-    why: proves the digest reaches an installed product without a commit, and the reuse path on unchanged inputs
+  - id: ma2-first-release
+    title: Dry run, then release the next version with one approval, make the converter package public, and check reuse on the release after
+    why: only a dispatched run on main exercises the registry lookups, the converter build and the installed-product test, and proves the digest reaches an installed product without a commit
 verify_after_merge:
   - .venv/bin/python -m pytest -q -m unit -k release
   - .venv/bin/python -m pytest -q -m unit -k khctl
@@ -386,13 +375,12 @@ phases:
       - .github/workflows/convert-release.yml
       - .github/workflows/ci.yml
       - .gitignore
+      - .dockerignore
       - tests/unit/test_release_metadata.py
       - tests/unit/test_components.py
       - tests/unit/test_converter_lock.py
       - tests/unit/test_check_release_pins.py
       - tests/unit/test_distribution_render.py
-      - tests/unit/test_distribution_cli.py
-      - tests/unit/test_shared_host_doc.py
     brief: |
       Read first: README.md, docs/plans/121/plan.md sections 3.1-3.4 and 3.9, docs/reference/distribution.md
       Verify: `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q -m unit` (create the venv with
@@ -411,7 +399,7 @@ phases:
       6. .github/workflows/ci.yml, job `convert-image`: replace the step `Converter inputs match the lock file` with
          the two steps of plan 3.9; change nothing else in the file. Do not edit .github/workflows/release.yml (it
          is guarded): if a test or a grep makes you want to, stop with status=blocked.
-      7. .gitignore: add the line `src/knowledge_hub/distribution/release.json`.
+      7. .gitignore: add the line `src/knowledge_hub/distribution/release.json`. .dockerignore: add the lines `*.egg-info`, `build` and `dist`.
       8. tests/unit/test_release_metadata.py (unit marker), with tmp_path trees like the removed
          test_check_release_pins.py `_tree` helper builds: the fingerprint is stable across two calls; it changes
          when an input file, `build_epoch` or `platforms` changes; it ignores `__pycache__` and `.pyc`; `problems`
@@ -427,16 +415,20 @@ phases:
          document and raises `ReleaseMetadataError` with each message of plan 3.4 for a document that breaks
          exactly that rule.
       10. tests/unit/test_distribution_render.py: update the expected message in
-         `test_converter_enabled_without_a_published_image` to the plan 3.4 text. Update
-         tests/unit/test_distribution_cli.py and tests/unit/test_shared_host_doc.py only where they depend on the
-         removed lock file or the old `as_dict` key set.
+         `test_converter_enabled_without_a_published_image` to the plan 3.4 text, and keep the monkeypatched value
+         of `test_converter_enabled_uses_the_pinned_image` in the `repo@sha256:<64 hex>` form. If another test
+         fails because it read the removed lock file or the old `as_dict` key set, stop with status=blocked and
+         name the test.
       11. `grep -rn "converter.lock\|convert_inputs_hash\|check_release_pins\|inputs_sha256" src scripts tests .github`
          prints nothing; docs are changed in p3, not here.
       Stop with status=blocked if: `kh distribution version` or another test depends on `converter_version` being a
       string in a source build; or `pyproject.toml` package data does not ship `distribution/*.json`.
     acceptance:
       - ".venv/bin/python -m pytest tests/unit/test_release_metadata.py tests/unit/test_components.py -q passes"
-      - ".venv/bin/python -m pytest tests/unit/test_distribution_render.py tests/unit/test_distribution_cli.py tests/unit/test_shared_host_doc.py -q passes"
+      - ".venv/bin/python -m pytest tests/unit/test_distribution_render.py::test_converter_enabled_uses_the_pinned_image -q passes (scenario: Enabling needs only configuration)"
+      - ".venv/bin/python -m pytest tests/unit/test_distribution_config.py -q passes (scenario: Image and enabled switch exclude each other)"
+      - ".venv/bin/python -m pytest tests/unit/test_components.py -q passes (scenario: Component listing names the release inputs: as_dict has converter_fingerprint and source_commit)"
+      - "grep -c egg-info .dockerignore prints 1"
       - "python3 scripts/release_metadata.py check prints `release metadata: ok` and exits 0"
       - "python3 scripts/release_metadata.py plan prints exactly the lines version=, fingerprint=, converter_repository="
       - "test ! -e src/knowledge_hub/distribution/converter.lock.json && test ! -e .github/workflows/convert-release.yml"
@@ -497,7 +489,8 @@ phases:
          converter-candidate, hub, publish; `TLD_RELEASE_TOKEN` appears only in publish; publish and
          converter-candidate `if` contain `inputs.dry_run == false`; every step whose `with.outputs` contains
          `push=true` has an `if` containing `inputs.dry_run == false`; `fp-` appears only in the converter-resolve and
-         publish jobs; the last step of publish contains `draft=false` and the step that runs `gh release create`
+         publish jobs (search the parsed YAML of each job, comments excluded); both converter push steps and the hub push step set
+         `provenance: false` and `sbom: false`; the last step of publish contains `draft=false` and the step that runs `gh release create`
          passes `--draft`; `release_tag.sh` with `movable` appears only once and with `$HUB`; the converter matrix
          arches equal the components.json platforms; every `run` starts with `set -euo pipefail`; every `uses` is
          `actions/<name>@v4` or pinned to a 40-hex SHA; no `:latest` and no `skip_checks`; every script the file
@@ -509,7 +502,7 @@ phases:
       Stop with status=blocked if: the deployment config loader rejects the converter fixture's keys; or
       fake_docker.sh is used by other tests that need FAKE_CONVERTER_VERSION.
     acceptance:
-      - ".venv/bin/python -m pytest tests/unit/test_release_metadata.py tests/unit/test_release_tag.py tests/unit/test_release_files.py -q passes (scenarios: Dry run publishes nothing, Published version is not replaced, Failed release is not published, Unchanged converter inputs are reused, Converter change needs a version change, Enabling needs only configuration)"
+      - ".venv/bin/python -m pytest tests/unit/test_release_metadata.py tests/unit/test_release_tag.py tests/unit/test_release_files.py -q passes (scenarios: Dry run publishes nothing, Published version is not replaced, Failed release is not published, Unchanged converter inputs are reused, Converter change needs a version change)"
       - ".venv/bin/python -m pytest tests/unit/test_khctl_upgrade.py tests/unit/test_distribution_fixtures.py -q passes"
       - "grep -n \"converter_fingerprint\" src/knowledge_hub/distribution/bundle/khctl matches"
       - "grep -n \"KH_CI_IMAGE\" scripts/ci_distribution.sh matches"
@@ -539,7 +532,8 @@ phases:
          and trust (3.5), tags and retention including "never delete tagged versions or untagged versions by hand"
          (3.6), the jobs and the failure and retry tables (3.7), what a dry run does, reproducibility and rollback
          (3.10), and the owner-applied workflow file (3.8). Write it in your own words from the plan; reconcile with
-         deviations.md.
+         deviations.md. Never name the removed files (the lock file, the inputs-hash and pin-check scripts or the
+         old converter workflow): describe the design as it is.
       2. docs/guides/runbook.md, "Releasing": rewrite it to the product owner's three steps (merge; `/tld:release`
          or dispatch `release` with dry_run; approve the `release` environment once) plus what the dry run and the
          release show, the release assets (wheel, SHA256SUMS, kh.example.yaml, VERSIONS.json) and that a version is

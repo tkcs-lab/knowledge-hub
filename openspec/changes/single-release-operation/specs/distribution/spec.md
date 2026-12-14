@@ -21,7 +21,7 @@ The system SHALL pin the converter image of a release by its registry digest in 
 
 #### Scenario: Converter change needs a version change
 - **WHEN** a file the converter image is built from, or the converter's declared platforms or build epoch, changes
-- **THEN** the fingerprint that identifies the converter build changes, no approved image exists for it, and the next release builds the converter for every declared platform, self-tests each build offline, pushes it, and approves it for reuse only together with the product release
+- **THEN** the converter's build identity, its fingerprint, changes, no approved image exists for it, and the next release builds the converter for every declared platform, self-tests each build offline and pushes it, and approves it for reuse only together with the product release
 
 #### Scenario: Component listing names the release inputs
 - **WHEN** the operator lists the component versions of a released product
