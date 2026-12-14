@@ -13,7 +13,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-docs-and-spec
 
-- pending
+- review: worker had no tld: orchestrator ran the spec archive, spec validate and docs-index check on the feature branch
+- review: shortened the Published converter image requirement text in openspec/specs/distribution/spec.md (over 500 characters made spec validate fail); the archived change copy keeps the longer text
 
 ## Final review
 
