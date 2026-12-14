@@ -3,12 +3,14 @@
 The session cookie ``__Host-kh_read`` is ``SameSite=Lax`` so a citation link followed from another site
 arrives signed in. Every request re-resolves the person's groups; the read runs ``get_doc`` under the
 caller's row-level security with no read budget and no usage event, and is charged to the per-minute limiter.
+Every read that reaches the limiter writes one audit line with the tool name ``read_page``.
 """
 
 from __future__ import annotations
 
 import logging
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -22,6 +24,7 @@ import knowledge_hub.tools.docs as docs
 from knowledge_hub.auth.claims import Caller
 from knowledge_hub.config import KhConfig
 from knowledge_hub.db.caller_tx import caller_tx
+from knowledge_hub.mcp.audit import write_line
 from knowledge_hub.mcp.errors import KhError, ToolCall
 from knowledge_hub.read import render
 from knowledge_hub.web.people import FUTURE_IAT_SECONDS, _membership
@@ -138,11 +141,6 @@ def build_read_routes(ctx: ReadContext, deps: Deps) -> list[Route]:
         groups = audiences(ctx, email)
         if not groups:
             return _not_found()
-        limiter = deps.ratelimiter
-        if limiter is not None:
-            allowed, _retry = limiter.allow(f"u:{email}", time.monotonic())
-            if not allowed:
-                return _html(render.message_page("Slow down", SLOW_DOWN), 429)
         caller = Caller(
             sub=f"u:{email}",
             principal_type="claude_client",
@@ -150,14 +148,32 @@ def build_read_routes(ctx: ReadContext, deps: Deps) -> list[Route]:
             audiences=frozenset(groups),
             token_id=None,
         )
+        request_id = uuid.uuid4().hex
+        started = time.monotonic()
+
+        def audit(outcome: str, ids: list[str]) -> None:
+            write_line(
+                settings=deps.settings, caller=caller, request_id=request_id, tool="read_page",
+                outcome=outcome, seconds=time.monotonic() - started, ids=ids,
+            )
+
+        limiter = deps.ratelimiter
+        if limiter is not None:
+            allowed, _retry = limiter.allow(f"u:{email}", time.monotonic())
+            if not allowed:
+                audit("rate_limited", [])
+                return _html(render.message_page("Slow down", SLOW_DOWN), 429)
         try:
             async with caller_tx(deps.app_pool, caller) as conn:
                 data = await docs.get_doc(ToolCall(conn, caller, deps, [], budget=False), item)
         except KhError:
+            audit("error", [])
             return _not_found()
         except Exception:
+            audit("internal", [])
             log.exception("read page failed")
             return _html(render.message_page("Error", "The page could not be shown."), 500)
+        audit("ok", [item])
         return _html(render.document_page(data, email=email))
 
     return [

@@ -277,8 +277,11 @@ async def _get_document(call: ToolCall, key: uuid.UUID, section: str = "") -> di
     blobs = call.deps.blobs
     if blobs is None:
         raise RuntimeError("no blob store configured")
-    if rev["content_type"] in NATIVE_TYPES:
+    if section:  # the chunks are read below; the whole body is not
         extra: dict[str, Any] = {"content_type": rev["content_type"]}
+        body = ""
+    elif rev["content_type"] in NATIVE_TYPES:
+        extra = {"content_type": rev["content_type"]}
         text = (await read_verified(blobs, rev["blob_key"], rev["sha256"])).decode("utf-8", errors="replace")
         body, cut = _cut(text, call.deps.settings.mcp_max_body_bytes)
         if cut:
@@ -336,6 +339,15 @@ async def _get_document(call: ToolCall, key: uuid.UUID, section: str = "") -> di
     return answer
 
 
+def _charge_opens(call: ToolCall) -> None:
+    """Take one token of the caller's hourly opens budget; read page calls carry ``budget=False``."""
+    limiter = call.deps.opens_limiter
+    if call.budget and limiter is not None:
+        allowed, retry = limiter.allow(call.caller.sub, time.monotonic())
+        if not allowed:
+            raise kh_error("read_budget", errors.READ_BUDGET, n=retry)
+
+
 async def get_doc(call: ToolCall, id: str, section: str = "") -> dict[str, Any]:
     if len(section) > 500 or "\x00" in section:
         raise kh_error("bad_arg", errors.BAD_ARG, name="section")
@@ -345,6 +357,7 @@ async def get_doc(call: ToolCall, id: str, section: str = "") -> dict[str, Any]:
         row_id = parse_row_id(id)
         if row_id is None:
             raise kh_error("bad_get_id", errors.BAD_GET_ID)
+        _charge_opens(call)
         return await _get_row(call, *row_id)
     parsed = parse_id(id)
     if parsed is None:
@@ -352,11 +365,7 @@ async def get_doc(call: ToolCall, id: str, section: str = "") -> dict[str, Any]:
     kind, key = parsed
     if kind != "doc" and section:
         raise kh_error("bad_arg", errors.BAD_ARG, name="section")
-    limiter = call.deps.opens_limiter
-    if call.budget and limiter is not None:
-        allowed, retry = limiter.allow(call.caller.sub, time.monotonic())
-        if not allowed:
-            raise kh_error("read_budget", errors.READ_BUDGET, n=retry)
+    _charge_opens(call)
     if kind == "doc":
         return await _get_document(call, key, section)
     row = await _one(call, _REC_SQL, key)

@@ -33,13 +33,28 @@ def returned_ids(tool: str, result: Any) -> list[str]:
     return []
 
 
+_keys: dict[str, bytes] = {}
+_warned: set[str] = set()
+
+
 def audit_key(settings: Any) -> bytes | None:
+    """The cursor key, read once per file; a failed read warns once and is retried on the next call."""
     if settings.cursor_key_file is None:
         return None
+    path = str(settings.cursor_key_file)
+    cached = _keys.get(path)
+    if cached is not None:
+        return cached
     try:
-        return Path(settings.cursor_key_file).read_bytes().strip()
+        key = Path(path).read_bytes().strip()
     except Exception:
+        if path not in _warned:
+            _warned.add(path)
+            log.warning("audit key unreadable: caller is empty in audit lines")
         return None
+    _keys[path] = key
+    _warned.discard(path)
+    return key
 
 
 def configure_audit_logger() -> None:

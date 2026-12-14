@@ -180,3 +180,24 @@ def test_target_returning_none_lands_with_none():
     assert "next" not in signer.verify("t-flow", c.cookies["__Host-t_flow"], NOW)
     c.get(f"/t/callback?code=c&state={state}")
     assert rec.landed == [None]
+
+
+def test_login_route_is_limited_per_address():
+    from knowledge_hub.weblogin import LOGINS_PER_MINUTE
+
+    c, _ = make(Recorder())
+    for _ in range(LOGINS_PER_MINUTE):
+        assert c.get("/t/login", follow_redirects=False).status_code == 302
+    r = c.get("/t/login", follow_redirects=False)
+    assert r.status_code == 429 and has_headers(r)
+    assert int(r.headers["retry-after"]) >= 1 and "set-cookie" not in r.headers
+
+
+def test_idp_error_value_is_logged_escaped(caplog):
+    c, _ = make(Recorder())
+    _, state = start(c)
+    with caplog.at_level("WARNING", logger="knowledge_hub.weblogin"):
+        r = c.get(f"/t/callback?error=bad%0Aforged%20line&state={state}")
+    assert r.status_code == 403
+    assert "\n" not in caplog.text.strip("\n")
+    assert "idp_error:'bad\\nforged line'" in caplog.text

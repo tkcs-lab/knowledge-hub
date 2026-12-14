@@ -62,6 +62,19 @@ def test_readyz_lists_the_four_checks_when_the_database_answers():
     assert "directory_snapshot_age_seconds" in body
 
 
+def test_readyz_stays_ready_with_a_stale_directory_snapshot():
+    from knowledge_hub.metrics import METRICS
+
+    METRICS.directory_snapshot_age(10_000_000)
+    try:
+        resp = TestClient(_readyz_app(_Pool())).get("/readyz")
+    finally:
+        METRICS.directory_snapshot_age(0)
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ready"
+    assert resp.json()["directory_snapshot_age_seconds"] == 10_000_000
+
+
 def test_readyz_is_503_when_the_database_fails():
     resp = TestClient(_readyz_app(_Pool(fail=True))).get("/readyz")
     assert resp.status_code == 503
