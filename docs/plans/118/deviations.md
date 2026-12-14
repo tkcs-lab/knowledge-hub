@@ -50,7 +50,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p10-oauth-redirect-uris
 
-- pending
+- worker: entries are also refused when they contain a comma, whitespace or an invalid port (comma and whitespace as the brief states; the port check is an addition).
+- worker: did not read oauth/allowlist.py or its test; the full unit suite (which includes test_oauth_allowlist.py) passes.
 
 ## p11-oauth-readonly-scopes
 
