@@ -76,7 +76,8 @@ jobs:
   push:
     # Only this job and publish hold packages: write, and both sit behind the release environment approval.
     # It rebuilds from the same locked inputs (the build job checked the lock hash; the layer cache keeps the
-    # bits identical), self-tests the rebuilt image offline, and only then pushes that same build by digest.
+    # bits identical), self-tests the rebuilt image offline, pushes it by digest, then pulls that digest and
+    # self-tests it again, so the digest that is recorded is the image that was tested.
     if: github.ref == 'refs/heads/main' && inputs.dry_run == false
     needs: build
     name: push (${{ matrix.arch }})
@@ -131,6 +132,14 @@ jobs:
           file: Dockerfile.convert
           cache-from: type=local,src=${{ runner.temp }}/buildcache
           outputs: type=image,name=ghcr.io/${{ github.repository }}-convert,push-by-digest=true,name-canonical=true,push=true
+
+      - name: Self-test the pushed digest (no network)
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}-convert@${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE"
+          docker run --rm --network none --entrypoint python "$IMAGE" -m kh_convert.selftest
 
       - name: Record the digest
         env:
