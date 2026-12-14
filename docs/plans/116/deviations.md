@@ -72,4 +72,6 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- scope: Scope disposition: every out-of-scope path stayed in the final diff and is accepted; none was reverted.
+- final: The fix round changed behaviour in four places beyond text: dataset row opens (row: ids) now take the hourly opens budget (F9); the sign-in routes are limited to 20 requests per minute per client address, taken from the connection address, which behind a reverse proxy is the proxy's unless forwarded headers are trusted (F11); a section read of a document with no extracted rendition now answers no_section instead of not_found (F15). The read page now writes one audit line per request with the to
+- final: fix round: 14 fixed, 5 declined
