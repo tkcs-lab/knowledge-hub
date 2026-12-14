@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("knowledge_hub.tools")
 
 NOT_FOUND = "not found"
+NO_SECTION = "no such section; use a heading_path or page:<n> from a search hit"
 INTERNAL = "internal error (ref {ref})"
 RATE_LIMIT = "rate limit exceeded; retry in {n} seconds"
 READ_BUDGET = "read budget exceeded; retry in {n} seconds"
