@@ -6,18 +6,18 @@ The read page is where a citation link lands. A signed-in person opens one docum
 ## ADDED Requirements
 
 ### Requirement: Read page and its sign-in
-The system SHALL serve GET /read/<id> for `doc:<uuid>` and `rec:<uuid>` on the public host when the public URL, the sign-in settings and the review key are set and KH_READ_PAGE is not false, and SHALL send a person without a session to the sign-in and back to the document they asked for.
+The system SHALL serve GET /read/<id> for `doc:<uuid>` and `rec:<uuid>` on the public host only when the browser application is on (OAuth and KH_SESSION_KEY_FILE set) and KH_READ_PAGE is not false, and SHALL send a person without a session to the sign-in and back to the document they asked for.
 
 #### Scenario: Sign-in then document
 - **WHEN** a person without a session opens a document link and signs in
 - **THEN** they land on that document
 
 #### Scenario: Page off
-- **WHEN** the read page is not configured or KH_READ_PAGE is false
+- **WHEN** the browser application is off or KH_READ_PAGE is false
 - **THEN** /read answers 404 and every hub link is empty
 
 ### Requirement: The read page has its own session
-The system SHALL sign people in through the hub's own OIDC client with the callback `<public url>/read/callback` and a session cookie of its own (HttpOnly, Secure, SameSite Lax, at most 60 minutes) that grants no approver right, and SHALL refuse at the callback a person who holds no group.
+The system SHALL sign people in through the hub's own OIDC client with the shared browser sign-in, the callback `<public url>/read/callback` and a session cookie of its own (HttpOnly, Secure, SameSite Lax, signed with the browser application's session key, living KH_REVIEW_SESSION_MINUTES and so at most 60 minutes) that grants no approver right and is not the application's session, and SHALL refuse at the callback a person who holds no group.
 
 #### Scenario: Person without a group
 - **WHEN** a person who holds no group signs in

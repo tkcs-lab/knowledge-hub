@@ -7,8 +7,8 @@ Issue #116: AI frontends such as Open WebUI must be able to cite hub knowledge, 
 ## What Changes
 
 - New part def `HubRuntime::ReaderPage`: the read-only document page with its own sign-in.
-- `AppWiring` depends on `ReaderPage`; `ReaderPage` depends on `AuthOAuth`, `McpTools` (it reuses the document reader), `Ingestion::DirectorySync`, `Adapters::Persistence` and `Adapters::EmbedBlobs`.
+- `AppWiring` depends on `ReaderPage`; `ReaderPage` depends on `WebSession` (the shared browser sign-in and the application's session key), `AuthOAuth`, `McpTools` (it reuses the document reader), `Ingestion::DirectorySync`, `Adapters::Persistence` and `Adapters::EmbedBlobs`.
 
 ## Impact
 
-No new container and no new infrastructure: the page is served by `kh serve` next to the review page.
+No new container and no new infrastructure: the page is served by `kh serve` next to the browser application and is on only when that application is on.
