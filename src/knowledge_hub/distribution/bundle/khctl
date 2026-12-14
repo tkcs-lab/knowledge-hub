@@ -4,9 +4,9 @@
 # Environment (none of them is a secret):
 #   KHCTL_HOME   install directory, default: the directory that holds khctl and releases/, else /opt/knowledge-hub
 #   KHCTL_IMAGE  hub image reference replacing the release image (CI and tests only)
-#   KHCTL_TEST=1 TEST ONLY: without it the two hooks below are ignored
-#   KHCTL_UID    TEST ONLY: replaces `id -u` in the root check
-#   KHCTL_CHOWN  TEST ONLY: replaces `chown` (default chown)
+#   KHCTL_TEST=1 TEST ONLY: without it the three hooks below are ignored
+#   KHCTL_SKIP_OWNER TEST ONLY: 1 skips the check that the install directory and its parents are root-owned and not writable by others
+#   KHCTL_UID, KHCTL_CHOWN  TEST ONLY: replace `id -u` in the root check, and `chown`
 set -eu
 
 SELF_DIR="$(cd -P "$(dirname "$0")" && pwd)"
@@ -17,7 +17,7 @@ default_home() {
   echo /opt/knowledge-hub
 }
 H="${KHCTL_HOME:-$(default_home)}"
-[ "${KHCTL_TEST:-}" = 1 ] || { KHCTL_UID=""; KHCTL_CHOWN=""; }
+[ "${KHCTL_TEST:-}" = 1 ] || { KHCTL_UID=""; KHCTL_CHOWN=""; KHCTL_SKIP_OWNER=""; }
 CHOWN="${KHCTL_CHOWN:-chown}"
 HUB_UID=10001
 
@@ -27,12 +27,7 @@ kh_s3_access_key:garage-key-id kh_s3_secret_key:garage-secret kh_cursor_key:toke
 kh_panel_session_key:token kh_metrics_token:token kh_convert_token:token"
 EXTERNAL_SECRETS="kh_oidc_client_secret kh_panel_oidc_client_secret kh_directory_google_key kh_directory_keycloak_secret"
 
-die() {
-  code="$1"
-  shift
-  echo "$*" >&2
-  exit "$code"
-}
+die() { c="$1"; shift; echo "$*" >&2; exit "$c"; }
 
 release_image() {
   if [ -n "${UPGRADE_IMAGE:-}" ]; then
@@ -71,10 +66,8 @@ cleanup() {
 
 lock() {
   mkdir -p "$H"
-  if ! mkdir "$H/.khctl.lock" 2>/dev/null; then
-    pid="$(cat "$H/.khctl.lock/pid" 2>/dev/null || echo unknown)"
-    die 2 "khctl: another khctl run holds $H/.khctl.lock (pid $pid); remove it if no khctl runs"
-  fi
+  mkdir "$H/.khctl.lock" 2>/dev/null ||
+    die 2 "khctl: another khctl run holds $H/.khctl.lock (pid $(cat "$H/.khctl.lock/pid" 2>/dev/null || echo unknown)); remove it if no khctl runs"
   echo "$$" >"$H/.khctl.lock/pid"
   trap cleanup EXIT
   trap 'exit 1' HUP INT TERM
@@ -102,6 +95,13 @@ USAGE
 
 preconditions() {
   [ "${KHCTL_UID:-$(id -u)}" = 0 ] || die 2 "khctl: run as root (sudo)"
+  d="$H"
+  while [ "${KHCTL_SKIP_OWNER:-}" != 1 ]; do # $H and every parent: root-owned, not group- or world-writable
+    [ ! -e "$d" ] || [ -z "$(find -L "$d" -maxdepth 0 \( ! -user 0 -o -perm -g+w -o -perm -o+w \) 2>&1)" ] ||
+      die 2 "khctl: $H must be owned by root and not writable by others"
+    case "$d" in / | .) break ;; esac
+    d="$(dirname "$d")"
+  done
   v="$(docker compose version --short 2>/dev/null || true)"
   v="${v#v}"
   major="${v%%.*}"
@@ -119,18 +119,20 @@ preconditions() {
   esac
 }
 
-# render_try <directory>: renders deployment.yaml and config/kh.yaml into <directory> (plan 3.6); returns 2 on failure.
+# render_try <directory>: renders deployment.yaml and config/kh.yaml into <directory> (plan 3.6); returns the render container's exit code on failure (2: the configuration is invalid).
 render_try() {
   [ -f "$H/deployment.yaml" ] && [ -f "$H/config/kh.yaml" ] ||
     { echo "khctl: $H/deployment.yaml or $H/config/kh.yaml is missing; run khctl setup" >&2; return 2; }
   rm -rf "$1" "$1.tar"
   mkdir -m 700 "$1"
-  if ! tar -C "$H" -cf - deployment.yaml config/kh.yaml |
+  rc=0
+  tar -C "$H" -cf - deployment.yaml config/kh.yaml |
     docker run --rm -i --network none "$(release_image)" distribution render \
-      ${KHCTL_IMAGE:+--image "$KHCTL_IMAGE"} >"$1.tar"; then
+      ${KHCTL_IMAGE:+--image "$KHCTL_IMAGE"} >"$1.tar" || rc=$?
+  if [ "$rc" != 0 ]; then
     rm -rf "$1" "$1.tar"
     echo "khctl: rendering the configuration failed; see the lines above" >&2
-    return 2
+    return "$rc"
   fi
   tar -C "$1" -xf "$1.tar"
   rm -f "$1.tar"
@@ -149,8 +151,7 @@ render() {
 
 ensure_dirs() {
   mkdir -p "$H/secrets" "$H/generated" "$H/backups" "$H/config"
-  chmod 700 "$H/secrets" "$H/generated" "$H/backups"
-  chmod 750 "$H/config"
+  chmod 700 "$H/secrets" "$H/generated" "$H/backups"; chmod 750 "$H/config"
   $CHOWN "$HUB_UID:$HUB_UID" "$H/config"
 }
 
@@ -278,7 +279,7 @@ cmd_setup() {
   lock
   mkdir -p "$H"
   other="$(docker ps -a --filter label=com.docker.compose.project=knowledge-hub \
-    --format '{{.Label "com.docker.compose.project.working_dir"}}' | grep -v -x -e '' -e "$H" -e "$H/current" | sed -n 1p || true)"
+    --format '{{.Label "com.docker.compose.project.working_dir"}}' | grep -v -x -F -e '' -e "$H" -e "$H/current" | sed -n 1p || true)"
   [ -z "$other" ] || die 2 "khctl: another install of project knowledge-hub runs from $other; one install per host"
   ensure_current
   ensure_dirs
@@ -497,7 +498,11 @@ cmd_rollback() {
   [ -d "$H/releases/$prev" ] && [ -f "$archive" ] ||
     die 2 "khctl: release $prev or archive $archive from .previous is missing"
   UPGRADE_IMAGE="${KHCTL_IMAGE:-ghcr.io/tkcs-lab/knowledge-hub:$prev}"
-  if render_try "$H/generated.check" 2>/dev/null; then rm -rf "$H/generated.check"; else
+  rc=0
+  render_try "$H/generated.check" || rc=$?
+  if [ "$rc" = 0 ]; then rm -rf "$H/generated.check"; elif [ "$rc" != 2 ]; then
+    die "$rc" "khctl: rendering with release $prev failed (exit $rc, not a configuration error); deployment.yaml is untouched"
+  else
     rm -f "$H/deployment.yaml.rollback"
     (umask 077 && tar -xzf "$archive" -O --wildcards '*reference/deployment.yaml' >"$H/deployment.yaml.rollback") 2>/dev/null &&
       [ -s "$H/deployment.yaml.rollback" ] || { rm -f "$H/deployment.yaml.rollback"; die 2 "khctl: release $prev rejects deployment.yaml and $archive holds no reference/deployment.yaml"; }
