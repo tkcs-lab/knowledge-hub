@@ -160,7 +160,7 @@ An n8n agent reads the usage log to find records worth promoting to documents an
 
 ### Document processing
 
-The guide is [document processing](document-processing.md); setup is in the [deployment guide](deployment.md), "The converter". Commands run in the `knowledge-hub` container.
+The guide is [document processing](document-processing.md); setup is in the [deployment guide](deployment.md), "The converter": turn it on with `converter.enabled: true` (the release pins the image; `converter.image` is for a custom build). Commands run in the `knowledge-hub` container.
 
 | Task | Command and notes |
 |---|---|
@@ -173,7 +173,7 @@ The guide is [document processing](document-processing.md); setup is in the [dep
 
 **`rendition_failed`.** The reason is a code: `password_protected`, `corrupt`, `unsupported`, `too_many_pages`, `timeout_total`, `no_pages`, `empty_text` or `converter_error`. A password, corrupt or empty file needs a new original from the source. `too_many_pages` and `timeout_total` are limits (`KH_PROCESSING_MAX_PAGES`, `KH_PROCESSING_DOCUMENT_TIMEOUT`, `KH_CONVERTER_TIMEOUT_SECONDS`); raise them only after the benchmark says the host can bear it, then `kh reprocess --retry-failed`. A converter that is down is not a failure at first: the job retries with its lease, and only its fifth failed attempt marks the rendition `failed` with `converter_error` (the job then shows as a dead job in the Pipeline tab); once the converter is back, run `kh reprocess --doc doc:<uuid> --retry-failed`. A revision whose rendition failed stays `pending`; an earlier published revision is unaffected.
 
-**Upgrade of the converter.** In this order: build the new image and deploy `kh-convert`; run `kh reprocess --all --dry-run`; run `kh reprocess --all --limit 200` and repeat until it prints `queued 0`; check `kh renditions list --state failed` and `--state degraded`. A passed result activates itself with no approval. Watch `kh_renditions_total` and `kh_conversion_seconds_*`.
+**Upgrade of the converter.** With `converter.enabled: true` the converter version is part of the release, so `khctl upgrade` deploys the new one together with the new hub (with `converter.image`, build the new image and change the setting first). In this order: deploy `kh-convert`; run `kh reprocess --all --dry-run`; run `kh reprocess --all --limit 200` and repeat until it prints `queued 0`; check `kh renditions list --state failed` and `--state degraded`. A passed result activates itself with no approval. Watch `kh_renditions_total` and `kh_conversion_seconds_*`.
 
 **A stuck conversion.** A job holds a lease and a heartbeat extends it; when the hub stops mid-conversion another claim takes the job after `KH_PROCESSING_LEASE_SECONDS`. No admin action is needed; Reclaim in the panel is for older rows only.
 
@@ -235,11 +235,14 @@ Rehearse the whole cycle on a staging host once; the CI job `distribution` does 
 
 1. It refuses a version older than the installed one (`khctl rollback` is the way back) and does nothing when it is installed already.
 2. It pulls the image, exports the new release into `releases/` and checks that the new release renders your two files and that the PostgreSQL major version is unchanged. A major change stops with `upgrade: PostgreSQL major changes from <a> to <b>; this upgrade needs a dump and restore (see the release notes)`; follow the release notes then.
-3. It takes `khctl backup --pre-upgrade` with the installed release, records it in `.previous`, switches `current` to the new release and runs `khctl setup`: the migrations, governance and status of the new release. Read the changelog of the release before you run it: a release that needs manual steps says so there.
+3. When the converter version of the new release differs from the installed one, it prints `khctl: the converter changes from <old> to <new>; run "kh reprocess" as docs/guides/runbook.md says`: after the upgrade follow "Document processing", "Upgrade of the converter" above. In external embedding mode it also checks your Ollama with the new image first and stops with `upgrade: the external embedding service is not ready for <version>; see the line above` before anything changes.
+4. It takes `khctl backup --pre-upgrade` with the installed release, records it in `.previous`, switches `current` to the new release and runs `khctl setup`: the migrations, governance and status of the new release. Read the changelog of the release before you run it: a release that needs manual steps says so there.
+
+A model change (`embedding.model`) is not an upgrade step: follow "Changing the model safely" in the [embedding guide](embedding.md).
 
 `kh serve` does not check the schema; the migrations run in setup, before the services restart. Then run `khctl status` (every check `ok`) and `kh reindex --check` in `knowledge-hub`.
 
-**Rollback.** `sudo khctl rollback --yes` switches `current` back to the release in `.previous` and restores the pre-upgrade archive with it. Writes made after the upgrade are lost, and n8n feeds them again. It refuses with `khctl: nothing to roll back` when no upgrade ran. A database that holds a migration the image does not ship is refused by `kh migrate` with `database predates the baseline; a fresh install is required`; the restore is how you return.
+**Rollback.** `sudo khctl rollback --yes` switches `current` back to the release in `.previous` and restores the pre-upgrade archive with it. Writes made after the upgrade are lost, and n8n feeds them again. It refuses with `khctl: nothing to roll back` when no upgrade ran. The converter returns with the release: the old release pins the old converter image, so `kh reprocess` is not needed for the rollback itself. If the previous release rejects the current `deployment.yaml` (it holds keys that release does not know), rollback puts the reference copy from the pre-upgrade archive in place and keeps yours as `deployment.yaml.before-rollback`. A database that holds a migration the image does not ship is refused by `kh migrate` with `database predates the baseline; a fresh install is required`; the restore is how you return.
 
 **Release notes that still apply.**
 
