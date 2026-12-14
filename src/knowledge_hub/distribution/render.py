@@ -208,6 +208,8 @@ def render(
     if hub.oidc:
         sign_in.update(_oidc("KH_OIDC", "hub.oidc", hub.oidc, "kh_oidc_client_secret"))
         external.append(("kh_oidc_client_secret", "hub.oidc"))
+    if hub.oidc and set(hub.oauth_scopes) != {"kh:read", "kh:write"}:
+        sign_in["KH_OAUTH_SCOPES"] = ",".join(dict.fromkeys(hub.oauth_scopes))
     if hub.oauth_redirect_uris:
         default_uris = Settings.model_fields["oauth_redirect_allowlist"].default.split(",")
         entries = [_safe(f"hub.oauth_redirect_uris[{i}]", u) for i, u in enumerate(hub.oauth_redirect_uris)]

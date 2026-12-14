@@ -346,3 +346,15 @@ def test_oauth_redirect_uris_extend_the_defaults():
     assert hub["KH_OAUTH_REDIRECT_ALLOWLIST"] == f"{default},{uri}"
     off = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n")
     assert "KH_OAUTH_REDIRECT_ALLOWLIST" not in env(render(off, kh()), "hub.env")
+
+
+def test_oauth_scopes_rendered_only_when_changed_and_oidc_set():
+    read = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_scopes: [kh:read]}}\n")
+    assert env(render(read, kh()), "hub.env")["KH_OAUTH_SCOPES"] == "kh:read"
+    both = dep(
+        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_scopes: [kh:write, kh:read]}}\n"
+    )
+    assert "KH_OAUTH_SCOPES" not in env(render(both, kh()), "hub.env")
+    off = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n")
+    assert "KH_OAUTH_SCOPES" not in env(render(off, kh()), "hub.env")
+    assert "KH_OAUTH_SCOPES" not in env(render(dep("hub: {oauth_scopes: [kh:read]}\n"), kh()), "hub.env")

@@ -59,7 +59,7 @@ class FakeUpstream:
         return f"https://idp.example.test/auth?state={state}&nonce={nonce}&cc={challenge}"
 
 
-def make(store=None):
+def make(store=None, **extra):
     settings = Settings(
         env="test",
         public_url=PUBLIC,
@@ -67,6 +67,7 @@ def make(store=None):
         oidc_client_id="kh",
         oidc_client_secret_file="/dev/null",
         oidc_allowed_domains="x.org",
+        **extra,
     )
     config = KhConfig(
         people={"sam": "sam@x.org"}, groups={"g": GroupConfig(members=["sam"], approvers=["sam"])}
@@ -204,3 +205,23 @@ async def test_code_exchange_stores_the_redirect_host_on_both_tokens():
 
 def test_pending_row_shape():
     assert PendingRow("c", {}, "n", "v").verifier == "v"
+
+
+async def test_read_only_deployment_grants_only_read():
+    provider, store = make(oauth_scopes="kh:read")
+    await provider.authorize(client(), params(scopes=None))
+    assert store.pending[0][3]["scopes"] == ["kh:read"]
+    await provider.authorize(client(), params(scopes=["kh:read", "kh:write"]))
+    assert store.pending[1][3]["scopes"] == ["kh:read"]
+
+
+@pytest.mark.parametrize("value", ["kh:write", "kh:read,kh:admin", ""])
+def test_oauth_scopes_setting_refused(value):
+    message = "KH_OAUTH_SCOPES must be a subset of kh:read,kh:write that includes kh:read"
+    with pytest.raises(ValueError, match=message):
+        Settings(env="test", oauth_scopes=value)
+
+
+def test_oauth_scopes_setting_accepted():
+    assert Settings(env="test", oauth_scopes=" kh:read ").oauth_scopes_tuple == ("kh:read",)
+    assert Settings(env="test").oauth_scopes_tuple == ("kh:read", "kh:write")

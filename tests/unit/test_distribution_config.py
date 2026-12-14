@@ -277,3 +277,14 @@ def test_oauth_redirect_uris_need_oidc():
     assert err("version: 1\nhub: {oauth_redirect_uris: ['https://chat.example.com/cb']}\n") == [
         "deployment.yaml: hub.oauth_redirect_uris needs hub.oidc"
     ]
+
+
+def test_oauth_scopes_default_and_rules():
+    assert load_deployment("version: 1\n").hub.oauth_scopes == ["kh:read", "kh:write"]
+    assert load_deployment("version: 1\nhub: {oauth_scopes: [kh:read]}\n").hub.oauth_scopes == ["kh:read"]
+    assert err("version: 1\nhub: {oauth_scopes: [kh:write]}\n") == [
+        "deployment.yaml: hub.oauth_scopes must include kh:read"
+    ]
+    assert err("version: 1\nhub: {oauth_scopes: [kh:read, kh:admin]}\n")[0].startswith(
+        "deployment.yaml: hub.oauth_scopes"
+    )
