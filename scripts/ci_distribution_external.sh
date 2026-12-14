@@ -115,6 +115,7 @@ sudo install -m 0600 -o root -g root "$TMP/deployment.yaml" "$H/deployment.yaml"
 sudo install -d -m 0750 -o 10001 -g 10001 "$H/config"
 sudo install -m 0640 -o 10001 -g 10001 "$ROOT/tests/fixtures/distribution/kh.ci.yaml" "$H/config/kh.yaml"
 
+namei -l "$H" # the owner and mode of the home and each parent, for the khctl owner check
 khctl config check
 khctl setup
 no_ollama
