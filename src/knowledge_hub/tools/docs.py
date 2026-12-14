@@ -277,8 +277,11 @@ async def _get_document(call: ToolCall, key: uuid.UUID, section: str = "") -> di
     blobs = call.deps.blobs
     if blobs is None:
         raise RuntimeError("no blob store configured")
-    if rev["content_type"] in NATIVE_TYPES:
+    if section:  # the chunks are read below; the whole body is not
         extra: dict[str, Any] = {"content_type": rev["content_type"]}
+        body = ""
+    elif rev["content_type"] in NATIVE_TYPES:
+        extra = {"content_type": rev["content_type"]}
         text = (await read_verified(blobs, rev["blob_key"], rev["sha256"])).decode("utf-8", errors="replace")
         body, cut = _cut(text, call.deps.settings.mcp_max_body_bytes)
         if cut:
