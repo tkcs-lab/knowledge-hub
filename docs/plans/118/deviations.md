@@ -5,7 +5,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-embedding-config
 
-- pending
+- worker: The example block also carries model_digest and groups as commented lines, as plan section 3.2 shows.
+- None.
 
 ## p2-embedding-outage-resilience
 
