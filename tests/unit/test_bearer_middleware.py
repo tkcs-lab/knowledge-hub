@@ -56,8 +56,16 @@ class FakeProvider:
         return self.tokens.get(token)
 
 
-def access(resource=RESOURCE, scopes=("kh:read", "kh:write"), subject="Alice@Example.test"):
-    return SimpleNamespace(resource=resource, scopes=list(scopes), subject=subject)
+def access(
+    resource=RESOURCE,
+    scopes=("kh:read", "kh:write"),
+    subject="Alice@Example.test",
+    client_id="c1",
+    client_host=None,
+):
+    return SimpleNamespace(
+        resource=resource, scopes=list(scopes), subject=subject, client_id=client_id, client_host=client_host
+    )
 
 
 @pytest.fixture
@@ -127,6 +135,7 @@ async def test_valid_oauth_token_reaches_the_app(parts):
         frozenset({"all"}),
         None,
         READ_TOOLS | WRITE_TOOLS,
+        client_id="c1",
     )
 
 
@@ -344,3 +353,26 @@ async def test_read_only_token_cannot_write(parts):
     caller, _ = await resolver_for(provider, membership).resolve("kha_r")
     assert "mark_record_outdated" not in caller.tools and "save_query" not in caller.tools
     assert TOOL_NOT_ALLOWED == "this credential may not call this tool"
+
+
+LIMITED = KhConfig(
+    people={"alice": "alice@example.test"},
+    groups={
+        "all": GroupConfig(members=["alice"], approvers=["alice"]),
+        "ops": GroupConfig(members=["alice"], approvers=["alice"], clients=["owui.test.example"]),
+    },
+)
+
+
+@pytest.mark.parametrize(
+    ("host", "audiences"),
+    [("owui.test.example", {"all", "ops"}), ("other.example", {"all"}), (None, {"all"})],
+)
+async def test_client_host_limits_the_groups_a_token_holds(parts, host, audiences):
+    provider, membership = parts
+    membership.groups = frozenset({"all", "ops"})
+    provider.tokens["kha_ok"] = access(client_id="cl9", client_host=host)
+    resolver = BearerResolver(None, LIMITED, provider, membership, RESOURCE)
+    caller, _ = await resolver.resolve("kha_ok")
+    assert caller.audiences == frozenset(audiences)
+    assert caller.client_id == "cl9"

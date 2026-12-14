@@ -14,7 +14,7 @@ from pydantic import AnyUrl
 
 from knowledge_hub.config import GroupConfig, KhConfig
 from knowledge_hub.directory.model import Membership
-from knowledge_hub.oauth.provider import HubAuthProvider
+from knowledge_hub.oauth.provider import HubAccessToken, HubAuthProvider
 from knowledge_hub.oauth.store import OAuthStore
 from knowledge_hub.oauth.tokens import new_secret, token_hash
 from knowledge_hub.settings import Settings
@@ -78,11 +78,11 @@ def cl(cid):
     )
 
 
-async def issue(box, client, email="sam@x.org"):
+async def issue(box, client, email="sam@x.org", redirect=REDIRECT):
     """Store a code the way the flow does, then exchange it; return (raw code, tokens)."""
     code = new_secret()
     params = {
-        "redirect_uri": REDIRECT,
+        "redirect_uri": redirect,
         "redirect_uri_provided_explicitly": True,
         "state": "s",
         "scopes": ["kh:read", "kh:write"],
@@ -95,8 +95,8 @@ async def issue(box, client, email="sam@x.org"):
     return code
 
 
-async def tokens(box, client):
-    code = await issue(box, client)
+async def tokens(box, client, redirect=REDIRECT):
+    code = await issue(box, client, redirect=redirect)
     loaded = await box.provider.load_authorization_code(client, code)
     assert loaded is not None and loaded.subject == "sam@x.org"
     return await box.provider.exchange_authorization_code(client, loaded)
@@ -120,6 +120,25 @@ async def test_tokens_are_stored_hashed(box, fresh_db):
         assert {r[0] for r in rows} == {token_hash(t.access_token), token_hash(t.refresh_token)}
     access = await box.provider.load_access_token(t.access_token)
     assert access.subject == "sam@x.org" and access.resource == RESOURCE
+
+
+async def test_client_host_is_stored_and_survives_a_refresh(box, fresh_db):
+    c = cl("a")
+    owui = "https://owui.test.example/oauth/clients/mcp:kh/callback"
+    t = await tokens(box, c, redirect=owui)
+    with migrator(fresh_db) as conn:
+        hosts = {r[0] for r in conn.execute("SELECT client_host FROM kh.oauth_tokens").fetchall()}
+    assert hosts == {"owui.test.example"}
+    access = await box.provider.load_access_token(t.access_token)
+    assert isinstance(access, HubAccessToken) and access.client_host == "owui.test.example"
+    row = await box.store.token_get(token_hash(t.refresh_token), "refresh")
+    assert row.client_host == "owui.test.example"
+    r1 = await box.provider.load_refresh_token(c, t.refresh_token)
+    t2 = await box.provider.exchange_refresh_token(c, r1, r1.scopes)
+    again = await box.provider.load_access_token(t2.access_token)
+    assert again.client_host == "owui.test.example"
+    row2 = await box.store.token_get(token_hash(t2.refresh_token), "refresh")
+    assert row2.client_host == "owui.test.example"
 
 
 async def test_rotation_grace_and_reuse(box, fresh_db):

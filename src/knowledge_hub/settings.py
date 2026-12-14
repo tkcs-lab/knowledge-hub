@@ -72,8 +72,12 @@ class Settings(BaseSettings):
     max_record_bytes: int = 1048576
     default_review_days: int = Field(365, ge=1, le=3650)
     rate_limit_per_min: int = 120
+    mcp_max_hits: int = Field(50, ge=1, le=200)
+    mcp_max_body_bytes: int = Field(1048576, ge=1024, le=4194304)
+    mcp_opens_per_hour: int = Field(300, ge=0, le=100000)
     metrics_token_file: Path | None = None
     usage_log: bool = True
+    mcp_audit_log: bool = True
     usage_retention_days: int = Field(default=180, ge=1, le=3650)
     query_timeout_ms: int = Field(3000, ge=100, le=5000)
     query_max_rows: int = Field(1000, ge=1, le=5000)
@@ -99,6 +103,7 @@ class Settings(BaseSettings):
     oauth_authorize_per_min: int = Field(600, ge=1, le=100000)
 
     review_session_minutes: int = Field(60, ge=5, le=60)
+    read_page: bool = True
 
     session_key_file: Path | None = None
     session_minutes: int = Field(480, ge=15, le=720)
@@ -208,6 +213,10 @@ class Settings(BaseSettings):
     @property
     def review_enabled(self) -> bool:
         return self.web_enabled and self.db_review_password_file is not None
+
+    @property
+    def read_enabled(self) -> bool:
+        return self.web_enabled and self.read_page
 
     @property
     def web_enabled(self) -> bool:

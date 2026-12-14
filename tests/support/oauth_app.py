@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -37,6 +38,7 @@ from knowledge_hub.directory.provider import GroupRefs
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.settings import Settings
 from tests.support.bearer import rpc_body
+from tests.support.blobs import MemoryBlobStore
 from tests.support.fake_idp import make_fake_idp
 from tests.support.mcp_client import PROTOCOL_VERSION, McpClient, ToolResult
 from tests.support.pg import FRESH_DB
@@ -379,8 +381,19 @@ class OAuthStack:
 
 
 async def _boot(
-    db_settings: Settings, fresh_db: Any, ids: dict[str, dict[str, str]], tmp_path: Any, *, oauth: bool
+    db_settings: Settings,
+    fresh_db: Any,
+    ids: dict[str, dict[str, str]],
+    tmp_path: Any,
+    *,
+    oauth: bool,
+    read: bool = False,
+    extra: dict[str, Any] | None = None,
+    config: KhConfig | None = None,
 ):
+    """``config`` replaces ``stack_config()``. ``read=True`` turns the browser application on (a session
+    key), so the read page is on unless ``extra`` sets ``read_page`` false, and serves the seeded bodies
+    from a ``MemoryBlobStore``."""
     cursor_key = tmp_path / "cursor.key"
     cursor_key.write_bytes(b"k" * 32)
     update: dict[str, Any] = {
@@ -401,10 +414,17 @@ async def _boot(
             oidc_client_secret_file=secret,
             oidc_allowed_domains="example.test",
         )
+    if read:
+        session_key = tmp_path / "session.key"
+        session_key.write_bytes(secrets.token_bytes(48))
+        update["session_key_file"] = session_key
+    update.update(extra or {})
     settings = db_settings.model_copy(update=update)
     assert settings.oauth_enabled is oauth
-    config = stack_config()
+    config = config or stack_config()
     deps = await build_deps(settings, config, upstream_http=idp)
+    if read and deps.blobs is None:
+        deps.blobs = MemoryBlobStore()
     app = build_app(settings, deps)
     started, stop = asyncio.Event(), asyncio.Event()
 
@@ -437,6 +457,7 @@ async def _boot(
         ids=ids,
         migrator_dsn=fresh_db.dsn("kh_migrator", FRESH_DB),
     )
+    stack.app = app  # the ASGI app, for clients other than ``hub`` (the MCP SDK client)
 
     async def teardown() -> None:
         stop.set()
@@ -448,9 +469,42 @@ async def _boot(
     return stack, teardown
 
 
+@contextlib.asynccontextmanager
+async def booted_stack(
+    db_settings: Settings,
+    fresh_db: Any,
+    ids: dict[str, dict[str, str]],
+    tmp_path: Any,
+    *,
+    read: bool = False,
+    extra: dict[str, Any] | None = None,
+    config: KhConfig | None = None,
+) -> AsyncIterator[OAuthStack]:
+    """An OAuth stack with its own settings (``extra``) and config, synced once; for tests that need both."""
+    stack, teardown = await _boot(
+        db_settings, fresh_db, ids, tmp_path, oauth=True, read=read, extra=extra, config=config
+    )
+    try:
+        await stack.sync()
+        yield stack
+    finally:
+        await teardown()
+
+
 @pytest.fixture
 async def oauth_stack(db_settings, fresh_db, seeded_db, tmp_path):
     stack, teardown = await _boot(db_settings, fresh_db, seeded_db, tmp_path, oauth=True)
+    try:
+        await stack.sync()
+        yield stack
+    finally:
+        await teardown()
+
+
+@pytest.fixture
+async def read_stack(db_settings, fresh_db, seeded_db, tmp_path):
+    """``oauth_stack`` with the browser application and so the read page on."""
+    stack, teardown = await _boot(db_settings, fresh_db, seeded_db, tmp_path, oauth=True, read=True)
     try:
         await stack.sync()
         yield stack

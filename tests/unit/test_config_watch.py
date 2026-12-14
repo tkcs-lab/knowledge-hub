@@ -84,6 +84,18 @@ def test_digest_ignores_key_order_and_admins():
     assert config_digest(a) != config_digest(c)
 
 
+def test_config_digest_changes_with_clients():
+    def make(clients):
+        return KhConfig.model_validate(
+            {
+                "people": {"a": "a@x.test"},
+                "groups": {"g": {"members": ["a"], "approvers": ["a"], "clients": clients}},
+            }
+        )
+
+    assert config_digest(make([])) != config_digest(make(["owui.example.com"]))
+
+
 async def test_watch_calls_on_change_once_and_returns(path):
     sleeps: list[float] = []
     calls: list[int] = []

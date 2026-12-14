@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -217,3 +218,29 @@ async def test_caller_rejections_are_counted():
     assert 'kh_auth_rejections_total{code="bearer_unknown"} 1' in text
     assert 'kh_auth_rejections_total{code="other"} 1' in text
     assert json.dumps(text)
+
+
+@pytest.mark.parametrize("value", ["short", "x" * 65, "bad id here"])
+async def test_bad_request_id_is_replaced(value):
+    mw, app = make()
+    _, headers, _ = await request(
+        mw, headers=[("authorization", "Bearer test:" + ALICE.sub), ("x-request-id", value)]
+    )
+    assert re.fullmatch(r"[0-9a-f]{32}", headers["x-request-id"])
+    assert app.scope["state"]["kh_request_id"] == headers["x-request-id"]
+
+
+async def test_good_request_id_is_returned_unchanged():
+    mw, app = make()
+    _, headers, _ = await request(
+        mw, headers=[("authorization", "Bearer test:" + ALICE.sub), ("x-request-id", "abc12345")]
+    )
+    assert headers["x-request-id"] == "abc12345"
+    assert app.scope["state"]["kh_request_id"] == "abc12345"
+
+
+async def test_refusal_carries_a_request_id():
+    mw, _ = make()
+    status, headers, _ = await request(mw, headers=[("x-request-id", "abc12345")])
+    assert status == 401
+    assert headers["x-request-id"] == "abc12345"

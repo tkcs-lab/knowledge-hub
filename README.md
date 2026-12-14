@@ -28,8 +28,8 @@ A group is a name such as `all` or `mgmt`. Each group has a list of members and 
 
 | Tool | Use |
 |---|---|
-| `search` | Hybrid search over documents, records and dataset rows; `min_authority` sets the lowest category searched (empty means all), `authority` lists categories, filtered by labels and group. Every hit carries its `authority`. Superseded documents and outdated records are hidden unless `include_outdated=true`. |
-| `get_doc` | One document (`doc:<uuid>`), record (`rec:<uuid>`) or dataset row (`row:<dataset>:<uuid>`), with its authority, revision and source. |
+| `search` | Hybrid search over documents, records and dataset rows; `min_authority` sets the lowest category searched (empty means all), `authority` lists categories, filtered by labels and group. Every hit carries its `authority` and the citation fields `citation`, `hub_url`, `revision`, `authority_rank`, `lifecycle`, `published_at` and `updated_at`. Superseded documents and outdated records are hidden unless `include_outdated=true`. |
+| `get_doc` | One document (`doc:<uuid>`), record (`rec:<uuid>`) or dataset row (`row:<dataset>:<uuid>`), with its authority, revision and source, the same citation fields, and `section` (a hit's `heading_path` or `page:<n>`) to read one part of a document. |
 | `list_stale` | Published documents past their `review_by` date. |
 | `list_labels` | The labels of `kh.yaml`. |
 | `list_groups` | The groups with their approvers (login and email) and the directory groups the approvers come from. Any signed-in caller, also one in no group. |
@@ -65,7 +65,7 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 
 | Command | Use |
 |---|---|
-| `kh serve` | Run the HTTP app (`/mcp`, the OAuth paths, the web application and its REST API when it is configured, `/healthz` and `/metrics` when `KH_METRICS_TOKEN_FILE` is set) and the job worker. |
+| `kh serve` | Run the HTTP app (`/mcp`, the OAuth paths, the web application and its REST API when it is configured, the read page `/read/<id>` behind citation links, `/healthz`, `/readyz` (internal) and `/metrics` when `KH_METRICS_TOKEN_FILE` is set) and the job worker. |
 | `kh panel serve` | Run the admin panel and its admin application (sign-in with `admins` in `kh.yaml`; labels, groups, people, datasets, pipeline and health, plus the Processing, Hub keys, Audit and Usage views). |
 | `kh migrate` | Apply the pending SQL migrations as `kh_migrator`. |
 | `kh setup plan` / `kh setup apply` | Check or build the environment from `kh.yaml`: Postgres roles and tables, labels, the authority categories, policies and approvers, the Ollama model, S3. |
@@ -92,6 +92,8 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 - [Feed guide](docs/guides/feeds.md): feed datasets, records and documents from n8n, with the Git repository pattern and the Salesforce reference recipe.
 - [Design](docs/architecture/design.md): authority and policies, revisions, the access model, schema, search and rejected alternatives.
 - [Configuration](docs/reference/configuration.md): every `KH_*` variable, every `kh.yaml` key, `kh setup`.
+- [Open WebUI guide](docs/guides/open-webui.md): connect Open WebUI to the hub, citations, permissions, limits and troubleshooting.
+- [AI consumption architecture](docs/architecture/ai-consumption.md): current state, tool contracts, sequence diagrams, security and governance of AI consumers.
 - [Runbook](docs/guides/runbook.md): routine tasks, alerts, moves, restore, rotation and releasing.
 - [Admin panel](docs/guides/runbook.md#admin-panel): first start, the admin application on its own host name, how a change reaches the hub and what to do when something fails.
 - [Document processing](docs/guides/document-processing.md): PDFs, Office files, HTML and images: formats, pipeline, quality rules, citations, reprocessing and limits.

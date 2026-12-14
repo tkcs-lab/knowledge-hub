@@ -64,6 +64,7 @@ async def test_clean_database(ctx, fresh_db):
     got = await _checks(ctx)
     assert got["database"]["status"] == "ok"
     assert got["queue"]["status"] == "ok"
+    assert got["mcp"]["status"] == "ok"
     assert got["migrations"]["status"] == "n/a"
 
 

@@ -74,6 +74,7 @@ class BearerResolver:
         if "kh:write" in scopes:
             tools |= WRITE_TOOLS
         audiences = self._membership.current().audiences_for_email(email, self._config.is_active)
+        audiences = self._config.audiences_for_client(audiences, getattr(access, "client_host", None))
         return (
             Caller(
                 sub=f"u:{email}",
@@ -82,6 +83,7 @@ class BearerResolver:
                 audiences=frozenset(audiences),
                 token_id=None,
                 tools=frozenset(tools),
+                client_id=access.client_id,
             ),
             "",
         )

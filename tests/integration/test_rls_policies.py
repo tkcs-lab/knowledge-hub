@@ -194,7 +194,8 @@ def test_definers_are_owned_by_migrator_with_a_pinned_search_path(fresh_db):
                 "SELECT pg_get_userbyid(p.proowner), p.prosecdef, p.proconfig FROM pg_proc p"
                 " JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'kh'"
                 " AND p.proname = %s", (fn,)).fetchall()
-            overloads = 2 if fn == "publish_revision" else 1   # 3 and 5 arguments (migration 0021)
+            # publish_revision: 3 and 5 arguments (0021); oauth_token_put: 9 and 10 arguments (0025)
+            overloads = 2 if fn in ("publish_revision", "oauth_token_put") else 1
             assert rows == [("kh_migrator", True, ["search_path=kh, pg_temp"])] * overloads, fn
         for fn in HELPERS:
             q = ("SELECT p.prosecdef, has_function_privilege(%s, p.oid, 'EXECUTE') FROM pg_proc p"

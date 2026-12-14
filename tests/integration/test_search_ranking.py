@@ -63,7 +63,7 @@ async def test_hit_fields_and_snippet(mcp_client, db):
     assert len(d["snippet"]) == 400 and d["snippet"].startswith("quokka")
     assert (d["authority"], d["title"], d["audience"], d["labels"]) == (
         "authoritative", "Quokka", "all", ["ember"])
-    assert (d["source_url"], d["occurred_at"], d["stale"], d["revision"]) == ("https://s/d", "", False, None)
+    assert (d["source_url"], d["occurred_at"], d["stale"], d["revision"]) == ("https://s/d", "", False, 1)
     assert (r["authority"], r["title"], r["source_url"], r["dataset_row"], r["revision"]) == (
         "unverified", "QR", "https://s/1", "", None)
     assert not {"tier", "repo", "path", "blob_sha"} & d.keys()

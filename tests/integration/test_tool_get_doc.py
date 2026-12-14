@@ -69,7 +69,12 @@ async def test_get_doc_returns_the_record_body_from_the_blob_store(mcp_client, s
         "replaced_by": "",
         "note": "",
         "row": "",
+        "hub_url": "",
+        "authority_rank": res.data["authority_rank"],
+        "lifecycle": "current",
+        "citation": "Rec all (record 2026-01-02)",
     }
+    assert isinstance(res.data["authority_rank"], int)
     assert "outdated_by" not in res.data
 
 
@@ -289,3 +294,82 @@ async def test_get_doc_carries_the_application_link(
         "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session})
     got = (await mcp_client.call(alice_all, "get_doc", {"id": ident})).data
     assert got["url"] == f"https://hub.example.test/doc/{res.document_id}"
+
+
+async def test_get_doc_read_budget_is_per_person(mcp_client, seeded_db, deps, caplog):
+    import json
+    import logging
+
+    from knowledge_hub.ratelimit import RateLimiter
+
+    deps.opens_limiter = RateLimiter(2, 3600)
+    ident = f"doc:{seeded_db['documents']['all']}"
+    for _ in range(2):
+        assert not (await mcp_client.call(alice_all, "get_doc", {"id": ident})).is_error
+    with caplog.at_level(logging.INFO, logger="knowledge_hub.audit"):
+        res = await mcp_client.call(alice_all, "get_doc", {"id": ident})
+    assert res.is_error and "read budget exceeded; retry in" in res.text
+    lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "knowledge_hub.audit"]
+    assert [(line["tool"], line["outcome"]) for line in lines] == [("get_doc", "budget")]
+    other = f"doc:{seeded_db['documents']['mgmt']}"  # bob holds mgmt, so his own bucket is untouched
+    assert not (await mcp_client.call(bob_mgmt, "get_doc", {"id": other})).is_error
+
+
+async def test_get_doc_read_budget_also_charges_dataset_rows(mcp_client, deps):
+    from knowledge_hub.ratelimit import RateLimiter
+
+    deps.opens_limiter = RateLimiter(2, 3600)
+    ident = "row:crm:00000000-0000-4000-8000-000000000001"
+    for _ in range(2):
+        res = await mcp_client.call(alice_all, "get_doc", {"id": ident})
+        assert res.is_error and "read budget" not in res.text
+    res = await mcp_client.call(alice_all, "get_doc", {"id": ident})
+    assert res.is_error and "read budget exceeded; retry in" in res.text
+
+
+async def test_get_doc_cuts_a_long_body_at_the_setting(mcp_client, seeded_db, blobs, fresh_db, deps):
+    deps.settings = deps.settings.model_copy(update={"mcp_max_body_bytes": 1024})
+    key = seeded_db["records"]["all"]
+    blobs.objects[f"records/{key}"] = (b"x" * 5000, "text/plain")
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        conn.execute("UPDATE kh.records SET blob_key = %s WHERE id = %s", (f"records/{key}", key))
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"rec:{key}"})
+    assert not res.is_error, res.text
+    assert len(res.data["body"]) == 1024 and res.data["truncated"] is True
+
+
+async def test_get_doc_answers_carry_the_citation_fields(mcp_client, seeded_db, blobs, deps, tmp_path):
+    session, secret = tmp_path / "session.key", tmp_path / "oidc.secret"
+    session.write_bytes(b"s" * 48)
+    secret.write_text("s")
+    deps.settings = deps.settings.model_copy(update={
+        "public_url": "https://hub.example.test", "oidc_issuer": "https://idp.example.test",
+        "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session})
+    key = seeded_db["documents"]["all"]
+    got = (await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{key}"})).data
+    assert got["hub_url"] == f"https://hub.example.test/read/doc:{key}"
+    assert isinstance(got["authority_rank"], int) and got["lifecycle"] == "current" and got["updated_at"]
+    assert got["citation"] == f"Doc all (rev 1) {got['hub_url']}"
+    rec = seeded_db["records"]["all"]
+    blobs.objects[f"records/{rec}"] = (b"body", "text/plain")
+    got = (await mcp_client.call(alice_all, "get_doc", {"id": f"rec:{rec}"})).data
+    assert got["hub_url"] == f"https://hub.example.test/read/rec:{rec}"
+    assert isinstance(got["authority_rank"], int) and got["lifecycle"] == "current"
+    assert "record 2026-01-02" in got["citation"] and "rev" not in got["citation"]
+
+
+async def test_get_doc_of_another_group_still_answers_not_found(mcp_client, seeded_db):
+    key = seeded_db["documents"]["mgmt"]
+    res = await mcp_client.call(dave_none, "get_doc", {"id": f"doc:{key}"})
+    assert res.is_error and NOT_FOUND in res.text
+
+
+async def test_get_doc_rec_with_section_does_not_spend_the_budget(mcp_client, seeded_db, deps):
+    from knowledge_hub.ratelimit import RateLimiter
+
+    deps.opens_limiter = RateLimiter(1, 3600)
+    args = {"id": "rec:00000000-0000-0000-0000-000000000000", "section": "x"}
+    rec = await mcp_client.call(alice_all, "get_doc", args)
+    assert rec.is_error and "section" in rec.text
+    ident = f"doc:{seeded_db['documents']['all']}"
+    assert not (await mcp_client.call(alice_all, "get_doc", {"id": ident})).is_error
