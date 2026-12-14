@@ -66,17 +66,26 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if gh api "repos/$REPO/releases/tags/v$VERSION" --silent 2>/dev/null; then
+          err="$RUNNER_TEMP/gh.err"
+          if gh api "repos/$REPO/releases/tags/v$VERSION" --silent 2>"$err"; then
             echo "v$VERSION is already released: bump the version"
             exit 1
+          elif ! grep -q "HTTP 404" "$err"; then
+            cat "$err" >&2
+            echo "cannot tell whether v$VERSION is released: stopping"
+            exit 1
           fi
-          if ref=$(gh api "repos/$REPO/git/ref/tags/v$VERSION" --jq '.object.type + " " + .object.sha' 2>/dev/null); then
+          if ref=$(gh api "repos/$REPO/git/ref/tags/v$VERSION" --jq '.object.type + " " + .object.sha' 2>"$err"); then
             type="${ref%% *}"
             commit="${ref#* }"
             if [ "$type" = tag ]; then
               commit=$(gh api "repos/$REPO/git/tags/$commit" --jq .object.sha)
             fi
             [ "$commit" = "$SHA" ] || { echo "tag v$VERSION points at $commit, not $SHA"; exit 1; }
+          elif ! grep -q "HTTP 404" "$err"; then
+            cat "$err" >&2
+            echo "cannot read the tag v$VERSION: stopping"
+            exit 1
           fi
 
       - name: Require green checks on this commit
@@ -141,8 +150,9 @@ jobs:
           REF: ${{ needs.validate.outputs.converter_repository }}:fp-${{ needs.validate.outputs.fingerprint }}
         run: |
           set -euo pipefail
-          if docker buildx imagetools inspect --raw "$REF" >"$RUNNER_TEMP/index.json" 2>"$RUNNER_TEMP/inspect.err"; then
-            docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' >"$RUNNER_TEMP/manifest.json"
+          if docker buildx imagetools inspect "$REF" --format '{{json .Manifest}}' >"$RUNNER_TEMP/manifest.json" 2>"$RUNNER_TEMP/inspect.err"; then
+            digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$RUNNER_TEMP/manifest.json")
+            docker buildx imagetools inspect --raw "${REF%:*}@$digest" >"$RUNNER_TEMP/index.json"
             python3 scripts/release_metadata.py verify-index "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/manifest.json" | tee -a "$GITHUB_OUTPUT"
             echo "reusing the approved converter $REF" >>"$GITHUB_STEP_SUMMARY"
           elif grep -Eqi "not found|name unknown|manifest unknown" "$RUNNER_TEMP/inspect.err"; then
@@ -290,8 +300,9 @@ jobs:
           arm64=$(cat digests/converter-digest-arm64/digest-arm64)
           ref="$REPO:cand-$FP-$RUN"
           docker buildx imagetools create -t "$ref" "$REPO@$amd64" "$REPO@$arm64"
-          docker buildx imagetools inspect --raw "$ref" >"$RUNNER_TEMP/index.json"
           docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' >"$RUNNER_TEMP/manifest.json"
+          digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$RUNNER_TEMP/manifest.json")
+          docker buildx imagetools inspect --raw "$REPO@$digest" >"$RUNNER_TEMP/index.json"
           python3 scripts/release_metadata.py verify-index "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/manifest.json" \
             --expect "linux/amd64=$amd64" --expect "linux/arm64=$arm64" | tee -a "$GITHUB_OUTPUT"
 
@@ -415,8 +426,9 @@ jobs:
           DIGEST: ${{ steps.meta.outputs.converter_digest }}
         run: |
           set -euo pipefail
-          docker buildx imagetools inspect --raw "$HUB@$PUSHED" >"$RUNNER_TEMP/hub-index.json"
           docker buildx imagetools inspect "$HUB@$PUSHED" --format '{{json .Manifest}}' >"$RUNNER_TEMP/hub-manifest.json"
+          digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["digest"])' "$RUNNER_TEMP/hub-manifest.json")
+          docker buildx imagetools inspect --raw "$HUB@$digest" >"$RUNNER_TEMP/hub-index.json"
           python3 scripts/release_metadata.py verify-index "$RUNNER_TEMP/hub-index.json" "$RUNNER_TEMP/hub-manifest.json" \
             --platforms linux/arm64,linux/amd64
           for arch in arm64 amd64; do
@@ -531,8 +543,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh api "repos/$REPO/releases/tags/v$VERSION" --silent 2>/dev/null; then
+          err="$RUNNER_TEMP/gh.err"
+          if gh api "repos/$REPO/releases/tags/v$VERSION" --silent 2>"$err"; then
             echo "v$VERSION is already released"
+            exit 1
+          elif ! grep -q "HTTP 404" "$err"; then
+            cat "$err" >&2
+            echo "cannot tell whether v$VERSION is released: stopping"
             exit 1
           fi
 

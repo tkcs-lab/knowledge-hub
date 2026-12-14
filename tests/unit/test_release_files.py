@@ -166,3 +166,22 @@ def test_called_scripts_exist_and_subcommands_are_known(text):
         assert (ROOT / script).is_file(), script
     for script in ("release_tag.sh", "ci_distribution.sh"):
         assert f"scripts/{script}" in text
+
+
+def test_release_workflow_stops_on_gh_errors_other_than_404(text):
+    probes = [line for line in text.splitlines() if "gh api" in line and "releases/tags/v" in line]
+    assert len(probes) == 2
+    assert all("2>/dev/null" not in line for line in probes)
+    assert all('2>"$err"' in line for line in probes)
+    assert text.count('grep -q "HTTP 404"') >= 3
+
+
+
+def test_verify_index_reads_the_index_by_its_digest(text):
+    lines = text.splitlines()
+    raws = [i for i, line in enumerate(lines) if "imagetools inspect --raw" in line]
+    assert len(raws) == 3
+    for i in raws:
+        assert '@$digest"' in lines[i], lines[i]
+        before = "\n".join(lines[max(0, i - 3) : i])
+        assert "--format '{{json .Manifest}}'" in before

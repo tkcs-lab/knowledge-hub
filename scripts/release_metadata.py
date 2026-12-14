@@ -92,6 +92,11 @@ def problems(root: Path) -> list[str]:
         or len(set(platforms)) != len(platforms)
     ):
         found.append("components.json: platforms must be a non-empty list of linux/<arch>")
+    repository = conv["repository"]
+    if not isinstance(repository, str) or not re.fullmatch(
+        r"ghcr\.io/tkcs-lab/[a-z0-9][a-z0-9._/-]*", repository
+    ):
+        found.append("components.json: repository must be ghcr.io/tkcs-lab/<name>")
     epoch = conv["build_epoch"]
     if not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < 1:
         found.append("components.json: build_epoch must be a positive integer")
@@ -263,7 +268,12 @@ def main(argv: list[str]) -> int:
     elif args.command == "fingerprint":
         print(fingerprint(ROOT))
     elif args.command == "plan":
-        for key, value in release_plan(ROOT).items():
+        plan = release_plan(ROOT)
+        bad = [key for key, value in plan.items() if "\n" in value or "\r" in value or "," in value]
+        if bad:
+            print(f"release plan: {', '.join(bad)} must not contain a newline or a comma", file=sys.stderr)
+            return 1
+        for key, value in plan.items():
             print(f"{key}={value}")
     elif args.command == "verify-index":
         try:

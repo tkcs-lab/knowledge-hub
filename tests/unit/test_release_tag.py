@@ -96,6 +96,14 @@ def test_another_inspect_error_exits_1(env):
     assert not any(" create " in f" {c} " for c in calls(env))
 
 
+def test_an_error_that_merely_contains_not_found_is_not_a_missing_tag(env):
+    err = "ERROR: failed to authorize: credential helper not found in PATH"
+    r = run({**env, "FAKE_INSPECT_ERROR": err}, REPO, TAG, D1, "immutable")
+    assert r.returncode == 1
+    assert "credential helper" in r.stderr
+    assert not any(" create " in f" {c} " for c in calls(env))
+
+
 @pytest.mark.parametrize(
     "args",
     [
