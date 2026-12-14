@@ -119,6 +119,17 @@ async def _database(dsn: str) -> Check:
     return _check("database", "ok")
 
 
+async def _stale_chunks(dsn: str, model: str) -> int:
+    async with await psycopg.AsyncConnection.connect(dsn, autocommit=True, connect_timeout=5) as conn:
+        cur = await conn.execute(
+            "SELECT count(*) FROM kh.chunks"
+            " WHERE embedding IS NOT NULL AND embedding_model IS DISTINCT FROM %s",
+            (model,),
+        )
+        row = await cur.fetchone()
+    return int(row[0]) if row else 0
+
+
 async def run_status(
     settings: Settings,
     config: KhConfig,
@@ -131,6 +142,7 @@ async def run_status(
     steps: Mapping[str, Callable[[], Any]] | None = None,
     pending: Callable[[str], list[str]] | None = None,
     database: Callable[[], Awaitable[Check]] | None = None,
+    models: Callable[[], Awaitable[int]] | None = None,
 ) -> list[Check]:
     """The checks of plan 3.12, in order. The keyword arguments are test seams."""
     env = os.environ if env is None else env
@@ -213,6 +225,21 @@ async def run_status(
     async def embedding_external() -> Check:
         return parse_embed_result(env.get("KH_EMBED_CHECK_RESULT"))
 
+    async def embedding_models() -> Check:
+        if models is not None:
+            n = await models()
+        else:
+            n = await _stale_chunks(
+                superuser_dsn(settings, superuser_password or ""), settings.embed_model
+            )
+        if n == 0:
+            return _check("embedding-models", "ok", settings.embed_model)
+        return _check(
+            "embedding-models",
+            "warn",
+            f"{n} chunks were embedded with another model; run \"kh requeue-embeddings --stale-model\"",
+        )
+
     async def garage_check() -> Check:
         if garage is None:
             return _check("garage", "fail", "no Garage admin settings")
@@ -250,6 +277,7 @@ async def run_status(
         ("migrations", migrations),
         ("setup", setup),
         ("embedding-external", embedding_external) if external else ("embedding", embedding),
+        ("embedding-models", embedding_models),
         ("garage", garage_check),
         ("hub", hub),
         ("panel", panel),

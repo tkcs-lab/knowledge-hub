@@ -155,6 +155,14 @@ def _every_seconds(value: str) -> int:
     return seconds
 
 
+async def _requeue_stale_model(deps: Any) -> int:
+    from knowledge_hub.jobs.requeue import requeue_stale_model
+
+    records, documents = await requeue_stale_model(deps.indexer_pool, deps.settings.embed_model)
+    print(f"queued {records} embed_record jobs, {documents} index_document jobs (stale model)")
+    return 0
+
+
 async def _requeue(deps: Any) -> int:
     from knowledge_hub.jobs.requeue import requeue_embeddings
 
@@ -239,6 +247,12 @@ def main(argv: list[str] | None = None) -> int:
                 metavar="SECONDS",
                 help="repeat every SECONDS (60 to 604800) until SIGTERM",
             )
+        if name == "requeue-embeddings":
+            p.add_argument(
+                "--stale-model",
+                action="store_true",
+                help="queue records and documents whose chunks were embedded by another model",
+            )
     sub.add_parser("setup", help="plan or apply the deployment setup (kh setup --help)")
     sub.add_parser("distribution", help="the product bundle: render, secrets, versions")
     sub.add_parser("panel", help="run the admin panel (kh panel serve)")
@@ -264,6 +278,9 @@ def main(argv: list[str] | None = None) -> int:
 
             async def run(deps: Any) -> int:
                 return await _daily_every(deps, seconds)
+
+        if args.command == "requeue-embeddings" and args.stale_model:
+            run = _requeue_stale_model
 
         try:
             return asyncio.run(_with_deps(settings, config, run))
