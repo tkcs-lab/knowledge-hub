@@ -12,6 +12,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - None.
 - None.
+- conflict: CHANGELOG.md conflicted with p1 (both added an entry under Added); both entries kept.
 
 ## p3-converter-publish
 
