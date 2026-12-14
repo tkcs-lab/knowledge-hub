@@ -99,7 +99,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: p3-converter-publish: convert-release.yml build job holds packages: write and pushes images without the release environment (plan 3.15a: only after the release environment approval). Fix worker fix-1.
+- final: p13/p14: open-webui.md and shared-host.md claim that hub.oauth_scopes [kh:read] hides write tools from tools/list; the code only refuses them at call time. The orchestrator's own note to the p13/p14 workers repeated this wrong claim. Fix worker fix-2.
+- final: p11-oauth-readonly-scopes: exchange_refresh_token mints without clamping scopes to the configured set (plan 3.10 item 2 says the token mint clamps). Fix worker fix-3.
 
 ## Finishing
 
