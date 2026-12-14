@@ -49,7 +49,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p9-consumer-tests
 
-- pending
+- review: Diff reviewed against the brief: tests only, inside touches, no protected path, no production code changed; no required roles at implement_phase.
 
 ## p10-docs-new
 
