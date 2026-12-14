@@ -31,7 +31,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p6-stale-model-safety
 
-- pending
+- worker: also edited tests/unit/test_cli_rebuild.py (a CLI test for --stale-model) outside the touches list; scope disposition: accepted. CHANGELOG.md entry added.
+- None.
 
 ## p7-converter-enable-health
 
