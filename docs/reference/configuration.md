@@ -78,7 +78,7 @@ The browser application at `<KH_PUBLIC_URL>/`, its REST API under `/api/v1/` and
 |---|---|---|
 | `KH_SESSION_KEY_FILE` | none | File with the key that signs the session cookie `__Host-kh_session`, the flow cookie and the CSRF token; at least 32 bytes after stripping (`KH_SESSION_KEY_FILE must hold at least 32 bytes`, exit 2). Setting it turns the application on. A file of its own, never the panel's key. |
 | `KH_SESSION_MINUTES` | `480` | 15 to 720: lifetime of the session cookie. |
-| `KH_REVIEW_SESSION_MINUTES` | `60` | 5 to 60: how old a sign-in may be for a review decision; older answers 401 `reauth` and the application signs the person in again. |
+| `KH_REVIEW_SESSION_MINUTES` | `60` | 5 to 60: how old a sign-in may be for a review decision; older answers 401 `reauth` and the application signs the person in again. It is also the lifetime of the read page session (`__Host-kh_read`). |
 | `KH_ADMIN_URL` | none | `https://host` with no path: the panel's address, only to draw the "Administration" link (the product renders it from `panel.public_url`). |
 | `KH_WEBUI_DIR` | packaged `knowledge_hub/webui/dist` | Directory of the reader build; without a build `/` answers 503 "the web application is not built". |
 | `KH_DOWNLOAD_CONCURRENCY` | `4` | 1 to 32: original downloads (`/api/v1/documents/{id}/original`) at once; more answer 429. |
