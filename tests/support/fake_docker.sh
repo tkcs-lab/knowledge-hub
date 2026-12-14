@@ -5,12 +5,18 @@
 # FAKE_PG_DUMP_EXIT (exit code of pg_dump, default 0), FAKE_RENDER_EXIT (exit code of distribution render, default 0),
 # FAKE_OLLAMA_PULL (KH_OLLAMA_PULL in the rendered embed.env, default false), FAKE_EXPORT_VERSION, FAKE_PG_MAJOR (default 16), FAKE_CONVERTER_VERSION (adds converter_version to the exported VERSIONS.json) and FAKE_KHCTL_SRC (the khctl copied into the export) for
 # `distribution export`; pg_dump and pull log the target of $KHCTL_HOME/current.
+# FAKE_PS_WORKDIRS (lines `docker ps` prints, the working_dir labels of existing project containers) and
+# FAKE_RENDER_FAIL_IMAGE (a `distribution render` run with that image exits 2 while the deployment.yaml it reads
+# holds the line `new: key`, as a release does that does not know a newer key).
 echo "$*" >>"$FAKE_DOCKER_LOG"
 # FAKE_FAIL_MATCH: a substring of the argv; a call that holds it exits 1.
 [ -z "${FAKE_FAIL_MATCH:-}" ] || case " $* " in *"$FAKE_FAIL_MATCH"*) exit 1 ;; esac
 case "$1" in
   pull)
     echo "current-at-pull $(readlink "$KHCTL_HOME/current")" >>"$FAKE_DOCKER_LOG"
+    ;;
+  ps)
+    [ -z "${FAKE_PS_WORKDIRS:-}" ] || printf '%s\n' "$FAKE_PS_WORKDIRS"
     ;;
   info)
     echo "name=seccomp,profile=builtin"
@@ -43,7 +49,10 @@ case "$1" in
         rm -rf "$d"
         ;;
       *" distribution render"*)
-        cat >/dev/null
+        dep="$(tar -xOf - deployment.yaml 2>/dev/null || true)"
+        [ -z "${FAKE_RENDER_FAIL_IMAGE:-}" ] || case " $* " in
+          *" $FAKE_RENDER_FAIL_IMAGE "*) [ "${dep#*new: key}" = "$dep" ] || { echo "deployment.yaml: unknown key" >&2; exit 2; } ;;
+        esac
         [ "${FAKE_RENDER_EXIT:-0}" = 0 ] || { echo "deployment.yaml: invalid" >&2; exit "$FAKE_RENDER_EXIT"; }
         d="$(mktemp -d)"
         for f in hub panel directory jobs init convert embed; do

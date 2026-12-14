@@ -2,17 +2,23 @@
 # khctl: the Knowledge Hub host command (plan 112, 3.11). POSIX sh, run as root.
 #
 # Environment (none of them is a secret):
-#   KHCTL_HOME   install directory, default /opt/knowledge-hub
+#   KHCTL_HOME   install directory, default: the directory that holds khctl and releases/, else /opt/knowledge-hub
 #   KHCTL_IMAGE  hub image reference replacing the release image (CI and tests only)
 #   KHCTL_TEST=1 TEST ONLY: without it the two hooks below are ignored
 #   KHCTL_UID    TEST ONLY: replaces `id -u` in the root check
 #   KHCTL_CHOWN  TEST ONLY: replaces `chown` (default chown)
 set -eu
 
-H="${KHCTL_HOME:-/opt/knowledge-hub}"
+SELF_DIR="$(cd -P "$(dirname "$0")" && pwd)"
+# default_home: the directory two levels above SELF_DIR (<home>/releases/<version>) when it holds releases/.
+default_home() {
+  d="$(dirname "$(dirname "$SELF_DIR")")"
+  case "$SELF_DIR" in */releases/*) [ ! -d "$d/releases" ] || { echo "$d"; return; } ;; esac
+  echo /opt/knowledge-hub
+}
+H="${KHCTL_HOME:-$(default_home)}"
 [ "${KHCTL_TEST:-}" = 1 ] || { KHCTL_UID=""; KHCTL_CHOWN=""; }
 CHOWN="${KHCTL_CHOWN:-chown}"
-SELF_DIR="$(cd -P "$(dirname "$0")" && pwd)"
 HUB_UID=10001
 
 GENERATED_SECRETS="pg_superuser_password:password pg_kh_migrator:password pg_kh_app:password
@@ -42,13 +48,9 @@ version_key() {
   sed -n "s/^ *\"$2\": *\"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$1"
 }
 
-compose() {
-  docker compose --project-directory "$H" -f "$H/current/compose.yaml" --env-file "$H/generated/compose.env" "$@"
-}
+compose() { docker compose --project-directory "$H" -f "$H/current/compose.yaml" --env-file "$H/generated/compose.env" "$@"; }
 
-init_run() {
-  compose run --rm -T kh-init distribution "$@"
-}
+init_run() { compose run --rm -T kh-init distribution "$@"; }
 
 # cleanup (EXIT trap): restarts stopped writers, removes work files and the lock.
 cleanup() {
@@ -78,10 +80,7 @@ lock() {
   trap 'exit 1' HUP INT TERM
 }
 
-unlock() {
-  rm -rf "$H/.khctl.lock"
-  trap - EXIT
-}
+unlock() { rm -rf "$H/.khctl.lock"; trap - EXIT; }
 
 usage() {
   cat <<'USAGE'
@@ -120,22 +119,25 @@ preconditions() {
   esac
 }
 
-# render_to <directory>: renders deployment.yaml and config/kh.yaml into <directory> (plan 3.6).
-render_to() {
+# render_try <directory>: renders deployment.yaml and config/kh.yaml into <directory> (plan 3.6); returns 2 on failure.
+render_try() {
   [ -f "$H/deployment.yaml" ] && [ -f "$H/config/kh.yaml" ] ||
-    die 2 "khctl: $H/deployment.yaml or $H/config/kh.yaml is missing; run khctl setup"
+    { echo "khctl: $H/deployment.yaml or $H/config/kh.yaml is missing; run khctl setup" >&2; return 2; }
   rm -rf "$1" "$1.tar"
   mkdir -m 700 "$1"
   if ! tar -C "$H" -cf - deployment.yaml config/kh.yaml |
     docker run --rm -i --network none "$(release_image)" distribution render \
       ${KHCTL_IMAGE:+--image "$KHCTL_IMAGE"} >"$1.tar"; then
     rm -rf "$1" "$1.tar"
-    die 2 "khctl: rendering the configuration failed; see the lines above"
+    echo "khctl: rendering the configuration failed; see the lines above" >&2
+    return 2
   fi
   tar -C "$1" -xf "$1.tar"
   rm -f "$1.tar"
   $CHOWN -R 0:0 "$1"
 }
+
+render_to() { render_try "$1" || exit 2; }
 
 render() {
   render_to "$H/generated.new"
@@ -165,9 +167,7 @@ ensure_secret() {
   mv "$tmp" "$H/secrets/$1"
 }
 
-volume_exists() {
-  docker volume inspect "$1" >/dev/null 2>&1
-}
+volume_exists() { docker volume inspect "$1" >/dev/null 2>&1; }
 
 check_lost_secrets() {
   for entry in $GENERATED_SECRETS; do
@@ -277,6 +277,9 @@ setup_tail() {
 cmd_setup() {
   lock
   mkdir -p "$H"
+  other="$(docker ps -a --filter label=com.docker.compose.project=knowledge-hub \
+    --format '{{.Label "com.docker.compose.project.working_dir"}}' | grep -v -x -e '' -e "$H" -e "$H/current" | sed -n 1p || true)"
+  [ -z "$other" ] || die 2 "khctl: another install of project knowledge-hub runs from $other; one install per host"
   ensure_current
   ensure_dirs
   same_fs "$H/config"
@@ -307,31 +310,18 @@ cmd_setup() {
   setup_tail
 }
 
-cmd_up() {
-  render
-  compose up -d --wait --remove-orphans
-}
+cmd_up() { render; compose up -d --wait --remove-orphans; }
 
-cmd_down() {
-  [ -f "$H/generated/compose.env" ] || render
-  compose down --remove-orphans
-}
+cmd_down() { [ -f "$H/generated/compose.env" ] || render; compose down --remove-orphans; }
 
-cmd_status() {
-  render
-  run_status "$@"
-}
+cmd_status() { render; run_status "$@"; }
 
-cmd_logs() {
-  [ -f "$H/generated/compose.env" ] || die 2 "khctl: nothing to show; run khctl setup first"
-  compose logs --tail 200 "$@"
-}
+cmd_logs() { [ -f "$H/generated/compose.env" ] || die 2 "khctl: nothing to show; run khctl setup first"; compose logs --tail 200 "$@"; }
 
 cmd_config_check() {
   [ "${1:-}" = check ] || die 2 "usage: khctl config check"
-  tmp="$H/generated.check"
-  render_to "$tmp"
-  rm -rf "$tmp"
+  render_to "$H/generated.check"
+  rm -rf "$H/generated.check"
   echo "config: ok"
 }
 
@@ -345,29 +335,24 @@ cmd_reset() {
 # writers: the enabled services that write to the database or the bucket.
 writers() {
   w="knowledge-hub"
-  if profile_on panel; then w="$w knowledge-hub-panel"; fi
-  if profile_on directory; then w="$w knowledge-hub-directory"; fi
+  ! profile_on panel || w="$w knowledge-hub-panel"
+  ! profile_on directory || w="$w knowledge-hub-directory"
   echo "$w knowledge-hub-jobs"
 }
 
-stop_writers() {
-  compose stop knowledge-hub knowledge-hub-panel knowledge-hub-directory knowledge-hub-jobs
-}
+stop_writers() { compose stop knowledge-hub knowledge-hub-panel knowledge-hub-directory knowledge-hub-jobs; }
 
 # make_work <stamp>: the work directory backups/.work-<stamp>, owned by the hub user.
 make_work() {
-  mkdir -p "$H/backups"
-  WORK="$H/backups/.work-$1"
-  rm -rf "$WORK"
-  mkdir -m 700 "$WORK"
+  mkdir -p "$H/backups"; WORK="$H/backups/.work-$1"
+  rm -rf "$WORK"; mkdir -m 700 "$WORK"
   $CHOWN "$HUB_UID:$HUB_UID" "$WORK"
   chmod 0700 "$WORK"
 }
 
 # work_run <stamp> <command> [args]: kh-init distribution <command> --dir /work/<stamp> with the work directory mounted.
 work_run() {
-  stamp="$1"
-  shift
+  stamp="$1"; shift
   compose run --rm -T -v "$WORK:/work/$stamp" kh-init distribution "$1" --dir "/work/$stamp" </dev/null
 }
 
@@ -492,13 +477,14 @@ cmd_upgrade() {
   nc="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" converter_version)"
   [ -z "$nc" ] || [ "$nc" = null ] || [ "$nc" = "$oc" ] ||
     echo "khctl: the converter changes from ${oc:-none} to $nc; run \"kh reprocess\" as docs/guides/runbook.md says"
-  rm -rf "$H/releases/$target"
-  mv "$NEW_REL/releases/$target" "$H/releases/$target"; mv "$NEW_REL/khctl" "$H/khctl"
+  embedding_managed || KH_IMAGE="$UPGRADE_IMAGE" embed_check ||
+    die 1 "upgrade: the external embedding service is not ready for $target; see the line above"
+  rm -rf "$H/releases/$target"; mv "$NEW_REL/releases/$target" "$H/releases/$target"; mv "$NEW_REL/khctl" "$H/khctl"
   rm -rf "$NEW_REL" "$H/generated.check"; UPGRADE_IMAGE=""
   do_backup -pre-upgrade
   printf '%s\n%s\n' "$cur" "$H/backups/$name.tar.gz" >"$H/.previous"
   ln -s "releases/$target" "$H/current.new"; mv -T "$H/current.new" "$H/current"
-  unlock
+  unlock; export KHCTL_HOME="$H"
   exec "$H/current/khctl" setup
 }
 
@@ -510,10 +496,19 @@ cmd_rollback() {
   archive="$(sed -n 2p "$H/.previous")"
   [ -d "$H/releases/$prev" ] && [ -f "$archive" ] ||
     die 2 "khctl: release $prev or archive $archive from .previous is missing"
-  ln -s "releases/$prev" "$H/current.new"
-  mv -T "$H/current.new" "$H/current"
+  UPGRADE_IMAGE="${KHCTL_IMAGE:-ghcr.io/tkcs-lab/knowledge-hub:$prev}"
+  if render_try "$H/generated.check" 2>/dev/null; then rm -rf "$H/generated.check"; else
+    rm -f "$H/deployment.yaml.rollback"
+    (umask 077 && tar -xzf "$archive" -O --wildcards '*reference/deployment.yaml' >"$H/deployment.yaml.rollback") 2>/dev/null &&
+      [ -s "$H/deployment.yaml.rollback" ] || { rm -f "$H/deployment.yaml.rollback"; die 2 "khctl: release $prev rejects deployment.yaml and $archive holds no reference/deployment.yaml"; }
+    mv "$H/deployment.yaml" "$H/deployment.yaml.before-rollback"
+    mv "$H/deployment.yaml.rollback" "$H/deployment.yaml"
+    echo "khctl: release $prev rejects the current deployment.yaml; restored the pre-upgrade one, the current one is deployment.yaml.before-rollback"
+  fi
+  UPGRADE_IMAGE=""
+  ln -s "releases/$prev" "$H/current.new"; mv -T "$H/current.new" "$H/current"
   mv -f "$H/.previous" "$H/.previous.used"
-  unlock
+  unlock; export KHCTL_HOME="$H"
   exec "$H/current/khctl" restore "$archive" --yes
 }
 

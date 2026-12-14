@@ -70,6 +70,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Changed
 
+- `khctl` finds its install directory from its own location (the directory that holds `releases/`), `KHCTL_HOME` still wins, `/opt/knowledge-hub` is the fallback; `khctl setup` refuses a second install of project `knowledge-hub` on one host; `khctl rollback` swaps in the pre-upgrade `deployment.yaml` (keeping `deployment.yaml.before-rollback`) when the previous release rejects the current one; in external mode `khctl upgrade` checks the embedding service first (plan 118, p9).
 - Search hits now carry the published revision number (plan 116).
 - The panel serves the admin build of the web application instead of its own static pages (plan 115): `admin.html` on every admin route, `/assets/` without a session, `/branding/` and `GET /api/ui/config`; the Hub keys page reads `kh.api_keys` over the migrator connection, so the migrator password file is no longer used only for the migrations check.
 - Index jobs carry a lease (`claimed_at`, `lease_until`, migration 0018) that the worker extends while it runs: a job whose worker died is claimed again without admin action, and `reclaim_stuck` uses the lease. A worker can be limited to job kinds or exclude some, and the new `process_revision` kind has its own lane (the main lane skips it). `kh.revision_digest` covers the content type (#111).
