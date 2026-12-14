@@ -315,6 +315,18 @@ async def test_get_doc_read_budget_is_per_person(mcp_client, seeded_db, deps, ca
     assert not (await mcp_client.call(bob_mgmt, "get_doc", {"id": other})).is_error
 
 
+async def test_get_doc_read_budget_also_charges_dataset_rows(mcp_client, deps):
+    from knowledge_hub.ratelimit import RateLimiter
+
+    deps.opens_limiter = RateLimiter(2, 3600)
+    ident = "row:crm:00000000-0000-4000-8000-000000000001"
+    for _ in range(2):
+        res = await mcp_client.call(alice_all, "get_doc", {"id": ident})
+        assert res.is_error and "read budget" not in res.text
+    res = await mcp_client.call(alice_all, "get_doc", {"id": ident})
+    assert res.is_error and "read budget exceeded; retry in" in res.text
+
+
 async def test_get_doc_cuts_a_long_body_at_the_setting(mcp_client, seeded_db, blobs, fresh_db, deps):
     deps.settings = deps.settings.model_copy(update={"mcp_max_body_bytes": 1024})
     key = seeded_db["records"]["all"]
