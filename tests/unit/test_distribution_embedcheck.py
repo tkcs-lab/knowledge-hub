@@ -129,6 +129,14 @@ async def test_malformed_bodies_fail_the_check():
     assert (await run(httpx.MockTransport(embed_list)))["status"] == "fail"
 
 
+async def test_reported_digest_is_sanitised():
+    hostile = "aaa\x1b[31m\nforged" + "z" * 100
+    transport, _ = server([{"name": "bge-m3", "digest": hostile}])
+    detail = (await run(transport, digest="bbb"))["detail"]
+    assert "\x1b" not in detail and "\n" not in detail
+    assert len(detail) < 200
+
+
 @pytest.fixture
 def env(monkeypatch):
     for name in ("KH_OLLAMA_URL", "KH_EMBED_MODEL", "KH_OLLAMA_PULL", "KH_EMBED_MODEL_DIGEST"):

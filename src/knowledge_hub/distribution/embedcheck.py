@@ -30,6 +30,11 @@ def _same_digest(actual: str, expected: str) -> bool:
     return long_.startswith(short)
 
 
+def _printable(value: str) -> str:
+    """A reported digest as safe text: only hex and ``sha256:``, cut at 71 characters."""
+    return re.sub(r"[^0-9A-Za-z:]", "?", value)[:71]
+
+
 def _fail(detail: str) -> dict[str, str]:
     return _result("fail", detail)
 
@@ -85,7 +90,7 @@ async def check(
                 actual = str((entry or {}).get("digest", ""))
                 if not _same_digest(actual, digest):
                     return _fail(
-                        f"model {model} on {url} has digest {actual}, expected {digest}: "
+                        f"model {model} on {url} has digest {_printable(actual)}, expected {digest}: "
                         "the model was replaced"
                     )
             response = await client.post("/api/embed", json={"model": model, "input": _PROBE_TEXT})
