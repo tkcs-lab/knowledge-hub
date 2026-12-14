@@ -14,7 +14,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-converter-publish
 
-- pending
+- None.
+- review: The worker added no changelog entry because the phase does not touch it; a later phase writes the entry.
 
 ## p4-embedding-compose-khctl
 
