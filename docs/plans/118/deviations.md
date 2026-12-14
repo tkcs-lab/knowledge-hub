@@ -106,4 +106,6 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: scope disposition: the one out-of-scope path (tests/unit/test_cli_rebuild.py, p6) is accepted and still in the final diff
+- final: fix round: 22 fixed, 7 declined (F10 scope fallback keeps the configured scopes; F18 no action SHA is available offline; F19 hashes need the network and change the pinned inputs hash; F23 unfolding khctl would exceed the 560-line cap; F25 the render container has no cpu limit; F26 capping outage retries changes the designed outage behaviour; F27 the pins check exits 1 by design until the digest is pinned)
+- final: the dod roles ran after the fix worker started: the orchestrator sent the reflektor findings (F23..F29) to the running worker as an addendum instead of waiting. The full pytest suite could not run here (no pgvector); it first runs in CI on the pull request.
