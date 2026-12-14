@@ -303,6 +303,13 @@ Knowledge Hub is released with one operation, described in [Release architecture
 2. **Start the release.** `/tld:release` dispatches `.github/workflows/release.yml` on `main` with `dry_run` true first, and with `dry_run` false when the dry run is green. You can also dispatch `release` from Actions yourself.
 3. **Approve once.** The `publish` job waits for your approval of the `release` environment (Actions, the run, "Review deployments"). Nothing else needs an approval and nothing is committed to the repository afterwards. Before you approve, read the converter line of the summary: `reusing the approved converter` means the image was found under the registry tag `fp-<fingerprint>`, and that tag is trusted only as far as write access to the repository and to the packages is trusted, because registry tags are mutable and the offline self-test shows that the image runs, not where it came from. The owner accepted this residual risk; attestation of the converter digest is a possible later hardening.
 
+**One-time setup of the release.** The design relies on these settings in GitHub:
+
+- The `release` environment allows deployments only from `main`.
+- `TLD_RELEASE_TOKEN` is an environment secret of `release`, not a repository secret.
+- The environment requires the owner as reviewer.
+- Write access to the `knowledge-hub-convert` and `knowledge-hub` packages is limited to this repository's release workflow, where GitHub allows it.
+
 **What the dry run shows.** It pushes nothing, tags nothing and creates no release. The summary of `release-converter-resolve` says `reusing the approved converter <image>` when the converter inputs are unchanged, or `no approved converter for these inputs: building one`. The converter jobs, `release-hub` and `release-product-test` must be green; `release-converter-candidate` and `release-publish` are skipped. When no approved converter exists the product test runs with the converter off.
 
 **What the release shows.** The same jobs push the converter candidate and the hub image by digest and run the installed-product test with the converter enabled, which checks that `khctl version` names the source commit and the converter digest. After your approval `release-publish` tags the images, creates the tag `vX.Y.Z` and a draft GitHub release with all assets, compares the assets, and publishes the draft as its last step. The notes are the changelog section plus an Images block with the pinned hub and converter images, the converter fingerprint and the source commit.
