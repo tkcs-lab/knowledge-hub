@@ -207,3 +207,12 @@ def test_kh_convert_has_a_health_check():
     assert "/v1/info" in cmd
     assert "kh_convert_token" in cmd
     assert (hc["interval"], hc["timeout"], hc["retries"], hc["start_period"]) == ("30s", "20s", 3, "60s")
+
+
+def test_resource_limits_are_templated():
+    services = _compose()["services"]
+    assert services["knowledge-hub"]["mem_limit"] == "${KH_HUB_MEMORY}"
+    assert services["postgres"]["mem_limit"] == "${KH_POSTGRES_MEMORY}"
+    assert services["garage"]["mem_limit"] == "${KH_GARAGE_MEMORY}"
+    assert services["kh-convert"]["cpus"] == "${KH_CONVERTER_CPUS}"
+    assert "cpus: 6" not in (BUNDLE / "compose.yaml").read_text()

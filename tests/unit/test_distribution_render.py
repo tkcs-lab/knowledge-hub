@@ -308,3 +308,31 @@ def test_converter_enabled_without_a_published_image(monkeypatch):
     )
     custom = render(dep("converter: {image: 'kh-convert:1.0.0'}\n"), kh())
     assert env(custom, "compose.env")["KH_CONVERTER_IMAGE"] == "kh-convert:1.0.0"
+
+
+def test_resource_limits_default_and_custom():
+    base = env(render(dep(), kh()), "compose.env")
+    keys = ("KH_HUB_MEMORY", "KH_POSTGRES_MEMORY", "KH_GARAGE_MEMORY", "KH_CONVERTER_CPUS")
+    assert [base[k] for k in keys] == ["3g", "2g", "512m", "4.0"]
+    custom = env(
+        render(
+            dep("resources: {hub_memory: 4g, postgres_memory: 3g, garage_memory: 1g, converter_cpus: 2.5}\n"),
+            kh(),
+        ),
+        "compose.env",
+    )
+    assert (custom["KH_HUB_MEMORY"], custom["KH_POSTGRES_MEMORY"], custom["KH_GARAGE_MEMORY"]) == (
+        "4g", "3g", "1g",
+    )  # fmt: skip
+    assert custom["KH_CONVERTER_CPUS"] == "2.5"
+
+
+def test_converter_cpus_above_host_refused_only_with_converter(monkeypatch):
+    monkeypatch.setattr("os.cpu_count", lambda: 2)
+    monkeypatch.setattr(versions, "CONVERT_IMAGE", "kh-convert:1.0.0")
+    res = "resources: {converter_cpus: 3}\n"
+    render(dep(res), kh())
+    for conv in ("converter: {enabled: true}\n", "converter: {image: 'kh-convert:1.0.0'}\n"):
+        with pytest.raises(DeploymentError) as exc:
+            render(dep(conv + res), kh())
+        assert str(exc.value) == "deployment.yaml: resources.converter_cpus exceeds the CPUs of this host"

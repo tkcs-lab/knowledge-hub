@@ -38,6 +38,10 @@ embedding:
 resources:
   ollama_memory: 3g
   converter_memory: 7g
+  hub_memory: 3g                # memory ceiling of the hub container
+  postgres_memory: 2g           # memory ceiling of PostgreSQL; must exceed postgres_shared_buffers
+  garage_memory: 512m           # memory ceiling of the object store
+  converter_cpus: 4.0           # CPU ceiling of the converter, 0.5..64, not above this host's CPUs
   postgres_shared_buffers: 256MB
 backup:
   keep: 7                       # 1..365 archives kept in backups/ (pre-upgrade archives are never deleted)
