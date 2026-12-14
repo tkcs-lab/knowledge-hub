@@ -116,7 +116,11 @@ def problems(root: Path) -> list[str]:
             prefix = src.rstrip("/") + "/"
             if src not in files and not any(f.startswith(prefix) for f in files):
                 found.append(f"components.json: {dockerfile} COPY source {src} is not covered by an input")
-    pin = DOCLING_RE.search((root / REQUIREMENTS).read_text(encoding="utf-8"))
+    requirements = root / REQUIREMENTS
+    if not requirements.is_file():
+        found.append(f"{REQUIREMENTS.as_posix()} is missing")
+        return found
+    pin = DOCLING_RE.search(requirements.read_text(encoding="utf-8"))
     pinned = pin.group(1) if pin else "unpinned"
     if conv["docling"] != pinned:
         found.append(
@@ -173,8 +177,12 @@ INDEX_TYPES = {
 }
 
 
-def verify_index(index: dict, manifest: dict, platforms: list[str], expect: dict[str, str]) -> str:
-    """Check a raw image index against the declared platforms; return the index digest."""
+def verify_index(
+    index: dict, manifest: dict, platforms: list[str], expect: dict[str, str], raw: bytes | None = None
+) -> str:
+    """Check a raw image index against the declared platforms; return the index digest.
+
+    With `raw` (the bytes the index was read as), the sha256 of those bytes must equal the digest."""
     if not isinstance(index, dict) or index.get("mediaType") not in INDEX_TYPES:
         raise ValueError("not an image index")
     entries = index.get("manifests") or []
@@ -191,6 +199,10 @@ def verify_index(index: dict, manifest: dict, platforms: list[str], expect: dict
     digest = manifest.get("digest", "") if isinstance(manifest, dict) else ""
     if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
         raise ValueError(f"unexpected digest: {digest}")
+    if raw is not None:
+        actual = "sha256:" + hashlib.sha256(raw).hexdigest()
+        if actual != digest:
+            raise ValueError(f"index bytes are {actual}, expected {digest}")
     return digest
 
 
@@ -281,9 +293,10 @@ def main(argv: list[str]) -> int:
                 args.platforms.split(",") if args.platforms else _components(ROOT)["converter"]["platforms"]
             )
             expect = dict(item.split("=", 1) for item in args.expect)
-            index = json.loads(Path(args.index).read_text(encoding="utf-8"))
+            raw = Path(args.index).read_bytes()
+            index = json.loads(raw)
             manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
-            print(f"digest={verify_index(index, manifest, platforms, expect)}")
+            print(f"digest={verify_index(index, manifest, platforms, expect, raw)}")
         except ValueError as exc:
             print(exc, file=sys.stderr)
             return 1

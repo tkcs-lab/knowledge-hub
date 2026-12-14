@@ -308,7 +308,8 @@ Knowledge Hub is released with one operation, described in [Release architecture
 - The `release` environment allows deployments only from `main`.
 - `TLD_RELEASE_TOKEN` is an environment secret of `release`, not a repository secret.
 - The environment requires the owner as reviewer.
-- Write access to the `knowledge-hub-convert` and `knowledge-hub` packages is limited to this repository's release workflow, where GitHub allows it.
+- Package write access is set per repository, not per workflow: in the settings of each of the `knowledge-hub-convert` and `knowledge-hub` packages, this repository has write access, and no other repository or person has it beyond what you accept. GitHub cannot limit it to one workflow.
+- `main` has branch protection, and the tags `v*` have a tag ruleset (no deletion, no update, creation only by the release token), so a released tag cannot move.
 
 **What the dry run shows.** It pushes nothing, tags nothing and creates no release. The summary of `release-converter-resolve` says `reusing the approved converter <image>` when the converter inputs are unchanged, or `no approved converter for these inputs: building one`. The converter jobs, `release-hub` and `release-product-test` must be green; `release-converter-candidate` and `release-publish` are skipped. When no approved converter exists the product test runs with the converter off.
 

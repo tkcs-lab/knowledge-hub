@@ -104,6 +104,20 @@ def test_an_error_that_merely_contains_not_found_is_not_a_missing_tag(env):
     assert not any(" create " in f" {c} " for c in calls(env))
 
 
+def test_not_found_of_another_ref_is_not_a_missing_tag(env):
+    err = "ERROR: ghcr.io/x/other:fp-abc: not found"
+    r = run({**env, "FAKE_INSPECT_ERROR": err}, REPO, TAG, D1, "immutable")
+    assert r.returncode == 1
+    assert not any(" create " in f" {c} " for c in calls(env))
+
+
+@pytest.mark.parametrize("err", ["ERROR: manifest unknown", "ERROR: name unknown: repository"])
+def test_registry_codes_are_a_missing_tag(env, err):
+    r = run({**env, "FAKE_INSPECT_ERROR": err}, REPO, TAG, D1, "immutable")
+    assert r.returncode == 1  # the fake keeps failing after create: only the match is under test
+    assert any(" create " in f" {c} " for c in calls(env))
+
+
 @pytest.mark.parametrize(
     "args",
     [
