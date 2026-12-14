@@ -97,7 +97,7 @@ class ToolCall:
     caller: Caller
     deps: Deps
     events: list[UsageEvent] = field(default_factory=list)
-    budget: bool = True
+    budget: bool = False  # only the MCP guard turns the get_doc opens budget on
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -181,7 +181,7 @@ def tool_guard(name: str, deps: Deps) -> Callable[[_Tool], _Tool]:
             ids: list[str] = []
             try:
                 async with caller_tx(deps.app_pool, caller) as conn:
-                    result = await fn(ToolCall(conn, caller, deps, events), **kwargs)
+                    result = await fn(ToolCall(conn, caller, deps, events, budget=True), **kwargs)
             except KhError as exc:
                 outcome = "budget" if exc.code == "read_budget" else "error"
                 await write_events(deps, caller, events)

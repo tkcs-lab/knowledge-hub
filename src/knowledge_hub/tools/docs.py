@@ -350,6 +350,8 @@ async def get_doc(call: ToolCall, id: str, section: str = "") -> dict[str, Any]:
     if parsed is None:
         raise kh_error("bad_get_id", errors.BAD_GET_ID)
     kind, key = parsed
+    if kind != "doc" and section:
+        raise kh_error("bad_arg", errors.BAD_ARG, name="section")
     limiter = call.deps.opens_limiter
     if call.budget and limiter is not None:
         allowed, retry = limiter.allow(call.caller.sub, time.monotonic())
@@ -357,8 +359,6 @@ async def get_doc(call: ToolCall, id: str, section: str = "") -> dict[str, Any]:
             raise kh_error("read_budget", errors.READ_BUDGET, n=retry)
     if kind == "doc":
         return await _get_document(call, key, section)
-    if section:
-        raise kh_error("bad_arg", errors.BAD_ARG, name="section")
     row = await _one(call, _REC_SQL, key)
     call.events.append(UsageEvent.opened(f"rec:{row['id']}"))
     body, cut = await _record_body(call, row)

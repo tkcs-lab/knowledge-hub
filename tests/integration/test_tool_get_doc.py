@@ -344,3 +344,14 @@ async def test_get_doc_of_another_group_still_answers_not_found(mcp_client, seed
     key = seeded_db["documents"]["mgmt"]
     res = await mcp_client.call(dave_none, "get_doc", {"id": f"doc:{key}"})
     assert res.is_error and NOT_FOUND in res.text
+
+
+async def test_get_doc_rec_with_section_does_not_spend_the_budget(mcp_client, seeded_db, deps):
+    from knowledge_hub.ratelimit import RateLimiter
+
+    deps.opens_limiter = RateLimiter(1, 3600)
+    args = {"id": "rec:00000000-0000-0000-0000-000000000000", "section": "x"}
+    rec = await mcp_client.call(alice_all, "get_doc", args)
+    assert rec.is_error and "section" in rec.text
+    ident = f"doc:{seeded_db['documents']['all']}"
+    assert not (await mcp_client.call(alice_all, "get_doc", {"id": ident})).is_error
