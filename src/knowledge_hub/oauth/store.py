@@ -36,6 +36,7 @@ class TokenRow:
     resource: str
     expires_at: datetime
     used_at: datetime | None
+    client_host: str | None
 
 
 class OAuthStore:
@@ -117,9 +118,10 @@ class OAuthStore:
         scopes: list[str],
         resource: str,
         expires_at: datetime,
+        client_host: str | None = None,
     ) -> None:
         await self._scalar(
-            "SELECT kh.oauth_token_put(%s, %s, %s::uuid, %s, %s, %s, %s::text[], %s, %s)",
+            "SELECT kh.oauth_token_put(%s, %s, %s::uuid, %s, %s, %s, %s::text[], %s, %s, %s)",
             (
                 token_hash,
                 kind,
@@ -130,11 +132,12 @@ class OAuthStore:
                 list(scopes),
                 resource,
                 expires_at,
+                client_host,
             ),
         )
 
     async def token_get(self, token_hash: bytes, kind: str) -> TokenRow | None:
-        row = await self._one("SELECT * FROM kh.oauth_token_get(%s, %s)", (token_hash, kind))
+        row = await self._one("SELECT * FROM kh.oauth_token_get_v2(%s, %s)", (token_hash, kind))
         return None if row is None else TokenRow(*row)
 
     async def refresh_use(self, token_hash: bytes, grace_seconds: int) -> str:

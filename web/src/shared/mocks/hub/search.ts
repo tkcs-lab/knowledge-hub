@@ -23,6 +23,10 @@ export const records: Record_[] = [
     replaced_by: null,
     row: "",
     written_by: "sync",
+    hub_url: "",
+    authority_rank: 1,
+    lifecycle: "current",
+    citation: "record",
   },
   {
     id: "rec:00000000-0000-4000-9000-000000000002",
@@ -41,6 +45,10 @@ export const records: Record_[] = [
     replaced_by: null,
     row: "",
     written_by: "sync",
+    hub_url: "",
+    authority_rank: 1,
+    lifecycle: "current",
+    citation: "record",
   },
 ];
 
@@ -69,6 +77,12 @@ function documentHit(d: (typeof catalogDocuments)[number], i: number): Hit {
     similarity: null,
     stale: d.stale,
     url: d.url,
+    hub_url: "",
+    authority_rank: 2,
+    lifecycle: d.stale ? "stale" : "current",
+    published_at: "",
+    updated_at: "",
+    citation: d.title,
   };
 }
 

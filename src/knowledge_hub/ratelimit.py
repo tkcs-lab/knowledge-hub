@@ -9,14 +9,14 @@ _PRUNE_ABOVE = 10_000
 
 
 class RateLimiter:
-    """Capacity ``per_min`` tokens, refilled continuously at ``per_min / 60`` per second.
+    """Capacity ``per_min`` tokens, refilled continuously over ``window_seconds`` (a minute by default).
 
     ``now`` is passed in (seconds, any monotonic origin) so tests control the clock.
     """
 
-    def __init__(self, per_min: int) -> None:
+    def __init__(self, per_min: int, window_seconds: int = 60) -> None:
         self.capacity = float(max(per_min, 1))
-        self.rate = self.capacity / 60.0
+        self.rate = self.capacity / float(max(window_seconds, 1))
         self._buckets: dict[str, tuple[float, float]] = {}  # sub -> (tokens, last)
         self._lock = threading.Lock()
 

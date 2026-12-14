@@ -37,3 +37,17 @@ def test_subs_are_isolated():
     rl = RateLimiter(2)
     assert rl.allow("a", 0.0)[0] and rl.allow("a", 0.0)[0] and not rl.allow("a", 0.0)[0]
     assert rl.allow("b", 0.0)[0] and rl.allow("b", 0.0)[0]
+
+
+def test_hour_window_refuses_third_call_with_long_retry():
+    rl = RateLimiter(2, 3600)
+    assert rl.allow("a", 0.0)[0] and rl.allow("a", 0.0)[0]
+    ok, retry = rl.allow("a", 0.0)
+    assert not ok and retry >= 1800
+
+
+def test_default_window_still_refills_in_a_minute():
+    rl = RateLimiter(60)
+    for _ in range(60):
+        rl.allow("a", 0.0)
+    assert rl.rate == 1.0 and rl.allow("a", 1.0)[0]

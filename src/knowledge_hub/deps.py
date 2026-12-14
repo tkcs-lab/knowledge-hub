@@ -21,6 +21,7 @@ from knowledge_hub.oauth.upstream import UpstreamClient, UpstreamConfig
 from knowledge_hub.processing.client import ConverterClient
 from knowledge_hub.processing.config import ProcessingConfig
 from knowledge_hub.ratelimit import RateLimiter
+from knowledge_hub.read.app import ReadContext
 from knowledge_hub.settings import Settings
 from knowledge_hub.web.session import WebContext
 from knowledge_hub.websession import Signer
@@ -115,7 +116,7 @@ async def build_deps(
             processing_config=ProcessingConfig.from_settings(settings),
         )
     membership = MembershipCache(app_pool, config, settings)
-    provider = flow = upstream = web = None
+    provider = flow = upstream = web = read = None
     own_http: httpx.AsyncClient | None = None
     if settings.oauth_enabled:
         http = upstream_http
@@ -155,6 +156,15 @@ async def build_deps(
                 membership=membership,
                 blobs=blobs,
             )
+            if settings.read_enabled:
+                # The read page behind citation links: its own redirect URI and cookies, the same key.
+                read = ReadContext(
+                    settings=settings,
+                    config=config,
+                    signer=Signer(web_key),
+                    upstream=upstream_for("/read/callback"),
+                    membership=membership,
+                )
     resource_url = settings.resource_url if provider is not None else None
     bearer = BearerResolver(app_pool, config, provider, membership, resource_url)
     log.info(
@@ -171,11 +181,15 @@ async def build_deps(
         embedder=embedder,
         blobs=blobs,
         ratelimiter=RateLimiter(settings.rate_limit_per_min),
+        opens_limiter=(
+            RateLimiter(settings.mcp_opens_per_hour, 3600) if settings.mcp_opens_per_hour > 0 else None
+        ),
         worker=worker,
         processing_worker=processing_worker,
         bearer=bearer,
         membership=membership,
         web=web,
+        read=read,
         oauth={"provider": provider, "flow": flow, "upstream": upstream, "http": own_http}
         if provider is not None
         else None,

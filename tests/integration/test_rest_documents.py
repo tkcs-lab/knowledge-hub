@@ -47,9 +47,11 @@ async def client_for(web_settings, web_deps, db):
     """``client_for(groups, embedder=FakeEmbedder())``: a client of the app with an embedder."""
     clients: list[httpx.AsyncClient] = []
 
-    def make(groups, embedder=None) -> httpx.AsyncClient:
+    def make(groups, embedder=None, opens_limiter=None) -> httpx.AsyncClient:
         deps, _ = web_deps(web_config(groups, (), False))
         deps.embedder = embedder or FakeEmbedder()
+        if opens_limiter is not None:
+            deps.opens_limiter = opens_limiter
         app = build_app(web_settings, deps)
         client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url=PUBLIC_URL, headers={"Cookie": session_cookie()}
@@ -96,6 +98,16 @@ async def test_document_detail(client_for, db):
     assert detail.supersedes == [f"doc:{old}"]
     older = models.DocumentDetail.model_validate((await client.get(f"/api/v1/documents/{old}")).json())
     assert older.superseded_by == f"doc:{doc}" and older.superseded_by_title == "Pricing"
+
+
+async def test_document_detail_is_not_charged_to_the_mcp_opens_budget(client_for, db):
+    from knowledge_hub.ratelimit import RateLimiter
+
+    doc = add_doc(db, title="Pricing")
+    db.commit()
+    client = client_for(["all"], opens_limiter=RateLimiter(1, 3600))
+    for _ in range(2):
+        assert (await client.get(f"/api/v1/documents/{doc}")).status_code == 200
 
 
 async def test_hidden_document(client_for, db):

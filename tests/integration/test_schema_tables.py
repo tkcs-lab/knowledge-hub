@@ -16,7 +16,7 @@ EXPECTED = {
     "oauth_pending": ["state_sha256", "kind", "client_id", "params", "nonce", "verifier", "expires_at"],
     "oauth_codes": ["code_sha256", "client_id", "email", "params", "expires_at"],
     "oauth_tokens": ["token_sha256", "kind", "family_id", "family_started_at", "client_id", "email",
-                     "scopes", "resource", "expires_at", "used_at", "revoked_at"],
+                     "scopes", "resource", "expires_at", "used_at", "revoked_at", "client_host"],
     "oauth_consents": ["email", "client_id", "granted_at"],
     "directory_snapshot": ["id", "data", "fetched_at"],
     "groups": ["name"],

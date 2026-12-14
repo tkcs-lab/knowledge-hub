@@ -185,6 +185,25 @@ kh audit list --target doc:<uuid>
 
 Withdrawn documents leave search at once and are deleted, with their revisions and blobs, after `KH_DOCUMENT_PURGE_DAYS` (90) by `kh daily`. A withdrawn document cannot be synced again; use a new `source_ref`.
 
+## Limiting a group to approved AI clients
+
+A group can name the OAuth clients that may read it. The hub cannot see the model provider behind a client, but it knows through which redirect host a token was issued, so an operator can keep a group out of frontends whose provider is not approved. This is a guard against unapproved frontends being set up against the hub, not a control over people:
+
+```yaml
+groups:
+  mgmt:
+    members: [anna]
+    approvers: [anna]
+    clients: [owui.example.com]   # tokens issued through these redirect hosts may read this group
+```
+
+- A group without `clients` is open to every client, as before. With `clients`, a person reads the group only through a token whose recorded redirect host is listed; through any other client (for example Claude) the group's documents are not found.
+- The host is stored on the token when it is issued (migration 0025) and kept through refresh. **A token issued before the change, or one without a host, reads no limited group** (fail closed): the person signs in again through the approved client. Setting `clients` takes effect with the restart that every `kh.yaml` change causes.
+- Entries are lower-case host names, never `localhost`, `127.0.0.1`, `::1` or `*.localhost`; `kh.yaml` is refused otherwise. The host is the one an administrator allowlisted in `KH_OAUTH_REDIRECT_ALLOWLIST`, never the client's self-chosen name.
+- **Not limited:** the read page (`/read/<id>`), the browser application, hub keys and the development identity. The limit constrains AI clients that act for a person, not the person reading in the hub's own pages, and a hub key already holds one group and a tool allowlist.
+- **What it does not do.** A signed-in person who deliberately registers their own client with an allowlisted redirect and redeems their own authorization code gets a token that carries the listed host, and so reads the group. The owner accepted this. Admin-registered confidential clients (a client secret, registered on the hub side) are planned as a follow-up.
+- It does not stop an approved frontend from sending text to its model provider or keeping it in chat history. See [AI consumption](../architecture/ai-consumption.md) and the [Open WebUI guide](open-webui.md).
+
 ## What the model does not do
 
 - Approval is not four-eyes: submitters are keys, approvers are people, so they are never the same actor, but the policy does not demand a second approver.

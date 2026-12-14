@@ -76,21 +76,21 @@ def run(monkeypatch):
         return "SELECT 1", ()
 
     async def fake_authority(call, min_authority, authority):
-        return ["a"], [], "a"
+        return ["a"], [], "a", {"a": 1}
 
-    async def fake_types(call, rows):
+    async def fake_published(call, rows):
         return {}
 
     monkeypatch.setattr(search_tool, "build_search_query", fake_build)
     monkeypatch.setattr(search_tool, "_authority_sets", fake_authority)
-    monkeypatch.setattr(search_tool, "_content_types", fake_types)
+    monkeypatch.setattr(search_tool, "_published", fake_published)
     monkeypatch.setattr(search_tool, "EMBED_TIMEOUT_SECONDS", 0.05)
     METRICS.reset()
 
     async def go(behaviour):
         settings = SimpleNamespace(search_max_offset=100, search_pool=10, search_min_similarity=0.0,
                                    rrf_k=60, stale_weight=1.0, review_overdue_half_life_days=30,
-                                   review_overdue_floor=0.1)
+                                   review_overdue_floor=0.1, mcp_max_hits=50)
         deps = SimpleNamespace(settings=settings, config=KhConfig.model_construct(),
                                embedder=_Embedder(behaviour))
         caller = SimpleNamespace(sub="s", audiences=frozenset({"all"}))

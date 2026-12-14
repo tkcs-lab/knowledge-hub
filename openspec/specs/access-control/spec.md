@@ -117,3 +117,26 @@ The system SHALL treat a group marked archived as held by nobody, so that its do
 #### Scenario: Archived group's documents are hidden
 - **WHEN** a group is archived
 - **THEN** search and get_doc return none of its documents and sync_document into it is refused
+
+### Requirement: A group can be limited to listed clients
+The system SHALL let a group name in kh.yaml a list of client hosts, to keep the group out of frontends that are not approved; an OAuth token SHALL then hold that group only when the host of the redirect URI it was issued through is on the list, and SHALL never hold it when the token has no recorded host, the host is a loopback name or the host is missing from a non-empty list. A group with no list SHALL be held through every client; hub keys and the read page SHALL not be limited.
+
+#### Scenario: Listed client reads the group
+- **WHEN** a person whose token was issued through a listed host calls a tool
+- **THEN** the group is among the caller's audiences
+
+#### Scenario: Unlisted client does not
+- **WHEN** the same person calls through a token issued for another host
+- **THEN** the group is not held and its items are neither returned nor revealed
+
+#### Scenario: Old token fails closed
+- **WHEN** a token without a recorded host meets a group that has a list
+- **THEN** the group is not held
+
+#### Scenario: Limit guards against unapproved frontends, not a person redeeming their own code
+- **WHEN** a signed-in person registers a client with an allowlisted redirect URI and redeems their own authorization code
+- **THEN** the token holds the group; this residual is accepted, and admin-registered confidential clients are a follow-up plan
+
+#### Scenario: Loopback entry refused
+- **WHEN** kh.yaml lists localhost or 127.0.0.1 as a client host
+- **THEN** the configuration is refused
