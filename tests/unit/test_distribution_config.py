@@ -247,3 +247,33 @@ def test_resource_limits_refused():
     assert err("version: 1\nresources: {postgres_shared_buffers: 3GB}\n") == [
         "deployment.yaml: resources.postgres_shared_buffers must be below resources.postgres_memory"
     ]
+
+
+def test_oauth_redirect_uris_valid_loads():
+    uri = "https://chat.example.com/oauth/clients/mcp:kh/callback"
+    dep = load_deployment(f"version: 1\nhub: {{oidc: {OIDC}, oauth_redirect_uris: ['{uri}']}}\n")
+    assert dep.hub.oauth_redirect_uris == [uri]
+    assert load_deployment("version: 1\n").hub.oauth_redirect_uris == []
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "http://chat.example.com/cb",
+        "https://chat.example.com/cb?x=1",
+        "https://chat.example.com/cb#frag",
+        "https://user:pw@chat.example.com/cb",
+        "https:///cb",
+        "https://a.example.com/a,https://b.example.com",
+    ],
+)
+def test_oauth_redirect_uris_unsafe_refused(uri):
+    text = f"version: 1\nhub: {{oidc: {OIDC}, oauth_redirect_uris: ['https://ok.example.com/cb', '{uri}']}}\n"
+    msg = "must be an https URL without query, fragment or credentials"
+    assert err(text) == [f"deployment.yaml: hub.oauth_redirect_uris[1] {msg}"]
+
+
+def test_oauth_redirect_uris_need_oidc():
+    assert err("version: 1\nhub: {oauth_redirect_uris: ['https://chat.example.com/cb']}\n") == [
+        "deployment.yaml: hub.oauth_redirect_uris needs hub.oidc"
+    ]

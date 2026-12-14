@@ -56,6 +56,7 @@ class HubConfig(BaseModel):
     public_url: str | None = None
     allowed_hosts: list[str] = []
     oidc: OidcConfig | None = None
+    oauth_redirect_uris: list[str] = []
     web_app: bool = False
     metrics: bool = False
 
@@ -86,9 +87,36 @@ class HubConfig(BaseModel):
         if self.web_app and not (self.public_url and self.oidc):
             errors.append("hub.web_app needs hub.public_url and hub.oidc")
         errors += _oidc_errors(self.oidc, "hub")
+        if self.oauth_redirect_uris and not self.oidc:
+            errors.append("hub.oauth_redirect_uris needs hub.oidc")
+        for i, uri in enumerate(self.oauth_redirect_uris):
+            if not _redirect_uri_ok(uri):
+                errors.append(
+                    f"hub.oauth_redirect_uris[{i}] must be an https URL "
+                    "without query, fragment or credentials"
+                )
         if errors:
             raise ValueError("\n".join(errors))
         return self
+
+
+def _redirect_uri_ok(uri: str) -> bool:
+    if any(c.isspace() or c == "," for c in uri):
+        return False
+    try:
+        parts = urlsplit(uri)
+        parts.port  # noqa: B018 - raises on an invalid port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https"
+        and bool(parts.hostname)
+        and "@" not in parts.netloc
+        and not parts.query
+        and not parts.fragment
+        and "?" not in uri
+        and "#" not in uri
+    )
 
 
 class PanelConfig(BaseModel):

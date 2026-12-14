@@ -336,3 +336,13 @@ def test_converter_cpus_above_host_refused_only_with_converter(monkeypatch):
         with pytest.raises(DeploymentError) as exc:
             render(dep(conv + res), kh())
         assert str(exc.value) == "deployment.yaml: resources.converter_cpus exceeds the CPUs of this host"
+
+
+def test_oauth_redirect_uris_extend_the_defaults():
+    uri = "https://chat.example.com/oauth/clients/mcp:kh/callback"
+    default = "https://claude.ai/api/mcp/auth_callback,http://localhost,http://127.0.0.1"
+    on = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_redirect_uris: ['{uri}', 'https://claude.ai/api/mcp/auth_callback']}}\n")
+    hub = env(render(on, kh()), "hub.env")
+    assert hub["KH_OAUTH_REDIRECT_ALLOWLIST"] == f"{default},{uri}"
+    off = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n")
+    assert "KH_OAUTH_REDIRECT_ALLOWLIST" not in env(render(off, kh()), "hub.env")
