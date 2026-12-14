@@ -571,3 +571,61 @@ def test_test_hooks_are_ignored_without_khctl_test(env: Env, tmp_path: Path) -> 
     r = env.run("backup", hooks=False, KHCTL_CHOWN=str(shim))
     assert r.returncode == 0, r.stderr
     assert not log.exists()
+
+
+def run_without_home(
+    env: Env, *args: str, script: Path | None = None, **extra: str
+) -> subprocess.CompletedProcess[str]:
+    """Runs khctl with test hooks but WITHOUT KHCTL_HOME (Env.run always sets it)."""
+    full = {
+        "KHCTL_TEST": "1",
+        "PATH": f"{env.bin}:/usr/bin:/bin",
+        "KHCTL_UID": "0",
+        "KHCTL_CHOWN": "true",
+        "FAKE_DOCKER_LOG": str(env.log),
+        **env.extra,
+        **extra,
+    }
+    target = str(script or env.release / "khctl")
+    return subprocess.run(
+        ["env", "-i", *[f"{k}={v}" for k, v in full.items()], SH, target, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_home_defaults_to_the_directory_that_holds_releases(env: Env) -> None:
+    r = run_without_home(env, "config", "check")
+    assert r.returncode == 2
+    assert f"khctl: {env.home}/deployment.yaml or {env.home}/config/kh.yaml is missing" in r.stderr
+    env.configured()
+    r = run_without_home(env, "config", "check")
+    assert r.returncode == 0, r.stderr
+    assert "config: ok" in r.stdout
+
+
+def test_khctl_home_wins_over_the_default(env: Env, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    r = run_without_home(env, "config", "check", KHCTL_HOME=str(other))
+    assert r.returncode == 2
+    assert f"khctl: {other}/deployment.yaml or" in r.stderr
+
+
+def test_home_falls_back_to_opt_outside_releases(env: Env, tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    shutil.copy(KHCTL, plain / "khctl")
+    r = run_without_home(env, "config", "check", script=plain / "khctl")
+    assert r.returncode == 2
+    assert "khctl: /opt/knowledge-hub/deployment.yaml or" in r.stderr
+
+
+def test_setup_refuses_a_second_install(env: Env) -> None:
+    r = env.run("setup", FAKE_PS_WORKDIRS="/srv/other/current")
+    assert r.returncode == 2
+    assert "another install of project knowledge-hub runs from /srv/other/current;" in r.stderr
+    assert "one install per host" in r.stderr
+    assert not (env.home / "deployment.yaml").exists()
+    own = f"{env.home}\n{env.home}/current\n"
+    assert env.run("setup", FAKE_PS_WORKDIRS=own).returncode == 3

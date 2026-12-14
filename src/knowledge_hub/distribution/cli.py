@@ -18,7 +18,8 @@ from knowledge_hub.distribution.secrets import KINDS, generate
 WRAPPER = """#!/bin/sh
 # Knowledge Hub host command; the release in use is the target of current/.
 # Before the first setup there is no current/: run the unpacked release, which creates it.
-d="$(dirname "$0")"
+d="$(dirname "$(readlink -f "$0")")"
+export KHCTL_HOME="${KHCTL_HOME:-$d}"
 if [ ! -e "$d/current" ] && [ ! -L "$d/current" ]; then
   for r in "$d"/releases/*/; do exec "${r}khctl" "$@"; done
 fi
