@@ -30,7 +30,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-citations
 
-- pending
+- review: Plan step 5 named review_key_file, which main removed; the orchestrator corrected the worker brief to session_key_file and read_page.
+- scope: tests/unit/test_search_fallback.py was edited outside touches because the new hit fields changed its expectations.
+- retry: Owner chose 'add' for the REST contract: the new citation fields were added to the REST response models in src/knowledge_hub/api/models.py and mirrored in web/openapi.json, web/src/shared/api/schema.d.ts and the web mocks (document.ts, search.ts), all outside touches, because the extra=forbid models rejected them (4 failing tests in test_rest_documents.py).
 
 ## p6-section
 
