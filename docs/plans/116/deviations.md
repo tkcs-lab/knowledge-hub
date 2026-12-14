@@ -57,7 +57,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p11-docs-reference
 
-- pending
+- review: The orchestrator corrected the worker brief: migration 0025 instead of 0024, design.md 340 lines today with the cap raised from 450 to 460 lines, and a note that the review page is retired and the read page is active only when web_enabled and read_page.
 
 ## p12-retire
 
