@@ -175,3 +175,13 @@ def test_release_workflow_stops_on_gh_errors_other_than_404(text):
     assert all('2>"$err"' in line for line in probes)
     assert text.count('grep -q "HTTP 404"') >= 3
 
+
+
+def test_verify_index_reads_the_index_by_its_digest(text):
+    lines = text.splitlines()
+    raws = [i for i, line in enumerate(lines) if "imagetools inspect --raw" in line]
+    assert len(raws) == 3
+    for i in raws:
+        assert '@$digest"' in lines[i], lines[i]
+        before = "\n".join(lines[max(0, i - 3) : i])
+        assert "--format '{{json .Manifest}}'" in before
