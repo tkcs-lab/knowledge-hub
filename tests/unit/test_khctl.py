@@ -47,7 +47,7 @@ class Env:
         self, *args: str, uid: str = "0", hooks: bool = True, **env: str
     ) -> subprocess.CompletedProcess[str]:
         full = {
-            **({"KHCTL_TEST": "1"} if hooks else {}),
+            **({"KHCTL_TEST": "1", "KHCTL_SKIP_OWNER": "1"} if hooks else {}),
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "KHCTL_HOME": str(self.home),
             "KHCTL_UID": uid,
@@ -568,6 +568,9 @@ def test_test_hooks_are_ignored_without_khctl_test(env: Env, tmp_path: Path) -> 
     shim = tmp_path / "chown.sh"
     shim.write_text(f'#!/bin/sh\necho "$*" >>{log}\n')
     shim.chmod(0o755)
+    # a `find` that reports nothing lets the real owner check pass under the world-writable temp directory
+    (env.bin / "find").write_text("#!/bin/sh\nexit 0\n")
+    (env.bin / "find").chmod(0o755)
     r = env.run("backup", hooks=False, KHCTL_CHOWN=str(shim))
     assert r.returncode == 0, r.stderr
     assert not log.exists()
@@ -579,6 +582,7 @@ def run_without_home(
     """Runs khctl with test hooks but WITHOUT KHCTL_HOME (Env.run always sets it)."""
     full = {
         "KHCTL_TEST": "1",
+        "KHCTL_SKIP_OWNER": "1",
         "PATH": f"{env.bin}:/usr/bin:/bin",
         "KHCTL_UID": "0",
         "KHCTL_CHOWN": "true",
@@ -629,3 +633,50 @@ def test_setup_refuses_a_second_install(env: Env) -> None:
     assert not (env.home / "deployment.yaml").exists()
     own = f"{env.home}\n{env.home}/current\n"
     assert env.run("setup", FAKE_PS_WORKDIRS=own).returncode == 3
+
+
+def test_home_must_be_root_owned_and_not_writable_by_others(env: Env, tmp_path: Path) -> None:
+    env.configured()
+    env.home.chmod(0o777)
+    # the REAL check: the hooks stay on for the root check, only the owner check is not skipped
+    r = env.run("config", "check", KHCTL_SKIP_OWNER="")
+    assert r.returncode == 2
+    assert f"khctl: {env.home} must be owned by root and not writable by others" in r.stderr
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="a root-owned install needs root to create")
+def test_root_owned_home_passes_and_a_writable_parent_is_refused(env: Env, tmp_path: Path) -> None:
+    env.configured()
+    for d in (tmp_path, env.home, env.home / "config"):
+        os.chown(d, 0, 0)
+    for d in (env.home, env.home / "config"):
+        d.chmod(0o755)
+    # tmp_path and its parents may be writable by others in a sandbox: make the chain strict first
+    chain = [tmp_path, *tmp_path.parents]
+    if any(d.stat().st_uid != 0 or d.stat().st_mode & 0o022 for d in chain):
+        pytest.skip("a parent of the temporary directory is not root-owned or is writable by others")
+    r = env.run("config", "check", KHCTL_SKIP_OWNER="")
+    assert r.returncode == 0, r.stderr
+    tmp_path.chmod(0o777)
+    try:
+        r = env.run("config", "check", KHCTL_SKIP_OWNER="")
+        assert r.returncode == 2
+        assert f"khctl: {env.home} must be owned by root and not writable by others" in r.stderr
+    finally:
+        tmp_path.chmod(0o755)
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="a non-root owner needs root to set")
+def test_home_owned_by_another_user_is_refused(env: Env) -> None:
+    env.configured()
+    os.chown(env.home, 1000, 1000)
+    r = env.run("config", "check", KHCTL_SKIP_OWNER="")
+    assert r.returncode == 2
+    assert f"khctl: {env.home} must be owned by root and not writable by others" in r.stderr
+
+
+def test_one_install_check_matches_the_path_literally(env: Env, tmp_path: Path) -> None:
+    # the "." in the home path must not match the other install's "home" directory
+    r = env.run("setup", KHCTL_HOME=str(tmp_path / "h.me"), FAKE_PS_WORKDIRS=str(env.home))
+    assert r.returncode == 2
+    assert f"another install of project knowledge-hub runs from {env.home};" in r.stderr

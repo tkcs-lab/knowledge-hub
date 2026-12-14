@@ -211,3 +211,15 @@ def test_external_upgrade_checks_the_embedding_before_the_switch(installed: Env)
 
 def test_khctl_stays_short() -> None:
     assert len(KHCTL.read_text().splitlines()) <= 560
+
+
+def test_rollback_keeps_the_file_when_the_render_fails_for_another_reason(installed: Env) -> None:
+    assert installed.run("upgrade", NEW).returncode == 0
+    (installed.home / "deployment.yaml").write_text("new: key\n")
+    r = installed.run("rollback", "--yes", FAKE_RENDER_EXIT="1")
+    assert r.returncode == 1
+    assert "not a configuration error" in r.stderr
+    assert "invalid" in r.stderr  # the render error stays visible
+    assert (installed.home / "deployment.yaml").read_text() == "new: key\n"
+    assert not (installed.home / "deployment.yaml.before-rollback").exists()
+    assert os.readlink(installed.home / "current") != f"releases/{VERSION}"
