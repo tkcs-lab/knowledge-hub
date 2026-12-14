@@ -1,0 +1,12 @@
+# The release product test (plan 121): the CI defaults with the converter of the release enabled.
+version: 1
+hub:
+  bind_address: 127.0.0.1
+  port: 8080
+panel:
+  enabled: false
+converter:
+  enabled: true
+resources:
+  converter_memory: 4g
+  converter_cpus: 2

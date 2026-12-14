@@ -6,7 +6,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="${RUNNER_TEMP:-$(mktemp -d)}"
 # khctl refuses a home that is not root-owned, or has a parent that is not: the runner temp directory is owned by the runner user
 export KHCTL_HOME="/var/lib/kh-ci"
-export KHCTL_IMAGE=knowledge-hub:ci
+export KHCTL_IMAGE="${KH_CI_IMAGE:-knowledge-hub:ci}"
+DEPLOYMENT="$ROOT/${KH_CI_DEPLOYMENT:-tests/fixtures/distribution/deployment.ci.yaml}"
 PY="${PYTHON:-$ROOT/.venv/bin/python}"
 H="$KHCTL_HOME"
 
@@ -28,11 +29,11 @@ state() { # container ids and secret checksums: must not change on a second setu
   sudo sh -c "cd '$H/secrets' && sha256sum *" | sort
 }
 
-docker build -t "$KHCTL_IMAGE" "$ROOT"
+if [ -n "${KH_CI_IMAGE:-}" ]; then docker pull "$KHCTL_IMAGE"; else docker build -t "$KHCTL_IMAGE" "$ROOT"; fi
 
 sudo install -d -m 0755 -o root -g root "$H"
 docker run --rm "$KHCTL_IMAGE" distribution export | sudo tar -x --no-overwrite-dir -C "$H"
-sudo install -m 0600 -o root -g root "$ROOT/tests/fixtures/distribution/deployment.ci.yaml" "$H/deployment.yaml"
+sudo install -m 0600 -o root -g root "$DEPLOYMENT" "$H/deployment.yaml"
 sudo install -d -m 0750 -o 10001 -g 10001 "$H/config"
 sudo install -m 0640 -o 10001 -g 10001 "$ROOT/tests/fixtures/distribution/kh.ci.yaml" "$H/config/kh.yaml"
 

@@ -250,3 +250,125 @@ def test_main_check_reports_problems(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(rm, "ROOT", root)
     assert rm.main(["check"]) == 1
     assert capsys.readouterr().err == "components.json: build_epoch must be a positive integer\n"
+
+
+# --- verify_index, check_versions, product_versions, notes (plan 121, p2) ---
+
+PLATS = ["linux/amd64", "linux/arm64"]
+D_AMD = "sha256:" + "1" * 64
+D_ARM = "sha256:" + "2" * 64
+INDEX_TYPE = "application/vnd.oci.image.index.v1+json"
+LIST_TYPE = "application/vnd.docker.distribution.manifest.list.v2+json"
+
+
+def _index(media: str = INDEX_TYPE, plats: tuple[str, ...] = ("amd64", "arm64")) -> dict:
+    digests = {"amd64": D_AMD, "arm64": D_ARM}
+    return {
+        "mediaType": media,
+        "manifests": [{"digest": digests[a], "platform": {"os": "linux", "architecture": a}} for a in plats],
+    }
+
+
+@pytest.mark.parametrize("media", [INDEX_TYPE, LIST_TYPE])
+def test_verify_index_ok(media):
+    got = rm.verify_index(_index(media), {"digest": DIGEST}, PLATS, {"linux/amd64": D_AMD})
+    assert got == DIGEST
+
+
+def test_verify_index_not_an_index():
+    with pytest.raises(ValueError, match="^not an image index$"):
+        rm.verify_index(
+            {"mediaType": "application/vnd.oci.image.manifest.v1+json"}, {"digest": DIGEST}, PLATS, {}
+        )
+
+
+def test_verify_index_missing_platforms():
+    with pytest.raises(ValueError, match="^missing platforms: linux/arm64$"):
+        rm.verify_index(_index(plats=("amd64",)), {"digest": DIGEST}, PLATS, {})
+
+
+def test_verify_index_expect_mismatch():
+    with pytest.raises(ValueError, match=f"^linux/arm64 is {D_ARM}, expected {DIGEST}$"):
+        rm.verify_index(_index(), {"digest": DIGEST}, PLATS, {"linux/arm64": DIGEST})
+
+
+def test_verify_index_bad_digest():
+    with pytest.raises(ValueError, match="^unexpected digest: sha256:zz$"):
+        rm.verify_index(_index(), {"digest": "sha256:zz"}, PLATS, {})
+
+
+def test_verify_index_main_defaults_to_component_platforms(tmp_path, monkeypatch, capsys):
+    index = tmp_path / "i.json"
+    manifest = tmp_path / "m.json"
+    index.write_text(json.dumps(_index(plats=("amd64",))))
+    manifest.write_text(json.dumps({"digest": DIGEST}))
+    assert rm.main(["verify-index", str(index), str(manifest), "--platforms", "linux/amd64"]) == 0
+    assert capsys.readouterr().out.strip() == f"digest={DIGEST}"
+    assert rm.main(["verify-index", str(index), str(manifest), "--platforms", "linux/arm64"]) == 1
+
+
+def _listing(root: Path, **over: object) -> dict:
+    doc = {
+        "source_commit": COMMIT,
+        "product": "4.5.6",
+        "converter_digest": DIGEST,
+        "converter_fingerprint": rm.fingerprint(root),
+    }
+    doc.update(over)
+    return doc
+
+
+def test_check_versions_ok(tmp_path):
+    root = _tree(tmp_path)
+    assert rm.check_versions(_listing(root), root, COMMIT, DIGEST) == []
+
+
+def test_check_versions_each_mismatch(tmp_path):
+    root = _tree(tmp_path)
+    fp = rm.fingerprint(root)
+    got = rm.check_versions(
+        _listing(
+            root, source_commit="c" * 40, product="1.0.0", converter_digest="x", converter_fingerprint="y"
+        ),
+        root,
+        COMMIT,
+        DIGEST,
+    )
+    assert got == [
+        f"source_commit is {'c' * 40}, expected {COMMIT}",
+        "product is 1.0.0, expected 4.5.6",
+        f"converter_digest is x, expected {DIGEST}",
+        f"converter_fingerprint is y, expected {fp}",
+    ]
+
+
+def test_check_versions_null_converter(tmp_path):
+    root = _tree(tmp_path)
+    listing = _listing(root, converter_digest=None, converter_fingerprint=None)
+    assert rm.check_versions(listing, root, COMMIT, None) == []
+    got = rm.check_versions(_listing(root), root, COMMIT, None)
+    assert got == [
+        f"converter_digest is {DIGEST}, expected None",
+        f"converter_fingerprint is {rm.fingerprint(root)}, expected None",
+    ]
+
+
+def test_product_versions_adds_keys_and_refuses_bad_digest():
+    listing = {"hub_image": "ghcr.io/x/hub:4.5.6", "product": "4.5.6"}
+    doc = rm.product_versions(listing, DIGEST)
+    assert doc["hub_image_digest"] == DIGEST
+    assert doc["hub_image_pinned"] == f"ghcr.io/x/hub:4.5.6@{DIGEST}"
+    assert doc["product"] == "4.5.6"
+    with pytest.raises(ValueError):
+        rm.product_versions(listing, "sha256:short")
+
+
+def test_notes_with_and_without_a_converter():
+    base = {"hub_image_pinned": f"hub@{DIGEST}", "source_commit": COMMIT}
+    with_conv = rm.notes({**base, "converter_image": f"conv@{DIGEST}", "converter_fingerprint": "f" * 64})
+    assert with_conv == (
+        f"\n## Images\n\n- Hub: `hub@{DIGEST}`\n- Converter: `conv@{DIGEST}` (fingerprint `{'f' * 64}`)\n"
+        f"- Source commit: `{COMMIT}`\n"
+    )
+    without = rm.notes({**base, "converter_image": None})
+    assert "- Converter: none\n" in without
