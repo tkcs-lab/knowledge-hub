@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import yaml
@@ -188,11 +188,13 @@ def _bad_embedding_url(url: str) -> bool:
     try:
         parts = urlsplit(url)
         host = parts.hostname
+        port = parts.port  # raises ValueError for a non-numeric or out-of-range port
     except ValueError:
         return True
     return (
         parts.scheme not in ("http", "https")
         or not host
+        or port == 0
         or "@" in parts.netloc
         or parts.path not in ("", "/")
         or bool(parts.query)
@@ -207,7 +209,7 @@ class EmbeddingConfig(BaseModel):
     model: str = Field(versions.EMBED_MODEL, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
     pull_missing: bool = False
     model_digest: str | None = Field(None, pattern=r"^(sha256:)?[0-9a-f]{12,64}$")
-    groups: list[str] | None = None
+    groups: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")]] | None = None
 
     @model_validator(mode="after")
     def _rules(self) -> EmbeddingConfig:

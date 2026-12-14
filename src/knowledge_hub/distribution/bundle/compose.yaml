@@ -238,6 +238,8 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     networks: [egress]
+    mem_limit: 512m
+    pids_limit: 128
     env_file: ./generated/embed.env
 
 networks:

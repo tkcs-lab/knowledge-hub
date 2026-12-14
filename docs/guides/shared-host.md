@@ -11,7 +11,7 @@ Embedding details are in the [embedding guide](embedding.md); the general instal
    n8n (hub key), Claude           127.0.0.1:8481 panel (when enabled)
  Open WebUI, OpenCode, code-server, Bifrost, Grafana: their own projects, untouched
 
- knowledge-hub, -jobs, kh-embed-check --egress--> http://192.168.121.100:11434  (the Mac mini, Ollama, bge-m3)
+ knowledge-hub, -panel, kh-embed-check --egress--> http://192.168.121.100:11434  (the Mac mini, Ollama, bge-m3)
  knowledge-hub --egress--> the OIDC issuer
 ```
 
@@ -28,6 +28,8 @@ sudo /srv/tkcs/knowledge-hub/khctl setup
 ```
 
 `khctl` finds its home from its own location: the directory that holds `khctl` and `releases/`. It checks `KHCTL_HOME` first, and falls back to `/opt/knowledge-hub` when it does not sit in a release layout, so run it as `/srv/tkcs/knowledge-hub/khctl` (a symlink to it works too) and you need no variable. The first setup writes `deployment.yaml` and `config/kh.yaml` from the examples and exits 3; edit them, place the secrets, and run `khctl setup` again.
+
+`khctl` refuses to run unless the install directory and every parent (by their physical paths) are owned by root and not writable by others, and a relative `KHCTL_HOME` is refused. **Upgrading:** an install under a parent owned by a user, or writable by group or others, now fails with exit 2 and `khctl: <dir> must be owned by root and not writable by others`. Fix it once with `sudo chown root:root <dir>` and `sudo chmod go-w <dir>` for the install directory and each parent (for example `/srv/tkcs` and `/srv/tkcs/knowledge-hub`), then run `khctl` again. `KHCTL_SKIP_OWNER=1` skips that check and exists for the test suite only: `khctl` ignores it, and `KHCTL_UID` and `KHCTL_CHOWN`, unless `KHCTL_TEST=1` is set too. Never set these in production. `sudo` normally drops the caller's environment; a sudoers rule with the `SETENV` tag, `env_keep` for `KHCTL_*`, or `sudo --preserve-env` would pass them through, so grant none of these for `khctl`.
 
 ## Files you own and files `khctl` owns
 

@@ -64,6 +64,19 @@ async def test_apply_pulls():
     assert ("POST", "/api/pull") in calls
 
 
+async def test_apply_pull_has_a_finite_timeout():
+    seen = {}
+    handler, _ = server([])
+
+    def spy(request):
+        seen[request.url.path] = request.extensions["timeout"]["read"]
+        return handler(request)
+
+    await step(spy).apply(False)
+    assert seen["/api/pull"] == 1800.0
+    assert seen["/api/tags"] == 60.0
+
+
 async def test_apply_present_does_not_pull():
     handler, calls = server(["bge-m3"])
     assert await step(handler).apply(False) == []

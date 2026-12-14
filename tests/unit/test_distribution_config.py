@@ -184,6 +184,12 @@ def test_embedding_digest_and_groups_only_external():
     assert (cfg.embedding.model_digest, cfg.embedding.groups) == (DIGEST, ["eng"])
 
 
+@pytest.mark.parametrize("group", ["a,b", "Eng", "a b", "", "-x", "x" * 64])
+def test_embedding_groups_entry_shape(group):
+    out = err(EXT.replace("}\n", f", groups: ['{group}']}}\n"))
+    assert out and out[0].startswith("deployment.yaml: embedding.groups")
+
+
 def test_embedding_digest_shape():
     assert err(EXT.replace("}\n", ", model_digest: nothex}\n"))[0].startswith(
         "deployment.yaml: embedding.model_digest:"
@@ -198,7 +204,7 @@ URL_MESSAGE = (
 @pytest.mark.parametrize(
     "url",
     ["ftp://mac.lan", "http://", "mac.lan:11434", "http://u:p@mac.lan", "http://mac.lan/x", "http://mac.lan?a=1",
-     "http://mac.lan#f"],
+     "http://mac.lan#f", "http://mac.lan:abc", "http://mac.lan:99999", "http://mac.lan:0"],
 )  # fmt: skip
 def test_embedding_url_refused(url):
     assert err(EXT.replace("http://mac.lan:11434", url)) == [URL_MESSAGE]

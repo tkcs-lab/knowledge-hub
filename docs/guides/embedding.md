@@ -65,7 +65,7 @@ In external mode the `ollama` service is not expected and `containers` does not 
 
 ## What Knowledge Hub does to a shared Ollama
 
-Only three requests, from `kh-embed-check` and from the hub, panel and jobs services:
+Only three requests, from `kh-embed-check` and from the hub and panel services (the jobs service has no route to the Ollama):
 
 | Request | When |
 |---|---|

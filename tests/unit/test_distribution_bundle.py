@@ -94,6 +94,11 @@ def test_embed_check_holds_nothing_but_egress():
     assert svc["cap_drop"] == ["ALL"]
 
 
+def test_embed_check_has_memory_and_pid_limits():
+    svc = _compose()["services"]["kh-embed-check"]
+    assert svc["mem_limit"] == "512m" and svc["pids_limit"] == 128
+
+
 def test_ports_templated():
     services = _compose()["services"]
     assert services["knowledge-hub"]["ports"] == ["${KH_BIND_ADDRESS}:${KH_HUB_PORT}:8080"]

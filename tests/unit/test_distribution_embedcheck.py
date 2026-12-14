@@ -96,6 +96,47 @@ async def test_digest_match():
     assert (await run(transport, digest="aaa"))["status"] == "ok"
 
 
+async def test_digest_short_and_full_forms_match():
+    full = "a1b2c3d4e5f6" + "0" * 52
+    transport, _ = server([{"name": "bge-m3", "digest": full}])
+    assert (await run(transport, digest="A1B2C3D4E5F6"))["status"] == "ok"
+    transport, _ = server([{"name": "bge-m3", "digest": "a1b2c3d4e5f6"}])
+    assert (await run(transport, digest=f"sha256:{full}"))["status"] == "ok"
+    transport, _ = server([{"name": "bge-m3", "digest": full}])
+    assert (await run(transport, digest="a1b2c3d4e5f7"))["status"] == "fail"
+
+
+async def test_malformed_bodies_fail_the_check():
+    def tags_garbage(request):
+        return httpx.Response(200, content=b"not json")
+
+    r = await run(httpx.MockTransport(tags_garbage))
+    assert (r["status"], r["detail"]) == ("fail", "http://x answered a malformed body on /api/tags")
+
+    def embed_garbage(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "bge-m3"}]})
+        return httpx.Response(200, content=b"<html>")
+
+    r = await run(httpx.MockTransport(embed_garbage))
+    assert (r["status"], r["detail"]) == ("fail", "http://x answered a malformed body on /api/embed")
+
+    def embed_list(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "bge-m3"}]})
+        return httpx.Response(200, json=["x"])
+
+    assert (await run(httpx.MockTransport(embed_list)))["status"] == "fail"
+
+
+async def test_reported_digest_is_sanitised():
+    hostile = "aaa\x1b[31m\nforged" + "z" * 100
+    transport, _ = server([{"name": "bge-m3", "digest": hostile}])
+    detail = (await run(transport, digest="bbb"))["detail"]
+    assert "\x1b" not in detail and "\n" not in detail
+    assert len(detail) < 200
+
+
 @pytest.fixture
 def env(monkeypatch):
     for name in ("KH_OLLAMA_URL", "KH_EMBED_MODEL", "KH_OLLAMA_PULL", "KH_EMBED_MODEL_DIGEST"):
