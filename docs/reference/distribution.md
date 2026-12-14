@@ -24,7 +24,7 @@ Host settings of the product install, `/opt/knowledge-hub/deployment.yaml` (0600
 | `public_bind` | `false` | `true` allows a `hub.bind_address` that is not loopback. |
 | `directory.google_subject` | `null` | Required when `directory.provider` of `kh.yaml` is `google`. |
 | `directory.keycloak_url`, `keycloak_realm`, `keycloak_client_id` | `null` | Required together when the provider is `keycloak`. The provider itself is `directory.provider` in `kh.yaml`; `none` leaves the directory service off. |
-| `converter.enabled` | `false` | `true` uses the converter image the release pins (compose profile `convert`); a release that pins none refuses it. Excludes `converter.image`. |
+| `converter.enabled` | `false` | `true` uses the converter image the release pins (compose profile `convert`); a build without release metadata (a source build) refuses it. Excludes `converter.image`. |
 | `converter.image` | `null` | Image of a converter you built (`kh-convert:X.Y.Z`); with `enabled` false, `null` means no converter. |
 | `embedding.mode` | `managed` | `managed` runs the bundled Ollama; `external` uses `embedding.url` and starts none. |
 | `embedding.url` | `null` | External only, required there: `http` or `https` URL without credentials, path, query or fragment. |
