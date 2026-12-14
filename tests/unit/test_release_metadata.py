@@ -186,6 +186,14 @@ def test_copy_source_not_covered(tmp_path):
     ]
 
 
+def test_missing_requirements_is_a_problem_not_a_traceback(tmp_path):
+    root = _tree(tmp_path)
+    (root / "convert" / "requirements.txt").unlink()
+    found = rm.problems(root)
+    assert "convert/requirements.txt is missing" in found
+    assert any("matches no file" in p for p in found)
+
+
 def test_docling_differs_and_unpinned(tmp_path):
     root = _tree(tmp_path, docling="2.0.0")
     assert rm.problems(root) == ["components.json: docling 2.0.0 differs from convert/requirements.txt 2.1.0"]
@@ -325,13 +333,31 @@ def test_verify_index_bad_digest():
         rm.verify_index(_index(), {"digest": "sha256:zz"}, PLATS, {})
 
 
+def test_verify_index_checks_the_raw_bytes_against_the_digest():
+    raw = b'{"mediaType": "x"}'
+    good = "sha256:" + __import__("hashlib").sha256(raw).hexdigest()
+    assert rm.verify_index(_index(), {"digest": good}, PLATS, {}, raw) == good
+    with pytest.raises(ValueError, match=f"^index bytes are {good}, expected {DIGEST}$"):
+        rm.verify_index(_index(), {"digest": DIGEST}, PLATS, {}, raw)
+
+
+def test_verify_index_main_fails_when_the_bytes_do_not_match_the_digest(tmp_path, capsys):
+    index = tmp_path / "i.json"
+    manifest = tmp_path / "m.json"
+    index.write_text(json.dumps(_index()))
+    manifest.write_text(json.dumps({"digest": DIGEST}))
+    assert rm.main(["verify-index", str(index), str(manifest), "--platforms", "linux/amd64"]) == 1
+    assert "index bytes are sha256:" in capsys.readouterr().err
+
+
 def test_verify_index_main_defaults_to_component_platforms(tmp_path, monkeypatch, capsys):
     index = tmp_path / "i.json"
     manifest = tmp_path / "m.json"
     index.write_text(json.dumps(_index(plats=("amd64",))))
-    manifest.write_text(json.dumps({"digest": DIGEST}))
+    digest = "sha256:" + __import__("hashlib").sha256(index.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps({"digest": digest}))
     assert rm.main(["verify-index", str(index), str(manifest), "--platforms", "linux/amd64"]) == 0
-    assert capsys.readouterr().out.strip() == f"digest={DIGEST}"
+    assert capsys.readouterr().out.strip() == f"digest={digest}"
     assert rm.main(["verify-index", str(index), str(manifest), "--platforms", "linux/arm64"]) == 1
 
 

@@ -155,7 +155,7 @@ jobs:
             docker buildx imagetools inspect --raw "${REF%:*}@$digest" >"$RUNNER_TEMP/index.json"
             python3 scripts/release_metadata.py verify-index "$RUNNER_TEMP/index.json" "$RUNNER_TEMP/manifest.json" | tee -a "$GITHUB_OUTPUT"
             echo "reusing the approved converter $REF" >>"$GITHUB_STEP_SUMMARY"
-          elif grep -Eqi "not found|name unknown|manifest unknown" "$RUNNER_TEMP/inspect.err"; then
+          elif grep -Eq "(: not found$|manifest unknown|name unknown)" "$RUNNER_TEMP/inspect.err"; then
             echo "digest=" >>"$GITHUB_OUTPUT"
             echo "no approved converter for these inputs: building one" >>"$GITHUB_STEP_SUMMARY"
           else
@@ -597,6 +597,13 @@ jobs:
               --jq .sha)
             gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$TAG_SHA"
           fi
+          ref=$(gh api "repos/$REPO/git/ref/tags/v$VERSION" --jq '.object.type + " " + .object.sha')
+          type=${ref% *}
+          commit=${ref#* }
+          if [ "$type" = tag ]; then
+            commit=$(gh api "repos/$REPO/git/tags/$commit" --jq .object.sha)
+          fi
+          [ "$commit" = "$SHA" ] || { echo "tag v$VERSION points at $commit after tagging, expected $SHA"; exit 1; }
 
       - name: Publish the GitHub release last
         env:

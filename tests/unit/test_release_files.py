@@ -176,7 +176,6 @@ def test_release_workflow_stops_on_gh_errors_other_than_404(text):
     assert text.count('grep -q "HTTP 404"') >= 3
 
 
-
 def test_verify_index_reads_the_index_by_its_digest(text):
     lines = text.splitlines()
     raws = [i for i, line in enumerate(lines) if "imagetools inspect --raw" in line]
@@ -185,3 +184,13 @@ def test_verify_index_reads_the_index_by_its_digest(text):
         assert '@$digest"' in lines[i], lines[i]
         before = "\n".join(lines[max(0, i - 3) : i])
         assert "--format '{{json .Manifest}}'" in before
+
+
+def test_resolve_not_found_match_is_anchored(text):
+    assert 'grep -Eq "(: not found$|manifest unknown|name unknown)" "$RUNNER_TEMP/inspect.err"' in text
+
+
+def test_publish_rechecks_the_tag_after_tagging(text):
+    tail = text[text.index("Tag the source commit") : text.index("Publish the GitHub release last")]
+    assert tail.count("git/ref/tags/v$VERSION") == 2
+    assert "after tagging, expected $SHA" in tail
