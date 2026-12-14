@@ -8,11 +8,19 @@ The system SHALL give each hit its id, authority, authority rank, title, audienc
 - **THEN** the hit carries its authority, its authority rank and its revision number and no tier, repo, path or blob sha
 
 ### Requirement: Open one item with get_doc by revision
-The system SHALL answer get_doc for a published document with id, authority, authority rank, state, audience, visible labels, title, body of the published revision, revision number and id, review date, stale flag, lifecycle word, source, source_ref, source_url, link into the hub, citation text, provenance (policy, submitter, approver, publication time), last update time and supersede links, and for a record or dataset row as before; a draft, withdrawn, missing or hidden id answers not found.
+The system SHALL answer get_doc for a published document with id, authority, authority rank, state, audience, visible labels, title, body of the published revision, revision number and id, review date, stale flag, lifecycle word, source, source_ref, source_url, the url of the document in the application when the browser application is enabled, link into the hub, citation text, provenance (policy, submitter, approver, publication time), last update time and supersede links, and for a record or dataset row as before; a draft, withdrawn, missing or hidden id answers not found.
 
 #### Scenario: get_doc of a document returns authority and revision
 - **WHEN** a caller opens a published document of a held group
 - **THEN** the answer carries its authority, its revision number and the body of that revision
+
+#### Scenario: get_doc carries the application link
+- **WHEN** KH_PUBLIC_URL is https://kh.example.com, the browser application is enabled and a caller opens doc:<uuid>
+- **THEN** the answer's url is https://kh.example.com/doc/<uuid>
+
+#### Scenario: Application url in the answer
+- **WHEN** KH_PUBLIC_URL is set, the browser application is enabled and get_doc opens a published document
+- **THEN** the answer carries the url of the document in the application, and a record or dataset row is answered as before
 
 ## ADDED Requirements
 
