@@ -46,6 +46,7 @@ class Settings(BaseSettings):
 
     embed_provider: Literal["ollama", "http", "fake"] = "ollama"
     ollama_url: str | None = None
+    ollama_pull: bool = True
     embed_model: str = "bge-m3"
     embed_dim: int = 1024
     embed_http_url: str | None = None

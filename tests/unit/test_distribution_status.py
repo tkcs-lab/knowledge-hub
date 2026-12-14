@@ -161,3 +161,62 @@ def test_status_needs_garage_settings(monkeypatch, capsys):
         monkeypatch.delenv(k, raising=False)
     assert cli.main(["status"]) == 2
     assert "KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE is not set" in capsys.readouterr().err
+
+
+EXTERNAL = {**ENV, "KH_DISTRIBUTION_EMBEDDING": "external"}
+
+
+def ext_env(result):
+    return {**EXTERNAL, **({"KH_EMBED_CHECK_RESULT": result} if result is not None else {})}
+
+
+def ps_external():
+    return "\n".join(row for row in ps().splitlines() if '"ollama"' not in row)
+
+
+def test_managed_services_keep_ollama():
+    assert "ollama" in status.expected_services(KhConfig(), ENV)
+    assert "ollama" not in status.expected_services(KhConfig(), EXTERNAL)
+
+
+async def test_external_has_embedding_external_not_embedding():
+    ok = json.dumps({"id": "embedding-external", "status": "ok", "detail": "http://x bge-m3 1024 dimensions"})
+    checks = await run(ps_external(), env=ext_env(ok))
+    ids = [c["id"] for c in checks]
+    assert "embedding-external" in ids and "embedding" not in ids
+    assert by_id(checks)["embedding-external"]["detail"] == "http://x bge-m3 1024 dimensions"
+    assert by_id(checks)["containers"]["status"] == "ok"
+    assert status.exit_code(checks) == 0
+
+
+async def test_external_fail_exits_1():
+    detail = "cannot reach http://x: ConnectError"
+    bad = json.dumps({"id": "embedding-external", "status": "fail", "detail": detail})
+    checks = await run(ps_external(), env=ext_env(bad))
+    assert by_id(checks)["embedding-external"]["status"] == "fail"
+    assert status.exit_code(checks) == 1
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [None, "", "not json", "[]", '{"id": "x"}', json.dumps({"id": "a", "status": "warn", "detail": ""}),
+     json.dumps({"id": "a", "status": "ok", "detail": "", "extra": 1})],
+)
+async def test_external_missing_or_invalid_result_fails(raw):
+    c = by_id(await run(ps_external(), env=ext_env(raw)))["embedding-external"]
+    assert (c["status"], c["detail"]) == ("fail", "no result from the embedding check")
+
+
+async def test_external_result_is_sanitised():
+    raw = json.dumps({"id": "a", "status": "ok", "detail": "a\x1b[31mb\n" + "z" * 400})
+    c = by_id(await run(ps_external(), env=ext_env(raw)))["embedding-external"]
+    assert "\x1b" not in c["detail"] and "\n" not in c["detail"]
+    assert len(c["detail"]) == 300
+
+
+async def test_external_setup_skips_ollama_step():
+    steps = {n: (lambda: FakeStep()) for n in STEPS}
+    steps["ollama"] = lambda: FakeStep([Change("!", "model missing")])
+    ok = json.dumps({"id": "a", "status": "ok", "detail": ""})
+    assert by_id(await run(ps_external(), env=ext_env(ok), steps=steps))["setup"]["status"] == "ok"
+    assert by_id(await run(steps=steps))["setup"]["status"] == "fail"
