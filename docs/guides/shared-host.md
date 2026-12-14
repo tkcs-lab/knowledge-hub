@@ -29,6 +29,8 @@ sudo /srv/tkcs/knowledge-hub/khctl setup
 
 `khctl` finds its home from its own location: the directory that holds `khctl` and `releases/`. It checks `KHCTL_HOME` first, and falls back to `/opt/knowledge-hub` when it does not sit in a release layout, so run it as `/srv/tkcs/knowledge-hub/khctl` (a symlink to it works too) and you need no variable. The first setup writes `deployment.yaml` and `config/kh.yaml` from the examples and exits 3; edit them, place the secrets, and run `khctl setup` again.
 
+`khctl` refuses to run unless the install directory and every parent (by their physical paths) are owned by root and not writable by others, and a relative `KHCTL_HOME` is refused. `KHCTL_SKIP_OWNER=1` skips that check and exists for the test suite only: `khctl` ignores it, and `KHCTL_UID` and `KHCTL_CHOWN`, unless `KHCTL_TEST=1` is set too. Never set these in production. `sudo` normally drops the caller's environment; a sudoers rule with the `SETENV` tag, `env_keep` for `KHCTL_*`, or `sudo --preserve-env` would pass them through, so grant none of these for `khctl`.
+
 ## Files you own and files `khctl` owns
 
 | Path | Owner | Notes |
