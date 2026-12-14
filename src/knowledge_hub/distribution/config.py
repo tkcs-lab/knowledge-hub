@@ -209,12 +209,18 @@ class ResourcesConfig(BaseModel):
     model_config = _strict()
     ollama_memory: str = Field("3g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
     converter_memory: str = Field("7g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
+    hub_memory: str = Field("3g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
+    postgres_memory: str = Field("2g", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
+    garage_memory: str = Field("512m", pattern=r"^[1-9][0-9]*[bkmgBKMG]?$")
+    converter_cpus: float = Field(4.0, ge=0.5, le=64)
     postgres_shared_buffers: str = Field("256MB", pattern=r"^[1-9][0-9]*(kB|MB|GB|TB)?$")
 
     @model_validator(mode="after")
     def _converter_floor(self) -> ResourcesConfig:
         if memory_bytes(self.converter_memory) < 3 * 1024**3:
             raise ValueError("resources.converter_memory must be at least 3g")
+        if memory_bytes(self.postgres_shared_buffers) >= memory_bytes(self.postgres_memory):
+            raise ValueError("resources.postgres_shared_buffers must be below resources.postgres_memory")
         return self
 
 

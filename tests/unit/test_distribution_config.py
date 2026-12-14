@@ -233,3 +233,17 @@ def test_converter_memory_below_3g_refused():
 )  # fmt: skip
 def test_memory_bytes(text, expected):
     assert memory_bytes(text) == expected
+
+
+def test_resource_limit_defaults():
+    r = load_deployment("version: 1\n").resources
+    assert (r.hub_memory, r.postgres_memory, r.garage_memory, r.converter_cpus) == ("3g", "2g", "512m", 4.0)
+
+
+def test_resource_limits_refused():
+    assert err("version: 1\nresources: {converter_cpus: 0.1}\n")[0].startswith(
+        "deployment.yaml: resources.converter_cpus:"
+    )
+    assert err("version: 1\nresources: {postgres_shared_buffers: 3GB}\n") == [
+        "deployment.yaml: resources.postgres_shared_buffers must be below resources.postgres_memory"
+    ]

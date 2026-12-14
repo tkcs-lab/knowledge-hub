@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import tarfile
 from typing import BinaryIO
 from urllib.parse import urlsplit
@@ -115,6 +116,9 @@ def render(
             "this release pins none: build one and set converter.image"
         )
 
+    if converter and deployment.resources.converter_cpus > (os.cpu_count() or 1):
+        raise DeploymentError("deployment.yaml: resources.converter_cpus exceeds the CPUs of this host")
+
     profiles = []
     if panel.enabled:
         profiles.append("panel")
@@ -151,6 +155,10 @@ def render(
         "KH_PANEL_PORT": str(panel.port),
         "KH_OLLAMA_MEMORY": _safe("resources.ollama_memory", deployment.resources.ollama_memory),
         "KH_CONVERTER_MEMORY": _safe("resources.converter_memory", deployment.resources.converter_memory),
+        "KH_HUB_MEMORY": _safe("resources.hub_memory", deployment.resources.hub_memory),
+        "KH_POSTGRES_MEMORY": _safe("resources.postgres_memory", deployment.resources.postgres_memory),
+        "KH_GARAGE_MEMORY": _safe("resources.garage_memory", deployment.resources.garage_memory),
+        "KH_CONVERTER_CPUS": str(deployment.resources.converter_cpus),
         "KH_PG_SHARED_BUFFERS": _safe(
             "resources.postgres_shared_buffers", deployment.resources.postgres_shared_buffers
         ),
