@@ -170,6 +170,8 @@ class HubAuthProvider:
         family_started: datetime,
         client_host: str | None,
     ) -> OAuthToken:
+        configured = self._settings.oauth_scopes_tuple
+        scopes = [s for s in scopes if s in configured]  # clamp to the configured set, order kept
         now = self._now()
         access_ttl = self._settings.oauth_access_ttl_seconds
         refresh_days = self._settings.oauth_refresh_ttl_days
