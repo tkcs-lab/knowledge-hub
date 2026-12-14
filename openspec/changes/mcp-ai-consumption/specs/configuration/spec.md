@@ -5,7 +5,7 @@ The system SHALL read KH_MCP_MAX_HITS (default 50, 1 to 200), KH_MCP_MAX_BODY_BY
 
 #### Scenario: Defaults
 - **WHEN** none of the settings is set
-- **THEN** the limits are 50 hits, 1048576 bytes and 300 opens per hour, the audit line is on and the read page is on where its sign-in is configured
+- **THEN** the limits are 50 hits, 1048576 bytes and 300 opens per hour, the audit line is on and the read page is on wherever the browser application is on
 
 #### Scenario: Bad client host
 - **WHEN** a group lists a client host with a scheme, a path or spaces

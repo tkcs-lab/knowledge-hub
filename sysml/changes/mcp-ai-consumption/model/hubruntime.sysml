@@ -1,6 +1,6 @@
 // Serving runtime of the knowledge hub (derived from the code under src/knowledge_hub).
 package HubRuntime {
-    doc /* The process that answers callers: the web app, the MCP tools, the review page, authentication, knowledge governance and the dataset service. */
+    doc /* The process that answers callers: the web app, the MCP tools, the browser session and REST API of the unified application, the review API, the read page behind citation links, authentication, knowledge governance and the dataset service. */
 
     part def AppWiring {
         doc /* Builds the web application and its lifespan, wires pools and clients into one dependency object, and hosts the command line entry point. */
@@ -15,10 +15,16 @@ package HubRuntime {
         doc /* Authority categories, ingestion policies and their database copy, the immutable revision store with publication and withdrawal, and the audit trail. */
     }
     part def ReviewPage {
-        doc /* The approver web page served on the public host: sign-in, the list and diff of pending revisions with the extracted text of processed originals, and approve, reject, request-changes and accept-degraded decisions through the review database role. */
+        doc /* The review API of the unified application on the public host: the list and diff of pending revisions with the extracted text of processed originals, and approve, reject, request-changes and accept-degraded decisions through the review database role; the old review addresses redirect to the application. */
+    }
+    part def WebSession {
+        doc /* Browser sign-in through the upstream OIDC provider, the signed session cookie, the per-request resolution of a person's groups, approver groups and administrator flag, and the CSRF token. */
+    }
+    part def WebApi {
+        doc /* The REST API under /api/v1 for people: capabilities, branding, facets, document lists, details, revision history, content, original downloads and search, each inside a caller transaction under row-level security; it also serves the built browser application with its security headers. */
     }
     part def ReaderPage {
-        doc /* The read-only document page on the public host: its own sign-in for any person who holds a group, and one document or record shown under that person's own groups, so a citation link opens only what the person may read. */
+        doc /* The read-only document page on the public host, on only with the browser application: its own sign-in built from the shared browser sign-in and the application's session key, for any person who holds a group, and one document or record shown under that person's own groups, so a citation link opens only what the person may read. */
     }
     part def UploadIngress {
         doc /* The upload endpoint for hub keys: checks the key's policy, size and file type, streams one original to the blob store and records a single-use upload that sync_document consumes. */
@@ -30,6 +36,18 @@ package HubRuntime {
     dependency from AppWiring to McpTools;
     dependency from AppWiring to AuthOAuth;
     dependency from AppWiring to ReviewPage;
+    dependency from AppWiring to WebSession;
+    dependency from AppWiring to WebApi;
+    dependency from WebSession to AuthOAuth;
+    dependency from WebSession to Ingestion::DirectorySync;
+    dependency from WebSession to Governance;
+    dependency from WebApi to WebSession;
+    dependency from WebApi to McpTools;
+    dependency from WebApi to Datasets;
+    dependency from WebApi to Governance;
+    dependency from WebApi to Adapters::Persistence;
+    dependency from WebApi to Adapters::EmbedBlobs;
+    dependency from ReviewPage to WebSession;
     dependency from AppWiring to UploadIngress;
     dependency from AppWiring to ReaderPage;
     dependency from AppWiring to Ingestion::Indexer;
@@ -54,6 +72,7 @@ package HubRuntime {
     dependency from ReviewPage to Ingestion::DirectorySync;
     dependency from ReviewPage to Adapters::Persistence;
     dependency from ReviewPage to Ingestion::DocumentProcessing;
+    dependency from ReaderPage to WebSession;
     dependency from ReaderPage to AuthOAuth;
     dependency from ReaderPage to McpTools;
     dependency from ReaderPage to Ingestion::DirectorySync;
