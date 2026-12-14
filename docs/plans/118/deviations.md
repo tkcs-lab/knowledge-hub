@@ -77,7 +77,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p14-docs-capacity-and-open-webui
 
-- pending
+- worker: docs/guides/open-webui.md already existed, so it was edited (setup and prerequisites replaced, citations, limits and troubleshooting kept) instead of added; docs-changed: changed, and docs/README.md already has its row. The plan and p17 assume a new file.
+- worker: the new rows pushed docs/reference/configuration.md to 402 lines, over the 400-line cap in test_docs_links.py; two pairs of related rows were merged (KH_EMBED_HTTP_* and KH_OAUTH_*_PER_MIN), now exactly 400 lines.
+- worker: the benchmark scripts were not run against a live hub or Docker.
 
 ## p15-ci-external-embedding
 
