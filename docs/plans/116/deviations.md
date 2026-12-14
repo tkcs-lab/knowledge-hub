@@ -68,6 +68,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## Final review
 
 - final: REST detail views were charged to the MCP opens budget (p3 seam with the browser application); fixed by fix-1, merged.
+- final: Security review found that the per-group client limit can be bypassed by a signed-in person who registers a client with the allowlisted redirect and redeems their own code. The owner accepted this residual; the spec requirement, the architecture, governance, Open WebUI and configuration docs now say the limit guards against unapproved frontends and not against that person. Admin-registered confidential clients are left to a follow-up plan.
 
 ## Finishing
 
