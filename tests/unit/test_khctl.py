@@ -142,6 +142,18 @@ def test_setup_pull_policy(env: Env) -> None:
     assert pulls and all("pull --policy missing" in c for c in pulls)
 
 
+def test_setup_pulls_the_converter_image_when_enabled(env: Env) -> None:
+    env.configured()
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="convert").returncode == 0
+    assert any("--profile tools --profile convert pull" in c for c in env.calls())
+    env.log.write_text("")
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama,convert").returncode == 0
+    assert any("--profile tools --profile managed-tools --profile convert pull" in c for c in env.calls())
+    env.log.write_text("")
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama").returncode == 0
+    assert all("--profile convert" not in c for c in env.calls())
+
+
 def test_setup_order(env: Env) -> None:
     env.configured()
     assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama,directory").returncode == 0
