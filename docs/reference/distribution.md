@@ -24,7 +24,7 @@ Host settings of the product install, `/opt/knowledge-hub/deployment.yaml` (0600
 | `public_bind` | `false` | `true` allows a `hub.bind_address` that is not loopback. |
 | `directory.google_subject` | `null` | Required when `directory.provider` of `kh.yaml` is `google`. |
 | `directory.keycloak_url`, `keycloak_realm`, `keycloak_client_id` | `null` | Required together when the provider is `keycloak`. The provider itself is `directory.provider` in `kh.yaml`; `none` leaves the directory service off. |
-| `converter.enabled` | `false` | `true` uses the converter image the release pins (compose profile `convert`); a release that pins none refuses it. Excludes `converter.image`. |
+| `converter.enabled` | `false` | `true` uses the converter image the release pins (compose profile `convert`); a build without release metadata (a source build) refuses it. Excludes `converter.image`. |
 | `converter.image` | `null` | Image of a converter you built (`kh-convert:X.Y.Z`); with `enabled` false, `null` means no converter. |
 | `embedding.mode` | `managed` | `managed` runs the bundled Ollama; `external` uses `embedding.url` and starts none. |
 | `embedding.url` | `null` | External only, required there: `http` or `https` URL without credentials, path, query or fragment. |
@@ -52,7 +52,7 @@ The internal commands of the product, dispatched like `kh setup`; `khctl` runs t
 | Command | Where | What |
 |---|---|---|
 | `kh distribution export` | any | The release layout as an uncompressed tar on stdout: the wrapper `khctl` and `releases/<version>/` with `compose.yaml`, `khctl`, `deployment.example.yaml`, `kh.example.yaml`, `VERSIONS.json`. |
-| `kh distribution version` | any | The component versions as sorted JSON (the content of `VERSIONS.json`). |
+| `kh distribution version` | any | The component versions as sorted JSON (the content of `VERSIONS.json`). It includes `converter_image`, `converter_digest`, `converter_version`, `converter_fingerprint` and `source_commit`; these five are `null` in a build without release metadata (a source build). |
 | `kh distribution gen-secret <kind>` | `--network none` | Prints a new secret and a newline: `password`, `token`, `hex32`, `garage-key-id`, `garage-secret`. |
 | `kh distribution render` | `--network none`, tar on stdin | Validates `deployment.yaml` and `config/kh.yaml` and writes the files of `generated/` as a tar. |
 | `kh distribution embed-check [--json] [--pull]` | `kh-embed-check` | Checks the external Ollama from `KH_OLLAMA_URL` and `KH_EMBED_MODEL` (and `KH_EMBED_MODEL_DIGEST`): `/api/tags`, the model, one probe of `/api/embed` that must answer 1024 dimensions. Prints `ok\|fail embedding-external: <detail>`; exit 1 on fail. `--pull` needs `KH_OLLAMA_PULL=true` and pulls a missing model. |
@@ -77,4 +77,4 @@ The host command, POSIX `sh`, root only (`khctl: run as root (sudo)`). Its home 
 | `khctl reset --yes` | `down -v`: remove every volume; `secrets/`, `config/`, `deployment.yaml` and `backups/` stay. |
 | `khctl upgrade <X.Y.Z>` | Pull, check, take a pre-upgrade backup, switch `current`, run setup. |
 | `khctl rollback --yes` | Switch back to the previous release and restore its pre-upgrade backup. |
-| `khctl version` / `help` | The installed release and its component versions / the usage. |
+| `khctl version` / `help` | The installed release and its component versions (the keys of `kh distribution version`, with `converter_fingerprint` and `source_commit`) / the usage. |

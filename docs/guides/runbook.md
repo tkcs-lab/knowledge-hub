@@ -173,7 +173,7 @@ The guide is [document processing](document-processing.md); setup is in the [dep
 
 **`rendition_failed`.** The reason is a code: `password_protected`, `corrupt`, `unsupported`, `too_many_pages`, `timeout_total`, `no_pages`, `empty_text` or `converter_error`. A password, corrupt or empty file needs a new original from the source. `too_many_pages` and `timeout_total` are limits (`KH_PROCESSING_MAX_PAGES`, `KH_PROCESSING_DOCUMENT_TIMEOUT`, `KH_CONVERTER_TIMEOUT_SECONDS`); raise them only after the benchmark says the host can bear it, then `kh reprocess --retry-failed`. A converter that is down is not a failure at first: the job retries with its lease, and only its fifth failed attempt marks the rendition `failed` with `converter_error` (the job then shows as a dead job in the Pipeline tab); once the converter is back, run `kh reprocess --doc doc:<uuid> --retry-failed`. A revision whose rendition failed stays `pending`; an earlier published revision is unaffected.
 
-**Upgrade of the converter.** With `converter.enabled: true` the converter version is part of the release, so `khctl upgrade` deploys the new one together with the new hub (with `converter.image`, build the new image and change the setting first). In this order: deploy `kh-convert`; run `kh reprocess --all --dry-run`; run `kh reprocess --all --limit 200` and repeat until it prints `queued 0`; check `kh renditions list --state failed` and `--state degraded`. A passed result activates itself with no approval. Watch `kh_renditions_total` and `kh_conversion_seconds_*`.
+**Upgrade of the converter.** With `converter.enabled: true` the converter is part of the release (its digest is in the release metadata), so `khctl upgrade` deploys the new one together with the new hub (with `converter.image`, build the new image and change the setting first). In this order: deploy `kh-convert`; run `kh reprocess --all --dry-run`; run `kh reprocess --all --limit 200` and repeat until it prints `queued 0`; check `kh renditions list --state failed` and `--state degraded`. A passed result activates itself with no approval. Watch `kh_renditions_total` and `kh_conversion_seconds_*`.
 
 **A stuck conversion.** A job holds a lease and a heartbeat extends it; when the hub stops mid-conversion another claim takes the job after `KH_PROCESSING_LEASE_SECONDS`. No admin action is needed; Reclaim in the panel is for older rows only.
 
@@ -235,7 +235,7 @@ Rehearse the whole cycle on a staging host once; the CI job `distribution` does 
 
 1. It refuses a version older than the installed one (`khctl rollback` is the way back) and does nothing when it is installed already.
 2. It pulls the image, exports the new release into `releases/` and checks that the new release renders your two files and that the PostgreSQL major version is unchanged. A major change stops with `upgrade: PostgreSQL major changes from <a> to <b>; this upgrade needs a dump and restore (see the release notes)`; follow the release notes then.
-3. When the converter version of the new release differs from the installed one, it prints `khctl: the converter changes from <old> to <new>; run "kh reprocess" as docs/guides/runbook.md says`: after the upgrade follow "Document processing", "Upgrade of the converter" above. In external embedding mode it also checks your Ollama with the new image first and stops with `upgrade: the external embedding service is not ready for <version>; see the line above` before anything changes.
+3. When the converter of the new release differs from the installed one (its fingerprint; `<old>` and `<new>` are the first 12 characters, `<old>` is `none` when the installed release has no converter), it prints `khctl: the converter changes from <old> to <new>; run "kh reprocess" as docs/guides/runbook.md says`: after the upgrade follow "Document processing", "Upgrade of the converter" above. In external embedding mode it also checks your Ollama with the new image first and stops with `upgrade: the external embedding service is not ready for <version>; see the line above` before anything changes.
 4. It takes `khctl backup --pre-upgrade` with the installed release, records it in `.previous`, switches `current` to the new release and runs `khctl setup`: the migrations, governance and status of the new release. Read the changelog of the release before you run it: a release that needs manual steps says so there.
 
 A model change (`embedding.model`) is not an upgrade step: follow "Changing the model safely" in the [embedding guide](embedding.md).
@@ -297,18 +297,35 @@ Every secret is a file in `/opt/knowledge-hub/secrets/` (0400, owner 10001); rep
 
 ## Releasing
 
-Releases follow the `/tld:release` skill. The version lives only in `src/knowledge_hub/__init__.py`.
+Knowledge Hub is released with one operation, described in [Release architecture](../architecture/release.md). The version lives only in `src/knowledge_hub/__init__.py`. The product owner does three things:
 
-**Wait for the `distribution` CI job on `main` before you start.** It installs, backs up, resets and restores the real stack and can run up to 60 minutes after a push to `main`; `release.yml` refuses while any check is not completed (and while one is red). Start the release only when every check of the merge commit has finished green.
+1. **Merge.** Run `/tld:release`: it moves the `## [Unreleased]` changelog entries under a `## [X.Y.Z] - <date>` heading, bumps `__version__` and opens a `chore/release-<X-Y-Z>` pull request. Review and merge it, then wait until every check of the merge commit has finished green. That includes the `distribution` job, which can run up to 60 minutes after a push to `main`; the release refuses while any check is not completed or is red.
+2. **Start the release.** `/tld:release` dispatches `.github/workflows/release.yml` on `main` with `dry_run` true first, and with `dry_run` false when the dry run is green. You can also dispatch `release` from Actions yourself.
+3. **Approve once.** The `publish` job waits for your approval of the `release` environment (Actions, the run, "Review deployments"). Nothing else needs an approval and nothing is committed to the repository afterwards. Before you approve, read the converter line of the summary: `reusing the approved converter` means the image was found under the registry tag `fp-<fingerprint>`, and that tag is trusted only as far as write access to the repository and to the packages is trusted, because registry tags are mutable and the offline self-test shows that the image runs, not where it came from. The owner accepted this residual risk; attestation of the converter digest is a possible later hardening.
 
-1. Run `/tld:release`. It moves the `## [Unreleased]` changelog entries under a `## [X.Y.Z] - <date>` heading, bumps `__version__` and opens a `chore/release-<X-Y-Z>` pull request. Review and merge it.
-2. The skill dispatches `.github/workflows/release.yml` on `main` with `dry_run` true first, once the `ci` workflow has finished on the merge commit. A dry run checks the changelog heading, that `lint`, `test (3.12)`, `test (3.13)` and `image` are green, builds the arm64 image, the amd64 image (under QEMU) and the wheel and smoke-tests each. It pushes nothing; look under Artifacts for the item `wheel`.
-3. When the dry run is green, the skill dispatches the workflow again with `dry_run` false. The `build` job pushes one image index for linux/arm64 and linux/amd64 to GHCR by digest only, and fails unless the index holds both platforms.
-4. The `publish` job waits for your approval of the `release` environment in GitHub (Actions, the run, "Review deployments"). After you approve, it tags the digest `X.Y.Z`, creates the annotated tag `vX.Y.Z` and a GitHub release whose notes are the changelog section. The release carries the wheel `knowledge_hub-X.Y.Z-py3-none-any.whl`, `SHA256SUMS` and `deploy/kh.example.yaml`. The product bundle (`compose.yaml`, `khctl`, the example files, `VERSIONS.json`) ships inside the image and is exported with `kh distribution export`; `release.yml` is unchanged and publishes no separate file for it.
-5. The image is `ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z`. There is no `latest` tag. Check the digest with `docker buildx imagetools inspect ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z`. The tag is one index for both platforms; Docker pulls the one that matches the host.
-6. To roll out, run `khctl upgrade X.Y.Z` as "Upgrade" above says.
+**One-time setup of the release.** The design relies on these settings in GitHub:
 
-Changes to `.github/workflows/release.yml` (the wheel, the amd64 image) are a protected path: each reaches `main` as a protected-change pull request, reviewed and merged by a person.
+- The `release` environment allows deployments only from `main`.
+- `TLD_RELEASE_TOKEN` is an environment secret of `release`, not a repository secret.
+- The environment requires the owner as reviewer.
+- Package write access is set per repository, not per workflow: in the settings of each of the `knowledge-hub-convert` and `knowledge-hub` packages, this repository has write access, and no other repository or person has it beyond what you accept. GitHub cannot limit it to one workflow.
+- `main` has branch protection, and the tags `v*` have a tag ruleset (no deletion, no update, creation only by the release token), so a released tag cannot move.
+
+**What the dry run shows.** It pushes nothing, tags nothing and creates no release. The summary of `release-converter-resolve` says `reusing the approved converter <image>` when the converter inputs are unchanged, or `no approved converter for these inputs: building one`. The converter jobs, `release-hub` and `release-product-test` must be green; `release-converter-candidate` and `release-publish` are skipped. When no approved converter exists the product test runs with the converter off.
+
+**What the release shows.** The same jobs push the converter candidate and the hub image by digest and run the installed-product test with the converter enabled, which checks that `khctl version` names the source commit and the converter digest. After your approval `release-publish` tags the images, creates the tag `vX.Y.Z` and a draft GitHub release with all assets, compares the assets, and publishes the draft as its last step. The notes are the changelog section plus an Images block with the pinned hub and converter images, the converter fingerprint and the source commit.
+
+The release assets are the wheel `knowledge_hub-X.Y.Z-py3-none-any.whl`, `SHA256SUMS`, `kh.example.yaml` and `VERSIONS.json` (the component versions with the hub image digest). The product bundle (`compose.yaml`, `khctl`, the example files) ships inside the image and is exported with `kh distribution export`.
+
+**A version is released only when its GitHub release is published.** A tag, an image tag or a draft alone is not a release. A failed or interrupted run leaves nothing published; run it again on the same commit ("Re-run failed jobs" or a new run). A published version is never replaced: the workflow stops at once for a version that is published. The failure and retry cases are in [Release architecture](../architecture/release.md).
+
+The image is `ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z`. There is no `latest` tag. Check the digest with `docker buildx imagetools inspect ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z`; the tag is one index for both platforms. Never delete a tagged version of `knowledge-hub` or `knowledge-hub-convert` in the registry, and never delete untagged versions of either package by hand: they are the platform images of the tagged ones.
+
+After the first release that carries a converter, set the visibility of the `knowledge-hub-convert` package to Public (operators pull without a login) and give `tkcs-lab/knowledge-hub` Write access under "Manage Actions access".
+
+To roll out, run `khctl upgrade X.Y.Z` as "Upgrade" above says.
+
+Changes to `.github/workflows/release.yml` are applied by the owner by hand.
 
 ## Accepted risks
 

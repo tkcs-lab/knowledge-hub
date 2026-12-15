@@ -114,7 +114,7 @@ def render(
     if deployment.converter.enabled and converter is None:
         raise DeploymentError(
             "deployment.yaml: converter.enabled needs a published converter image; "
-            "this release pins none: build one and set converter.image"
+            "this build carries no release metadata: install a released version or set converter.image"
         )
 
     if converter and deployment.resources.converter_cpus > (os.cpu_count() or 1):

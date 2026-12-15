@@ -3,7 +3,7 @@
 # FAKE_DOCKER_LOG (log file), FAKE_DOCKER_VOLUMES (existing volumes, space separated),
 # FAKE_REQUIRED_SECRETS (content of required-secrets.txt), FAKE_COMPOSE_PROFILES, FAKE_BACKUP_KEEP, FAKE_STATUS_EXIT,
 # FAKE_PG_DUMP_EXIT (exit code of pg_dump, default 0), FAKE_RENDER_EXIT (exit code of distribution render, default 0),
-# FAKE_OLLAMA_PULL (KH_OLLAMA_PULL in the rendered embed.env, default false), FAKE_EXPORT_VERSION, FAKE_PG_MAJOR (default 16), FAKE_CONVERTER_VERSION (adds converter_version to the exported VERSIONS.json) and FAKE_KHCTL_SRC (the khctl copied into the export) for
+# FAKE_OLLAMA_PULL (KH_OLLAMA_PULL in the rendered embed.env, default false), FAKE_EXPORT_VERSION, FAKE_PG_MAJOR (default 16), FAKE_CONVERTER_FINGERPRINT (adds converter_fingerprint to the exported VERSIONS.json) and FAKE_KHCTL_SRC (the khctl copied into the export) for
 # `distribution export`; pg_dump and pull log the target of $KHCTL_HOME/current.
 # FAKE_PS_WORKDIRS (lines `docker ps` prints, the working_dir labels of existing project containers) and
 # FAKE_RENDER_FAIL_IMAGE (a `distribution render` run with that image exits 2 while the deployment.yaml it reads
@@ -43,7 +43,7 @@ case "$1" in
         printf 'services: {}\n' >"$r/compose.yaml"
         for f in deployment.example.yaml kh.example.yaml; do echo "x: 1" >"$r/$f"; done
         cv=""
-        [ -z "${FAKE_CONVERTER_VERSION:-}" ] || cv=" \"converter_version\": \"$FAKE_CONVERTER_VERSION\","
+        [ -z "${FAKE_CONVERTER_FINGERPRINT:-}" ] || cv=" \"converter_fingerprint\": \"$FAKE_CONVERTER_FINGERPRINT\","
         printf '{\n%s\n "postgres_major": %s,\n "product": "%s"\n}\n' "$cv" "${FAKE_PG_MAJOR:-16}" "$FAKE_EXPORT_VERSION" >"$r/VERSIONS.json"
         tar -C "$d" -cf - khctl releases
         rm -rf "$d"

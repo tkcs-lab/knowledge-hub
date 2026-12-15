@@ -1,0 +1,21 @@
+{
+ "schema": 1,
+ "converter": {
+  "repository": "ghcr.io/tkcs-lab/knowledge-hub-convert",
+  "dockerfile": "Dockerfile.convert",
+  "docling": "2.156.0",
+  "platforms": [
+   "linux/amd64",
+   "linux/arm64"
+  ],
+  "build_epoch": 1,
+  "inputs": [
+   "Dockerfile.convert",
+   "convert/requirements-torch.in",
+   "convert/requirements-torch.txt",
+   "convert/requirements.in",
+   "convert/requirements.txt",
+   "src/kh_convert/**/*"
+  ]
+ }
+}
