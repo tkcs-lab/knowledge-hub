@@ -432,9 +432,12 @@ jobs:
           python3 scripts/release_metadata.py verify-index "$RUNNER_TEMP/hub-index.json" "$RUNNER_TEMP/hub-manifest.json" \
             --platforms linux/arm64,linux/amd64
           for arch in arm64 amd64; do
-            docker pull --platform "linux/$arch" "$HUB@$PUSHED"
-            docker run --rm --platform "linux/$arch" "$HUB@$PUSHED" --help
-            docker run --rm --platform "linux/$arch" --network none "$HUB@$PUSHED" distribution version >"$RUNNER_TEMP/pushed-$arch.json"
+            # Pull each platform by its own manifest digest: pulling the index digest twice with a different
+            # --platform fails on the classic image store ("cannot overwrite digest").
+            ref="$HUB@$(python3 -c 'import json,sys; print(next(m["digest"] for m in json.load(open(sys.argv[1]))["manifests"] if m.get("platform", {}).get("os") == "linux" and m["platform"].get("architecture") == sys.argv[2]))' "$RUNNER_TEMP/hub-index.json" "$arch")"
+            docker pull "$ref"
+            docker run --rm --platform "linux/$arch" "$ref" --help
+            docker run --rm --platform "linux/$arch" --network none "$ref" distribution version >"$RUNNER_TEMP/pushed-$arch.json"
             python3 scripts/release_metadata.py check-versions "$RUNNER_TEMP/pushed-$arch.json" \
               --commit "$GITHUB_SHA" --converter-digest "$DIGEST"
           done
