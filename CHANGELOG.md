@@ -4,6 +4,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-15
+
 ### Breaking
 
 - `deployment.yaml` `hub.review_page` is renamed `hub.web_app` (plan 115): the old key is refused with `hub.review_page was renamed to hub.web_app`. Register `<hub.public_url>/auth/callback` at the identity provider (the application's sign-in); `/review/callback` is no longer used. `KH_REVIEW_KEY_FILE` is removed and only logs a warning once while it is set.
