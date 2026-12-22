@@ -289,6 +289,8 @@ export interface components {
             config_sha256: string | null;
             /** Email */
             email: string | null;
+            /** Previewable Ops */
+            previewable_ops: string[];
         };
         /**
          * AuditPage

@@ -1,11 +1,13 @@
 import argparse
 import importlib
+import json
+from pathlib import Path
 
 import pytest
 
 from knowledge_hub.admin.cli import COMMAND_MODULES
 from knowledge_hub.panel import ops
-from knowledge_hub.panel.ops import OPS, OpError, argv, validate
+from knowledge_hub.panel.ops import OPS, PREVIEWABLE_OPS, OpError, argv, validate
 
 pytestmark = pytest.mark.unit
 
@@ -642,3 +644,15 @@ def test_key_revoke_is_previewless_and_needs_the_confirm():
         validate("key.revoke", {"id": "abcdefghij", "confirm": False}, False, None)
     with pytest.raises(OpError, match="missing argument: confirm"):
         validate("key.revoke", {"id": "abcdefghij"}, False, None)
+
+
+def test_previewable_ops_are_the_config_ops_and_native_dry_runs():
+    assert PREVIEWABLE_OPS == sorted(n for n, o in OPS.items() if o.is_config_op or o.native_dry_run)
+    assert "documents.reprocess" in PREVIEWABLE_OPS and "member.add" in PREVIEWABLE_OPS
+    for name in ("dataset.create", "jobs.retry", "key.revoke", "item.move"):
+        assert name not in PREVIEWABLE_OPS
+
+
+def test_the_web_mock_lists_the_same_previewable_ops():
+    path = Path(__file__).resolve().parents[2] / "web/src/shared/mocks/admin/previewableOps.json"
+    assert json.loads(path.read_text()) == PREVIEWABLE_OPS

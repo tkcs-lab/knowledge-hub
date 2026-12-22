@@ -57,7 +57,7 @@ export default function Datasets() {
                   />
                   <Group align="flex-start">
                     <OpForm op="dataset.set" fixed={{ dataset: d.name, history: true }} submitLabel="Keep history" onApplied={refresh} />
-                    <OpForm op="dataset.set" fixed={{ dataset: d.name, history: false }} submitLabel="Stop history" onApplied={refresh} />
+                    <OpForm op="dataset.set" fixed={{ dataset: d.name, history: false, confirm: true }} confirmText={`Stop keeping history of ${d.name}? The stored history is deleted and cannot be restored.`} submitLabel="Stop history" onApplied={refresh} />
                   </Group>
                   <Title order={3} size="h4">Columns</Title>
                   <OpForm

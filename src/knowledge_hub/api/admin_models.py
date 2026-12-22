@@ -28,6 +28,7 @@ class AdminMe(Answer):
 
     email: str | None  # the signed-in administrator (None only outside a session)
     config_sha256: str | None
+    previewable_ops: list[str]  # the operations that accept dry_run
 
 
 class LabelRow(Answer):
