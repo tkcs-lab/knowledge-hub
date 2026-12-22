@@ -207,9 +207,8 @@ def test_rollback_swaps_in_the_reference_file_when_the_previous_release_rejects_
 def test_rollback_puts_the_current_file_back_when_the_second_render_fails(installed: Env) -> None:
     assert installed.run("upgrade", NEW).returncode == 0
     (installed.home / "deployment.yaml").write_text("new: key\n")
-    r = installed.run(
-        "rollback", "--yes", FAKE_RENDER_FAIL_IMAGE=f"ghcr.io/tkcs-lab/knowledge-hub:{VERSION}", FAKE_RENDER_RESTORED_EXIT="1"
-    )
+    image = f"ghcr.io/tkcs-lab/knowledge-hub:{VERSION}"
+    r = installed.run("rollback", "--yes", FAKE_RENDER_FAIL_IMAGE=image, FAKE_RENDER_RESTORED_EXIT="1")
     assert r.returncode == 1, r.stderr
     assert "not a configuration error" in r.stderr
     assert "rejects the pre-upgrade" not in r.stderr
@@ -221,9 +220,8 @@ def test_rollback_puts_the_current_file_back_when_the_second_render_fails(instal
 def test_rollback_says_the_pre_upgrade_file_is_rejected_on_exit_2(installed: Env) -> None:
     assert installed.run("upgrade", NEW).returncode == 0
     (installed.home / "deployment.yaml").write_text("new: key\n")
-    r = installed.run(
-        "rollback", "--yes", FAKE_RENDER_FAIL_IMAGE=f"ghcr.io/tkcs-lab/knowledge-hub:{VERSION}", FAKE_RENDER_RESTORED_EXIT="2"
-    )
+    image = f"ghcr.io/tkcs-lab/knowledge-hub:{VERSION}"
+    r = installed.run("rollback", "--yes", FAKE_RENDER_FAIL_IMAGE=image, FAKE_RENDER_RESTORED_EXIT="2")
     assert r.returncode == 2
     assert "rejects the pre-upgrade deployment.yaml too" in r.stderr
     assert (installed.home / "deployment.yaml").read_text() == "new: key\n"
