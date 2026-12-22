@@ -17,7 +17,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-khctl-networks
 
-- pending
+- worker: The CI script additions were syntax-checked only, not run: there is no Docker stack in the worker. The distribution CI job is the first run.
+- review: Rollback renders the restored pre-upgrade deployment.yaml a second time to preflight it and to detect lost networks; if that render fails it puts the current file back and exits 2. Design 3.3 does not spell this out.
 
 ## p5-docs-and-retirement
 
