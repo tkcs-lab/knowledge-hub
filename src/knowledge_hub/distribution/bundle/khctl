@@ -543,8 +543,13 @@ cmd_rollback() {
     mv "$H/deployment.yaml" "$H/deployment.yaml.before-rollback"
     mv "$H/deployment.yaml.rollback" "$H/deployment.yaml"
     swapped=1
-    render_try "$H/generated.check" ||
-      { mv -f "$H/deployment.yaml.before-rollback" "$H/deployment.yaml"; die 2 "khctl: release $prev rejects the pre-upgrade deployment.yaml too; deployment.yaml is untouched"; }
+    rc=0
+    render_try "$H/generated.check" || rc=$?
+    if [ "$rc" != 0 ]; then
+      mv -f "$H/deployment.yaml.before-rollback" "$H/deployment.yaml"
+      [ "$rc" = 2 ] || die "$rc" "khctl: rendering with release $prev failed (exit $rc, not a configuration error); deployment.yaml is untouched"
+      die 2 "khctl: release $prev rejects the pre-upgrade deployment.yaml too; deployment.yaml is untouched"
+    fi
   fi
   # a refused preflight (the current file, or the restored one) puts the current deployment.yaml back before current moves
   preflight_networks "$H/generated.check" || {
