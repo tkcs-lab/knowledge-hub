@@ -119,6 +119,31 @@ The paths that may be reachable from the internet are listed in the [identity ru
 
 **Read page.** Citation links (`hub_url`) point to `<KH_PUBLIC_URL>/read/<id>`, so the proxy must also forward the path prefix `/read/` to the hub (the page, `/read/login`, `/read/callback` and its stylesheet), and the identity provider's client for the hub needs the redirect URI `<KH_PUBLIC_URL>/read/callback` next to `<KH_PUBLIC_URL>/auth/callback` (Keycloak: Clients, the hub client, Valid redirect URIs; Google: the OAuth client's Authorized redirect URIs). The page exists only while the web application is on and `KH_READ_PAGE` is not `false`. `/readyz` (readiness, used by the panel's `mcp` health check) stays internal like `/healthz` and `/metrics`: do not forward it; the hub answers 404 for it on the public name.
 
+### External networks for the hub
+
+To let another stack (a metrics collector, a workflow engine) reach the hub, list pre-created Docker networks under `hub.networks` instead of attaching the container by hand (`docker network connect` is lost when the container is recreated):
+
+```yaml
+hub:
+  networks:
+    - name: monitoring
+      aliases: [kh-metrics]
+```
+
+```bash
+docker network create --internal monitoring   # once, by you
+sudo khctl up
+```
+
+- **Internal only.** The network must be created with `--internal`; it then adds no route out and cannot become the hub's default gateway. `khctl` refuses a network that is missing, not internal or owned by the `knowledge-hub` project, with a message that names it, before any service stops. It never creates or deletes the network, and `down` and `reset` leave it.
+- **Only the hub joins.** No other service is attached. After every `up`, `restart` and upgrade the hub answers under its alias on that network.
+- **Members are trusted.** Every container on the network reaches every endpoint the hub listens on, not only `/metrics`. Tokens, hub keys and OAuth stay the control for `/mcp`; `/metrics` still needs its token (401 without it). Give a network only to stacks you trust.
+- **Name shadowing.** While networks are attached the hub reaches its own services under the private names `kh-private-postgres`, `kh-private-garage`, `kh-private-ollama` and `kh-private-convert`, so another stack's `postgres` cannot answer in their place. A hostile member can still claim a private name, which is another reason to trust the members. An external Ollama in `embedding.url` can be shadowed the same way when it is given by name: use its IP address.
+- **Allowed hosts.** An MCP consumer on the network that calls the hub under its alias needs that alias (with the port) in `hub.allowed_hosts`; `/metrics` does not. The service name `knowledge-hub:8080` is allowed already.
+- **Separate networks.** Use one network per purpose (monitoring, ingestion), so the members of one cannot reach the other's peers.
+- **Upgrade first.** The old release rejects the key: run `khctl upgrade X.Y.Z`, then add `hub.networks` and run `khctl up`.
+- **Rollback.** `khctl rollback --yes` restores the pre-upgrade `deployment.yaml`. A release without `hub.networks` leaves the hub detached, and `khctl` says so (`khctl: release <version> has no hub.networks; ...`); attach by hand again only for that period.
+
 ## Components
 
 | Component | Version | Where pinned | How verified |
