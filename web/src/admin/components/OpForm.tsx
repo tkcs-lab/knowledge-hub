@@ -1,6 +1,9 @@
 import { Alert, Button, Code, Group, Stack, Text, TextInput } from "@mantine/core";
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { adminApi } from "../../shared/api/client";
+import { unwrap } from "../../shared/api/errors";
+import { queryKeys } from "../../shared/api/queries";
 import type { components } from "../../shared/api/admin-schema";
 
 type OpJob = components["schemas"]["OpJob"];
@@ -23,8 +26,7 @@ interface Props {
   /** Arguments sent as given, without an input. */
   fixed?: Record<string, unknown>;
   summary?: string;
-  /** No dry run exists: Apply asks for a confirm instead. */
-  previewless?: boolean;
+  /** Asked before an operation without a preview applies; a default lists the arguments. */
   confirmText?: string;
   submitLabel?: string;
   pollMs?: number;
@@ -45,6 +47,11 @@ function errorText(error: unknown, status: number): string {
   return text || (typeof b.error === "string" ? b.error : `Request failed (${status})`);
 }
 
+function defaultConfirm(label: string, args: Record<string, unknown>): string {
+  const lines = Object.entries(args).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`);
+  return [`${label}? This applies at once; there is no preview.`, ...lines].join("\n");
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function OpForm({
@@ -52,7 +59,6 @@ export function OpForm({
   fields = [],
   fixed,
   summary,
-  previewless = false,
   confirmText,
   submitLabel = "Apply",
   pollMs = 1000,
@@ -61,6 +67,9 @@ export function OpForm({
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((f) => [f.name, f.value ?? ""])),
   );
+  const me = useQuery({ queryKey: queryKeys.admin.me, queryFn: async () => unwrap(await adminApi.GET("/api/me")) });
+  const previewable = me.data?.previewable_ops.includes(op) ?? false;
+  const ready = me.data !== undefined;
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [previewed, setPreviewed] = useState<string | null>(null);
   const busyRef = useRef(false);
@@ -78,13 +87,13 @@ export function OpForm({
   };
   const key = JSON.stringify(args());
   const busy = phase.kind === "busy";
-  const canApply = !busy && (previewless || previewed === key);
+  const canApply = !busy && ready && (!previewable || previewed === key);
 
   async function run(dryRun: boolean) {
     if (busyRef.current) return;
-    if (!dryRun && previewless && confirmText && !window.confirm(confirmText)) return;
-    busyRef.current = true;
     const body = args();
+    if (!dryRun && !previewable && !window.confirm(confirmText ?? defaultConfirm(submitLabel, body))) return;
+    busyRef.current = true;
     setPhase({ kind: "busy", text: dryRun ? "Previewing…" : "Applying…" });
     try {
       const started = await adminApi.POST("/api/ops", { body: { op, args: body, dry_run: dryRun, config_sha256: null } });
@@ -136,16 +145,21 @@ export function OpForm({
           />
         ))}
         <Group gap="xs">
-          {previewless ? null : (
-            <Button type="button" variant="default" disabled={busy} onClick={() => void run(true)}>
+          {previewable || !ready ? (
+            <Button type="button" variant="default" disabled={busy || !ready} onClick={() => void run(true)}>
               Preview
             </Button>
-          )}
+          ) : null}
           <Button type="submit" disabled={!canApply}>
             {submitLabel}
           </Button>
         </Group>
         <div aria-live="polite">
+          {me.isError ? (
+            <Alert color="red" role="alert">
+              Could not read the panel's capabilities: {me.error instanceof Error ? me.error.message : "request failed"}
+            </Alert>
+          ) : null}
           {phase.kind === "busy" ? <Text c="dimmed">{phase.text}</Text> : null}
           {phase.kind === "error" ? <Alert color="red" role="alert">{phase.message}</Alert> : null}
           {phase.kind === "preview" ? (

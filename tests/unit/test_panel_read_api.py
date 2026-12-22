@@ -18,6 +18,7 @@ from knowledge_hub.config import (
 from knowledge_hub.panel import api_read, stats
 from knowledge_hub.panel.app import build_panel_app
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.ops import PREVIEWABLE_OPS
 from knowledge_hub.panel.settings import PanelSettings
 
 pytestmark = pytest.mark.unit
@@ -87,7 +88,10 @@ def test_me(setup):
     assert body == {
         "email": "admin@example.test",
         "config_sha256": hashlib.sha256(YAML.encode()).hexdigest(),
+        "previewable_ops": PREVIEWABLE_OPS,
     }
+    assert "documents.reprocess" in body["previewable_ops"]
+    assert "dataset.create" not in body["previewable_ops"]
 
 
 def test_labels(setup):

@@ -54,6 +54,10 @@ class Op:
     def is_config_op(self) -> bool:
         return self.kind == "cli" and self.config_op
 
+    @property
+    def previewable(self) -> bool:
+        return self.is_config_op or self.native_dry_run
+
 
 @dataclass(frozen=True)
 class ValidatedOp:
@@ -545,6 +549,7 @@ def _build_ops() -> dict[str, Op]:
 
 
 OPS: dict[str, Op] = _build_ops()
+PREVIEWABLE_OPS: list[str] = sorted(name for name, op in OPS.items() if op.previewable)
 
 # which kind of name each op takes
 _NAME_KIND = {
@@ -584,7 +589,7 @@ def validate(op: str, args: object, dry_run: object, config_sha256: object) -> V
         clean[key] = rule(value)
     if not isinstance(dry_run, bool):
         raise OpError("dry_run must be true or false")
-    if dry_run and not (spec.is_config_op or spec.native_dry_run):
+    if dry_run and not spec.previewable:
         raise OpError("dry_run is not available for this operation")
     if op == "key.revoke" and clean["confirm"] is not True:
         raise OpError("confirm must be true")

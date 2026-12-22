@@ -22,6 +22,7 @@ from knowledge_hub.branding import ui_config_answer
 from knowledge_hub.config import ConfigError, KhConfig, governance_digest
 from knowledge_hub.panel import stats
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.ops import PREVIEWABLE_OPS
 
 log = logging.getLogger(__name__)
 
@@ -289,7 +290,11 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
 
     async def me(request: Request) -> Response:
         return JSONResponse(
-            {"email": getattr(request.state, "email", None), "config_sha256": _config_sha256(ctx)}
+            {
+                "email": getattr(request.state, "email", None),
+                "config_sha256": _config_sha256(ctx),
+                "previewable_ops": PREVIEWABLE_OPS,
+            }
         )
 
     async def labels(request: Request, config: KhConfig) -> dict[str, Any]:

@@ -63,6 +63,22 @@ test("journey 6: administrator adds a person to a group", async ({ page }) => {
   await expect(form.getByText("kh serve restarts within about 20 seconds.")).toBeVisible();
 });
 
+test("journey 7: administrator creates a dataset and accepts the dialog", async ({ page }) => {
+  await page.goto("/datasets");
+  await expectHeading(page, "Datasets");
+  const form = page.getByRole("form", { name: /Create dataset/ });
+  await form.getByLabel("Dataset name").fill("suppliers");
+  await form.getByLabel("Title").fill("Suppliers");
+  await form.getByLabel(/Audiences/).fill("sales");
+  // No preview exists for a dataset: the dialog is the confirmation.
+  await expect(form.getByRole("button", { name: "Preview" })).toHaveCount(0);
+  page.once("dialog", (d) => void d.accept());
+  const submit = form.getByRole("button", { name: "Create dataset" });
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(form.getByText(/Applied \(exit code 0\)/)).toBeVisible();
+});
+
 for (const theme of ["light", "dark"] as Theme[]) {
   test.describe(`axe on every admin page, ${theme} theme`, () => {
     test.use({ theme });

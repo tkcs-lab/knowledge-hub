@@ -26,11 +26,19 @@
               }
             ],
             "title": "Email"
+          },
+          "previewable_ops": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Previewable Ops",
+            "type": "array"
           }
         },
         "required": [
           "email",
-          "config_sha256"
+          "config_sha256",
+          "previewable_ops"
         ],
         "title": "AdminMe",
         "type": "object"

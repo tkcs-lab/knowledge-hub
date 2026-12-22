@@ -39,7 +39,7 @@ export default function Pipeline() {
                       <Table.Td>{j.last_error}</Table.Td>
                       <Table.Td>{j.created_at ?? ""}</Table.Td>
                       <Table.Td>
-                        {j.dead ? <OpForm op="jobs.retry" fixed={{ ids: [j.id] }} previewless submitLabel="Retry" onApplied={reload} /> : null}
+                        {j.dead ? <OpForm op="jobs.retry" fixed={{ ids: [j.id] }} submitLabel="Retry" onApplied={reload} /> : null}
                       </Table.Td>
                     </Table.Tr>
                   ))}
@@ -49,9 +49,9 @@ export default function Pipeline() {
 
             <Title order={2} size="h3">Operations</Title>
             <Group align="flex-start">
-              {p.stuck_running > 0 ? <OpForm op="jobs.reclaim" previewless submitLabel="Reclaim stuck jobs" onApplied={reload} /> : null}
-              <OpForm op="embeddings.requeue" previewless submitLabel="Queue embeddings" onApplied={reload} />
-              <OpForm op="documents.reindex" previewless submitLabel="Reindex documents" confirmText="Queue the indexing of all published documents?" onApplied={reload} />
+              {p.stuck_running > 0 ? <OpForm op="jobs.reclaim" submitLabel="Reclaim stuck jobs" onApplied={reload} /> : null}
+              <OpForm op="embeddings.requeue" submitLabel="Queue embeddings" onApplied={reload} />
+              <OpForm op="documents.reindex" submitLabel="Reindex documents" confirmText="Queue the indexing of all published documents?" onApplied={reload} />
             </Group>
 
             <Title order={2} size="h3">Move an item</Title>
@@ -62,7 +62,6 @@ export default function Pipeline() {
                 { name: "from_group", label: "From group" },
                 { name: "to_group", label: "To group" },
               ]}
-              previewless
               submitLabel="Move"
               confirmText="Move this item?"
               onApplied={reload}
