@@ -20,7 +20,7 @@ from starlette.routing import Route
 
 from knowledge_hub.branding import ui_config_answer
 from knowledge_hub.config import ConfigError, KhConfig, governance_digest
-from knowledge_hub.panel import stats
+from knowledge_hub.panel import masking, stats
 from knowledge_hub.panel.context import PanelContext
 
 log = logging.getLogger(__name__)
@@ -109,18 +109,21 @@ _RENDITION_SELECT = (
 )
 
 
-def _rendition(row: tuple[Any, ...]) -> dict[str, Any]:
+def _rendition(row: tuple[Any, ...], local: frozenset[str]) -> dict[str, Any]:
     rid, doc, title, group, state, ctype, created, finished, quality, diagnostics, versions, accepted = row
     quality, diagnostics = quality or {}, diagnostics or {}
     errors = [
-        {"category": str(e.get("category", "")), "message": str(e.get("message", ""))}
+        {
+            "category": str(e.get("category", "")),
+            "message": masking.mask(str(e.get("message", "")), group, local),
+        }
         for e in diagnostics.get("errors") or []
         if isinstance(e, dict)
     ]
     return {
         "id": str(rid),
         "document": f"doc:{doc}",
-        "title": title,
+        "title": masking.mask(title, group, local),
         "group": group,
         "state": state,
         "content_type": ctype,
@@ -139,7 +142,12 @@ def _iso(value: datetime | None) -> str | None:
 
 
 async def list_renditions(
-    pool: Any, state: str | None, doc: uuid.UUID | None, limit: int, before: tuple[datetime, uuid.UUID] | None
+    pool: Any,
+    state: str | None,
+    doc: uuid.UUID | None,
+    limit: int,
+    before: tuple[datetime, uuid.UUID] | None,
+    local: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     where, params = [], []
     if state is not None:
@@ -158,16 +166,18 @@ async def list_renditions(
             [*params, limit + 1],
         )
         rows = await cur.fetchall()
-    items = [_rendition(r) for r in rows[:limit]]
+    items = [_rendition(r, local) for r in rows[:limit]]
     nxt = encode_cursor(rows[limit - 1][6], str(rows[limit - 1][0])) if len(rows) > limit else None
     return {"items": items, "next": nxt}
 
 
-async def get_rendition(pool: Any, rendition: uuid.UUID) -> dict[str, Any] | None:
+async def get_rendition(
+    pool: Any, rendition: uuid.UUID, local: frozenset[str] = frozenset()
+) -> dict[str, Any] | None:
     async with stats._read(pool) as conn:
         cur = await conn.execute(f"{_RENDITION_SELECT} WHERE r.id = %s", (rendition,))  # noqa: S608
         row = await cur.fetchone()
-    return None if row is None else _rendition(row)
+    return None if row is None else _rendition(row, local)
 
 
 async def list_audit(
@@ -198,7 +208,7 @@ async def list_audit(
     return {"items": items, "next": str(items[-1]["id"]) if len(rows) > limit else None}
 
 
-async def usage(pool: Any, days: int) -> dict[str, Any]:
+async def usage(pool: Any, days: int, local: frozenset[str] = frozenset()) -> dict[str, Any]:
     """Counts per day and for the most opened documents; never a query text and never ``who``."""
     async with stats._read(pool) as conn:
         cur = await conn.execute(
@@ -218,17 +228,24 @@ async def usage(pool: Any, days: int) -> dict[str, Any]:
         )
         tops = await cur.fetchall()
         titles: dict[Any, str] = {}
+        audiences: dict[Any, str] = {}
         if tops:
             cur = await conn.execute(
-                "SELECT id, title FROM kh.documents WHERE id = ANY(%s)", ([t[0] for t in tops],)
+                "SELECT id, title, audience FROM kh.documents WHERE id = ANY(%s)", ([t[0] for t in tops],)
             )
-            titles = dict(await cur.fetchall())
+            for doc_id, title, audience in await cur.fetchall():
+                titles[doc_id], audiences[doc_id] = title, audience
     return {
         "days": [
             {"day": d.isoformat(), "searches": s, "opens": o, "people": p} for d, s, o, p in per_day
         ],
         "top_documents": [
-            {"id": f"doc:{doc}", "title": titles.get(doc, ""), "opens": n} for doc, n in tops
+            {
+                "id": f"doc:{doc}",
+                "title": masking.mask(titles.get(doc, ""), audiences.get(doc), local),
+                "opens": n,
+            }
+            for doc, n in tops
         ],
     }
 
@@ -262,6 +279,19 @@ async def list_keys(ctx: PanelContext) -> dict[str, Any] | None:
             for r in rows
         ]
     }
+
+
+def _mask_dataset(dataset: dict[str, Any], local: frozenset[str]) -> dict[str, Any]:
+    audiences = dataset.get("audiences") or []
+    out = dict(dataset)
+    for key in ("title", "description"):
+        if key in out:
+            out[key] = masking.mask(out[key], audiences, local)
+    out["columns"] = [
+        {**c, "label": masking.mask(c["label"], audiences, local)} if "label" in c else c
+        for c in dataset.get("columns", [])
+    ]
+    return out
 
 
 def _error(status: int, code: str, detail: str = "") -> JSONResponse:
@@ -311,11 +341,14 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
 
     async def groups(request: Request, config: KhConfig) -> dict[str, Any]:
         per_group = await stats.group_stats(ctx.pool)
+        applied = await masking.applied_local_groups(ctx.pool)
         return {
             "groups": [
                 {
                     "name": name,
                     "archived": group.archived,
+                    "local_only": group.local_only,
+                    "local_only_applied": name in applied,
                     "members": list(group.members),
                     "approvers": list(group.approvers),
                     "directory": {
@@ -347,11 +380,17 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
             "in_sync": applied_digest == wanted,
         }
 
-    async def datasets(request: Request) -> Response:
-        return JSONResponse({"datasets": await stats.dataset_catalog(ctx.pool)})
+    async def datasets(request: Request, config: KhConfig) -> dict[str, Any]:
+        local = await masking.local_groups(ctx.pool, config)
+        return {"datasets": [_mask_dataset(d, local) for d in await stats.dataset_catalog(ctx.pool)]}
 
-    async def pipeline(request: Request) -> Response:
-        return JSONResponse(await stats.pipeline(ctx.pool))
+    async def pipeline(request: Request, config: KhConfig) -> dict[str, Any]:
+        answer = await stats.pipeline(ctx.pool)
+        local = await masking.local_groups(ctx.pool, config)
+        # a job carries no group: when any group is local-only every error text is withheld
+        for job in answer.get("failed", []):
+            job["last_error"] = masking.mask(job.get("last_error"), local, local)
+        return answer
 
     def guarded(
         handler: Callable[[Request], Awaitable[Response]],
@@ -380,14 +419,21 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
             except ValueError as exc:
                 raise BadQuery("doc is not valid") from exc
         before = decode_cursor(q["before"]) if q.get("before") else None
-        return JSONResponse(await list_renditions(ctx.pool, state, doc, _limit(request), before))
+        config = _load(ctx)
+        if isinstance(config, JSONResponse):
+            return config
+        local = await masking.local_groups(ctx.pool, config)
+        return JSONResponse(await list_renditions(ctx.pool, state, doc, _limit(request), before, local))
 
     async def rendition(request: Request) -> Response:
         try:
             rid = uuid.UUID(request.path_params["id"])
         except ValueError:
             return _error(404, "not_found")
-        found = await get_rendition(ctx.pool, rid)
+        config = _load(ctx)
+        if isinstance(config, JSONResponse):
+            return config
+        found = await get_rendition(ctx.pool, rid, await masking.local_groups(ctx.pool, config))
         return _error(404, "not_found") if found is None else JSONResponse(found)
 
     async def keys(request: Request) -> Response:
@@ -423,7 +469,10 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
             if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= MAX_DAYS:
                 raise BadQuery(f"days must be 1 to {MAX_DAYS}")
             days = int(raw)
-        return JSONResponse(await usage(ctx.pool, days))
+        config = _load(ctx)
+        if isinstance(config, JSONResponse):
+            return config
+        return JSONResponse(await usage(ctx.pool, days, await masking.local_groups(ctx.pool, config)))
 
     return [
         Route("/api/renditions", guarded(renditions), methods=["GET"]),
@@ -437,6 +486,6 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
         Route("/api/groups", with_config(groups), methods=["GET"]),
         Route("/api/authority", authority, methods=["GET"]),
         Route("/api/policies", with_config(policies), methods=["GET"]),
-        Route("/api/datasets", datasets, methods=["GET"]),
-        Route("/api/pipeline", pipeline, methods=["GET"]),
+        Route("/api/datasets", with_config(datasets), methods=["GET"]),
+        Route("/api/pipeline", with_config(pipeline), methods=["GET"]),
     ]

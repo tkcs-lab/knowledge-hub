@@ -25,6 +25,8 @@ export default function Groups() {
                   <Group gap="xs">
                     <Title order={2} size="h3">{g.name}</Title>
                     {g.archived ? <Badge color="gray">Archived</Badge> : null}
+                    {g.local_only || g.local_only_applied ? <Badge color="grape">Local only</Badge> : null}
+                    {g.local_only !== g.local_only_applied ? <Badge color="orange">Not applied yet</Badge> : null}
                   </Group>
                   <Table aria-label={`Statistics of ${g.name}`}>
                     <Table.Tbody>

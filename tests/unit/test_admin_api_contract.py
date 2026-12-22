@@ -32,6 +32,7 @@ def test_existing_panel_answers_validate(setup, monkeypatch):  # noqa: F811
     assert authority.authority[0].name == "T0"
     groups = a.GroupList.model_validate(client.get("/api/groups").json())
     assert {g.name for g in groups.groups} == {"all", "ops", "dir"}
+    assert all(g.local_only is False and g.local_only_applied is False for g in groups.groups)
     assert stats.empty_group_stats().keys() == a.GroupStats.model_fields.keys()
 
 
