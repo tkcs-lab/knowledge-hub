@@ -1,0 +1,120 @@
+"""The gate's HTTP service (plan 130, 3.2)."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import os
+import sys
+import threading
+import time
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from knowledge_hub.vlm_gate import upstream
+from knowledge_hub.vlm_gate.settings import Settings, SettingsError, from_env
+
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+log = logging.getLogger("kh.vlm_gate")
+
+
+class Gate(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(
+        self,
+        address: tuple[str, int],
+        settings: Settings,
+        resolver: upstream.Resolver = upstream.resolve,
+    ) -> None:
+        super().__init__(address, _Handler)
+        self.settings = settings
+        self.resolver = resolver
+        self.busy = threading.Lock()
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server: Gate
+    server_version = "kh-vlm-gate"
+    sys_version = ""
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+    def _send(self, status: int, body: dict[str, Any] | None = None) -> None:
+        data = json.dumps(body if body is not None else {}).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:  # noqa: N802
+        if self.path == "/healthz":
+            self._send(200, {"status": "ok"})
+        else:
+            self._send(404, {"error": "not_found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        if self.path != "/v1/describe":
+            self._send(404, {"error": "not_found"})
+            return
+        started = time.monotonic()
+        status, category, body = self._describe()
+        log.info(
+            "describe status=%d category=%s ms=%d",
+            status,
+            category or "-",
+            (time.monotonic() - started) * 1000,
+        )
+        self._send(status, body)
+
+    def _describe(self) -> tuple[int, str, dict[str, Any]]:
+        supplied = self.headers.get("Authorization", "")
+        expected = b"Bearer " + self.server.settings.token
+        if not hmac.compare_digest(supplied.encode("utf-8", "replace"), expected):
+            return 401, "unauthorized", {"error": "unauthorized"}
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            return 400, "bad_request", {"error": "bad_request"}
+        if length < 0:
+            return 400, "bad_request", {"error": "bad_request"}
+        if length > MAX_IMAGE_BYTES:
+            return 413, "too_large", {"error": "too_large"}
+        ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if ctype != "image/png":
+            return 415, "unsupported", {"error": "unsupported"}
+        if not self.server.busy.acquire(blocking=False):
+            return 429, "busy", {"error": "busy"}
+        try:
+            png = self.rfile.read(length)
+            if len(png) != length or not png.startswith(PNG_SIGNATURE):
+                return 415, "unsupported", {"error": "unsupported"}
+            try:
+                answer = upstream.describe(self.server.settings, png, self.server.resolver)
+            except upstream.UpstreamError as exc:
+                return 502, exc.category, {"error": exc.category}
+            return 200, "ok", answer
+        finally:
+            self.server.busy.release()
+
+
+def serve(environ: Mapping[str, str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", stream=sys.stderr)
+    try:
+        settings = from_env(os.environ if environ is None else environ)
+    except SettingsError as exc:
+        print(f"vlm-gate: {exc}", file=sys.stderr)
+        return 2
+    with Gate(("0.0.0.0", settings.port), settings) as gate:  # noqa: S104
+        try:
+            gate.serve_forever()
+        except KeyboardInterrupt:
+            pass
+    return 0
