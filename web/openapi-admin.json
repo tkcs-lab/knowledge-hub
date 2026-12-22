@@ -272,16 +272,28 @@
         "additionalProperties": false,
         "description": "``GET /api/datasets``.",
         "properties": {
+          "audience_options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Audience Options",
+            "type": "array"
+          },
           "datasets": {
             "items": {
               "$ref": "#/components/schemas/DatasetAdminRow"
             },
             "title": "Datasets",
             "type": "array"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/DatasetRules"
           }
         },
         "required": [
-          "datasets"
+          "datasets",
+          "audience_options",
+          "rules"
         ],
         "title": "DatasetAdminList",
         "type": "object"
@@ -453,6 +465,46 @@
           "indexed"
         ],
         "title": "DatasetColumn",
+        "type": "object"
+      },
+      "DatasetRules": {
+        "additionalProperties": false,
+        "description": "The limits the dataset forms state and check before they send.",
+        "properties": {
+          "column_max": {
+            "title": "Column Max",
+            "type": "integer"
+          },
+          "column_pattern": {
+            "title": "Column Pattern",
+            "type": "string"
+          },
+          "description_max": {
+            "title": "Description Max",
+            "type": "integer"
+          },
+          "name_max": {
+            "title": "Name Max",
+            "type": "integer"
+          },
+          "name_pattern": {
+            "title": "Name Pattern",
+            "type": "string"
+          },
+          "title_max": {
+            "title": "Title Max",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name_pattern",
+          "name_max",
+          "title_max",
+          "description_max",
+          "column_pattern",
+          "column_max"
+        ],
+        "title": "DatasetRules",
         "type": "object"
       },
       "DirectoryRef": {

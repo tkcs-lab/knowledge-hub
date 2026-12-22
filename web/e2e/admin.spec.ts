@@ -69,7 +69,14 @@ test("journey 7: administrator creates a dataset and accepts the dialog", async 
   const form = page.getByRole("form", { name: /Create dataset/ });
   await form.getByLabel("Dataset name").fill("suppliers");
   await form.getByLabel("Title").fill("Suppliers");
-  await form.getByLabel(/Audiences/).fill("sales");
+  await form.locator(".mantine-MultiSelect-input").click();
+  await page.getByRole("option", { name: "sales" }).click();
+  await page.keyboard.press("Escape");
+  // The form states its rules and flags a name that breaks them before anything is sent.
+  await form.getByLabel("Dataset name").fill("my__set");
+  await expect(form.getByLabel("Dataset name")).toHaveAttribute("aria-invalid", "true");
+  await expect(form.getByRole("button", { name: "Create dataset" })).toBeDisabled();
+  await form.getByLabel("Dataset name").fill("suppliers");
   // No preview exists for a dataset: the dialog is the confirmation.
   await expect(form.getByRole("button", { name: "Preview" })).toHaveCount(0);
   page.once("dialog", (d) => void d.accept());
