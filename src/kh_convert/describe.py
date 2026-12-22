@@ -38,12 +38,20 @@ GATE_CATEGORIES = frozenset(
 )
 
 _SKIPPED = frozenset({"too_small", "no_image", "not_attempted", "budget"})
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
+# control, zero-width, directional and bidirectional-formatting characters: the hub's own normalisation
+# (processing/normalize.py) deletes them, so none may stay in an answer or a marker could be rebuilt there
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]")
 _IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _HTML = re.compile(r"</?[A-Za-z!][^>]*>")
+_TAG_OPEN = re.compile(r"<(?=/?[A-Za-z!])")
 _HEADING = re.compile(r"(?m)^[ \t]*#{1,6}[ \t]*")
-_MARKERS = re.compile(re.escape(MARKER) + "|" + re.escape(END_MARKER), re.IGNORECASE)
+_MARKERS = re.compile(
+    r"\[\s*AI\s*-\s*generated\s+picture\s+description\s*,\s*unverified\s*\]"
+    r"|\[\s*end\s+of\s+AI\s+description\s*\]",
+    re.IGNORECASE,
+)
 _SPACE = re.compile(r"\s+")
 
 
@@ -69,13 +77,22 @@ Gate = Callable[[bytes, float], GateAnswer]
 
 def clean_answer(text: str) -> str:
     """One plain paragraph: no control characters, images, links, headings, HTML or markers; 2000 chars."""
-    text = _HTML.sub(" ", text)
-    text = _IMAGE.sub(r"\1", text)
-    text = _LINK.sub(r"\1", text)
-    text = _HEADING.sub("", text)
-    text = _MARKERS.sub(" ", text)
-    text = _CONTROL.sub(" ", text)
-    text = _SPACE.sub(" ", text).strip()
+    # Every step can rebuild what an earlier one removed (a link or marker taken out can join the halves of a
+    # tag, a marker or a nested marker), so repeat until nothing changes. Replacements are never longer than
+    # what they replace, so this ends, and the result holds no marker, tag, comment or hidden character.
+    while True:
+        before = text
+        text = _CONTROL.sub(" ", text)
+        text = _COMMENT.sub(" ", text)
+        text = _HTML.sub(" ", text)
+        text = _TAG_OPEN.sub(" ", text)
+        text = _IMAGE.sub(r"\1", text)
+        text = _LINK.sub(r"\1", text)
+        text = _HEADING.sub("", text)
+        text = _SPACE.sub(" ", text).strip()
+        text = _MARKERS.sub(" ", text)
+        if text == before:
+            break
     return text[:MAX_ANSWER_CHARS].rstrip()
 
 
