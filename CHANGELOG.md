@@ -9,6 +9,10 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 - `deployment.yaml` `hub.networks` (plan 131, issue #129): up to 8 operator-owned internal Docker networks the hub joins under stable aliases, so an attachment survives restarts and upgrades. `khctl` checks the networks before anything stops, never creates or deletes them, and the hub then uses private names for its own services. Upgrade first, then add the key. See the deployment guide, "External networks for the hub".
 - The dataset forms in the admin panel state their rules, count the description, check fields before sending and offer the active groups as audiences (plan 131, issue #127). Dataset names are limited to 40 characters.
 
+### Changed
+
+- The hub requires SCRAM authentication when it connects to PostgreSQL over the network with a password, so a stand-in server cannot ask for the password in another form. A role whose password is stored as `md5` must be set again.
+
 ### Fixed
 
 - Dataset operations in the panel work again (plan 131, issue #126): operations without a real preview have no Preview button and ask for confirmation instead, and Stop history works. Retry, Reclaim and Queue embeddings now ask for confirmation too.
