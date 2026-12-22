@@ -7,17 +7,23 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from psycopg.rows import dict_row
 
+from knowledge_hub.auth.claims import Caller
 from knowledge_hub.config import KhConfig
 from knowledge_hub.directory.model import Membership
 from knowledge_hub.mcp.errors import ToolCall, tool_guard
 from knowledge_hub.mcp.server import Deps
 
 
-def build_groups(config: KhConfig, membership: Membership) -> dict[str, Any]:
+def build_groups(
+    config: KhConfig, membership: Membership, caller: Caller | None = None, zone: str = "public"
+) -> dict[str, Any]:
+    """The active groups; a local-only group only in the local zone and only to a caller who holds it."""
     emails = {login.casefold(): email for login, email in membership.people.items()}
     groups = []
     for name in sorted(config.active_groups):
         group = config.groups[name]
+        if group.local_only and not (zone == "local" and caller is not None and name in caller.audiences):
+            continue
         logins = sorted(membership.approvers.get(name, frozenset()))
         groups.append(
             {
@@ -38,7 +44,7 @@ async def list_groups(call: ToolCall) -> dict[str, Any]:
     membership = deps.membership.current() if deps.membership is not None else None
     if membership is None:
         membership = Membership.from_config(deps.config)
-    return build_groups(deps.config, membership)
+    return build_groups(deps.config, membership, call.caller, call.caller.zone)
 
 
 async def list_authority(call: ToolCall) -> dict[str, Any]:
