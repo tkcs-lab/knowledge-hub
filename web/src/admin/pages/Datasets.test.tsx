@@ -107,6 +107,20 @@ describe("Datasets", () => {
     expect(bodies[0]).toMatchObject({ op: "dataset.set", dry_run: false, args: { dataset: "partners", history: false, confirm: true } });
   });
 
+  it("dropping a column names the dataset in the warning and sends confirm true", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const bodies = recordPosts();
+    show(<Datasets />);
+    const d = await screen.findByRole("region", { name: "Dataset partners" });
+    fireEvent.change(within(d).getByLabelText(/Column to drop/), { target: { value: "region" } });
+    const drop = within(d).getByRole("button", { name: "Drop column" }) as HTMLButtonElement;
+    await waitFor(() => expect(drop.disabled).toBe(false));
+    fireEvent.click(drop);
+    expect(confirm).toHaveBeenCalledWith("Drop this column of partners? Its values are deleted and cannot be restored.");
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ op: "dataset.drop_column", dry_run: false, args: { dataset: "partners", column: "region", confirm: true } });
+  });
+
   it("shows the empty state", async () => {
     server.use(http.get("*/api/datasets", () => HttpResponse.json({ datasets: [], audience_options: [], rules: directory.datasets.rules })));
     show(<Datasets />);
