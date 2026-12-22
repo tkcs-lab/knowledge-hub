@@ -17,17 +17,20 @@ from knowledge_hub.settings import load_settings
 from tests.integration.test_process_revision import (
     CFG,
     PDF,
+    chunk_rows,
+    digest,
     drain,
     lane,
     main_lane,
     renditions,
+    review_conn,
     submit_pdf,
 )
 from tests.integration.test_process_revision import admin as _admin
 from tests.integration.test_process_revision import blobs as _blobs
 from tests.integration.test_process_revision import fake as _fake
 from tests.integration.test_rendition_definers import policies as _policies
-from tests.support.fake_converter import FakeConverter
+from tests.support.fake_converter import DESCRIPTION, FakeConverter
 from tests.support.pg import FRESH_DB
 from tests.support.principals import KH_CONFIG
 
@@ -65,7 +68,8 @@ async def kh(*argv: str) -> int:
 def lane_for(indexer_pool, blobs, fake: FakeConverter) -> Worker:
     cfg = ProcessingConfig.from_settings(load_settings())
     return Worker(indexer_pool, None, FakeEmbedder(1024), KH_CONFIG, blobs, chunker_version=1,
-                  kinds=("process_revision",), converter=fake.client(), processing_config=cfg)
+                  kinds=("process_revision",), converter=fake.client(), processing_config=cfg,
+                  describe_groups=load_settings().converter_describe_groups_set)
 
 
 def queued_jobs(admin) -> list[str]:
@@ -210,3 +214,195 @@ async def test_renditions_list_prints_no_content(
     assert json.loads(capsys.readouterr().out) == row
     assert await kh("renditions", "show", str(uuid.uuid4())) == 1
     assert await kh("renditions", "show", "nope") == 2
+
+
+# --- picture descriptions: retry and rollback (plan 130, 3.6) ---
+
+
+@pytest.fixture
+def describing(monkeypatch):
+    """A converter that offers descriptions, listed for the audience ``all``; its model is down at first."""
+    fake = FakeConverter("enrichment_failed")
+    monkeypatch.setattr(reprocess_cmd, "make_converter_client", lambda settings: fake.client())
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", "all")
+    return fake
+
+
+def states(admin, doc: str) -> list[tuple]:
+    return admin.execute(
+        "SELECT state, coalesce((config ->> 'attempt')::int, 0), quality #>> '{metrics,enrichment,status}'"
+        " FROM kh.renditions WHERE document_id = %s ORDER BY created_at", (doc,)).fetchall()
+
+
+def active(admin, doc: str):
+    return admin.execute("SELECT r.state, (r.config ->> 'attempt')::int FROM kh.documents d"
+                         " JOIN kh.renditions r ON r.id = d.active_rendition WHERE d.id = %s",
+                         (doc,)).fetchone()
+
+
+async def run(admin, blobs, indexer_pool, fake) -> None:
+    await drain(lane_for(indexer_pool, blobs, fake))
+    await drain(main_lane(indexer_pool, blobs))
+
+
+async def outage(admin, fresh_db, blobs, indexer_pool, fake, data=b"%PDF-1.7 outage", **kw) -> dict:
+    """A document converted while the model was down: native text, enrichment failed, published."""
+    got = submit_pdf(admin, fresh_db, data, **kw)
+    await run(admin, blobs, indexer_pool, fake)
+    assert states(admin, got["document_id"]) == [("passed", 0, "failed")]
+    assert active(admin, got["document_id"]) == ("passed", 0)
+    return got
+
+
+async def test_retry_after_an_outage_activates_the_described_rendition(
+    admin, fresh_db, policies, blobs, describing, indexer_pool, capsys
+):
+    got = await outage(admin, fresh_db, blobs, indexer_pool, describing)
+    doc = got["document_id"]
+    capsys.readouterr()
+    assert await kh("reprocess", "--all") == 0  # a rendition with the current hash exists
+    assert capsys.readouterr().out == "queued 0\n"
+
+    describing.mode = "described"  # the model is back
+    assert await kh("reprocess", "--all", "--retry-incomplete", "--dry-run") == 0
+    assert capsys.readouterr().out == "would queue 1\n"
+    assert queued_jobs(admin) == []
+    assert await kh("reprocess", "--all", "--retry-incomplete") == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    payload = admin.execute("SELECT payload FROM kh.index_jobs WHERE kind = 'process_revision'"
+                            " AND state = 'queued'").fetchone()[0]
+    assert payload == {"revision_id": got["revision_id"], "attempt": 1}
+
+    await run(admin, blobs, indexer_pool, describing)
+    assert states(admin, doc) == [("superseded", 0, "failed"), ("passed", 1, "complete")]
+    assert active(admin, doc) == ("passed", 1)
+    assert [r[0] for r in chunk_rows(admin, doc) if r[4].get("ai")] == [DESCRIPTION]
+    capsys.readouterr()
+    assert await kh("reprocess", "--all", "--retry-incomplete") == 0  # nothing failed any more
+    assert capsys.readouterr().out == "queued 0\n"
+
+
+async def test_a_metadata_only_revision_resolves_to_the_active_attempt(
+    admin, fresh_db, policies, blobs, describing, indexer_pool, capsys
+):
+    data = b"%PDF-1.7 meta"
+    got = await outage(admin, fresh_db, blobs, indexer_pool, describing, data=data)
+    doc = got["document_id"]
+    describing.mode = "described"
+    assert await kh("reprocess", "--all", "--retry-incomplete") == 0
+    await run(admin, blobs, indexer_pool, describing)
+    assert active(admin, doc) == ("passed", 1)
+    calls = len(describing.calls)
+
+    again = submit_pdf(admin, fresh_db, data, title="A new title")  # same bytes, new metadata
+    assert again["document_id"] == doc and again["revision_id"] != got["revision_id"]
+    await run(admin, blobs, indexer_pool, describing)
+    # the job found the active attempt: no conversion, no new rendition, the revision published with it
+    assert len(describing.calls) == calls
+    assert states(admin, doc) == [("superseded", 0, "failed"), ("passed", 1, "complete")]
+    assert admin.execute("SELECT published_revision FROM kh.documents WHERE id = %s",
+                         (doc,)).fetchone() == (uuid.UUID(again["revision_id"]),)
+    assert active(admin, doc) == ("passed", 1)
+    assert [r[0] for r in chunk_rows(admin, doc) if r[4].get("ai")] == [DESCRIPTION]
+
+
+async def test_a_failed_retry_is_deleted_and_can_be_retried(
+    admin, fresh_db, policies, blobs, describing, indexer_pool, capsys
+):
+    got = await outage(admin, fresh_db, blobs, indexer_pool, describing)
+    doc = got["document_id"]
+    describing.mode = "failure"  # the retry's conversion fails
+    assert await kh("reprocess", "--all", "--retry-incomplete") == 0
+    await run(admin, blobs, indexer_pool, describing)
+    # the failed attempt hides nothing: it is gone, the published rendition stays
+    assert states(admin, doc) == [("passed", 0, "failed")]
+    assert active(admin, doc) == ("passed", 0)
+
+    describing.mode = "described"
+    capsys.readouterr()
+    assert await kh("reprocess", "--all", "--retry-incomplete") == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    await run(admin, blobs, indexer_pool, describing)
+    assert states(admin, doc) == [("superseded", 0, "failed"), ("passed", 1, "complete")]
+
+
+async def test_an_accepted_degraded_document_stays_as_it_is(
+    admin, fresh_db, policies, blobs, describing, indexer_pool, capsys
+):
+    describing.mode = "ai_only"  # no text of its own: held for review
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 ai only")
+    doc, rev = got["document_id"], got["revision_id"]
+    await run(admin, blobs, indexer_pool, describing)
+    assert states(admin, doc) == [("degraded", 0, "complete")]
+    with review_conn(fresh_db) as review:
+        review.execute("SELECT kh.publish_revision(%s, %s, '', %s, true)",
+                       (rev, digest(admin, rev), admin.execute(
+                           "SELECT id FROM kh.renditions WHERE document_id = %s", (doc,)).fetchone()[0]))
+    await drain(main_lane(indexer_pool, blobs))
+    assert active(admin, doc) == ("degraded", 0)
+    capsys.readouterr()
+    for extra in ([], ["--retry-incomplete"], ["--retry-failed"]):
+        assert await kh("reprocess", "--all", *extra) == 0
+        assert capsys.readouterr().out == "queued 0\n", extra
+    assert queued_jobs(admin) == []
+    assert [r[0] for r in chunk_rows(admin, doc)] == [DESCRIPTION]
+
+
+async def test_turning_the_feature_off_and_reprocessing_restores_the_native_rendition(
+    admin, fresh_db, policies, blobs, describing, indexer_pool, monkeypatch, capsys
+):
+    describing.mode = "described"
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", "")  # off: a native conversion
+    got = await converted(admin, fresh_db, blobs, indexer_pool, describing)
+    doc = got["document_id"]
+    native = admin.execute("SELECT id, config_hash FROM kh.renditions WHERE document_id = %s",
+                           (doc,)).fetchone()
+    assert not any(r[4].get("ai") for r in chunk_rows(admin, doc))
+
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", "all")  # on
+    capsys.readouterr()
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    await run(admin, blobs, indexer_pool, describing)
+    assert states(admin, doc) == [("superseded", 0, None), ("passed", 0, "complete")]
+    assert any(r[4].get("ai") for r in chunk_rows(admin, doc))
+    calls = len(describing.calls)
+
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", "")  # off again
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 1\n"  # the native rendition is superseded: not current
+    await run(admin, blobs, indexer_pool, describing)
+    assert len(describing.calls) == calls  # restored, not converted again
+    assert states(admin, doc) == [("passed", 0, None), ("superseded", 0, "complete")]
+    assert admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s",
+                         (doc,)).fetchone() == (native[0],)
+    assert {r[5] for r in chunk_rows(admin, doc)} == {native[0]}
+    assert not any(r[4].get("ai") for r in chunk_rows(admin, doc))
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 0\n"
+
+
+async def test_the_hash_is_per_audience_in_one_run(
+    admin, fresh_db, policies, blobs, describing, indexer_pool, monkeypatch, capsys
+):
+    describing.mode = "described"
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", "")
+    a = await converted(admin, fresh_db, blobs, indexer_pool, describing, data=b"%PDF-1.7 a",
+                        ref="drive:specs/a")
+    b = await converted(admin, fresh_db, blobs, indexer_pool, describing, data=b"%PDF-1.7 b",
+                        ref="drive:specs/b")
+    admin.execute("INSERT INTO kh.groups (name) VALUES ('hr') ON CONFLICT DO NOTHING")
+    admin.execute("UPDATE kh.documents SET audience = 'hr' WHERE id = %s", (b["document_id"],))
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", "all")
+    capsys.readouterr()
+    # only the listed audience changed its hash; the other keeps its rendition
+    assert await kh("reprocess", "--all", "--dry-run") == 0
+    assert capsys.readouterr().out == "would queue 1\n"
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    assert queued_jobs(admin) == [a["revision_id"]]
+    # listing both audiences queues the other one too
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", "all,hr")
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    assert sorted(queued_jobs(admin)) == sorted([a["revision_id"], b["revision_id"]])
