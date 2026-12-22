@@ -30,4 +30,6 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: Scope: no out-of-scope paths in any phase.
+- final: Fix round: the hub now requires SCRAM authentication for a PostgreSQL connection over the network with a password, which the design does not ask for; the changelog says so.
+- final: fix round: 6 fixed, 2 declined
