@@ -41,7 +41,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-docs-retire
 
-- pending
+- worker: The document-indexing spec got two more scenarios and the flag exclusion before archiving, to record the p5 deviations.
+- worker: CHANGELOG entries 0.1.0 and 0.1.1 were merged into one section to stay within 400 lines.
 
 ## Final review
 
