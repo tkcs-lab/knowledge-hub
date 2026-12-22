@@ -153,3 +153,52 @@ def test_mirror_trigger_watches_embed_columns(mig, deals):
     assert "OLD.name IS DISTINCT FROM new.name".lower() in d.lower()
     assert "stage" in d and "amount" not in d
     assert "_outdated" in d and "_source_updated_at" in d
+
+
+def _local_group(fresh_db, *names: str) -> None:
+    with psycopg.connect(fresh_db.admin_dsn("kh_fresh")) as conn:
+        for name in names:
+            conn.execute(
+                "INSERT INTO kh.groups (name, local_only) VALUES (%s, true)"
+                " ON CONFLICT (name) DO UPDATE SET local_only = true",
+                (name,),
+            )
+        conn.commit()
+
+
+def test_mixed_dataset_refused_on_create_and_audiences(fresh_db, seeded_db):
+    """Scenario: Mixed dataset refused."""
+    _local_group(fresh_db, "vault", "vault2")
+    dsn = migrator_dsn(fresh_db)
+    with pytest.raises(DatasetError, match="^dataset mixed would mix local-only and other groups$"):
+        ddl.create_dataset(dsn, "mixed", "Mixed", ("all", "vault"))
+    with pytest.raises(DatasetError, match="unknown dataset mixed"):
+        ddl.get_dataset(dsn, "mixed")  # the refusal rolled the table back too
+    ddl.create_dataset(dsn, "safe", "Safe", ("vault", "vault2"))  # all local-only is fine
+    ddl.create_dataset(dsn, "open", "Open", ("all", "mgmt"))
+    with pytest.raises(DatasetError, match="^dataset open would mix local-only and other groups$"):
+        ddl.set_dataset(dsn, "open", audiences=("all", "vault"))
+    with pytest.raises(DatasetError, match="^dataset safe would mix local-only and other groups$"):
+        ddl.set_dataset(dsn, "safe", audiences=("vault", "all"))
+    assert ddl.get_dataset(dsn, "open").audiences == ("all", "mgmt")
+    assert ddl.get_dataset(dsn, "safe").audiences == ("vault", "vault2")
+    assert ddl.set_dataset(dsn, "open", audiences=("all",)).audiences == ("all",)
+
+
+def test_ref_from_non_local_to_local_only_dataset_refused(fresh_db, seeded_db):
+    """Scenario: Mixed dataset refused (the ref rule)."""
+    _local_group(fresh_db, "vault")
+    dsn = migrator_dsn(fresh_db)
+    ddl.create_dataset(dsn, "secrets", "Secrets", ("vault",))
+    ddl.create_dataset(dsn, "open", "Open", ("all",))
+    ddl.create_dataset(dsn, "inner", "Inner", ("vault",))
+    link = Column("link", "ref", "Link", 0, ref_dataset="secrets")
+    with pytest.raises(DatasetError, match="^dataset open column link refers to local-only dataset secrets$"):
+        ddl.add_column(dsn, "open", link)
+    assert ddl.add_column(dsn, "inner", link).column("link") is not None  # local to local
+    ddl.create_dataset(dsn, "pub", "Pub", ("all",))
+    ddl.add_column(dsn, "pub", Column("owner", "ref", "Owner", 0, ref_dataset="open"))
+    # an audience change that would make the target local-only under a non-local referrer
+    with pytest.raises(DatasetError, match="^dataset pub column owner refers to local-only dataset open$"):
+        ddl.set_dataset(dsn, "open", audiences=("vault",))
+    assert ddl.get_dataset(dsn, "open").audiences == ("all",)

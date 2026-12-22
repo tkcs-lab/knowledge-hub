@@ -99,6 +99,32 @@ def _check_audiences(conn: psycopg.Connection, audiences: Sequence[str]) -> tupl
     return result
 
 
+_LOCAL = (
+    "(cardinality({a}) > 0 AND NOT EXISTS"
+    " (SELECT 1 FROM kh.groups g WHERE g.name = ANY ({a}) AND NOT g.local_only))"
+)
+# (dataset, other dataset or NULL, message) for every zone rule the catalog breaks at this moment.
+ZONE_PROBLEMS_SQL = (
+    "SELECT d.name, NULL::text, 'dataset ' || d.name || ' would mix local-only and other groups'"
+    " FROM kh.datasets d"
+    " WHERE EXISTS (SELECT 1 FROM kh.groups g WHERE g.name = ANY (d.audiences) AND g.local_only)"
+    " AND EXISTS (SELECT 1 FROM kh.groups g WHERE g.name = ANY (d.audiences) AND NOT g.local_only)"
+    " UNION ALL "
+    "SELECT c.dataset, c.ref_dataset, 'dataset ' || c.dataset || ' column ' || c.name"
+    " || ' refers to local-only dataset ' || c.ref_dataset"
+    " FROM kh.columns c JOIN kh.datasets s ON s.name = c.dataset JOIN kh.datasets t ON t.name = c.ref_dataset"
+    " WHERE NOT " + _LOCAL.format(a="s.audiences") + " AND " + _LOCAL.format(a="t.audiences")
+)
+
+
+def _check_zone(conn: psycopg.Connection, dataset: str) -> None:
+    """Refuse a change that leaves ``dataset`` mixing local-only and other groups, or a ref column
+    pointing from a non-local to a local-only dataset (plan 3.3); the transaction then rolls back."""
+    for name, other, text in conn.execute(ZONE_PROBLEMS_SQL):
+        if dataset in (name, other):
+            raise DatasetError(text)
+
+
 def create_dataset(
     dsn: str, name: str, title: str, audiences: Sequence[str], description: str = ""
 ) -> Dataset:
@@ -119,6 +145,7 @@ def create_dataset(
             "INSERT INTO kh.datasets (name, title, description, audiences) VALUES (%s, %s, %s, %s)",
             (name, title, description, list(auds)),
         )
+        _check_zone(conn, name)
         ds = _load(conn, name)
         assert ds is not None
         _rebuild_mirror_trigger(conn, ds)
@@ -251,6 +278,7 @@ def add_column(dsn: str, dataset: str, col: Column) -> Dataset:
                 col.indexed,
             ),
         )
+        _check_zone(conn, dataset)
         ds = _load(conn, dataset)
         assert ds is not None
         _rebuild_mirror_trigger(conn, ds)
@@ -583,6 +611,7 @@ def set_dataset(
                 dataset,
             ),
         )
+        _check_zone(conn, dataset)
         ds2 = _require(conn, dataset)
         if (new_title, new_tc, tuple(auds)) != (ds.title, ds.title_column, ds.audiences):
             _rebuild_mirror_trigger(conn, ds2)
