@@ -14,7 +14,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-gate
 
-- pending
+- review: Choices the plan left open in the gate: KHG_TIMEOUT_SECONDS is bounded to 1 to 600 and KHG_MAX_OUTPUT_TOKENS to 1 to 65536; a malformed Content-Length answers 400; an upstream response without usage counts is bad_response.
 
 ## p3-distribution
 
