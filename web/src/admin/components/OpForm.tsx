@@ -1,6 +1,9 @@
-import { Alert, Button, Code, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Alert, Button, Code, Group, MultiSelect, Stack, Text, TextInput } from "@mantine/core";
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { adminApi } from "../../shared/api/client";
+import { unwrap } from "../../shared/api/errors";
+import { queryKeys } from "../../shared/api/queries";
 import type { components } from "../../shared/api/admin-schema";
 
 type OpJob = components["schemas"]["OpJob"];
@@ -15,6 +18,18 @@ export interface OpField {
   number?: boolean;
   /** Left out when empty. */
   required?: boolean;
+  /** Shown under the label. */
+  hint?: string;
+  /** A regular expression the whole value must match; checked only while the field is not empty. */
+  pattern?: string;
+  /** The most characters (code points) allowed. Not an input attribute: nothing is cut silently. */
+  maxLength?: number;
+  /** Show `<n>/<maxLength>` under the input. */
+  counter?: boolean;
+  /** The message shown when the pattern or the length fails. */
+  errorText?: string;
+  /** Pick from these values; the value is sent as a list. */
+  options?: string[];
 }
 
 interface Props {
@@ -23,8 +38,7 @@ interface Props {
   /** Arguments sent as given, without an input. */
   fixed?: Record<string, unknown>;
   summary?: string;
-  /** No dry run exists: Apply asks for a confirm instead. */
-  previewless?: boolean;
+  /** Asked before an operation without a preview applies; a default lists the arguments. */
   confirmText?: string;
   submitLabel?: string;
   pollMs?: number;
@@ -45,6 +59,22 @@ function errorText(error: unknown, status: number): string {
   return text || (typeof b.error === "string" ? b.error : `Request failed (${status})`);
 }
 
+function defaultConfirm(label: string, args: Record<string, unknown>): string {
+  const lines = Object.entries(args).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`);
+  return [`${label}? This applies at once; there is no preview.`, ...lines].join("\n");
+}
+
+const count = (value: string) => [...value].length;
+
+/** The field's own error, or "" when it is empty or fine. */
+function fieldError(f: OpField, value: string): string {
+  if (value === "") return "";
+  const bad =
+    (f.maxLength !== undefined && count(value) > f.maxLength) ||
+    (f.pattern !== undefined && !new RegExp(f.pattern).test(value));
+  return bad ? (f.errorText ?? "Not valid.") : "";
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function OpForm({
@@ -52,7 +82,6 @@ export function OpForm({
   fields = [],
   fixed,
   summary,
-  previewless = false,
   confirmText,
   submitLabel = "Apply",
   pollMs = 1000,
@@ -61,6 +90,10 @@ export function OpForm({
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((f) => [f.name, f.value ?? ""])),
   );
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const me = useQuery({ queryKey: queryKeys.admin.me, queryFn: async () => unwrap(await adminApi.GET("/api/me")) });
+  const previewable = me.data?.previewable_ops.includes(op) ?? false;
+  const ready = me.data !== undefined;
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [previewed, setPreviewed] = useState<string | null>(null);
   const busyRef = useRef(false);
@@ -68,6 +101,11 @@ export function OpForm({
   const args = (): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
     for (const f of fields) {
+      if (f.options) {
+        const chosen = picked[f.name] ?? [];
+        if (chosen.length > 0 || f.required !== false) out[f.name] = chosen;
+        continue;
+      }
       const raw = (values[f.name] ?? "").trim();
       if (raw === "" && f.required === false) continue;
       if (f.list) out[f.name] = raw.split(",").map((s) => s.trim()).filter(Boolean);
@@ -78,13 +116,16 @@ export function OpForm({
   };
   const key = JSON.stringify(args());
   const busy = phase.kind === "busy";
-  const canApply = !busy && (previewless || previewed === key);
+  const invalid = fields.some((f) =>
+    f.options ? f.required !== false && (picked[f.name] ?? []).length === 0 : fieldError(f, values[f.name] ?? "") !== "",
+  );
+  const canApply = !busy && ready && !invalid && (!previewable || previewed === key);
 
   async function run(dryRun: boolean) {
     if (busyRef.current) return;
-    if (!dryRun && previewless && confirmText && !window.confirm(confirmText)) return;
-    busyRef.current = true;
     const body = args();
+    if (!dryRun && !previewable && !window.confirm(confirmText ?? defaultConfirm(submitLabel, body))) return;
+    busyRef.current = true;
     setPhase({ kind: "busy", text: dryRun ? "Previewing…" : "Applying…" });
     try {
       const started = await adminApi.POST("/api/ops", { body: { op, args: body, dry_run: dryRun, config_sha256: null } });
@@ -123,29 +164,57 @@ export function OpForm({
     <form onSubmit={submit} aria-label={`${submitLabel} ${op}`}>
       <Stack gap="xs">
         {summary ? <Text size="sm" c="dimmed">{summary}</Text> : null}
-        {fields.map((f) => (
-          <TextInput
-            key={f.name}
-            label={f.label}
-            required={f.required !== false}
-            value={values[f.name] ?? ""}
-            onChange={(e) => {
-              const value = e.currentTarget.value;
-              setValues((v) => ({ ...v, [f.name]: value }));
-            }}
-          />
-        ))}
+        {fields.map((f) =>
+          f.options ? (
+            <MultiSelect
+              key={f.name}
+              label={f.label}
+              description={f.hint}
+              required={f.required !== false}
+              data={f.options}
+              value={picked[f.name] ?? []}
+              onChange={(value) => setPicked((p) => ({ ...p, [f.name]: value }))}
+              placeholder={f.options.length === 0 ? "No active groups" : undefined}
+              nothingFoundMessage="Nothing found"
+              clearable
+            />
+          ) : (
+            <div key={f.name}>
+              <TextInput
+                label={f.label}
+                description={f.hint}
+                required={f.required !== false}
+                value={values[f.name] ?? ""}
+                error={fieldError(f, values[f.name] ?? "") || undefined}
+                onChange={(e) => {
+                  const value = e.currentTarget.value;
+                  setValues((v) => ({ ...v, [f.name]: value }));
+                }}
+              />
+              {f.counter && f.maxLength !== undefined ? (
+                <Text size="xs" c="dimmed">
+                  {count(values[f.name] ?? "")}/{f.maxLength}
+                </Text>
+              ) : null}
+            </div>
+          ),
+        )}
         <Group gap="xs">
-          {previewless ? null : (
-            <Button type="button" variant="default" disabled={busy} onClick={() => void run(true)}>
+          {previewable || !ready ? (
+            <Button type="button" variant="default" disabled={busy || !ready} onClick={() => void run(true)}>
               Preview
             </Button>
-          )}
+          ) : null}
           <Button type="submit" disabled={!canApply}>
             {submitLabel}
           </Button>
         </Group>
         <div aria-live="polite">
+          {me.isError ? (
+            <Alert color="red" role="alert">
+              Could not read the panel's capabilities: {me.error instanceof Error ? me.error.message : "request failed"}
+            </Alert>
+          ) : null}
           {phase.kind === "busy" ? <Text c="dimmed">{phase.text}</Text> : null}
           {phase.kind === "error" ? <Alert color="red" role="alert">{phase.message}</Alert> : null}
           {phase.kind === "preview" ? (

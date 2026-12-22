@@ -20,8 +20,10 @@ from starlette.routing import Route
 
 from knowledge_hub.branding import ui_config_answer
 from knowledge_hub.config import ConfigError, KhConfig, governance_digest
+from knowledge_hub.datasets.model import COLUMN_RE, DATASET_NAME_MAX, DATASET_NAME_PATTERN, MAX_TEXT
 from knowledge_hub.panel import stats
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.ops import MAX_DESCRIPTION, PREVIEWABLE_OPS
 
 log = logging.getLogger(__name__)
 
@@ -289,7 +291,11 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
 
     async def me(request: Request) -> Response:
         return JSONResponse(
-            {"email": getattr(request.state, "email", None), "config_sha256": _config_sha256(ctx)}
+            {
+                "email": getattr(request.state, "email", None),
+                "config_sha256": _config_sha256(ctx),
+                "previewable_ops": PREVIEWABLE_OPS,
+            }
         )
 
     async def labels(request: Request, config: KhConfig) -> dict[str, Any]:
@@ -348,7 +354,20 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
         }
 
     async def datasets(request: Request) -> Response:
-        return JSONResponse({"datasets": await stats.dataset_catalog(ctx.pool)})
+        config = _load(ctx)
+        loaded = not isinstance(config, JSONResponse)
+        options = [g for g in config.groups if config.is_active(g)] if loaded else []
+        rules = {
+            "name_pattern": DATASET_NAME_PATTERN,
+            "name_max": DATASET_NAME_MAX,
+            "title_max": MAX_TEXT,
+            "description_max": MAX_DESCRIPTION,
+            "column_pattern": COLUMN_RE.pattern,
+            "column_max": 63,
+        }
+        return JSONResponse(
+            {"datasets": await stats.dataset_catalog(ctx.pool), "audience_options": options, "rules": rules}
+        )
 
     async def pipeline(request: Request) -> Response:
         return JSONResponse(await stats.pipeline(ctx.pool))

@@ -204,6 +204,30 @@ def test_rollback_swaps_in_the_reference_file_when_the_previous_release_rejects_
     assert os.readlink(installed.home / "current") == f"releases/{VERSION}"
 
 
+def test_rollback_puts_the_current_file_back_when_the_second_render_fails(installed: Env) -> None:
+    assert installed.run("upgrade", NEW).returncode == 0
+    (installed.home / "deployment.yaml").write_text("new: key\n")
+    image = f"ghcr.io/tkcs-lab/knowledge-hub:{VERSION}"
+    r = installed.run("rollback", "--yes", FAKE_RENDER_FAIL_IMAGE=image, FAKE_RENDER_RESTORED_EXIT="1")
+    assert r.returncode == 1, r.stderr
+    assert "not a configuration error" in r.stderr
+    assert "rejects the pre-upgrade" not in r.stderr
+    assert (installed.home / "deployment.yaml").read_text() == "new: key\n"
+    assert not (installed.home / "deployment.yaml.before-rollback").exists()
+    assert os.readlink(installed.home / "current") != f"releases/{VERSION}"
+
+
+def test_rollback_says_the_pre_upgrade_file_is_rejected_on_exit_2(installed: Env) -> None:
+    assert installed.run("upgrade", NEW).returncode == 0
+    (installed.home / "deployment.yaml").write_text("new: key\n")
+    image = f"ghcr.io/tkcs-lab/knowledge-hub:{VERSION}"
+    r = installed.run("rollback", "--yes", FAKE_RENDER_FAIL_IMAGE=image, FAKE_RENDER_RESTORED_EXIT="2")
+    assert r.returncode == 2
+    assert "rejects the pre-upgrade deployment.yaml too" in r.stderr
+    assert (installed.home / "deployment.yaml").read_text() == "new: key\n"
+    assert not (installed.home / "deployment.yaml.before-rollback").exists()
+
+
 def test_rollback_keeps_an_accepted_file(installed: Env) -> None:
     assert installed.run("upgrade", NEW).returncode == 0
     (installed.home / "deployment.yaml").write_text("new: key\n")
@@ -240,7 +264,7 @@ def test_upgrade_of_an_install_with_volumes_creates_the_gate_token(installed: En
 
 
 def test_khctl_stays_short() -> None:
-    assert len(KHCTL.read_text().splitlines()) <= 575
+    assert len(KHCTL.read_text().splitlines()) <= 640
 
 
 def test_rollback_keeps_the_file_when_the_render_fails_for_another_reason(installed: Env) -> None:
@@ -253,3 +277,85 @@ def test_rollback_keeps_the_file_when_the_render_fails_for_another_reason(instal
     assert (installed.home / "deployment.yaml").read_text() == "new: key\n"
     assert not (installed.home / "deployment.yaml.before-rollback").exists()
     assert os.readlink(installed.home / "current") != f"releases/{VERSION}"
+
+
+# --- external networks (plan 131, 3.3) ---
+
+NETS = {"FAKE_HUB_NETWORKS": "kh-mon", "FAKE_NETWORKS": "kh-mon:true"}
+BOTH = "compose.networks.yaml --env-file"
+NO_CHANGE = (" stop ", " down", "pg_dump", "pg_restore", "distribution restore")
+
+
+def test_upgrade_with_an_unusable_network_changes_nothing(installed: Env) -> None:
+    before = snapshot(installed.home)
+    r = installed.run("upgrade", NEW, FAKE_HUB_NETWORKS="kh-mon", FAKE_NETWORKS="kh-mon:false")
+    assert r.returncode == 2
+    assert "khctl: external network kh-mon is not internal" in r.stderr
+    assert snapshot(installed.home) == before
+    assert not (installed.home / ".previous").exists()
+    assert not any(o in c for c in installed.calls() for o in NO_CHANGE)
+    assert not any("network rm" in c for c in installed.calls())
+    assert not (installed.home / "generated.check").exists()
+
+
+def test_upgrade_and_rollback_between_releases_that_know_the_networks_carry_both_files(
+    installed: Env,
+) -> None:
+    assert installed.run("upgrade", NEW, **NETS).returncode == 0
+    after_upgrade = [c for c in installed.calls() if c.startswith("compose --project-directory")]
+    assert any("--profile tools pull" in c for c in after_upgrade)
+    assert all(BOTH in c for c in after_upgrade[-5:])
+    installed.log.write_text("")
+    r = installed.run("rollback", "--yes", **NETS)
+    assert r.returncode == 0, r.stderr
+    assert os.readlink(installed.home / "current") == f"releases/{VERSION}"
+    calls = [c for c in installed.calls() if c.startswith("compose --project-directory")]
+    assert any("pg_restore" in c for c in calls)
+    assert all(BOTH in c for c in calls[-5:])
+    assert "has no hub.networks" not in r.stderr + r.stdout
+
+
+def test_rollback_with_an_unusable_network_stops_before_current_moves(installed: Env) -> None:
+    assert installed.run("upgrade", NEW, **NETS).returncode == 0
+    installed.log.write_text("")
+    r = installed.run("rollback", "--yes", FAKE_HUB_NETWORKS="kh-mon", FAKE_NETWORKS="")
+    assert r.returncode == 2
+    assert "khctl: external network kh-mon does not exist" in r.stderr
+    assert os.readlink(installed.home / "current") == f"releases/{NEW}"
+    assert (installed.home / ".previous").is_file()
+    assert not any(o in c for c in installed.calls() for o in NO_CHANGE)
+    assert not (installed.home / "generated.check").exists()
+    assert not (installed.home / ".khctl.lock").exists()
+
+
+def test_rollback_puts_the_current_file_back_when_the_restored_one_fails_the_preflight(
+    installed: Env,
+) -> None:
+    assert installed.run("upgrade", NEW).returncode == 0
+    (installed.home / "deployment.yaml").write_text("new: key\n")
+    r = installed.run(
+        "rollback",
+        "--yes",
+        FAKE_RENDER_FAIL_IMAGE=f"ghcr.io/tkcs-lab/knowledge-hub:{VERSION}",
+        FAKE_HUB_NETWORKS="kh-mon",
+        FAKE_NETWORKS="",
+    )
+    assert r.returncode == 2
+    assert "khctl: external network kh-mon does not exist" in r.stderr
+    assert (installed.home / "deployment.yaml").read_text() == "new: key\n"
+    assert not (installed.home / "deployment.yaml.before-rollback").exists()
+    assert os.readlink(installed.home / "current") == f"releases/{NEW}"
+
+
+def test_rollback_to_a_release_that_refuses_the_key_says_the_hub_is_detached(installed: Env) -> None:
+    assert installed.run("upgrade", NEW, **NETS).returncode == 0
+    assert (installed.home / "generated/networks.txt").is_file()
+    (installed.home / "deployment.yaml").write_text("new: key\n")
+    r = installed.run("rollback", "--yes", FAKE_RENDER_FAIL_IMAGE=f"ghcr.io/tkcs-lab/knowledge-hub:{VERSION}")
+    assert r.returncode == 0, r.stderr
+    assert (
+        f"khctl: release {VERSION} has no hub.networks; the hub is no longer attached to external networks"
+        in r.stdout
+    )
+    assert (installed.home / "deployment.yaml").read_text() == "x: 1\n"
+    assert not (installed.home / "generated/networks.txt").exists()

@@ -1,7 +1,7 @@
 import "../../shared/theme/jsdomPolyfills";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "../../shared/api/client";
@@ -42,7 +42,9 @@ describe("Keys", () => {
   it("revokes after a confirm", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     show(<Keys />);
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    const revoke = (await screen.findByRole("button", { name: "Revoke" })) as HTMLButtonElement;
+    await waitFor(() => expect(revoke.disabled).toBe(false));
+    fireEvent.click(revoke);
     expect(await screen.findByText(/Applied/, undefined, { timeout: 4000 })).toBeTruthy();
   });
 

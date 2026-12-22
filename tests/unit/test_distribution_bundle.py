@@ -229,16 +229,19 @@ def test_converter_has_no_way_out():
     services = _compose()["services"]
     convert, gate = services["kh-convert"], services["kh-vlm-gate"]
     assert set(convert["networks"]) == {"convert", "vlm"}
+    assert convert["networks"]["convert"] == {"aliases": ["kh-private-convert"]}
     assert "egress" not in convert["networks"]
     assert "kh_vlm_api_key" not in convert["secrets"]
     assert "kh_vlm_gate_token" in convert["secrets"]
     assert convert["env_file"] == "./generated/convert.env"
     assert _compose()["networks"]["vlm"] == {"internal": True}
     assert set(gate["networks"]) == {"vlm", "egress"}
+    assert gate["networks"]["vlm"] == {"aliases": ["kh-private-vlm-gate"]}
     assert set(gate["secrets"]) == {"kh_vlm_gate_token", "kh_vlm_api_key"}
     for name, svc in services.items():
         if name not in ("kh-convert", "kh-vlm-gate"):
             assert "vlm" not in svc.get("networks", []), name
+            assert "kh-private-vlm-gate" not in str(svc.get("networks", "")), name
             assert "kh_vlm_api_key" not in svc.get("secrets", []), name
 
 
@@ -264,3 +267,12 @@ def test_example_picture_description_block_is_commented():
     text = (BUNDLE / "deployment.example.yaml").read_text()
     assert "picture_description" in text
     assert yaml.safe_load(text)["converter"] == {"enabled": False, "image": None}
+
+
+def test_private_aliases_are_declared_on_the_private_networks():
+    svc = _compose()["services"]
+    assert svc["postgres"]["networks"] == {"db": {"aliases": ["kh-private-postgres"]}}
+    assert svc["garage"]["networks"] == {"s3": {"aliases": ["kh-private-garage"]}}
+    assert svc["ollama"]["networks"] == {"kh": {"aliases": ["kh-private-ollama"]}}
+    assert svc["kh-convert"]["networks"]["convert"] == {"aliases": ["kh-private-convert"]}
+    assert svc["kh-vlm-gate"]["networks"]["vlm"] == {"aliases": ["kh-private-vlm-gate"]}

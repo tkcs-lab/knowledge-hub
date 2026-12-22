@@ -170,7 +170,7 @@ DESCRIBE_TOKEN = b"gate-token-" + b"g" * 30
 
 def _describe(**kw) -> DescribeSettings:
     values = {
-        "url": "http://kh-vlm-gate:8091",
+        "url": "http://kh-private-vlm-gate:8091",
         "token": DESCRIBE_TOKEN,
         "model": "local-vlm",
         "model_revision": "",
@@ -553,6 +553,6 @@ async def test_info_has_picture_description_without_url_or_token(tmp_path):
     block = info["picture_description"]
     assert block["version"] == 1 and block["model"] == "local-vlm"
     assert block["max_image_side"] == 1536 and block["images_scale"] == 2.0
-    assert "kh-vlm-gate" not in r.text and DESCRIBE_TOKEN.decode() not in r.text
+    assert "kh-private-vlm-gate" not in r.text and DESCRIBE_TOKEN.decode() not in r.text
     assert "url" not in block and "token" not in block
     assert ConverterInfo.model_validate(info).picture_description == block

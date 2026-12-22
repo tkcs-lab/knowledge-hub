@@ -495,3 +495,15 @@ def test_converter_describe_groups(monkeypatch):
     assert load_settings().converter_describe_groups_set == frozenset({"hr", "Finance"})
     monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", "")
     assert load_settings().converter_describe_groups_set == frozenset()
+
+
+def test_dsn_requires_scram_for_a_network_host(monkeypatch, tmp_path):
+    pw = tmp_path / "pw"
+    pw.write_text("s3cret\n")
+    monkeypatch.setenv("KH_DB_HOST", "kh-private-postgres")
+    monkeypatch.setenv("KH_DB_APP_PASSWORD_FILE", str(pw))
+    assert Settings().dsn("app") == (
+        "host=kh-private-postgres port=5432 dbname=kh user=kh_app password=s3cret require_auth=scram-sha-256"
+    )
+    monkeypatch.delenv("KH_DB_APP_PASSWORD_FILE")
+    assert "require_auth" not in Settings().dsn("app")

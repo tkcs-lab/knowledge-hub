@@ -6,7 +6,7 @@ Not covered: Word, Excel and HTML pictures, native PowerPoint charts and diagram
 
 ## How it works
 
-The converter never talks to the model. It sends each picture to the **gate** (`kh-vlm-gate`, `kh distribution vlm-gate`), a small service on the internal network `vlm`. The gate holds the model key, builds the whole request from the configured model and prompt, refuses any destination that is not a private address (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7), follows no redirect, makes one attempt and answers one request at a time. `kh-convert` has no internet and no model key.
+The converter never talks to the model. It sends each picture to the **gate** (`kh-vlm-gate`, `kh distribution vlm-gate`), a small service on the internal network `vlm`, where the converter reaches it as `kh-private-vlm-gate`. The gate holds the model key, builds the whole request from the configured model and prompt, refuses any destination that is not a private address (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7), follows no redirect, makes one attempt and answers one request at a time. `kh-convert` has no internet and no model key.
 
 For the listed groups, each described picture becomes its own chunk, marked `[AI-generated picture description, unverified]`, with the picture's page and position. Native chunks and the native quality checks are unchanged, and a description never raises authority. Descriptions are not stored in the diagnostics.
 
