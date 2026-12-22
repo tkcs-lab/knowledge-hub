@@ -77,16 +77,25 @@ class HubAuthProvider:
         assert url is not None, "OAuth is off"
         return url
 
+    @property
+    def _zone(self) -> str:
+        return str(self._settings.trust_zone)
+
     def _allowed(self, uri: object) -> bool:
         return redirect_allowed(str(uri), self._settings.redirect_allowlist_tuple)
 
     # --- clients ----------------------------------------------------------------------------------------
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
-        info = await self._store.client_get(client_id)
-        if info is None:
+        row = await self._store.client_get(client_id, self._zone)
+        if row is None:
             return None
-        return OAuthClientInformationFull.model_validate(info)
+        return OAuthClientInformationFull.model_validate(row.info)
+
+    async def client_secret_digest(self, client_id: str) -> str | None:
+        """The SHA-256 (hex) of a registered client's secret, or ``None`` when it has none in this zone."""
+        row = await self._store.client_get(client_id, self._zone)
+        return None if row is None else row.secret_sha256
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         uris = client_info.redirect_uris or []
@@ -113,7 +122,9 @@ class HubAuthProvider:
         return granted or configured
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
-        if not self._allowed(params.redirect_uri):
+        # A registered client has exactly one redirect URI, which the SDK has already matched.
+        row = await self._store.client_get(client.client_id or "", self._zone)
+        if (row is None or not row.registered) and not self._allowed(params.redirect_uri):
             raise AuthorizeError("invalid_request", "redirect_uri is not allowed")
         resource = self._resource_url
         if params.resource is not None and params.resource != resource:
@@ -214,7 +225,7 @@ class HubAuthProvider:
     async def load_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: str
     ) -> RefreshToken | None:
-        row = await self._store.token_get(token_hash(refresh_token), "refresh")
+        row = await self._store.token_get(token_hash(refresh_token), "refresh", self._zone)
         if row is None or row.client_id != client.client_id:
             return None
         return RefreshToken(
@@ -234,7 +245,7 @@ class HubAuthProvider:
             raise invalid
         digest = token_hash(refresh_token.token)
         outcome = await self._store.refresh_use(digest, REFRESH_GRACE_SECONDS)
-        row = await self._store.token_get(digest, "refresh")
+        row = await self._store.token_get(digest, "refresh", self._zone)
         if outcome == "reuse":
             if row is not None:
                 await self._store.family_revoke(row.family_id)
@@ -255,7 +266,7 @@ class HubAuthProvider:
         )
 
     async def load_access_token(self, token: str) -> AccessToken | None:
-        row = await self._store.token_get(token_hash(token), "access")
+        row = await self._store.token_get(token_hash(token), "access", self._zone)
         if row is None:
             return None
         return HubAccessToken(

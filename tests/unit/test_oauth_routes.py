@@ -58,6 +58,7 @@ def settings(**kw: Any) -> SimpleNamespace:
         "public_url": PUBLIC,
         "resource_url": f"{PUBLIC}/mcp",
         "oauth_dcr": True,
+        "trust_zone": "public",
         "oauth_scopes_tuple": ("kh:read", "kh:write"),
         "oauth_register_per_min": 2,
         "oauth_authorize_per_min": 3,

@@ -26,6 +26,9 @@ def migrator(world):
 
 @pytest.fixture
 def store(fresh_db, app_pool):
+    # Token lookup requires the client's row (and its zone); ``c1`` is the client of the token tests.
+    with migrator(fresh_db) as conn:
+        conn.execute("INSERT INTO kh.oauth_clients (client_id, info) VALUES ('c1', '{}')")
     return OAuthStore(app_pool)
 
 
@@ -38,16 +41,16 @@ def test_token_helpers():
 
 
 async def test_client_round_trip_and_cap(store, fresh_db):
-    assert await store.client_get("c1") is None
-    assert await store.client_put("c1", {"redirect_uris": ["http://localhost"]}, 2) is True
-    assert await store.client_get("c1") == {"redirect_uris": ["http://localhost"]}
-    assert await store.client_put("c2", {}, 2) is True
-    assert await store.client_put("c3", {}, 2) is False
-    assert await store.client_get("c3") is None
-    await store.client_authorize("c1")
-    await store.client_touch("c1")
+    assert await store.client_get("x1", "public") is None
+    assert await store.client_put("x1", {"redirect_uris": ["http://localhost"]}, 3) is True
+    assert (await store.client_get("x1", "public")).info == {"redirect_uris": ["http://localhost"]}
+    assert await store.client_put("x2", {}, 3) is True
+    assert await store.client_put("x3", {}, 3) is False
+    assert await store.client_get("x3", "public") is None
+    await store.client_authorize("x1")
+    await store.client_touch("x1")
     with migrator(fresh_db) as conn:
-        row = conn.execute("SELECT authorized_at FROM kh.oauth_clients WHERE client_id = 'c1'").fetchone()
+        row = conn.execute("SELECT authorized_at FROM kh.oauth_clients WHERE client_id = 'x1'").fetchone()
     assert row[0] is not None
 
 
@@ -112,7 +115,7 @@ async def put(store, token, kind="access", family=None, expires=None, client_hos
 
 async def test_token_round_trip_and_kind(store):
     fam = await put(store, "t1")
-    row = await store.token_get(token_hash("t1"), "access")
+    row = await store.token_get(token_hash("t1"), "access", "public")
     assert isinstance(row, TokenRow)
     got = (row.family_id, row.client_id, row.email, row.scopes, row.resource, row.used_at, row.client_host)
     assert got == (
@@ -124,13 +127,13 @@ async def test_token_round_trip_and_kind(store):
         None,
         None,
     )
-    assert await store.token_get(token_hash("t1"), "refresh") is None
-    assert await store.token_get(token_hash("nope"), "access") is None
+    assert await store.token_get(token_hash("t1"), "refresh", "public") is None
+    assert await store.token_get(token_hash("nope"), "access", "public") is None
 
 
 async def test_token_put_stores_the_client_host(store):
     await put(store, "h1", client_host="owui.test.example")
-    row = await store.token_get(token_hash("h1"), "access")
+    row = await store.token_get(token_hash("h1"), "access", "public")
     assert row.client_host == "owui.test.example"
 
 
@@ -141,7 +144,7 @@ async def test_the_nine_argument_token_put_still_works_and_stores_null(store, ap
             " 'https://h/mcp', %s)",
             (token_hash("old"), str(uuid.uuid4()), ["mcp"], soon(3600)),
         )
-    row = await store.token_get(token_hash("old"), "access")
+    row = await store.token_get(token_hash("old"), "access", "public")
     assert row is not None and row.client_host is None
 
 
@@ -153,9 +156,9 @@ async def test_token_get_none_after_expiry_and_revoke(store, fresh_db):
             "UPDATE kh.oauth_tokens SET expires_at = now() - interval '1 minute' WHERE token_sha256 = %s",
             (token_hash("t1"),),
         )
-    assert await store.token_get(token_hash("t1"), "access") is None
+    assert await store.token_get(token_hash("t1"), "access", "public") is None
     await store.token_revoke(token_hash("t2"))
-    assert await store.token_get(token_hash("t2"), "access") is None
+    assert await store.token_get(token_hash("t2"), "access", "public") is None
 
 
 async def test_refresh_use_four_outcomes(store, fresh_db):
@@ -163,19 +166,19 @@ async def test_refresh_use_four_outcomes(store, fresh_db):
     other = await put(store, "r9", kind="refresh")
     await put(store, "a1", family=fam)
     assert await store.refresh_use(token_hash("r1"), 10) == "ok"
-    assert (await store.token_get(token_hash("r1"), "refresh")).used_at is not None
+    assert (await store.token_get(token_hash("r1"), "refresh", "public")).used_at is not None
     assert await store.refresh_use(token_hash("r1"), 10) == "reuse_grace"
-    assert await store.token_get(token_hash("a1"), "access") is not None
+    assert await store.token_get(token_hash("a1"), "access", "public") is not None
     with migrator(fresh_db) as conn:
         conn.execute(
             "UPDATE kh.oauth_tokens SET used_at = now() - interval '1 hour' WHERE token_sha256 = %s",
             (token_hash("r1"),),
         )
     assert await store.refresh_use(token_hash("r1"), 10) == "reuse"
-    assert await store.token_get(token_hash("a1"), "access") is None
+    assert await store.token_get(token_hash("a1"), "access", "public") is None
     assert await store.refresh_use(token_hash("r1"), 10) == "gone"
     assert await store.refresh_use(token_hash("missing"), 10) == "gone"
-    assert await store.token_get(token_hash("r9"), "refresh") is not None and other
+    assert await store.token_get(token_hash("r9"), "refresh", "public") is not None and other
 
 
 async def test_family_revoke_hides_access_tokens(store):
@@ -185,8 +188,8 @@ async def test_family_revoke_hides_access_tokens(store):
     keep = await put(store, "a3")
     await store.family_revoke(fam)
     for t, k in (("a1", "access"), ("a2", "access"), ("r1", "refresh")):
-        assert await store.token_get(token_hash(t), k) is None
-    assert await store.token_get(token_hash("a3"), "access") is not None and keep
+        assert await store.token_get(token_hash(t), k, "public") is None
+    assert await store.token_get(token_hash("a3"), "access", "public") is not None and keep
 
 
 async def test_consent_round_trip(store):

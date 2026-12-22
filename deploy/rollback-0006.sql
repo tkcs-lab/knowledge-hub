@@ -16,6 +16,8 @@ DROP FUNCTION IF EXISTS kh.oauth_token_put(bytea, text, uuid, timestamptz, text,
 DROP FUNCTION IF EXISTS kh.oauth_token_get(bytea, text);
 DROP FUNCTION IF EXISTS kh.oauth_token_put(bytea, text, uuid, timestamptz, text, text, text[], text, timestamptz, text);
 DROP FUNCTION IF EXISTS kh.oauth_token_get_v2(bytea, text);
+DROP FUNCTION IF EXISTS kh.oauth_token_get_v3(bytea, text, text);
+DROP FUNCTION IF EXISTS kh.oauth_client_get_v2(text, text);
 DROP FUNCTION IF EXISTS kh.oauth_refresh_use(bytea, integer);
 DROP FUNCTION IF EXISTS kh.oauth_token_revoke(bytea);
 DROP FUNCTION IF EXISTS kh.oauth_family_revoke(uuid);

@@ -316,34 +316,61 @@ class OAuthStack:
         redirect_uri: str | None = None,
         verifier: str | None = None,
         code: str | None = None,
+        secret: str | None = None,
     ) -> httpx.Response:
-        return await self.token(
-            {
-                "grant_type": "authorization_code",
-                "code": code or signed.code or "",
-                "redirect_uri": redirect_uri or signed.redirect_uri,
-                "client_id": client_id or signed.client_id,
-                "code_verifier": verifier or signed.verifier,
-                "resource": self.resource,
-            }
-        )
+        form = {
+            "grant_type": "authorization_code",
+            "code": code or signed.code or "",
+            "redirect_uri": redirect_uri or signed.redirect_uri,
+            "client_id": client_id or signed.client_id,
+            "code_verifier": verifier or signed.verifier,
+            "resource": self.resource,
+        }
+        if secret is not None:
+            form["client_secret"] = secret
+        return await self.token(form)
 
-    async def tokens(self, signed: SignIn) -> dict[str, Any]:
-        resp = await self.exchange(signed)
+    async def tokens(self, signed: SignIn, *, secret: str | None = None) -> dict[str, Any]:
+        resp = await self.exchange(signed, secret=secret)
         assert resp.status_code == 200, resp.text
         return resp.json()
 
-    async def refresh(self, client_id: str, refresh_token: str) -> httpx.Response:
-        return await self.token(
-            {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client_id}
-        )
+    async def refresh(
+        self, client_id: str, refresh_token: str, *, secret: str | None = None
+    ) -> httpx.Response:
+        form = {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client_id}
+        if secret is not None:
+            form["client_secret"] = secret
+        return await self.token(form)
 
-    async def revoke(self, client_id: str, token: str) -> httpx.Response:
+    def insert_registered_client(
+        self, redirect_uri: str, name: str = "Open WebUI", *, zone: str = "local"
+    ) -> tuple[str, str]:
+        """A registered confidential client as ``kh client create`` makes it (the migrator role): returns
+        ``(client_id, secret)``; the database holds the SHA-256 of the secret only."""
+        client_id, secret = "kh_" + secrets.token_hex(8), secrets.token_urlsafe(32)
+        info = {
+            "client_id": client_id,
+            "client_name": name,
+            "redirect_uris": [redirect_uri],
+            "token_endpoint_auth_method": "client_secret_post",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "scope": "kh:read",
+        }
+        self.sql(
+            "INSERT INTO kh.oauth_clients (client_id, info, zone, registered_by, secret_sha256)"
+            " VALUES (%s, %s::jsonb, %s, 'test', %s)",
+            (client_id, json.dumps(info), zone, hashlib.sha256(secret.encode()).hexdigest()),
+        )
+        return client_id, secret
+
+    async def revoke(self, client_id: str, token: str, *, secret: str = "") -> httpx.Response:
         # The SDK's RevocationRequest declares `client_secret: str | None` with no default, so the
         # field must be present even for a public client (auth method "none"); an empty value is
         # accepted and ignored by the client authenticator.
         return await self.hub.post(
-            "/revoke", data={"token": token, "client_id": client_id, "client_secret": ""}
+            "/revoke", data={"token": token, "client_id": client_id, "client_secret": secret}
         )
 
     async def login(self, email: str) -> tuple[SignIn, dict[str, Any]]:
