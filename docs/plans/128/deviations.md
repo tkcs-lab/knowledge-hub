@@ -32,7 +32,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-client-cli
 
-- pending
+- worker: kh client accepts --by on rotate and revoke as well as create, and revoke deletes the client row along with its tokens.
 
 ## p8-move-and-audit
 
