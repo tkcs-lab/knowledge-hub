@@ -131,7 +131,7 @@ def test_dsn_socket_directory(monkeypatch, tmp_path):
     pw = tmp_path / "pw"
     pw.write_text("s3cret\n")
     monkeypatch.setenv("KH_DB_APP_PASSWORD_FILE", str(pw))
-    assert Settings().dsn("app").endswith("user=kh_app password=s3cret require_auth=scram-sha-256")
+    assert Settings().dsn("app").endswith("user=kh_app password=s3cret")
 
 
 def test_review_password_file(monkeypatch, tmp_path):
@@ -142,7 +142,7 @@ def test_review_password_file(monkeypatch, tmp_path):
     pw.write_text("r3view\n")
     monkeypatch.setenv("KH_DB_REVIEW_PASSWORD_FILE", str(pw))
     assert Settings().db_review_password_file == pw
-    assert Settings().dsn("review").endswith("user=kh_review password=r3view require_auth=scram-sha-256")
+    assert Settings().dsn("review").endswith("user=kh_review password=r3view")
 
 
 def test_cli_serve_exits_2_on_settings_error(monkeypatch, capsys):
@@ -487,3 +487,15 @@ def test_retrieval_limit_defaults_and_read_page_needs_the_session_key():
     s = load_settings()
     assert (s.mcp_max_hits, s.mcp_max_body_bytes, s.mcp_opens_per_hour) == (50, 1048576, 300)
     assert s.read_page is True and s.read_enabled is False
+
+
+def test_dsn_requires_scram_for_a_network_host(monkeypatch, tmp_path):
+    pw = tmp_path / "pw"
+    pw.write_text("s3cret\n")
+    monkeypatch.setenv("KH_DB_HOST", "kh-private-postgres")
+    monkeypatch.setenv("KH_DB_APP_PASSWORD_FILE", str(pw))
+    assert Settings().dsn("app") == (
+        "host=kh-private-postgres port=5432 dbname=kh user=kh_app password=s3cret require_auth=scram-sha-256"
+    )
+    monkeypatch.delenv("KH_DB_APP_PASSWORD_FILE")
+    assert "require_auth" not in Settings().dsn("app")
