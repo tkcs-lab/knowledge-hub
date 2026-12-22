@@ -45,7 +45,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p10-local-instance
 
-- pending
+- worker: The worker did not rerun the full suite on its final commit; the orchestrator ran it on the merged tree.
 
 ## p11-bundle
 
