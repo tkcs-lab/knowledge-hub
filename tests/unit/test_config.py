@@ -287,3 +287,67 @@ def test_audiences_for_client():
     assert c.audiences_for_client(both, "other.example.com") == open_groups
     assert c.audiences_for_client(both, None) == open_groups
     assert "gone" in open_groups
+
+
+LOCAL_GROUPS = {
+    **GROUPS,
+    "secret": {"members": ["alice"], "approvers": ["alice"], "local_only": True},
+    "oldsecret": {"members": ["alice"], "approvers": ["alice"], "local_only": True, "archived": True},
+}
+
+
+def test_local_only_defaults_false_and_unknown_group_keys_still_refused():
+    c = cfg()
+    assert all(g.local_only is False for g in c.groups.values())
+    assert cfg(groups=LOCAL_GROUPS).groups["secret"].local_only is True
+    refused({"groups": {"g": {"approvers": ["a"], "local_onlyy": True}}}, "local_onlyy")
+    refused({"groups": {"g": {"approvers": ["a"], "local_only": "maybe"}}}, "local_only")
+
+
+def test_is_served_for_both_zones():
+    c = cfg(groups=LOCAL_GROUPS)
+    assert c.is_served("all", "public") and c.is_served("all", "local")
+    assert not c.is_served("secret", "public") and c.is_served("secret", "local")
+    assert not c.is_served("oldsecret", "local") and not c.is_served("oldsecret", "public")
+    assert not c.is_served("nope", "local")
+    assert c.is_active("secret") and not c.is_active("oldsecret")
+    assert c.active_groups == ["all", "mgmt", "secret"]
+
+
+def test_split_served_for_both_zones():
+    c = cfg(groups=LOCAL_GROUPS)
+    names = ["all", "secret", "oldsecret", "nope"]
+    assert c.split_served(names, "public") == (frozenset({"all"}), frozenset({"secret"}))
+    assert c.split_served(names, "local") == (frozenset({"all", "secret"}), frozenset())
+    assert c.split_served([], "public") == (frozenset(), frozenset())
+
+
+def test_audiences_for_email_zone():
+    c = cfg(groups=LOCAL_GROUPS)
+    assert c.audiences_for_email("alice@example.com") == {"all", "mgmt"}
+    assert c.audiences_for_email("alice@example.com", zone="public") == {"all", "mgmt"}
+    assert c.audiences_for_email("alice@example.com", zone="local") == {"all", "mgmt", "secret"}
+
+
+def _approver_cfg(audience, approvers):
+    groups = {
+        **GROUPS,
+        "secret": {"members": ["alice"], "approvers": ["alice"], "local_only": True},
+        "secret2": {"members": ["alice"], "approvers": ["alice"], "local_only": True},
+    }
+    policy = {"group": audience, "kind": "document", "sources": ["n8n:wiki"], "approvers": approvers}
+    return {"people": PEOPLE, "groups": groups, "policies": {"wiki": policy}}
+
+
+def test_local_only_approver_cannot_approve_for_public_group():
+    refused(
+        _approver_cfg("all", "secret"),
+        "policy wiki: a local-only group cannot approve for a public group",
+    )
+
+
+def test_approver_rule_allows_the_other_combinations():
+    assert parse_config(_approver_cfg("secret", "secret2")).policies["wiki"].approvers == "secret2"
+    assert parse_config(_approver_cfg("secret", "all")).policies["wiki"].approvers == "all"
+    assert parse_config(_approver_cfg("all", "mgmt")).policies["wiki"].approvers == "mgmt"
+    assert parse_config(_approver_cfg("secret", None)).policies["wiki"].approvers == "secret"
