@@ -91,18 +91,20 @@ async def build_deps(
         if review_pool is not None:
             await review_pool.close()
         raise
-    # The worker runs whenever the database is configured.
-    worker = Worker(
-        indexer_pool,
-        None,
-        embedder,
-        config,
-        blobs,
-        chunker_version=settings.chunker_version,
-        exclude=("process_revision",),
-    )
+    # The workers run whenever the database is configured, unless KH_WORKERS is false.
+    worker = None
+    if settings.workers:
+        worker = Worker(
+            indexer_pool,
+            None,
+            embedder,
+            config,
+            blobs,
+            chunker_version=settings.chunker_version,
+            exclude=("process_revision",),
+        )
     processing_worker = None
-    if converter is not None:
+    if converter is not None and settings.workers:
         processing_worker = Worker(
             indexer_pool,
             None,

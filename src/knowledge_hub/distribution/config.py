@@ -145,6 +145,32 @@ class PanelConfig(BaseModel):
         return self
 
 
+class LocalConfig(BaseModel):
+    model_config = _strict()
+    enabled: bool = False
+    bind_address: str = "127.0.0.1"
+    port: int = Field(8082, ge=1, le=65535)
+    public_url: str | None = None
+    allowed_hosts: list[str] = []
+    embedding_is_local: bool = False
+
+    @field_validator("bind_address")
+    @classmethod
+    def _bind(cls, value: str) -> str:
+        try:
+            ip = ipaddress.ip_address(value)
+        except ValueError as exc:
+            raise ValueError(f"local.bind_address {value} is not an IPv4 or IPv6 address") from exc
+        if ip.is_unspecified or not (ip.is_loopback or ip.is_private):
+            raise ValueError(f"local.bind_address {value} must be a loopback or private address")
+        return value
+
+    @field_validator("public_url")
+    @classmethod
+    def _url(cls, value: str | None) -> str | None:
+        return _public_url(value, "local")
+
+
 class DirectorySettings(BaseModel):
     model_config = _strict()
     google_subject: str | None = None
@@ -267,6 +293,7 @@ class DeploymentConfig(BaseModel):
     version: Literal[1]
     hub: HubConfig = HubConfig()
     panel: PanelConfig = PanelConfig()
+    local: LocalConfig = LocalConfig()
     public_bind: bool = False
     directory: DirectorySettings = DirectorySettings()
     converter: ConverterConfig = ConverterConfig()
@@ -281,6 +308,29 @@ class DeploymentConfig(BaseModel):
                 f"hub.bind_address {self.hub.bind_address} is not loopback; "
                 "set public_bind: true to publish on it"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _local(self) -> DeploymentConfig:
+        local = self.local
+        if not local.enabled:
+            return self
+        errors = []
+        if self.hub.oidc is None:
+            errors.append("local.enabled needs hub.oidc")
+        if local.port == self.hub.port:
+            errors.append("local.port must differ from hub.port")
+        if local.port == self.panel.port:
+            errors.append("local.port must differ from panel.port")
+        if not local.public_url:
+            errors.append("local.public_url is required with local.enabled")
+        else:
+            host = (urlsplit(local.public_url).hostname or "").lower()
+            for name, other in (("hub", self.hub.public_url), ("panel", self.panel.public_url)):
+                if other and host == (urlsplit(other).hostname or "").lower():
+                    errors.append(f"local.public_url host must differ from {name}.public_url")
+        if errors:
+            raise ValueError("\n".join(errors))
         return self
 
 

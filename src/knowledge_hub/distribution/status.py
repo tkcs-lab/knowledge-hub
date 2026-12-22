@@ -26,7 +26,13 @@ MESSAGE_CHARS = 200
 HUB_URL = "http://knowledge-hub:8080"
 PANEL_URL = "http://knowledge-hub-panel:8081"
 CORE_SERVICES = ("postgres", "garage", "knowledge-hub", "knowledge-hub-jobs")
-KH_SERVICES = ("knowledge-hub", "knowledge-hub-panel", "knowledge-hub-directory", "knowledge-hub-jobs")
+KH_SERVICES = (
+    "knowledge-hub",
+    "knowledge-hub-panel",
+    "knowledge-hub-directory",
+    "knowledge-hub-jobs",
+    "knowledge-hub-local",
+)
 
 Check = dict[str, str]
 CheckFn = Callable[[], Awaitable[Check]]
@@ -68,6 +74,8 @@ def expected_services(config: KhConfig, env: Mapping[str, str]) -> list[str]:
         names.insert(2, "ollama")
     if env.get("KH_DISTRIBUTION_PANEL") == "true":
         names.append("knowledge-hub-panel")
+    if env.get("KH_DISTRIBUTION_LOCAL") == "true":
+        names.append("knowledge-hub-local")
     if config.directory.provider != "none":
         names.append("knowledge-hub-directory")
     if env.get("KH_DISTRIBUTION_CONVERTER") == "true":
