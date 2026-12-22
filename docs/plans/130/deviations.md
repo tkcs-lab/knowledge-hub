@@ -28,7 +28,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-retry-rollback
 
-- pending
+- review: Plan gap, implemented as written: after a successful retry, turning the feature off and on again and reprocessing restores attempt 0 without descriptions (the pick rule skips superseded renditions), and --retry-incomplete does not select the document.
+- worker: kh reprocess refuses --retry-failed together with --retry-incomplete with exit 2; the plan says nothing about combining them.
 
 ## p6-answers
 
