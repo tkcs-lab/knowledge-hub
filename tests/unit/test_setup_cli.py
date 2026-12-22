@@ -44,13 +44,16 @@ def config(tmp_path):
 def fakes(monkeypatch):
     steps = {n: FakeStep(n) for n in setup_cli.STEP_NAMES}
     built = []
+    declassified = []
 
-    def builders(settings, config, create_bucket):
+    def builders(settings, config, create_bucket, admin_dsn=None, declassify=()):
         built.append(create_bucket)
+        declassified.append(tuple(declassify))
         return {n: (lambda n=n: steps[n]) for n in steps}
 
     monkeypatch.setattr(setup_cli, "build_steps", builders)
     steps["built"] = built
+    steps["declassified"] = declassified
     return steps
 
 
@@ -130,3 +133,24 @@ def test_build_steps_uses_given_admin_dsn(tmp_path):
     assert given._admin == "host=given"
     fallback = setup_cli.build_steps(settings, config, False)["postgres"]()
     assert fallback._admin == "host=file"
+
+
+def test_declassify_is_repeatable_and_reaches_the_builders(config, fakes):
+    argv = ["apply", "--config", config, "--declassify", "hr", "--declassify", "legal"]
+    assert setup_cli.main(argv) == 0
+    assert fakes["declassified"] == [("hr", "legal")]
+
+
+def test_declassify_defaults_to_none(config, fakes):
+    assert setup_cli.main(["plan", "--config", config]) == 0
+    assert fakes["declassified"] == [()]
+
+
+def test_build_steps_gives_declassify_to_the_postgres_step():
+    from knowledge_hub.config import KhConfig
+    from knowledge_hub.settings import Settings
+
+    builders = setup_cli.build_steps(
+        Settings.model_construct(), KhConfig(org="kh"), False, admin_dsn="host=x", declassify=["hr"]
+    )
+    assert builders["postgres"]()._declassify == frozenset({"hr"})
