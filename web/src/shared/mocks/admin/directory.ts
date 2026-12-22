@@ -18,6 +18,8 @@ export const groups: GroupList = {
     {
       name: "sales",
       archived: false,
+      local_only: false,
+      local_only_applied: false,
       members: ["anna", "bela"],
       approvers: ["anna"],
       directory: { "sales@example.com": { members: ["anna", "bela"], approvers: ["anna"] } },
@@ -36,6 +38,34 @@ export const groups: GroupList = {
     {
       name: "legacy",
       archived: true,
+      local_only: false,
+      local_only_applied: false,
+      members: [],
+      approvers: [],
+      directory: {},
+      stats: {
+        chunks: {}, document_chars: 0, documents: {}, embedded_chunks: 0,
+        last_indexed_at: null, last_ingested_at: null, outdated_records: 0, records: 0, stale_documents: 0,
+      },
+    },
+    {
+      name: "board",
+      archived: false,
+      local_only: true,
+      local_only_applied: false,
+      members: [],
+      approvers: [],
+      directory: {},
+      stats: {
+        chunks: {}, document_chars: 0, documents: {}, embedded_chunks: 0,
+        last_indexed_at: null, last_ingested_at: null, outdated_records: 0, records: 0, stale_documents: 0,
+      },
+    },
+    {
+      name: "finance",
+      archived: false,
+      local_only: true,
+      local_only_applied: true,
       members: [],
       approvers: [],
       directory: {},

@@ -67,6 +67,8 @@ class GroupStats(Answer):
 class GroupRow(Answer):
     name: str
     archived: bool
+    local_only: bool  # kh.yaml
+    local_only_applied: bool  # kh.groups.local_only in the database
     members: list[str]
     approvers: list[str]
     directory: dict[str, DirectoryRef]  # per directory provider

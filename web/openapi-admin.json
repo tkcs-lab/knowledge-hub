@@ -573,6 +573,14 @@
             "title": "Directory",
             "type": "object"
           },
+          "local_only": {
+            "title": "Local Only",
+            "type": "boolean"
+          },
+          "local_only_applied": {
+            "title": "Local Only Applied",
+            "type": "boolean"
+          },
           "members": {
             "items": {
               "type": "string"
@@ -591,6 +599,8 @@
         "required": [
           "name",
           "archived",
+          "local_only",
+          "local_only_applied",
           "members",
           "approvers",
           "directory",

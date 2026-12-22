@@ -15,7 +15,7 @@ from knowledge_hub.config import (
     KhConfig,
     governance_digest,
 )
-from knowledge_hub.panel import api_read, stats
+from knowledge_hub.panel import api_read, masking, stats
 from knowledge_hub.panel.app import build_panel_app
 from knowledge_hub.panel.context import PanelContext
 from knowledge_hub.panel.settings import PanelSettings
@@ -69,6 +69,15 @@ def setup(tmp_path: Path, monkeypatch):
     async def pipeline(pool):
         return {"jobs": {"queued": 1}}
 
+    async def applied_local_groups(pool):
+        return frozenset(state.get("applied", ()))
+
+    async def local_groups(pool, config):
+        marked = frozenset(g for g, c in config.groups.items() if c.local_only)
+        return marked | await applied_local_groups(pool)
+
+    monkeypatch.setattr(masking, "applied_local_groups", applied_local_groups)
+    monkeypatch.setattr(masking, "local_groups", local_groups)
     monkeypatch.setattr(stats, "group_stats", group_stats)
     monkeypatch.setattr(stats, "label_usage", label_usage)
     monkeypatch.setattr(stats, "pipeline", pipeline)
@@ -108,6 +117,7 @@ def test_groups_with_directory_and_zero_stats(setup):
     assert "repo" not in by_name["all"] and "slack_channel" not in by_name["all"]
     assert by_name["all"]["members"] == ["alice"]
     assert by_name["dir"]["archived"] is True
+    assert (by_name["all"]["local_only"], by_name["all"]["local_only_applied"]) == (False, False)
     assert by_name["dir"]["directory"] == {"keycloak": {"members": ["eng"], "approvers": ["leads"]}}
     assert by_name["dir"]["stats"] == stats.empty_group_stats()
     assert by_name["dir"]["stats"]["documents"] == {}
@@ -181,3 +191,42 @@ def test_policies_api_reports_drift(setup, monkeypatch):
 
     applied["digest"] = None
     assert client.get("/api/policies").json()["in_sync"] is False
+
+
+def test_groups_show_the_flag_in_kh_yaml_and_in_the_database(setup):
+    client, state, _ = setup
+    base = state["load"]
+    cfg = base()
+    cfg.groups["ops"] = cfg.groups["ops"].model_copy(update={"local_only": True})
+    state["load"] = lambda: cfg
+    state["applied"] = ["all"]  # applied in the database for "all" only: the two differ for both groups
+    by_name = {g["name"]: g for g in client.get("/api/groups").json()["groups"]}
+    assert (by_name["ops"]["local_only"], by_name["ops"]["local_only_applied"]) == (True, False)
+    assert (by_name["all"]["local_only"], by_name["all"]["local_only_applied"]) == (False, True)
+
+
+def test_mask_helper():
+    local = frozenset({"secret"})
+    assert masking.mask("t", "secret", local) == "(local only)"
+    assert masking.mask("t", ["all", "secret"], local) == "(local only)"
+    assert masking.mask("t", "all", local) == "t"
+    assert masking.mask("t", "secret", frozenset()) == "t"
+    assert masking.mask(None, "secret", local) is None and masking.mask("", "secret", local) == ""
+
+
+def test_datasets_are_masked_by_audience(setup, monkeypatch):
+    client, state, _ = setup
+    state["applied"] = ["ops"]
+
+    async def catalog(pool):
+        return [
+            {"name": "a", "title": "T", "description": "D", "audiences": ["ops"],
+             "columns": [{"name": "c", "label": "L"}], "rows_estimate": 1},
+            {"name": "b", "title": "T", "description": "D", "audiences": ["all"],
+             "columns": [{"name": "c", "label": "L"}], "rows_estimate": 1},
+        ]
+
+    monkeypatch.setattr(stats, "dataset_catalog", catalog)
+    a, b = client.get("/api/datasets").json()["datasets"]
+    assert (a["title"], a["description"], a["columns"][0]["label"]) == ("(local only)",) * 3
+    assert (b["title"], b["description"], b["columns"][0]["label"]) == ("T", "D", "L")
