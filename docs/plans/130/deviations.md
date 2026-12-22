@@ -18,7 +18,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-distribution
 
-- pending
+- retry: Sent back once: the required test that an upgrade over existing volumes creates the gate token was missing; added.
+- review: kh-vlm-gate was also added to the KH_SERVICES list in distribution status, and the converter joins the internal vlm network and mounts the gate token even when the feature is off.
 
 ## p4-hub-job
 
