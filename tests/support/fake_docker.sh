@@ -10,7 +10,8 @@
 # FAKE_NETWORK_REPORT_NAME (the .Name `docker network inspect` prints instead of the asked one, as an ID prefix match does).
 # FAKE_PS_WORKDIRS (lines `docker ps` prints, the working_dir labels of existing project containers) and
 # FAKE_RENDER_FAIL_IMAGE (a `distribution render` run with that image exits 2 while the deployment.yaml it reads
-# holds the line `new: key`, as a release does that does not know a newer key).
+# holds the line `new: key`, as a release does that does not know a newer key; with FAKE_RENDER_RESTORED_EXIT it then exits
+# with that code for a deployment.yaml without that line).
 echo "$*" >>"$FAKE_DOCKER_LOG"
 # FAKE_FAIL_MATCH: a substring of the argv; a call that holds it exits 1.
 [ -z "${FAKE_FAIL_MATCH:-}" ] || case " $* " in *"$FAKE_FAIL_MATCH"*) exit 1 ;; esac
@@ -63,7 +64,9 @@ case "$1" in
       *" distribution render"*)
         dep="$(tar -xOf - deployment.yaml 2>/dev/null || true)"
         [ -z "${FAKE_RENDER_FAIL_IMAGE:-}" ] || case " $* " in
-          *" $FAKE_RENDER_FAIL_IMAGE "*) [ "${dep#*new: key}" = "$dep" ] || { echo "deployment.yaml: unknown key" >&2; exit 2; } ;;
+          *" $FAKE_RENDER_FAIL_IMAGE "*)
+            [ "${dep#*new: key}" = "$dep" ] || { echo "deployment.yaml: unknown key" >&2; exit 2; }
+            [ -z "${FAKE_RENDER_RESTORED_EXIT:-}" ] || { echo "docker: render failed" >&2; exit "$FAKE_RENDER_RESTORED_EXIT"; } ;;
         esac
         [ "${FAKE_RENDER_EXIT:-0}" = 0 ] || { echo "deployment.yaml: invalid" >&2; exit "$FAKE_RENDER_EXIT"; }
         d="$(mktemp -d)"
