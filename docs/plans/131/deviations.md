@@ -13,7 +13,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-network-config
 
-- pending
+- review: Worker ran the checks by hand instead of the dod playbook; full pytest and the web verify were not run in the phase.
 
 ## p4-khctl-networks
 
