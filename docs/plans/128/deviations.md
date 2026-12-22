@@ -1,0 +1,68 @@
+# Deviations: kh-confidentiality
+
+Written by the implement orchestrator after each phase merge; workers never edit this file.
+Every deviation from the plan is listed under its phase. "None." means the phase followed the plan.
+
+## p1-zone-config
+
+- pending
+
+## p2-zone-database
+
+- pending
+
+## p3-zone-setup
+
+- pending
+
+## p4-zone-callers
+
+- pending
+
+## p5-zone-transactions
+
+- pending
+
+## p6-local-clients
+
+- pending
+
+## p7-client-cli
+
+- pending
+
+## p8-move-and-audit
+
+- pending
+
+## p9-panel-visibility
+
+- pending
+
+## p10-local-instance
+
+- pending
+
+## p11-bundle
+
+- pending
+
+## p12-canary-matrix
+
+- pending
+
+## p13-consumer-profile
+
+- pending
+
+## p14-retirement
+
+- pending
+
+## Final review
+
+- pending
+
+## Finishing
+
+- pending
