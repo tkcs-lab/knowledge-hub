@@ -10,6 +10,9 @@ package Ingestion {
     part def Converter {
         doc /* The separate stateless conversion service built on Docling: it receives one original over the internal network and returns the structured document, the extracted Markdown, chunks with source locations and diagnostics. It holds no database or blob credentials. */
     }
+    part def PictureGate {
+        doc /* The only way from the converter to the local vision model: it accepts one picture, builds the whole request from the configured model and prompt, holds the model credential, allows only private destinations and returns the answer with its finish reason and token use. It has no database or blob access. */
+    }
     part def DirectorySync {
         doc /* Reads people and groups from the configured directory providers, applies the configured rules, stores a snapshot and the list of approvers. */
     }
@@ -25,6 +28,7 @@ package Ingestion {
     dependency from DocumentProcessing to Adapters::Persistence;
     dependency from DocumentProcessing to Adapters::EmbedBlobs;
     dependency from DocumentProcessing to Adapters::Observability;
+    dependency from Converter to PictureGate;
     dependency from DirectorySync to Adapters::Persistence;
     dependency from DirectorySync to Adapters::Observability;
 }

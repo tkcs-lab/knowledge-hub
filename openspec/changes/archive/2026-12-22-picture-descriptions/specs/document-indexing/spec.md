@@ -48,7 +48,7 @@ The system SHALL hold as degraded, with the reason enrichment_incomplete, a rend
 - **THEN** the published text keeps its descriptions
 
 ### Requirement: Retry and rollback of enrichment
-The system SHALL let an administrator queue again the originals whose newest enrichment failed with `kh reprocess --retry-incomplete`, SHALL activate a passed result of reprocessing without a new approval, and after the settings are turned off again SHALL restore, on the next reprocess, the rendition without descriptions where it passes the quality checks.
+The system SHALL let an administrator queue again the originals whose newest enrichment failed with `kh reprocess --retry-incomplete`, SHALL activate a passed result of reprocessing without a new approval, and after the settings are turned off again SHALL restore, on the next reprocess, the rendition without descriptions where it passes the quality checks. The command SHALL refuse to be combined with `--retry-failed`. After a retry has succeeded, turning the feature off and on again and reprocessing SHALL restore the rendition without descriptions, and `--retry-incomplete` SHALL NOT select that document.
 
 #### Scenario: Retry after an outage
 - **WHEN** the model answers again and `kh reprocess --all --retry-incomplete` runs
