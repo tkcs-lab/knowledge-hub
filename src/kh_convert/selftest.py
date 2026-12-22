@@ -6,18 +6,173 @@ prints ``selftest: ok``, the /v1/info JSON and the peak resident memory, or exit
 
 from __future__ import annotations
 
+import base64
+import gzip
+import io
 import json
 import os
 import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Any
 
 from kh_convert import server, worker
 from kh_convert.chunks import tokenizer_dir
-from kh_convert.settings import DEFAULT_ARTIFACTS_PATH
+from kh_convert.settings import DEFAULT_ARTIFACTS_PATH, DescribeSettings, load_describe
 
 PDF = Path(__file__).with_name("selftest.pdf")
 OPTIONS = {"timeout": 600, "max_pages": 10, "max_tokens": 512, "ocr_lang": "eng+hun"}
 MEMORY_BYTES = 6442450944
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+GATE_TOKEN = "selftest-gate-token-" + "x" * 24
+GATE_TEXT = "A red rectangle and a blue circle. The values are unknown."
+
+
+class _StubGate(BaseHTTPRequestHandler):
+    """A loopback stand-in for the picture description gate: one fixed answer, no network beyond 127.0.0.1."""
+
+    requests = 0
+
+    def do_POST(self) -> None:  # noqa: N802 - http.server API
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        ok = (
+            self.path == "/v1/describe"
+            and self.headers.get("Authorization") == f"Bearer {GATE_TOKEN}"
+            and body.startswith(b"\x89PNG\r\n\x1a\n")
+        )
+        if not ok:
+            self.send_response(401)
+            self.end_headers()
+            return
+        type(self).requests += 1
+        answer = {
+            "text": GATE_TEXT,
+            "finish_reason": "stop",
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "model": "stub-model",
+        }
+        data = json.dumps(answer).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args: Any) -> None:  # silent
+        pass
+
+
+def _picture_png() -> bytes:
+    """A text-free PNG: a chart-like drawing of boxes and a circle."""
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (800, 600), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((60, 60, 300, 260), outline="red", width=8)
+    draw.ellipse((380, 220, 720, 540), fill="blue")
+    draw.polygon([(100, 540), (260, 340), (340, 540)], fill="green")
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _pptx(picture: bytes) -> bytes:
+    """A slide with a text box and an inserted picture, built at run time."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    box = slide.shapes.add_textbox(Inches(0.5), Inches(0.3), Inches(8), Inches(1))
+    box.text_frame.text = "Quarterly overview of the plant"
+    slide.shapes.add_picture(io.BytesIO(picture), Inches(1), Inches(1.5), Inches(6), Inches(4.5))
+    out = io.BytesIO()
+    presentation.save(out)
+    return out.getvalue()
+
+
+def _describe_settings(url: str, token_file: Path) -> DescribeSettings:
+    env = {
+        "KHC_DESCRIBE_URL": url,
+        "KHC_DESCRIBE_TOKEN_FILE": str(token_file),
+        "KHC_DESCRIBE_MODEL": "stub-model",
+        "KHC_DESCRIBE_MODEL_REVISION": "",
+        "KHC_DESCRIBE_PROMPT_SHA256": "0" * 64,
+        "KHC_DESCRIBE_TIMEOUT_SECONDS": "30",
+        "KHC_DESCRIBE_MAX_PICTURES": "5",
+        "KHC_DESCRIBE_MIN_AREA": "0",
+        "KHC_DESCRIBE_MAX_SECONDS": "60",
+        "KHC_DESCRIBE_MAX_OUTPUT_TOKENS": "256",
+        "KHC_DESCRIBE_MAX_TOTAL_TOKENS": "10000",
+        "KHC_DESCRIBE_REASONING_EFFORT": "none",
+    }
+    settings = load_describe(env)
+    assert settings is not None
+    os.environ.update(env)  # the spawned child reads its describe settings from the environment
+    return settings
+
+
+def _convert(
+    data: bytes, content_type: str, artifacts: Path, describe: DescribeSettings | None
+) -> dict[str, Any]:
+    options: dict[str, Any] = dict(OPTIONS)
+    if describe is not None:
+        options["describe"] = True
+    args = (data, content_type, options, str(artifacts))
+    return server.run_child(
+        worker.convert, args, MEMORY_BYTES, OPTIONS["timeout"] + 30, describe=describe
+    )
+
+
+def check_descriptions(artifacts: Path) -> str | None:
+    """Plan 130, 3.3: with a stub gate the native chunks are those without describe, plus AI chunks."""
+    picture = _picture_png()
+    with tempfile.TemporaryDirectory(prefix="khc-selftest-") as tmp:
+        token_file = Path(tmp) / "gate-token"
+        token_file.write_text(GATE_TOKEN)
+        stub = HTTPServer(("127.0.0.1", 0), _StubGate)
+        thread = threading.Thread(target=stub.serve_forever, daemon=True)
+        thread.start()
+        try:
+            describe = _describe_settings(f"http://127.0.0.1:{stub.server_address[1]}", token_file)
+            pptx = _pptx(picture)
+            plain = _convert(pptx, PPTX, artifacts, None)
+            described = _convert(pptx, PPTX, artifacts, describe)
+            png = _convert(picture, "image/png", artifacts, describe)
+        finally:
+            stub.shutdown()
+            stub.server_close()
+    for name, result in (("pptx", plain), ("pptx with describe", described), ("png with describe", png)):
+        if result.get("status") != "success":
+            return f"{name}: status {result.get('status')!r}: {result.get('errors')}"
+    if "enrichment" in plain:
+        return "pptx without describe has an enrichment field"
+    native = [c for c in described["chunks"] if not c.get("ai")]
+    ai = [c for c in described["chunks"] if c.get("ai")]
+    if native != plain["chunks"]:
+        return "pptx: native chunks differ with describe"
+    if described["stats"]["chars"] != plain["stats"]["chars"]:
+        return "pptx: stats.chars differ with describe"
+    if len(ai) != 1 or GATE_TEXT not in ai[0]["text"]:
+        return f"pptx: expected one ai chunk with the description, got {len(ai)}"
+    enrichment = described.get("enrichment") or {}
+    if enrichment.get("status") != "complete" or enrichment.get("described") != 1:
+        return f"pptx: enrichment {enrichment.get('status')!r}, described {enrichment.get('described')!r}"
+    if GATE_TEXT not in described["markdown"] or GATE_TEXT in plain["markdown"]:
+        return "pptx: the description is not at the picture's place in the markdown"
+    stored = gzip.decompress(base64.b64decode(described["document_gz_b64"])).decode("utf-8")
+    if "data:image" in stored or GATE_TEXT not in stored:
+        return "pptx: the stored document holds picture data or lacks the description"
+    if png["stats"]["chars"] != 0:
+        return f"png: expected no text of its own, got {png['stats']['chars']} chars"
+    png_ai = [c for c in png["chunks"] if c.get("ai")]
+    png_enrichment = png.get("enrichment") or {}
+    if len(png_ai) != 1 or png_enrichment.get("described") != 1:
+        return f"png: expected one description, got {len(png_ai)} chunks, enrichment {png_enrichment}"
+    return None
 
 
 def run() -> int:
@@ -32,6 +187,9 @@ def run() -> int:
         return fail("the Hungarian text őrző is missing from the markdown")
     if not result.get("chunks"):
         return fail("no chunks were produced")
+    problem = check_descriptions(artifacts)
+    if problem:
+        return fail(f"picture descriptions: {problem}")
     print("selftest: ok")
     print(json.dumps(server.build_info(artifacts), ensure_ascii=False, sort_keys=True))
     print(f"peak resident memory: {result['stats']['peak_rss_bytes']} bytes")

@@ -10,9 +10,11 @@ import base64
 import gzip
 import io
 import json
+import os
 import re
 import resource
 import time
+from collections.abc import Callable
 from typing import Any
 
 CONTRACT = 1
@@ -51,6 +53,19 @@ def backend_option_values() -> dict[str, dict[str, Any]]:
         "pptx": {**NO_FETCH, **ARCHIVE_LIMITS},
         "xlsx": {**NO_FETCH, **ARCHIVE_LIMITS},
     }
+
+
+# The types whose pictures are described (plan 130, 3.3): PDF, PowerPoint and the raster image formats.
+DESCRIBED_TYPES = frozenset(
+    {
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "image/png",
+        "image/jpeg",
+        "image/tiff",
+    }
+)
+IMAGES_SCALE = 2.0
 
 
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -143,8 +158,23 @@ def _status(result: Any) -> str:
     return "failure"
 
 
-def convert(data: bytes, content_type: str, options: dict[str, Any], artifacts_path: str) -> dict[str, Any]:
-    """Convert one original. Runs in the child process; the parent enforces time and memory."""
+def _document_json(document: Any) -> str:
+    raw = json.dumps(document.export_to_dict(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return base64.b64encode(gzip.compress(raw, mtime=0)).decode("ascii")
+
+
+def convert(
+    data: bytes,
+    content_type: str,
+    options: dict[str, Any],
+    artifacts_path: str,
+    emit: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Convert one original. Runs in the child process; the parent enforces time and memory.
+
+    With ``options["describe"]`` (and ``emit``) the native answer is sent through ``emit`` first, then the
+    pictures are described and the answer with the AI chunks is returned (plan 130, 3.3).
+    """
     started = time.monotonic()
     extension = EXTENSIONS.get(content_type)
     if extension is None:
@@ -173,6 +203,10 @@ def convert(data: bytes, content_type: str, options: dict[str, Any], artifacts_p
     from kh_convert.chunks import chunk_document
 
     timeout = int(options["timeout"])
+    describing = bool(options.get("describe")) and content_type in DESCRIBED_TYPES and emit is not None
+    picture_options: dict[str, Any] = {"generate_picture_images": False}
+    if describing:  # only then are picture images made; otherwise the output is exactly as before
+        picture_options = {"generate_picture_images": True, "images_scale": IMAGES_SCALE}
     pdf_options = PdfPipelineOptions(
         do_ocr=True,
         ocr_options=TesseractCliOcrOptions(lang=str(options["ocr_lang"]).split("+")),
@@ -182,7 +216,7 @@ def convert(data: bytes, content_type: str, options: dict[str, Any], artifacts_p
         enable_remote_services=False,
         allow_external_plugins=False,
         generate_page_images=False,
-        generate_picture_images=False,
+        **picture_options,
     )
     backend = backend_option_values()
     converter = DocumentConverter(
@@ -223,9 +257,19 @@ def convert(data: bytes, content_type: str, options: dict[str, Any], artifacts_p
     tables = sum(1 for item, _ in document.iterate_items() if isinstance(item, TableItem))
     pictures = sum(1 for item, _ in document.iterate_items() if isinstance(item, PictureItem))
     table_errors = sum(1 for e in errors if e["category"] == "table")
-    raw = json.dumps(document.export_to_dict(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     chunks = chunk_document(document, artifacts_path, int(options["max_tokens"]))
-    return {
+    # picture images serve the description only; the stored document never holds them
+    images = [
+        (item, item.image)
+        for item, _ in document.iterate_items()
+        if describing and isinstance(item, PictureItem)
+    ]
+    for item, _image in images:
+        item.image = None
+    native_json = _document_json(document)
+    for item, image in images:
+        item.image = image
+    answer = {
         "contract": CONTRACT,
         "status": status,
         "errors": errors[:50],
@@ -239,6 +283,31 @@ def convert(data: bytes, content_type: str, options: dict[str, Any], artifacts_p
             "peak_rss_bytes": own_peak_rss_bytes(),
         },
         "markdown": markdown,
-        "document_gz_b64": base64.b64encode(gzip.compress(raw, mtime=0)).decode("ascii"),
+        "document_gz_b64": native_json,
         "chunks": chunks,
     }
+    if not describing:
+        return answer
+    return _described(answer, document, chunks, emit)  # type: ignore[arg-type]
+
+
+def _described(
+    native: dict[str, Any],
+    document: Any,
+    chunks: list[dict[str, Any]],
+    emit: Callable[[dict[str, Any]], None],
+) -> dict[str, Any]:
+    """Steps 2 to 5 of 3.3 after the native answer went to the parent; native text and stats are kept."""
+    from kh_convert import describe
+    from kh_convert.settings import load_describe
+
+    settings = load_describe(os.environ)
+    if settings is None:
+        return native
+    emit(native)
+    result = describe.describe_document(document, chunks, settings)
+    answer = {**native, "chunks": result.chunks, "enrichment": result.enrichment}
+    if result.markdown is not None:
+        answer["markdown"] = result.markdown
+        answer["document_gz_b64"] = _document_json(document)
+    return answer

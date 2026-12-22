@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 from kh_convert import server, worker
-from kh_convert.settings import Settings, SettingsError, load, load_or_exit
+from kh_convert.settings import DescribeSettings, Settings, SettingsError, load, load_or_exit
 from knowledge_hub.processing.contract import ConverterInfo, ConvertResponse
 
 pytestmark = pytest.mark.unit
@@ -60,7 +60,7 @@ def child_raises(data: bytes, content_type: str, options: dict, artifacts_path: 
     raise RuntimeError("secret text from the document")
 
 
-def child_echo(data: bytes, content_type: str, options: dict, artifacts_path: str) -> dict:
+def child_echo(data: bytes, content_type: str, options: dict, artifacts_path: str, emit=None) -> dict:
     answer = worker.failure("other", json.dumps({"ct": content_type, "options": options, "n": len(data)}))
     return answer
 
@@ -93,6 +93,63 @@ def child_spawns_a_hog(data: bytes, content_type: str, options: dict, artifacts_
     return {}
 
 
+def child_describes(data: bytes, content_type: str, options: dict, artifacts_path: str, emit=None) -> dict:
+    native = child_ok(data, content_type, options, artifacts_path)
+    emit(native)
+    final = json.loads(json.dumps(native))
+    final["chunks"].append({**native["chunks"][0], "text": "ai", "ai": True})
+    final["enrichment"] = _enrichment("complete")
+    return final
+
+
+def child_killed_while_describing(
+    data: bytes, content_type: str, options: dict, artifacts_path: str, emit=None
+) -> dict:
+    import signal
+
+    emit(child_ok(data, content_type, options, artifacts_path))
+    os.kill(os.getpid(), signal.SIGKILL)
+    return {}
+
+
+def child_hangs_while_describing(
+    data: bytes, content_type: str, options: dict, artifacts_path: str, emit=None
+) -> dict:
+    emit(child_ok(data, content_type, options, artifacts_path))
+    time.sleep(120)
+    return {}
+
+
+def child_raises_while_describing(
+    data: bytes, content_type: str, options: dict, artifacts_path: str, emit=None
+) -> dict:
+    emit(child_ok(data, content_type, options, artifacts_path))
+    raise RuntimeError("secret text from the picture")
+
+
+def child_allocates_while_describing(
+    data: bytes, content_type: str, options: dict, artifacts_path: str, emit=None
+) -> dict:
+    emit(child_ok(data, content_type, options, artifacts_path))
+    hog = b"x" * (512 * 1024 * 1024)
+    time.sleep(120)
+    return {"never": len(hog)}
+
+
+def _enrichment(status: str) -> dict:
+    return {
+        "status": status,
+        "pictures": 1,
+        "described": 1,
+        "skipped": 0,
+        "failed": 0,
+        "model": "m",
+        "model_revision": "",
+        "prompt_sha256": "a" * 64,
+        "items": [],
+    }
+
+
 # --- helpers ------------------------------------------------------------------------------------------
 
 
@@ -106,6 +163,28 @@ def _settings(tmp_path: Path, **kw) -> Settings:
     }
     values.update(kw)
     return Settings(**values)
+
+
+DESCRIBE_TOKEN = b"gate-token-" + b"g" * 30
+
+
+def _describe(**kw) -> DescribeSettings:
+    values = {
+        "url": "http://kh-vlm-gate:8091",
+        "token": DESCRIBE_TOKEN,
+        "model": "local-vlm",
+        "model_revision": "",
+        "prompt_sha256": "a" * 64,
+        "timeout_seconds": 60,
+        "max_pictures": 10,
+        "min_area": 0.05,
+        "max_seconds": 1,
+        "max_output_tokens": 1024,
+        "max_total_tokens": 10000,
+        "reasoning_effort": "none",
+    }
+    values.update(kw)
+    return DescribeSettings(**values)
 
 
 def _client(app) -> httpx.AsyncClient:
@@ -373,3 +452,107 @@ def test_memory_of_the_childs_subprocesses_counts():
 def test_read_group_rss_of_this_group_and_of_a_missing_one():
     assert (server.read_group_rss(os.getpgrp()) or 0) >= (server.read_rss(os.getpid()) or 0) > 0
     assert server.read_group_rss(2**22 + 12345) is None
+
+
+# --- picture descriptions (plan 130, 3.3) ---------------------------------------------------------------
+
+
+async def test_describe_parameter_is_validated_and_ignored_when_inactive(tmp_path):
+    app = server.create_app(_settings(tmp_path), child=child_echo)
+    async with _client(app) as client:
+        assert (await _convert(client, params={"describe": "yes"})).status_code == 400
+        r = await _convert(client, body=b"abc", params={"describe": "1"})
+    seen = json.loads(r.json()["errors"][0]["message"])
+    assert "describe" not in seen["options"]  # the converter has no gate: the answer is as without it
+
+
+async def test_describe_reaches_the_child_only_when_asked_and_active(tmp_path):
+    app = server.create_app(_settings(tmp_path, describe=_describe()), child=child_echo)
+    async with _client(app) as client:
+        off = await _convert(client, body=b"abc", params={"describe": "0"})
+        none = await _convert(client, body=b"abc")
+        on = await _convert(client, body=b"abc", params={"describe": "1"})
+    for r in (off, none):
+        assert "describe" not in json.loads(r.json()["errors"][0]["message"])["options"]
+    assert json.loads(on.json()["errors"][0]["message"])["options"]["describe"] is True
+
+
+async def test_disabled_output_is_unchanged(tmp_path):
+    expected = ConvertResponse.model_validate(child_ok(b"abc", PDF, {}, "")).model_dump()
+    for cfg in (_settings(tmp_path), _settings(tmp_path, describe=_describe())):
+        app = server.create_app(cfg, child=child_ok)
+        async with _client(app) as client:
+            r = await _convert(client, body=b"abc")
+        got = r.json()
+        assert "enrichment" not in got
+        assert all("ai" not in c for c in got["chunks"])
+        assert ConvertResponse.model_validate(got).model_dump()["chunks"] == expected["chunks"]
+
+
+async def test_described_answer_replaces_the_native_one(tmp_path):
+    app = server.create_app(_settings(tmp_path, describe=_describe()), child=child_describes)
+    async with _client(app) as client:
+        r = await _convert(client, body=b"abc", params={"describe": "1"})
+    answer = ConvertResponse.model_validate(r.json())
+    assert answer.enrichment is not None and answer.enrichment.status == "complete"
+    assert [c.ai for c in answer.chunks] == [False, False, True]
+
+
+@pytest.mark.parametrize(
+    "child", [child_killed_while_describing, child_raises_while_describing], ids=["killed", "raised"]
+)
+async def test_native_answer_stands_when_the_child_dies_while_describing(tmp_path, child):
+    app = server.create_app(_settings(tmp_path, describe=_describe()), child=child)
+    async with _client(app) as client:
+        r = await _convert(client, body=b"abc", params={"describe": "1"})
+    answer = ConvertResponse.model_validate(r.json())
+    assert answer.status == "success"
+    assert [c.ai for c in answer.chunks] == [False] * len(answer.chunks)
+    assert answer.enrichment is not None
+    assert answer.enrichment.status == "failed" and answer.enrichment.described == 0
+    assert "secret text" not in r.text
+
+
+async def test_native_answer_stands_after_the_describe_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "GRACE_SECONDS", 0.0)
+    app = server.create_app(
+        _settings(tmp_path, describe=_describe(max_seconds=1)),
+        child=child_hangs_while_describing,
+        poll_seconds=0.1,
+        grace_seconds=300,  # the time before the native answer is long; after it only max_seconds + 30
+    )
+    async with _client(app) as client:
+        started = time.monotonic()
+        r = await _convert(client, body=b"abc", params={"describe": "1"})
+    assert time.monotonic() - started < 30
+    answer = ConvertResponse.model_validate(r.json())
+    assert answer.status == "success" and answer.enrichment.status == "failed"
+
+
+async def test_memory_limit_while_describing_keeps_the_native_answer(tmp_path):
+    app = server.create_app(
+        _settings(tmp_path, describe=_describe(), memory_bytes=200 * 1024 * 1024),
+        child=child_allocates_while_describing,
+        poll_seconds=0.1,
+    )
+    async with _client(app) as client:
+        r = await _convert(client, body=b"abc", params={"describe": "1"})
+    answer = ConvertResponse.model_validate(r.json())
+    assert answer.status == "success" and answer.enrichment.status == "failed"
+
+
+async def test_info_has_picture_description_without_url_or_token(tmp_path):
+    (tmp_path / "models").mkdir()
+    off = server.create_app(_settings(tmp_path), child=child_ok)
+    on = server.create_app(_settings(tmp_path, describe=_describe()), child=child_ok)
+    async with _client(off) as client:
+        assert "picture_description" not in (await client.get("/v1/info", headers=AUTH)).json()
+    async with _client(on) as client:
+        r = await client.get("/v1/info", headers=AUTH)
+    info = r.json()
+    block = info["picture_description"]
+    assert block["version"] == 1 and block["model"] == "local-vlm"
+    assert block["max_image_side"] == 1536 and block["images_scale"] == 2.0
+    assert "kh-vlm-gate" not in r.text and DESCRIBE_TOKEN.decode() not in r.text
+    assert "url" not in block and "token" not in block
+    assert ConverterInfo.model_validate(info).picture_description == block
