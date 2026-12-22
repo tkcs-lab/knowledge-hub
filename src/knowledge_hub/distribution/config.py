@@ -49,6 +49,30 @@ class OidcConfig(BaseModel):
     hosted_domains: list[str] = []
 
 
+NETWORKS_MAX = 8
+RESERVED_NETWORKS = ("bridge", "host", "none", "default")
+RESERVED_ALIASES = (
+    "localhost",
+    "postgres",
+    "garage",
+    "ollama",
+    "kh-convert",
+    "knowledge-hub-panel",
+    "kh-private-postgres",
+    "kh-private-garage",
+    "kh-private-ollama",
+    "kh-private-convert",
+)
+
+
+class HubNetwork(BaseModel):
+    model_config = _strict()
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
+    aliases: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]] = Field(
+        min_length=1, max_length=8
+    )
+
+
 class HubConfig(BaseModel):
     model_config = _strict()
     bind_address: str = "127.0.0.1"
@@ -60,6 +84,7 @@ class HubConfig(BaseModel):
     oauth_scopes: list[Literal["kh:read", "kh:write"]] = ["kh:read", "kh:write"]
     web_app: bool = False
     metrics: bool = False
+    networks: list[HubNetwork] = Field([], max_length=NETWORKS_MAX)
 
     @model_validator(mode="before")
     @classmethod
@@ -98,9 +123,25 @@ class HubConfig(BaseModel):
                     f"hub.oauth_redirect_uris[{i}] must be an https URL "
                     "without query, fragment or credentials"
                 )
+        errors += _network_errors(self.networks)
         if errors:
             raise ValueError("\n".join(errors))
         return self
+
+
+def _network_errors(networks: list[HubNetwork]) -> list[str]:
+    errors = []
+    seen: set[str] = set()
+    for i, net in enumerate(networks):
+        if net.name in RESERVED_NETWORKS or net.name.startswith("knowledge-hub_"):
+            errors.append(f"hub.networks[{i}].name {net.name} is reserved")
+        elif net.name in seen:
+            errors.append(f"hub.networks: {net.name} is listed twice")
+        seen.add(net.name)
+        for alias in net.aliases:
+            if alias in RESERVED_ALIASES:
+                errors.append(f"hub.networks[{i}].aliases: {alias} is reserved")
+    return errors
 
 
 def _redirect_uri_ok(uri: str) -> bool:

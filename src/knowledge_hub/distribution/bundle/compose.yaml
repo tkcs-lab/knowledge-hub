@@ -15,7 +15,9 @@ services:
     image: ${KH_POSTGRES_IMAGE}
     restart: unless-stopped
     mem_limit: ${KH_POSTGRES_MEMORY}
-    networks: [db]
+    # kh-private-*: names only our hub uses when hub.networks is set (another stack may own `postgres`)
+    networks:
+      db: {aliases: [kh-private-postgres]}
     command: ["postgres", "-c", "shared_buffers=${KH_PG_SHARED_BUFFERS}"]
     environment:
       POSTGRES_USER: postgres
@@ -36,7 +38,8 @@ services:
     image: ${KH_GARAGE_IMAGE}
     restart: unless-stopped
     mem_limit: ${KH_GARAGE_MEMORY}
-    networks: [s3]
+    networks:
+      s3: {aliases: [kh-private-garage]}
     secrets:
       - garage_rpc_secret
       - garage_admin_token
@@ -51,7 +54,8 @@ services:
     image: ${KH_OLLAMA_IMAGE}
     profiles: [managed-ollama]
     restart: unless-stopped
-    networks: [kh]
+    networks:
+      kh: {aliases: [kh-private-ollama]}
     mem_limit: ${KH_OLLAMA_MEMORY}
     environment:
       OLLAMA_MAX_LOADED_MODELS: "1"
@@ -170,7 +174,8 @@ services:
     <<: *hardened
     image: ${KH_CONVERTER_IMAGE}
     profiles: [convert]
-    networks: [convert]
+    networks:
+      convert: {aliases: [kh-private-convert]}
     env_file: ./generated/convert.env
     mem_limit: ${KH_CONVERTER_MEMORY}
     pids_limit: 256
