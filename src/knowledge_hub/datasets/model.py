@@ -10,6 +10,9 @@ from decimal import Decimal
 from typing import Any
 
 DATASET_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")  # plus: no "__", not ending "_" (check_dataset_name)
+DATASET_NAME_PATTERN = r"^[a-z](?:_?[a-z0-9])*$"  # the whole rule, shown to the panel's forms
+DATASET_NAME_MAX = 40
+_DATASET_NAME = re.compile(DATASET_NAME_PATTERN)
 COLUMN_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 SAVED_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 SYNC_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -78,9 +81,8 @@ def object_name(kind: str, *parts: str) -> str:
 def check_dataset_name(name: str) -> str:
     if (
         not isinstance(name, str)
-        or not DATASET_RE.fullmatch(name)
-        or "__" in name
-        or name.endswith("_")
+        or len(name) > DATASET_NAME_MAX
+        or not _DATASET_NAME.fullmatch(name)
     ):
         raise DatasetError(f"dataset name {name} is not valid")
     return name

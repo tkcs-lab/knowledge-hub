@@ -656,3 +656,35 @@ def test_previewable_ops_are_the_config_ops_and_native_dry_runs():
 def test_the_web_mock_lists_the_same_previewable_ops():
     path = Path(__file__).resolve().parents[2] / "web/src/shared/mocks/admin/previewableOps.json"
     assert json.loads(path.read_text()) == PREVIEWABLE_OPS
+
+
+DATASET_NAME_MESSAGE = (
+    "dataset name is not valid: use lower case letters, digits and single underscores, "
+    "start with a letter, do not end with an underscore, at most 40 characters"
+)
+
+
+@pytest.mark.parametrize("name", ["a-b", "a__b", "a_", "1a", "A", "", "a" * 41])
+def test_dataset_name_refused_with_the_rule(name):
+    with pytest.raises(OpError) as err:
+        validate("dataset.create", {"dataset": name, "title": "T", "audiences": ["all"]}, False, None)
+    assert str(err.value) == DATASET_NAME_MESSAGE
+
+
+@pytest.mark.parametrize("name", ["a", "a_b", "a1", "a" * 40])
+def test_dataset_name_accepted(name):
+    validate("dataset.create", {"dataset": name, "title": "T", "audiences": ["all"]}, False, None)
+
+
+@pytest.mark.parametrize("title", ["", "x" * 201, "a\nb"])
+def test_dataset_title_refused_with_the_rule(title):
+    with pytest.raises(OpError) as err:
+        validate("dataset.create", {"dataset": "deals", "title": title, "audiences": ["all"]}, False, None)
+    assert str(err.value) == "title must be 1 to 200 characters without control characters"
+
+
+def test_dataset_description_limit():
+    base = {"dataset": "deals", "title": "T", "audiences": ["all"]}
+    validate("dataset.create", {**base, "description": "x" * 200}, False, None)
+    with pytest.raises(OpError, match="description is longer than 200 characters"):
+        validate("dataset.create", {**base, "description": "x" * 201}, False, None)

@@ -376,8 +376,11 @@ export interface components {
          * @description ``GET /api/datasets``.
          */
         DatasetAdminList: {
+            /** Audience Options */
+            audience_options: string[];
             /** Datasets */
             datasets: components["schemas"]["DatasetAdminRow"][];
+            rules: components["schemas"]["DatasetRules"];
         };
         /** DatasetAdminRow */
         DatasetAdminRow: {
@@ -422,6 +425,24 @@ export interface components {
             source_name: string | null;
             /** Type */
             type: string;
+        };
+        /**
+         * DatasetRules
+         * @description The limits the dataset forms state and check before they send.
+         */
+        DatasetRules: {
+            /** Column Max */
+            column_max: number;
+            /** Column Pattern */
+            column_pattern: string;
+            /** Description Max */
+            description_max: number;
+            /** Name Max */
+            name_max: number;
+            /** Name Pattern */
+            name_pattern: string;
+            /** Title Max */
+            title_max: number;
         };
         /** DirectoryRef */
         DirectoryRef: {

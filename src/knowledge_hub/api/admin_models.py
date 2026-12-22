@@ -155,10 +155,23 @@ class DatasetAdminRow(Answer):
     rows_estimate: int | None  # the planner's estimate, None when never analysed
 
 
+class DatasetRules(Answer):
+    """The limits the dataset forms state and check before they send."""
+
+    name_pattern: str
+    name_max: int
+    title_max: int
+    description_max: int
+    column_pattern: str
+    column_max: int
+
+
 class DatasetAdminList(Answer):
     """``GET /api/datasets``."""
 
     datasets: list[DatasetAdminRow]
+    audience_options: list[str]  # the active groups of kh.yaml; [] when it cannot be loaded
+    rules: DatasetRules
 
 
 class PipelineJobs(Answer):

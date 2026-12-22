@@ -1,4 +1,4 @@
-import { Alert, Button, Code, Group, Stack, Text, TextInput } from "@mantine/core";
+import { Alert, Button, Code, Group, MultiSelect, Stack, Text, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import { adminApi } from "../../shared/api/client";
@@ -18,6 +18,18 @@ export interface OpField {
   number?: boolean;
   /** Left out when empty. */
   required?: boolean;
+  /** Shown under the label. */
+  hint?: string;
+  /** A regular expression the whole value must match; checked only while the field is not empty. */
+  pattern?: string;
+  /** The most characters (code points) allowed. Not an input attribute: nothing is cut silently. */
+  maxLength?: number;
+  /** Show `<n>/<maxLength>` under the input. */
+  counter?: boolean;
+  /** The message shown when the pattern or the length fails. */
+  errorText?: string;
+  /** Pick from these values; the value is sent as a list. */
+  options?: string[];
 }
 
 interface Props {
@@ -52,6 +64,17 @@ function defaultConfirm(label: string, args: Record<string, unknown>): string {
   return [`${label}? This applies at once; there is no preview.`, ...lines].join("\n");
 }
 
+const count = (value: string) => [...value].length;
+
+/** The field's own error, or "" when it is empty or fine. */
+function fieldError(f: OpField, value: string): string {
+  if (value === "") return "";
+  const bad =
+    (f.maxLength !== undefined && count(value) > f.maxLength) ||
+    (f.pattern !== undefined && !new RegExp(f.pattern).test(value));
+  return bad ? (f.errorText ?? "Not valid.") : "";
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function OpForm({
@@ -67,6 +90,7 @@ export function OpForm({
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((f) => [f.name, f.value ?? ""])),
   );
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
   const me = useQuery({ queryKey: queryKeys.admin.me, queryFn: async () => unwrap(await adminApi.GET("/api/me")) });
   const previewable = me.data?.previewable_ops.includes(op) ?? false;
   const ready = me.data !== undefined;
@@ -77,6 +101,11 @@ export function OpForm({
   const args = (): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
     for (const f of fields) {
+      if (f.options) {
+        const chosen = picked[f.name] ?? [];
+        if (chosen.length > 0 || f.required !== false) out[f.name] = chosen;
+        continue;
+      }
       const raw = (values[f.name] ?? "").trim();
       if (raw === "" && f.required === false) continue;
       if (f.list) out[f.name] = raw.split(",").map((s) => s.trim()).filter(Boolean);
@@ -87,7 +116,10 @@ export function OpForm({
   };
   const key = JSON.stringify(args());
   const busy = phase.kind === "busy";
-  const canApply = !busy && ready && (!previewable || previewed === key);
+  const invalid = fields.some((f) =>
+    f.options ? f.required !== false && (picked[f.name] ?? []).length === 0 : fieldError(f, values[f.name] ?? "") !== "",
+  );
+  const canApply = !busy && ready && !invalid && (!previewable || previewed === key);
 
   async function run(dryRun: boolean) {
     if (busyRef.current) return;
@@ -132,18 +164,41 @@ export function OpForm({
     <form onSubmit={submit} aria-label={`${submitLabel} ${op}`}>
       <Stack gap="xs">
         {summary ? <Text size="sm" c="dimmed">{summary}</Text> : null}
-        {fields.map((f) => (
-          <TextInput
-            key={f.name}
-            label={f.label}
-            required={f.required !== false}
-            value={values[f.name] ?? ""}
-            onChange={(e) => {
-              const value = e.currentTarget.value;
-              setValues((v) => ({ ...v, [f.name]: value }));
-            }}
-          />
-        ))}
+        {fields.map((f) =>
+          f.options ? (
+            <MultiSelect
+              key={f.name}
+              label={f.label}
+              description={f.hint}
+              required={f.required !== false}
+              data={f.options}
+              value={picked[f.name] ?? []}
+              onChange={(value) => setPicked((p) => ({ ...p, [f.name]: value }))}
+              placeholder={f.options.length === 0 ? "No active groups" : undefined}
+              nothingFoundMessage="Nothing found"
+              clearable
+            />
+          ) : (
+            <div key={f.name}>
+              <TextInput
+                label={f.label}
+                description={f.hint}
+                required={f.required !== false}
+                value={values[f.name] ?? ""}
+                error={fieldError(f, values[f.name] ?? "") || undefined}
+                onChange={(e) => {
+                  const value = e.currentTarget.value;
+                  setValues((v) => ({ ...v, [f.name]: value }));
+                }}
+              />
+              {f.counter && f.maxLength !== undefined ? (
+                <Text size="xs" c="dimmed">
+                  {count(values[f.name] ?? "")}/{f.maxLength}
+                </Text>
+              ) : null}
+            </div>
+          ),
+        )}
         <Group gap="xs">
           {previewable || !ready ? (
             <Button type="button" variant="default" disabled={busy || !ready} onClick={() => void run(true)}>
