@@ -37,7 +37,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p9-panel-visibility
 
-- pending
+- worker: Implementation and tests were written together, not failing tests first.
+- review: As briefed, dataset column choices are not masked on the public panel; a local-only dataset's choice values stay visible to admins. For the final review.
 
 ## p10-local-instance
 
