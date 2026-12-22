@@ -123,6 +123,7 @@ def _hit(
         "page_from": row["page_from"],
         "page_to": row["page_to"],
         "heading_path": row["heading_path"],
+        "ai_generated": bool(row["ai_generated"]),
         "url": doc_url(settings, row["document_id"], page=row["page_from"]) if is_doc else None,
         "hub_url": hub,
         "authority_rank": ranks.get(row["authority"]),

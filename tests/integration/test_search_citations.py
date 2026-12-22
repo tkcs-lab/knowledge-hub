@@ -129,3 +129,28 @@ async def test_limit_is_capped_by_the_setting(mcp_client, db, deps):
     res = await mcp_client.call(alice_all, "search", {"query": "echidna fact", "limit": 500})
     assert not res.is_error, res.text
     assert len(res.data["hits"]) == 3
+
+
+def _mark_ai(conn, doc: str) -> None:
+    conn.execute("UPDATE kh.chunks SET locator = '{\"ai\": true}'::jsonb WHERE document_id = %s", (doc,))
+
+
+async def test_hit_of_a_description_is_marked_ai_generated(mcp_client, seeded_db, fresh_db):
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
+        doc, _ = add_processed_doc(conn, chunk_text="axolotl valve diagram", page_from=5, page_to=5)
+        _mark_ai(conn, doc)
+    res = await mcp_client.call(alice_all, "search", {"query": "axolotl valve diagram"})
+    assert not res.is_error, res.text
+    hit = next(h for h in res.data["hits"] if h["id"] == f"doc:{doc}")
+    assert hit["ai_generated"] is True and hit["page_from"] == 5
+
+
+async def test_native_hit_is_not_marked_ai_generated(mcp_client, seeded_db, fresh_db):
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
+        native, _ = add_processed_doc(conn, chunk_text="capybara native text")
+        text_doc = add_chunked_doc(conn, "capybara plain note", audience="all")
+    res = await mcp_client.call(alice_all, "search", {"query": "capybara"})
+    assert not res.is_error, res.text
+    hits = {h["id"]: h for h in res.data["hits"]}
+    assert hits[f"doc:{native}"]["ai_generated"] is False
+    assert hits[f"doc:{text_doc}"]["ai_generated"] is False
