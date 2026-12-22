@@ -9,7 +9,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-dataset-guidance
 
-- pending
+- worker: OpField.maxLength is a length limit counted in code points, not an input attribute, so nothing is cut silently (design 3.2).
 
 ## p3-network-config
 
