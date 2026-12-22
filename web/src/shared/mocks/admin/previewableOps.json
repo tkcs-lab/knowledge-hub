@@ -1,0 +1,18 @@
+[
+  "approver.add",
+  "approver.remove",
+  "documents.reprocess",
+  "group.add",
+  "group.archive",
+  "group.remove",
+  "group.unarchive",
+  "label.add",
+  "label.archive",
+  "label.describe",
+  "label.remove",
+  "label.unarchive",
+  "member.add",
+  "member.remove",
+  "person.add",
+  "person.remove"
+]

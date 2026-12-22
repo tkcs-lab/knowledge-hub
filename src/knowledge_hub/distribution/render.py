@@ -222,6 +222,17 @@ def render(
             web["KH_ADMIN_URL"] = _safe("panel.public_url", panel.public_url)
         external.append(("kh_session_key", "hub.web_app"))
 
+    private: dict[str, str] = {}
+    if hub.networks:
+        private = {
+            "KH_DB_HOST": "kh-private-postgres",
+            "KH_S3_ENDPOINT": "http://kh-private-garage:3900",
+        }
+        if managed:
+            private["KH_OLLAMA_URL"] = "http://kh-private-ollama:11434"
+        if converter:
+            private["KH_CONVERTER_URL"] = "http://kh-private-convert:8090"
+
     hub_env = {
         **db_core,
         **web,
@@ -230,6 +241,7 @@ def render(
         **optional,
         **embed_optional,
         **sign_in,
+        **private,
     }
 
     panel_env = {**db_core, **services, **embed_optional}
@@ -293,7 +305,18 @@ def render(
     }
 
     required = "".join(f"{name} {setting}\n" for name, setting in external)
+    network_files: dict[str, str] = {}
+    if hub.networks:
+        svc = {
+            f"ext{i}": {"aliases": list(net.aliases)} for i, net in enumerate(hub.networks)
+        }
+        decl = {f"ext{i}": {"name": net.name, "external": True} for i, net in enumerate(hub.networks)}
+        network_files["compose.networks.yaml"] = HEADER + yaml.safe_dump(
+            {"services": {"knowledge-hub": {"networks": svc}}, "networks": decl}, sort_keys=False
+        )
+        network_files["networks.txt"] = "".join(f"{net.name}\n" for net in hub.networks)
     return {
+        **network_files,
         "compose.env": _env(compose),
         "hub.env": _env(hub_env),
         "panel.env": _env(panel_env),
