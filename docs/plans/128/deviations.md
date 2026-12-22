@@ -13,7 +13,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-zone-setup
 
-- pending
+- None.
 
 ## p4-zone-callers
 
