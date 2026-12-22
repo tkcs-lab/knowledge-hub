@@ -225,6 +225,12 @@ def _embed_check(args: argparse.Namespace) -> int:
     return 0 if result["status"] == "ok" else 1
 
 
+def _vlm_gate(_args: argparse.Namespace) -> int:
+    from knowledge_hub.vlm_gate.server import serve
+
+    return serve()
+
+
 def _store(settings):
     import boto3
     from botocore.config import Config
@@ -319,6 +325,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--json", action="store_true", help="print the result as JSON on one line")
     p.add_argument("--pull", action="store_true", help="pull the model when it is missing")
     p.set_defaults(func=_embed_check)
+    sub.add_parser("vlm-gate", help="run the picture description gate").set_defaults(func=_vlm_gate)
     for name, func, text in (
         ("backup", _backup, "copy the objects and write the manifest of a backup work directory"),
         ("verify", _verify, "check the manifest and checksums of an extracted backup"),
