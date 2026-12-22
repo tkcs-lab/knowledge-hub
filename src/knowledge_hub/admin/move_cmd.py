@@ -17,7 +17,9 @@ from knowledge_hub.mcp.errors import KhError, ToolCall
 from knowledge_hub.settings import load_settings
 
 
-async def do_move(deps: Deps, email: str, id: str, from_group: str, to_group: str) -> dict[str, Any]:
+async def do_move(
+    deps: Deps, email: str, id: str, from_group: str, to_group: str, declassify: bool = False
+) -> dict[str, Any]:
     """Run the move as administrator ``email``, who may move between groups they do not hold."""
     caller = Caller(
         sub=f"admin:{email}",
@@ -29,7 +31,7 @@ async def do_move(deps: Deps, email: str, id: str, from_group: str, to_group: st
         zone="local",
     )
     async with caller_tx(deps.app_pool, caller) as conn:
-        return await move_item(ToolCall(conn, caller, deps, []), id, from_group, to_group)
+        return await move_item(ToolCall(conn, caller, deps, []), id, from_group, to_group, declassify)
 
 
 async def _run(args: argparse.Namespace) -> int:
@@ -49,7 +51,7 @@ async def _run(args: argparse.Namespace) -> int:
         settings = load_settings()
         deps = await build_deps(settings, config)
         try:
-            result = await do_move(deps, email, args.id, args.from_group, args.to_group)
+            result = await do_move(deps, email, args.id, args.from_group, args.to_group, args.declassify)
         finally:
             await close_deps(deps)
     except KhError as exc:
@@ -71,6 +73,9 @@ def register(sub: Any) -> None:
     parser.add_argument("id", help="rec:<uuid> or doc:<uuid>")
     parser.add_argument("--from", dest="from_group", required=True, help="the group the item is in now")
     parser.add_argument("--to", dest="to_group", required=True, help="the group to move it to")
+    parser.add_argument(
+        "--declassify", action="store_true", help="allow a move out of a local-only group to one that is not"
+    )
     parser.add_argument("--by", required=True, help="email of the administrator who asks for the move")
     add_common(parser, mutating=False)
     parser.set_defaults(func=_move)

@@ -16,6 +16,7 @@ from knowledge_hub.usage import searcher_hash
 pytestmark = pytest.mark.unit
 
 KEYS = {"ts", "request_id", "caller", "principal", "client_id", "tool", "outcome", "ms", "count", "ids"}
+KEYS |= {"zone", "withheld"}
 
 
 def caller(**kw) -> Caller:
@@ -113,3 +114,18 @@ def test_unreadable_audit_key_warns_once(tmp_path, caplog):
         assert audit.audit_key(settings) is None
     messages = [r.getMessage() for r in caplog.records]
     assert messages == ["audit key unreadable: caller is empty in audit lines"]
+
+
+def test_audit_names_the_zone_and_the_withheld_groups(tmp_path, caplog):
+    served = caller(zone="local", withheld=frozenset())
+    cut = caller(withheld=frozenset({"hr", "board"}))
+    lines = []
+    for who in (served, cut):
+        with caplog.at_level(logging.INFO, logger="knowledge_hub.audit"):
+            write_line(
+                settings=settings(tmp_path), caller=who, request_id="r" * 8, tool="search",
+                outcome="ok", seconds=0.0, ids=[],
+            )
+        lines.append(json.loads(caplog.records[-1].getMessage()))
+    assert (lines[0]["zone"], lines[0]["withheld"]) == ("local", [])
+    assert (lines[1]["zone"], lines[1]["withheld"]) == ("public", ["board", "hr"])
