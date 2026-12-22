@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+from knowledge_hub.config import KhConfig
 from knowledge_hub.embed.base import EmbeddingProvider, FakeEmbedder
 from knowledge_hub.embed.http import HttpEmbedder
 from knowledge_hub.embed.ollama import OllamaEmbedder
 from knowledge_hub.settings import Settings
 
 
-def make_embedder(settings: Settings) -> EmbeddingProvider:
-    """One provider serves documents and queries."""
+def make_embedder(settings: Settings, config: KhConfig | None = None) -> EmbeddingProvider:
+    """One provider serves documents and queries.
+
+    With ``config`` the HTTP provider never embeds a group marked ``local_only`` (plan 128, 3.3): search
+    falls back to full text for it.
+    """
     provider = settings.embed_provider
     if provider == "fake":
         return FakeEmbedder(settings.embed_dim)
@@ -31,6 +36,8 @@ def make_embedder(settings: Settings) -> EmbeddingProvider:
             )
         token = settings.embed_http_token_file.read_text().strip()
         audiences = {a.strip() for a in settings.embed_http_allowed_audiences.split(",") if a.strip()}
+        if config is not None:
+            audiences = {a for a in audiences if not (a in config.groups and config.groups[a].local_only)}
         return HttpEmbedder(
             settings.embed_http_url, token, settings.embed_model, settings.embed_dim, audiences
         )

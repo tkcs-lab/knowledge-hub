@@ -74,7 +74,7 @@ async def build_deps(
     settings: Settings, config: KhConfig, *, upstream_http: httpx.AsyncClient | None = None
 ) -> Deps:
     """Create every dependency; the pools (and the review pool, when the page is on) are open on return."""
-    embedder = make_embedder(settings)
+    embedder = make_embedder(settings, config)
     blobs = make_blob_store(settings)
     app_pool = make_app_pool(settings)
     indexer_pool = make_indexer_pool(settings)

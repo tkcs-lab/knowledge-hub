@@ -284,6 +284,15 @@ def _reviewer(ctx: ReviewContext, email: str) -> Reviewer:
     return resolve(ctx, email.lower(), 0)
 
 
+def _decidable(ctx: ReviewContext, who: Reviewer, row: Mapping[str, Any] | None) -> bool:
+    """The person approves the row's group today and the zone serves the document's own group."""
+    return (
+        row is not None
+        and row.get("approver_group") in who.groups
+        and ctx.config.is_served(str(row.get("audience") or ""), who.zone)
+    )
+
+
 async def _view(conn: Any, rev: str) -> dict[str, Any] | None:
     cur = await conn.execute("SELECT kh.revision_view(%s::uuid)", (rev,))
     row = await cur.fetchone()
@@ -340,7 +349,7 @@ async def pending_for(ctx: ReviewContext, email: str) -> list[ReviewItem]:
         cur = await conn.execute("SELECT kh.pending_for_reviewer()")
         rows = [r for (r,) in await cur.fetchall()]
     # The database lists the groups kh.approvers names; the page also needs today's membership.
-    return [_item(r) for r in rows if isinstance(r, dict) and r.get("approver_group") in who.groups]
+    return [_item(r) for r in rows if isinstance(r, dict) and _decidable(ctx, who, r)]
 
 
 async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
@@ -353,7 +362,7 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
         raise NotFound(rev)
     async with review_tx(ctx, who) as conn:
         view = await _view(conn, rev)
-        if view is None or view.get("approver_group") not in who.groups:
+        if not _decidable(ctx, who, view):
             raise NotFound(rev)
         base_id = view.get("base_revision")
         base = await _view(conn, str(base_id)) if base_id else None
@@ -403,7 +412,7 @@ async def decide(ctx: ReviewContext, email: str, rev: str, decision: Decision) -
     try:
         async with review_tx(ctx, who) as conn:
             view = await _view(conn, rev)
-            if view is None or view.get("approver_group") not in who.groups:
+            if not _decidable(ctx, who, view):
                 raise NotFound(rev)
             processed = is_processed(view)
             if choice == "accept_degraded" and not processed:

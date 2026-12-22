@@ -26,6 +26,7 @@ async def do_move(deps: Deps, email: str, id: str, from_group: str, to_group: st
         audiences=frozenset({from_group, to_group}),
         token_id=None,
         tools=None,
+        zone="local",
     )
     async with caller_tx(deps.app_pool, caller) as conn:
         return await move_item(ToolCall(conn, caller, deps, []), id, from_group, to_group)

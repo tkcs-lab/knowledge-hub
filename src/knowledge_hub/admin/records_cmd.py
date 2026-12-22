@@ -28,6 +28,7 @@ async def do_restore(
         audiences=frozenset({audience}),
         token_id=None,
         tools=None,
+        zone="local",
     )
     refs = [prefix] if prefix is not None else None
     async with caller_tx(deps.app_pool, caller) as conn:

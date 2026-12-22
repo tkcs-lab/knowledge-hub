@@ -21,6 +21,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from knowledge_hub.auth.claims import Caller
+from knowledge_hub.config import load_config
 from knowledge_hub.db.caller_tx import caller_tx
 from knowledge_hub.db.pool import make_app_pool
 from knowledge_hub.embed.base import EmbeddingProvider
@@ -141,7 +142,8 @@ async def evaluate(
 ) -> list[dict[str, Any]]:
     """One record per query (index, lang, scores, the rank of each expected id) and the summary line."""
     caller = Caller(
-        sub=EVAL_SUB, principal_type="claude_client", email=None, audiences=frozenset({group}), token_id=None
+        sub=EVAL_SUB, principal_type="claude_client", email=None, audiences=frozenset({group}), token_id=None,
+        zone="local",
     )
     authorities = await _authorities(pool, caller)
     results = []
@@ -162,7 +164,8 @@ async def _run(args: argparse.Namespace) -> int:
     try:
         settings = load_settings()
         queries = load_queries(args.queries)
-        embedder = make_embedder(settings)
+        config = load_config(settings.config_file) if settings.config_file is not None else None
+        embedder = make_embedder(settings, config)
     except ValueError as exc:  # QueriesError, ConfigError and pydantic's ValidationError
         print(f"eval-search: {exc}")
         return 2
