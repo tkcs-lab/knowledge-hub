@@ -21,7 +21,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-zone-transactions
 
-- pending
+- worker: A pending proposal whose document group is archived or missing from the config no longer appears in the review queue: the approver checks now use is_served on the document's own group.
 
 ## p6-local-clients
 
