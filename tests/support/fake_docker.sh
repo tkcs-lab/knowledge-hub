@@ -5,6 +5,8 @@
 # FAKE_PG_DUMP_EXIT (exit code of pg_dump, default 0), FAKE_RENDER_EXIT (exit code of distribution render, default 0),
 # FAKE_OLLAMA_PULL (KH_OLLAMA_PULL in the rendered embed.env, default false), FAKE_EXPORT_VERSION, FAKE_PG_MAJOR (default 16), FAKE_CONVERTER_FINGERPRINT (adds converter_fingerprint to the exported VERSIONS.json) and FAKE_KHCTL_SRC (the khctl copied into the export) for
 # `distribution export`; pg_dump and pull log the target of $KHCTL_HOME/current.
+# FAKE_NETWORKS (`name:internal[:project]` words that `docker network inspect` knows; internal is true or false) and
+# FAKE_HUB_NETWORKS (network names, space separated; the render then writes compose.networks.yaml and networks.txt).
 # FAKE_PS_WORKDIRS (lines `docker ps` prints, the working_dir labels of existing project containers) and
 # FAKE_RENDER_FAIL_IMAGE (a `distribution render` run with that image exits 2 while the deployment.yaml it reads
 # holds the line `new: key`, as a release does that does not know a newer key).
@@ -20,6 +22,15 @@ case "$1" in
     ;;
   info)
     echo "name=seccomp,profile=builtin"
+    ;;
+  network)
+    for last; do :; done
+    for e in ${FAKE_NETWORKS:-}; do
+      case "$e" in
+        "$last:"*) r="${e#*:}"; p=""; case "$r" in *:*) p="${r#*:}" ;; esac; echo "$last|${r%%:*}|$p"; exit 0 ;;
+      esac
+    done
+    exit 1
     ;;
   volume)
     case " ${FAKE_DOCKER_VOLUMES:-} " in
@@ -66,6 +77,10 @@ case "$1" in
           printf '%s\n' "$FAKE_REQUIRED_SECRETS" >"$d/required-secrets.txt"
         else
           : >"$d/required-secrets.txt"
+        fi
+        if [ -n "${FAKE_HUB_NETWORKS:-}" ]; then
+          printf '# generated\nservices: {}\n' >"$d/compose.networks.yaml"
+          for n in $FAKE_HUB_NETWORKS; do echo "$n"; done >"$d/networks.txt"
         fi
         tar -C "$d" -cf - .
         rm -rf "$d"
