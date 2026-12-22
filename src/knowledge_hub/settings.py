@@ -280,6 +280,8 @@ class Settings(BaseSettings):
         }
         if password_file is not None:
             parts["password"] = password_file.read_text().strip()
+            # never hand the password over in clear text or as an md5 challenge: a stand-in server cannot ask for it
+            parts["require_auth"] = "scram-sha-256"
         return " ".join(f"{k}={_quote(v)}" for k, v in parts.items())
 
 

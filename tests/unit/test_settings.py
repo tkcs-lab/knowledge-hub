@@ -131,7 +131,7 @@ def test_dsn_socket_directory(monkeypatch, tmp_path):
     pw = tmp_path / "pw"
     pw.write_text("s3cret\n")
     monkeypatch.setenv("KH_DB_APP_PASSWORD_FILE", str(pw))
-    assert Settings().dsn("app").endswith("user=kh_app password=s3cret")
+    assert Settings().dsn("app").endswith("user=kh_app password=s3cret require_auth=scram-sha-256")
 
 
 def test_review_password_file(monkeypatch, tmp_path):
@@ -142,7 +142,7 @@ def test_review_password_file(monkeypatch, tmp_path):
     pw.write_text("r3view\n")
     monkeypatch.setenv("KH_DB_REVIEW_PASSWORD_FILE", str(pw))
     assert Settings().db_review_password_file == pw
-    assert Settings().dsn("review").endswith("user=kh_review password=r3view")
+    assert Settings().dsn("review").endswith("user=kh_review password=r3view require_auth=scram-sha-256")
 
 
 def test_cli_serve_exits_2_on_settings_error(monkeypatch, capsys):
