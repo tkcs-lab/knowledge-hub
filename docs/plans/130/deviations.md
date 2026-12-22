@@ -5,7 +5,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-describe
 
-- pending
+- worker: The Docling-specific parts (picture description metadata and the markdown export with the marker) are untested against real Docling, which is not installed here; they sit behind a lazy import and a hook that tests replace.
+- review: Choices the plan left open: gate statuses other than 200 and 502 are recorded as upstream_status; a repeated image costs no request and does not count toward max_pictures; a truncated or empty answer counts toward the two consecutive failures.
 
 ## p1b-wiring
 
