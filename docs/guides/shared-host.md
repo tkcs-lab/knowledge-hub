@@ -53,7 +53,11 @@ ss -ltnp | grep -E ':(8480|8481)\b'   # must print nothing
 
 ## Independent project, volumes and networks
 
-The compose project is `knowledge-hub`. Services have no fixed `container_name`. The volumes are `knowledge-hub_pgdata`, `knowledge-hub_garage-meta` and `knowledge-hub_garage-data` (and `knowledge-hub_ollama-models` in managed mode). The networks are `knowledge-hub_db`, `_s3`, `_kh`, `_convert` and `_egress`. `khctl` always runs `docker compose` with `-f current/compose.yaml` and its own project directory, so it cannot start, stop or remove the projects of Bifrost, OpenCode, code-server or Grafana, and `khctl reset --yes` removes only the volumes named above.
+The compose project is `knowledge-hub`. Services have no fixed `container_name`. The volumes are `knowledge-hub_pgdata`, `knowledge-hub_garage-meta` and `knowledge-hub_garage-data` (and `knowledge-hub_ollama-models` in managed mode). The networks are `knowledge-hub_db`, `_s3`, `_kh`, `_convert` and `_egress`. `khctl` always runs `docker compose` with `-f current/compose.yaml` (plus `-f generated/compose.networks.yaml` when `hub.networks` is set, which only adds networks to the hub) and its own project directory, so it cannot start, stop or remove the projects of Bifrost, OpenCode, code-server or Grafana, and `khctl reset --yes` removes only the volumes named above.
+
+## Reaching the hub from other stacks
+
+Do not run `docker network connect` on the hub container: the attachment is lost when the container is recreated (every `khctl restart` and upgrade). Create an internal network once (`docker network create --internal monitoring`), list it with an alias under `hub.networks` in `deployment.yaml` and run `khctl up`. To migrate, upgrade first, add `hub.networks`, run `khctl up`, then delete your `attach-monitoring` script. If your existing network is not internal, create a new internal one and move the collector to it. The rules and risks are in the [deployment guide](deployment.md), "External networks for the hub".
 
 ## Docker address pool
 

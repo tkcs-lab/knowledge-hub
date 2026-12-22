@@ -18,6 +18,7 @@ from knowledge_hub.config import (
 from knowledge_hub.panel import api_read, stats
 from knowledge_hub.panel.app import build_panel_app
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.ops import PREVIEWABLE_OPS
 from knowledge_hub.panel.settings import PanelSettings
 
 pytestmark = pytest.mark.unit
@@ -87,7 +88,10 @@ def test_me(setup):
     assert body == {
         "email": "admin@example.test",
         "config_sha256": hashlib.sha256(YAML.encode()).hexdigest(),
+        "previewable_ops": PREVIEWABLE_OPS,
     }
+    assert "documents.reprocess" in body["previewable_ops"]
+    assert "dataset.create" not in body["previewable_ops"]
 
 
 def test_labels(setup):
@@ -117,9 +121,29 @@ def test_groups_with_directory_and_zero_stats(setup):
 def test_datasets(setup):
     client, _, _ = setup
     body = client.get("/api/datasets").json()
-    assert body == {
-        "datasets": [{"name": "deals", "columns": [{"name": "stage"}], "rows_estimate": None}]
+    assert body["datasets"] == [{"name": "deals", "columns": [{"name": "stage"}], "rows_estimate": None}]
+    assert body["audience_options"] == ["all", "ops"]  # active groups, in file order; "dir" is archived
+    assert body["rules"] == {
+        "name_pattern": r"^[a-z](?:_?[a-z0-9])*$",
+        "name_max": 40,
+        "title_max": 200,
+        "description_max": 200,
+        "column_pattern": "^[a-z][a-z0-9_]{0,62}$",
+        "column_max": 63,
     }
+
+
+def test_datasets_answer_without_a_loadable_config(setup):
+    client, state, _ = setup
+
+    def bad() -> KhConfig:
+        raise ConfigError("config: broken")
+
+    state["load"] = bad
+    res = client.get("/api/datasets")
+    assert res.status_code == 200
+    assert res.json()["audience_options"] == []
+    assert res.json()["rules"]["name_max"] == 40
 
 
 def test_pipeline(setup):

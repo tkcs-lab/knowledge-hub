@@ -1,7 +1,7 @@
 import "../../shared/theme/jsdomPolyfills";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "../../shared/api/client";
@@ -60,9 +60,11 @@ describe("People", () => {
     fireEvent.change(within(form).getByLabelText(/Login/), { target: { value: "cili" } });
     const apply = within(form).getByRole("button", { name: "Add member" }) as HTMLButtonElement;
     expect(apply.disabled).toBe(true);
-    fireEvent.click(within(form).getByRole("button", { name: "Preview" }));
+    const preview = within(form).getByRole("button", { name: "Preview" }) as HTMLButtonElement;
+    await waitFor(() => expect(preview.disabled).toBe(false));
+    fireEvent.click(preview);
     expect(await within(form).findByText("Preview succeeded")).toBeTruthy();
-    expect(apply.disabled).toBe(false);
+    await waitFor(() => expect(apply.disabled).toBe(false));
     fireEvent.click(apply);
     expect(await within(form).findByText(/Applied/)).toBeTruthy();
     expect(bodies.map((b) => b.dry_run)).toEqual([true, false]);

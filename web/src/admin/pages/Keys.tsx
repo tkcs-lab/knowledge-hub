@@ -44,7 +44,6 @@ export default function Keys() {
                         <OpForm
                           op="key.revoke"
                           fixed={{ id: k.id }}
-                          previewless
                           submitLabel="Revoke"
                           confirmText={`Revoke key ${k.id} (${k.name})? This cannot be undone.`}
                           onApplied={() => void qc.invalidateQueries({ queryKey: queryKeys.admin.keys })}
