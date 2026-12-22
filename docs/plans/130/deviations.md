@@ -37,7 +37,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-web
 
-- pending
+- worker: Two mock fixtures outside the edit list (web/src/shared/mocks/hub/search.ts and document.ts) got the new API fields; DocumentPanel.tsx was not edited.
 
 ## p8-docs-retire
 
