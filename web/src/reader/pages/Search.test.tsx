@@ -1,9 +1,11 @@
 import "../../shared/theme/jsdomPolyfills";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { uiConfig } from "../../shared/mocks/hub/session";
+import { searchAnswer } from "../../shared/mocks/hub/search";
 import { server } from "../../shared/mocks/server";
 import { BrandingProvider } from "../../shared/theme/BrandingProvider";
 
@@ -47,6 +49,19 @@ describe("Search", () => {
   it("shows the keyword notice when the mode is keyword", async () => {
     renderSearch("/search?q=offline");
     await screen.findByText("Keyword search only: meaning search is unavailable right now.");
+  });
+
+  it("shows the AI badge on a hit with ai_generated only", async () => {
+    server.use(
+      http.get("*/api/v1/search", ({ request }) => {
+        const answer = searchAnswer(new URL(request.url).searchParams);
+        answer.hits = answer.hits.slice(0, 2).map((h, i) => ({ ...h, ai_generated: i === 0, snippet: "AI-generated: not a flag" }));
+        return HttpResponse.json(answer);
+      }),
+    );
+    renderSearch("/search?q=pricing");
+    await screen.findAllByRole("article");
+    expect(await screen.findAllByText("AI-generated, unverified")).toHaveLength(1);
   });
 
   it("escapes the snippet text", async () => {

@@ -5,7 +5,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "../../shared/api/client";
-import { FINANCE_ID, markdownDoc, pdfDoc, supersededDoc } from "../../shared/mocks/hub/document";
+import { http, HttpResponse } from "msw";
+import { details, FINANCE_ID, markdownDoc, pdfDoc, supersededDoc } from "../../shared/mocks/hub/document";
 import { server } from "../../shared/mocks/server";
 import Document from "./Document";
 
@@ -40,6 +41,20 @@ describe("Document", () => {
     renderAt(`/doc/${FINANCE_ID}`);
     expect(await screen.findByText("This document does not exist or you cannot open it.")).toBeTruthy();
     expect(screen.queryByRole("tab", { name: "Preview" })).toBeNull();
+  });
+
+  it("shows the AI badge from ai_generated_content only", async () => {
+    server.use(
+      http.get("*/api/v1/documents/:id", () => HttpResponse.json({ ...details[markdownDoc.uuid], ai_generated_content: true })),
+        );
+    renderAt(`/doc/${markdownDoc.uuid}`);
+    expect(await screen.findByText("AI-generated, unverified")).toBeTruthy();
+  });
+
+  it("shows no AI badge without the flag", async () => {
+    renderAt(`/doc/${markdownDoc.uuid}`);
+    await screen.findByText("Document text");
+    expect(screen.queryByText("AI-generated, unverified")).toBeNull();
   });
 
   it("an unknown id answers the same text", async () => {
