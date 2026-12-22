@@ -32,7 +32,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p6-answers
 
-- pending
+- review: A section answer of get_doc carries ai_generated_content only for processed documents; a native document has no such field.
 
 ## p7-web
 
