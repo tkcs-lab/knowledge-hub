@@ -67,13 +67,13 @@ def make_doc(db, ref="guide", authority="reference", state="published", **extra)
     return doc, str(rev)
 
 
-async def move(deps, id, from_group="all", to_group="mgmt"):
-    return await do_move(deps, ADMIN, id, from_group, to_group)
+async def move(deps, id, from_group="all", to_group="mgmt", declassify=False):
+    return await do_move(deps, ADMIN, id, from_group, to_group, declassify=declassify)
 
 
-async def refused(deps, id, from_group="all", to_group="mgmt") -> str:
+async def refused(deps, id, from_group="all", to_group="mgmt", declassify=False) -> str:
     with pytest.raises(KhError) as exc:
-        await move(deps, id, from_group, to_group)
+        await move(deps, id, from_group, to_group, declassify)
     return exc.value.text
 
 
@@ -162,3 +162,52 @@ async def test_log_line(deps, db, caplog):
     with caplog.at_level(logging.INFO, logger="knowledge_hub.tools"):
         await move(deps, f"doc:{doc}")
     assert f"move_item sub=admin:{ADMIN} id=doc:{doc} from=all to=mgmt" in caplog.text
+
+
+@pytest.mark.parametrize("where", ["config", "database"])
+async def test_move_out_of_a_local_only_group_needs_declassify(deps, db, where):
+    doc, _ = make_doc(db, audience="hr")
+    if where == "config":
+        deps.config = deps.config.model_copy(deep=True)  # the shared config stays as it is
+        deps.config.groups["hr"].local_only = True
+    else:
+        db.execute("UPDATE kh.groups SET local_only = true WHERE name = 'hr'")
+    db.commit()
+    assert await refused(deps, f"doc:{doc}", "hr", "all") == "hr is local-only; add --declassify"
+    assert db.execute("SELECT audience FROM kh.documents WHERE id = %s", (doc,)).fetchone() == ("hr",)
+    db.commit()
+    assert (await move(deps, f"doc:{doc}", "hr", "all", declassify=True))["moved"] is True
+    if where == "database":  # kh.move_document reads the flag from kh.groups
+        assert db.execute("SELECT detail FROM kh.audit_events WHERE action = 'moved'").fetchall() == [
+            ({"from": "hr", "to": "all", "declassify": True},)
+        ]
+    db.commit()
+
+
+async def test_old_feed_cannot_republish_a_moved_document(mcp_client, deps, db):
+    from knowledge_hub.auth.claims import Caller
+    from tests.support.blobs import MemoryBlobStore
+    from tests.support.seed import add_policy
+
+    add_policy(
+        db, "docs-all", "all", kind="document", sources=["git:docs"], content_types=["text/markdown"],
+        on_update="publish",
+    )
+    db.execute("UPDATE kh.groups SET local_only = true WHERE name = 'hr'")
+    db.commit()
+    deps.blobs = MemoryBlobStore()
+    feed = Caller(
+        sub="key:all", principal_type="n8n_workflow", email=None, audiences=frozenset({"all"}), token_id=None,
+        policy="docs-all",
+    )
+    args = {"source": "git:docs", "source_ref": "a.md", "title": "A", "body": "# A\n\ntext\n"}
+    res = await mcp_client.call(feed, "sync_document", args)
+    assert not res.is_error, res.text
+    doc = res.data["id"].removeprefix("doc:")
+    await move(deps, f"doc:{doc}", "all", "hr")
+    again = await mcp_client.call(feed, "sync_document", {**args, "body": "# A\n\nchanged\n"})
+    assert again.is_error and "withdrawn" in again.text, again.text
+    assert db.execute(
+        "SELECT audience, count(*) OVER () FROM kh.documents WHERE source_ref = 'a.md'"
+    ).fetchall() == [("hr", 1)]
+    db.commit()

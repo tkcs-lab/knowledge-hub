@@ -17,9 +17,11 @@ pytestmark = pytest.mark.unit
 ID = "rec:00000000-0000-4000-8000-000000000000"
 
 
-def args(by="Admin@Example.Test", from_group="all", to_group="mgmt", config=Path("kh.yaml")):
+def args(by="Admin@Example.Test", from_group="all", to_group="mgmt", config=Path("kh.yaml"),
+         declassify=False):
     return argparse.Namespace(
-        id=ID, from_group=from_group, to_group=to_group, by=by, config=config, json=False
+        id=ID, from_group=from_group, to_group=to_group, by=by, config=config, json=False,
+        declassify=declassify,
     )
 
 
@@ -33,8 +35,8 @@ def calls(monkeypatch):
     async def close(deps):
         seen.append(("close", deps))
 
-    async def do(deps, email, id, from_group, to_group):
-        seen.append(("move", email, id, from_group, to_group))
+    async def do(deps, email, id, from_group, to_group, declassify=False):
+        seen.append(("move", email, id, from_group, to_group, declassify))
         return {"authority": "reference", "id": id, "moved": True}
 
     monkeypatch.setattr(move_cmd, "load_config", lambda path: KhConfig(admins=["admin@example.test"]))
@@ -85,4 +87,17 @@ def test_normal_result_and_by_is_lower_cased(calls, capsys):
     assert move_cmd._move(args()) == 0
     out = capsys.readouterr().out
     assert out.count("\n") == 1 and json.loads(out) == {"authority": "reference", "id": ID, "moved": True}
-    assert calls[0] == ("move", "admin@example.test", ID, "all", "mgmt")
+    assert calls[0] == ("move", "admin@example.test", ID, "all", "mgmt", False)
+
+
+def test_declassify_flag_is_passed_on(calls, capsys):
+    assert move_cmd._move(args(declassify=True)) == 0
+    assert calls[0] == ("move", "admin@example.test", ID, "all", "mgmt", True)
+
+
+def test_declassify_is_a_command_line_flag():
+    parser = argparse.ArgumentParser()
+    move_cmd.register(parser.add_subparsers())
+    parsed = parser.parse_args(["move", ID, "--from", "a", "--to", "b", "--by", "x@y.z", "--declassify"])
+    assert parsed.declassify is True
+    assert parser.parse_args(["move", ID, "--from", "a", "--to", "b", "--by", "x@y.z"]).declassify is False

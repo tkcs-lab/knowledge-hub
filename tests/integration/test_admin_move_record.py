@@ -53,13 +53,13 @@ def db(seeded_db, fresh_db):
 ADMIN = "admin@example.test"
 
 
-async def move(deps, id, from_group="all", to_group="mgmt"):
-    return await do_move(deps, ADMIN, id, from_group, to_group)
+async def move(deps, id, from_group="all", to_group="mgmt", declassify=False):
+    return await do_move(deps, ADMIN, id, from_group, to_group, declassify=declassify)
 
 
-async def refused(deps, id, from_group="all", to_group="mgmt") -> str:
+async def refused(deps, id, from_group="all", to_group="mgmt", declassify=False) -> str:
     with pytest.raises(KhError) as exc:
-        await move(deps, id, from_group, to_group)
+        await move(deps, id, from_group, to_group, declassify)
     return exc.value.text
 
 
@@ -152,4 +152,36 @@ async def test_move_is_audited(deps, db):
     assert db.execute(
         "SELECT actor_sub, action, target, detail FROM kh.audit_events WHERE action = 'moved'"
     ).fetchall() == [(f"admin:{ADMIN}", "moved", f"rec:{rec}", {"from": "all", "to": "mgmt"})]
+    db.commit()
+
+
+@pytest.mark.parametrize("where", ["config", "database"])
+async def test_move_out_of_a_local_only_group_needs_declassify(deps, db, where):
+    rec = add_record(db, audience="hr")
+    if where == "config":
+        deps.config = deps.config.model_copy(deep=True)  # the shared config stays as it is
+        deps.config.groups["hr"].local_only = True
+    else:
+        db.execute("UPDATE kh.groups SET local_only = true WHERE name = 'hr'")
+    db.commit()
+    assert await refused(deps, f"rec:{rec}", "hr", "all") == "hr is local-only; add --declassify"
+    assert db.execute("SELECT audience FROM kh.records WHERE id = %s", (rec,)).fetchone() == ("hr",)
+    db.commit()
+    res = await move(deps, f"rec:{rec}", "hr", "all", declassify=True)
+    assert res["moved"] is True
+    assert db.execute("SELECT audience FROM kh.records WHERE id = %s", (rec,)).fetchone() == ("all",)
+    assert db.execute("SELECT detail FROM kh.audit_events WHERE action = 'moved'").fetchall() == [
+        ({"from": "hr", "to": "all", "declassify": True},)
+    ]
+    db.commit()
+
+
+async def test_move_between_local_only_groups_needs_no_declassify(deps, db):
+    rec = add_record(db, audience="hr")
+    db.execute("UPDATE kh.groups SET local_only = true WHERE name IN ('hr', 'mgmt')")
+    db.commit()
+    assert (await move(deps, f"rec:{rec}", "hr", "mgmt"))["moved"] is True
+    assert db.execute("SELECT detail FROM kh.audit_events WHERE action = 'moved'").fetchall() == [
+        ({"from": "hr", "to": "mgmt"},)
+    ]
     db.commit()

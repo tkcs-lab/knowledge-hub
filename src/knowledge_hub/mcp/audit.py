@@ -95,6 +95,8 @@ def write_line(
             "ms": int(seconds * 1000),
             "count": len(ids),
             "ids": ids[:MAX_IDS],
+            "zone": caller.zone,
+            "withheld": sorted(caller.withheld),
         }
         log.info(json.dumps(line, separators=(",", ":"), sort_keys=True))
     except Exception:
