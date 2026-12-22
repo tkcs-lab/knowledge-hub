@@ -7,6 +7,7 @@
 # `distribution export`; pg_dump and pull log the target of $KHCTL_HOME/current.
 # FAKE_NETWORKS (`name:internal[:project]` words that `docker network inspect` knows; internal is true or false) and
 # FAKE_HUB_NETWORKS (network names, space separated; the render then writes compose.networks.yaml and networks.txt).
+# FAKE_NETWORK_REPORT_NAME (the .Name `docker network inspect` prints instead of the asked one, as an ID prefix match does).
 # FAKE_PS_WORKDIRS (lines `docker ps` prints, the working_dir labels of existing project containers) and
 # FAKE_RENDER_FAIL_IMAGE (a `distribution render` run with that image exits 2 while the deployment.yaml it reads
 # holds the line `new: key`, as a release does that does not know a newer key).
@@ -27,7 +28,7 @@ case "$1" in
     for last; do :; done
     for e in ${FAKE_NETWORKS:-}; do
       case "$e" in
-        "$last:"*) r="${e#*:}"; p=""; case "$r" in *:*) p="${r#*:}" ;; esac; echo "$last|${r%%:*}|$p"; exit 0 ;;
+        "$last:"*) r="${e#*:}"; p=""; case "$r" in *:*) p="${r#*:}" ;; esac; echo "${FAKE_NETWORK_REPORT_NAME:-$last}|${r%%:*}|$p"; exit 0 ;;
       esac
     done
     exit 1

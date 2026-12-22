@@ -54,8 +54,8 @@ preflight_networks() {
     [ -n "$n" ] || continue
     i="$(docker network inspect --format '{{.Name}}|{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$n" 2>/dev/null)" ||
       { echo "khctl: external network $n does not exist; create it with: docker network create --internal $n" >&2; return 2; }
-    case "$i" in *"|true|"*) ;; *) echo "khctl: external network $n is not internal; hub.networks needs a network created with --internal" >&2; return 2 ;; esac
-    case "$i" in *"|knowledge-hub") echo "khctl: network $n belongs to the knowledge-hub project; use a network you own" >&2; return 2 ;; esac
+    case "$i" in "$n|true|"*) ;; *) echo "khctl: external network $n is not internal; hub.networks needs a network created with --internal" >&2; return 2 ;; esac
+    case "$i" in "$n|"*"|knowledge-hub") echo "khctl: network $n belongs to the knowledge-hub project; use a network you own" >&2; return 2 ;; esac
   done <"$1/networks.txt"
 }
 
