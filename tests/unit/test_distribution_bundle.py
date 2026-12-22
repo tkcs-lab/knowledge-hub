@@ -24,6 +24,7 @@ KH_SERVICES = (
     "knowledge-hub-directory",
     "knowledge-hub-jobs",
     "kh-convert",
+    "kh-vlm-gate",
 )
 
 
@@ -33,7 +34,7 @@ def _compose() -> dict:
 
 def test_internal_networks():
     nets = _compose()["networks"]
-    assert set(nets) == {"db", "s3", "kh", "convert", "egress"}
+    assert set(nets) == {"db", "s3", "kh", "convert", "vlm", "egress"}
     for name, spec in nets.items():
         assert bool((spec or {}).get("internal")) is (name != "egress"), name
     used = {n for s in _compose()["services"].values() for n in s.get("networks", [])}
@@ -121,6 +122,7 @@ def test_every_secret_declared():
         *("kh_cursor_key", "kh_session_key", "kh_panel_session_key", "kh_metrics_token"),
         *("kh_convert_token", "kh_oidc_client_secret", "kh_panel_oidc_client_secret"),
         *("kh_directory_google_key", "kh_directory_keycloak_secret"),
+        *("kh_vlm_gate_token", "kh_vlm_api_key"),
     }
 
 
@@ -221,3 +223,44 @@ def test_resource_limits_are_templated():
     assert services["garage"]["mem_limit"] == "${KH_GARAGE_MEMORY}"
     assert services["kh-convert"]["cpus"] == "${KH_CONVERTER_CPUS}"
     assert "cpus: 6" not in (BUNDLE / "compose.yaml").read_text()
+
+
+def test_converter_has_no_way_out():
+    services = _compose()["services"]
+    convert, gate = services["kh-convert"], services["kh-vlm-gate"]
+    assert set(convert["networks"]) == {"convert", "vlm"}
+    assert "egress" not in convert["networks"]
+    assert "kh_vlm_api_key" not in convert["secrets"]
+    assert "kh_vlm_gate_token" in convert["secrets"]
+    assert convert["env_file"] == "./generated/convert.env"
+    assert _compose()["networks"]["vlm"] == {"internal": True}
+    assert set(gate["networks"]) == {"vlm", "egress"}
+    assert set(gate["secrets"]) == {"kh_vlm_gate_token", "kh_vlm_api_key"}
+    for name, svc in services.items():
+        if name not in ("kh-convert", "kh-vlm-gate"):
+            assert "vlm" not in svc.get("networks", []), name
+            assert "kh_vlm_api_key" not in svc.get("secrets", []), name
+
+
+def test_vlm_gate_service():
+    gate = _compose()["services"]["kh-vlm-gate"]
+    assert gate["profiles"] == ["vlm"]
+    assert gate["image"] == "${KH_IMAGE}"
+    assert gate["entrypoint"] == ["kh", "distribution", "vlm-gate"]
+    assert gate["mem_limit"] == "256m"
+    assert gate["env_file"] == "./generated/vlm-gate.env"
+    assert "/healthz" in gate["healthcheck"]["test"][-1]
+
+
+def test_gate_token_is_recreatable_not_generated():
+    khctl = (BUNDLE / "khctl").read_text()
+    generated = khctl.split('GENERATED_SECRETS="', 1)[1].split('"', 1)[0]
+    assert "kh_vlm_gate_token" not in generated
+    assert 'RECREATABLE_SECRETS="kh_vlm_gate_token:token"' in khctl
+    assert "kh_vlm_api_key" in khctl.split('EXTERNAL_SECRETS="', 1)[1].split('"', 1)[0]
+
+
+def test_example_picture_description_block_is_commented():
+    text = (BUNDLE / "deployment.example.yaml").read_text()
+    assert "picture_description" in text
+    assert yaml.safe_load(text)["converter"] == {"enabled": False, "image": None}

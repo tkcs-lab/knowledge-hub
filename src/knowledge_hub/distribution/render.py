@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import tarfile
@@ -88,6 +89,46 @@ def _secret(name: str) -> str:
     return f"/run/secrets/{name}"
 
 
+def _picture_description(
+    deployment: DeploymentConfig, converter: str | None
+) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """(gate env, converter env, hub env) of ``converter.picture_description``, one source; empty when off."""
+    pd = deployment.converter.picture_description
+    if not (pd.enabled and converter):
+        return {}, {}, {}
+    p = "converter.picture_description"
+    url = _safe(f"{p}.url", pd.url)
+    model = _safe(f"{p}.model", pd.model)
+    prompt = _safe(f"{p}.prompt", pd.prompt)
+    gate = {
+        "KHG_UPSTREAM_URL": url,
+        "KHG_API_KEY_FILE": _secret("kh_vlm_api_key"),
+        "KHG_TOKEN_FILE": _secret("kh_vlm_gate_token"),
+        "KHG_MODEL": model,
+        "KHG_RESPONSE_MODEL": _safe(f"{p}.response_model", pd.response_model or pd.model),
+        "KHG_PROMPT": prompt,
+        "KHG_TIMEOUT_SECONDS": str(pd.timeout_seconds),
+        "KHG_MAX_OUTPUT_TOKENS": str(pd.max_output_tokens),
+        "KHG_REASONING_EFFORT": pd.reasoning_effort,
+    }
+    convert = {
+        "KHC_DESCRIBE_URL": "http://kh-vlm-gate:8091",
+        "KHC_DESCRIBE_TOKEN_FILE": _secret("kh_vlm_gate_token"),
+        "KHC_DESCRIBE_MODEL": model,
+        "KHC_DESCRIBE_MODEL_REVISION": _safe(f"{p}.model_revision", pd.model_revision),
+        "KHC_DESCRIBE_PROMPT_SHA256": hashlib.sha256(prompt.encode()).hexdigest(),
+        "KHC_DESCRIBE_TIMEOUT_SECONDS": str(pd.timeout_seconds),
+        "KHC_DESCRIBE_MAX_PICTURES": str(pd.max_pictures),
+        "KHC_DESCRIBE_MIN_AREA": str(pd.min_area),
+        "KHC_DESCRIBE_MAX_SECONDS": str(pd.max_seconds),
+        "KHC_DESCRIBE_MAX_OUTPUT_TOKENS": str(pd.max_output_tokens),
+        "KHC_DESCRIBE_MAX_TOTAL_TOKENS": str(pd.max_total_tokens),
+        "KHC_DESCRIBE_REASONING_EFFORT": pd.reasoning_effort,
+    }
+    hub = {"KH_CONVERTER_DESCRIBE_GROUPS": ",".join(_safe(f"{p}.groups", g) for g in pd.groups)}
+    return gate, convert, hub
+
+
 def _check_directory(deployment: DeploymentConfig, kh: KhConfig) -> None:
     d = deployment.directory
     if kh.directory.provider == "google" and not d.google_subject:
@@ -127,6 +168,9 @@ def render(
         profiles.append("directory")
     if converter:
         profiles.append("convert")
+    gate_env, describe_convert, describe_hub = _picture_description(deployment, converter)
+    if gate_env:
+        profiles.append("vlm")
     embedding = deployment.embedding
     managed = embedding.mode == "managed"
     if managed:
@@ -200,6 +244,7 @@ def render(
     if converter:
         optional["KH_CONVERTER_URL"] = "http://kh-convert:8090"
         optional["KH_CONVERTER_TOKEN_FILE"] = _secret("kh_convert_token")
+        optional.update(describe_hub)
 
     external: list[tuple[str, str]] = []
     sign_in: dict[str, str] = {}
@@ -271,6 +316,7 @@ def render(
         "KH_DISTRIBUTION_GARAGE_ADMIN_TOKEN_FILE": _secret("garage_admin_token"),
         "KH_DISTRIBUTION_PANEL": _bool(panel.enabled),
         "KH_DISTRIBUTION_CONVERTER": _bool(bool(converter)),
+        "KH_DISTRIBUTION_VLM_GATE": _bool(bool(gate_env)),
         "KH_DISTRIBUTION_EMBEDDING": embedding.mode,
         "KH_DISTRIBUTION_PUBLIC_BIND": _bool(deployment.public_bind),
         "KH_DISTRIBUTION_IMAGE": compose["KH_IMAGE"],
@@ -292,6 +338,10 @@ def render(
         "KHC_PORT": "8090",
     }
 
+    convert_env.update(describe_convert)
+    if gate_env:
+        external.append(("kh_vlm_api_key", "converter.picture_description"))
+
     required = "".join(f"{name} {setting}\n" for name, setting in external)
     return {
         "compose.env": _env(compose),
@@ -302,6 +352,7 @@ def render(
         "init.env": _env(init_env),
         "embed.env": _env(embed_env),
         "convert.env": _env(convert_env),
+        "vlm-gate.env": _env(gate_env),
         "garage.toml": GARAGE_TOML,
         "required-secrets.txt": required,
     }

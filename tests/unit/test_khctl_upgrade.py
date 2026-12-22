@@ -221,8 +221,26 @@ def test_external_upgrade_checks_the_embedding_before_the_switch(installed: Env)
     assert not any("pg_dump" in c for c in installed.calls())
 
 
+def test_upgrade_of_an_install_with_volumes_creates_the_gate_token(installed: Env) -> None:
+    secrets = installed.home / "secrets"
+    secrets.mkdir()
+    for line in ("pg_superuser_password", "pg_kh_migrator", "pg_kh_app", "pg_kh_indexer", "pg_kh_review"):
+        (secrets / line).write_text("x\n")
+    for name in (
+        *("garage_rpc_secret", "garage_admin_token", "kh_s3_access_key", "kh_s3_secret_key"),
+        *("kh_cursor_key", "kh_session_key", "kh_panel_session_key", "kh_metrics_token", "kh_convert_token"),
+    ):
+        (secrets / name).write_text("x\n")
+    assert not (secrets / "kh_vlm_gate_token").exists()
+    r = installed.run("upgrade", NEW, FAKE_DOCKER_VOLUMES="knowledge-hub_pgdata knowledge-hub_garage-meta")
+    assert r.returncode == 0, r.stderr
+    assert "is missing but volume" not in r.stderr
+    assert (secrets / "kh_vlm_gate_token").read_text() == "secret-token\n"
+    assert (secrets / "kh_vlm_api_key").read_text() == ""
+
+
 def test_khctl_stays_short() -> None:
-    assert len(KHCTL.read_text().splitlines()) <= 560
+    assert len(KHCTL.read_text().splitlines()) <= 575
 
 
 def test_rollback_keeps_the_file_when_the_render_fails_for_another_reason(installed: Env) -> None:
