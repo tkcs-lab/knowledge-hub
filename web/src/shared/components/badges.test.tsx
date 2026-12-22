@@ -2,6 +2,7 @@ import "../theme/jsdomPolyfills";
 import { MantineProvider } from "@mantine/core";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import AiBadge from "./AiBadge";
 import AuthorityBadge from "./AuthorityBadge";
 import ExtractionBadge from "./ExtractionBadge";
 import LifecycleBadge from "./LifecycleBadge";
@@ -36,6 +37,11 @@ describe("badges", () => {
     );
     expect(container.querySelector(".mantine-Badge-root")).toBeNull();
     expect(screen.queryByText(/Extraction/)).toBeNull();
+  });
+
+  it("shows the AI badge text", () => {
+    wrap(<AiBadge />);
+    expect(screen.getByText("AI-generated, unverified")).toBeTruthy();
   });
 
   it("shows document and revision states", () => {

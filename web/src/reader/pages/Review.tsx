@@ -7,11 +7,13 @@ import { useParams } from "react-router";
 import { hubApi } from "../../shared/api/client";
 import { ApiError, unwrap } from "../../shared/api/errors";
 import { queryKeys } from "../../shared/api/queries";
+import { AiBadge } from "../../shared/components/AiBadge";
 import { ExtractionBadge } from "../../shared/components/ExtractionBadge";
 import StatusPage from "../../shared/components/StatusPage";
 import { DecisionForm } from "../components/DecisionForm";
 import { DiffView } from "../components/DiffView";
 import { MarkdownView } from "../components/MarkdownView";
+import { reasonText } from "../components/reasons";
 
 export default function Review() {
   const { rev = "" } = useParams();
@@ -105,10 +107,11 @@ export default function Review() {
           </Title>
           <Group>
             <ExtractionBadge state={r.extraction.state} />
+            {r.extraction.reasons.includes("ai_descriptions") ? <AiBadge /> : null}
           </Group>
           {r.extraction.reasons.map((reason) => (
             <Text key={reason} size="sm">
-              {reason}
+              {reasonText(reason)}
             </Text>
           ))}
         </Stack>
