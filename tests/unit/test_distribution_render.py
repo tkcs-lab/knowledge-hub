@@ -14,7 +14,7 @@ pytestmark = pytest.mark.unit
 OIDC = "{issuer: 'https://sso.example.com', client_id: cid, allowed_domains: [example.com]}"
 FILES = {
     "compose.env", "hub.env", "panel.env", "directory.env", "jobs.env", "init.env", "embed.env",
-    "convert.env", "garage.toml", "required-secrets.txt",
+    "convert.env", "local.env", "garage.toml", "required-secrets.txt",
 }  # fmt: skip
 
 
@@ -358,3 +358,76 @@ def test_oauth_scopes_rendered_only_when_changed_and_oidc_set():
     off = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n")
     assert "KH_OAUTH_SCOPES" not in env(render(off, kh()), "hub.env")
     assert "KH_OAUTH_SCOPES" not in env(render(dep("hub: {oauth_scopes: [kh:read]}\n"), kh()), "hub.env")
+
+
+LOCAL_ON = (
+    f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, web_app: true}}\n"
+    "local: {enabled: true, public_url: 'https://kb-local.example.internal',\n"
+    "  allowed_hosts: [kb2.internal:8082]}\n"
+)
+
+
+def kh_local(**extra):
+    group = {"local_only": True, "members": ["alice"], "approvers": ["alice"]}
+    return parse_config({"people": {"alice": "alice@example.com"}, "groups": {"secret": group}, **extra})
+
+
+def test_local_off_renders_defaults_and_empty_local_env():
+    files = render(dep(), kh())
+    assert "local.env" in files
+    assert env(files, "local.env") == {}
+    compose = env(files, "compose.env")
+    assert (compose["KH_LOCAL_BIND_ADDRESS"], compose["KH_LOCAL_PORT"]) == ("127.0.0.1", "8082")
+    assert "local" not in compose["COMPOSE_PROFILES"].split(",")
+    assert "KH_DISTRIBUTION_LOCAL" not in env(files, "init.env")
+    assert "kh_local_session_key" not in files["required-secrets.txt"]
+
+
+def test_local_on_changes_only_local_parts():
+    off = render(dep(LOCAL_ON.replace("enabled: true", "enabled: false")), kh())
+    on = render(dep(LOCAL_ON), kh())
+    same = ("hub.env", "panel.env", "directory.env", "jobs.env", "embed.env", "convert.env", "garage.toml")
+    for name in same:
+        assert on[name] == off[name]
+    assert "local" in env(on, "compose.env")["COMPOSE_PROFILES"].split(",")
+    assert env(on, "init.env")["KH_DISTRIBUTION_LOCAL"] == "true"
+    assert "kh_local_session_key local.enabled" in on["required-secrets.txt"].splitlines()
+
+
+def test_local_env_content():
+    local = env(render(dep(LOCAL_ON), kh()), "local.env")
+    assert local["KH_TRUST_ZONE"] == "local"
+    assert local["KH_WORKERS"] == "false"
+    assert local["KH_OAUTH_DCR"] == "false"
+    assert local["KH_OAUTH_SCOPES"] == "kh:read"
+    assert local["KH_PUBLIC_URL"] == "https://kb-local.example.internal"
+    assert local["KH_SESSION_KEY_FILE"] == "/run/secrets/kh_local_session_key"
+    assert local["KH_DB_APP_PASSWORD_FILE"] == "/run/secrets/pg_kh_app"
+    assert local["KH_DB_INDEXER_PASSWORD_FILE"] == "/run/secrets/pg_kh_indexer"
+    assert local["KH_DB_REVIEW_PASSWORD_FILE"] == "/run/secrets/pg_kh_review"
+    assert "KH_DB_MIGRATOR_PASSWORD_FILE" not in local
+    assert local["KH_CONFIG_FILE"] == "/etc/kh/kh.yaml"
+    assert local["KH_CURSOR_KEY_FILE"] == "/run/secrets/kh_cursor_key"
+    assert local["KH_S3_ENDPOINT"] == "http://garage:3900"
+    assert local["KH_OIDC_CLIENT_SECRET_FILE"] == "/run/secrets/kh_oidc_client_secret"
+    assert local["KH_OIDC_ISSUER"] == "https://sso.example.com"
+    hosts = local["KH_ALLOWED_HOSTS"].split(",")
+    assert "knowledge-hub-local:8080" in hosts
+    assert "kb-local.example.internal" in hosts and "kb2.internal:8082" in hosts
+    assert "127.0.0.1:8082" in hosts
+
+
+def test_local_env_carries_converter():
+    local = env(render(dep(LOCAL_ON + "converter: {image: 'example/conv:1'}\n"), kh()), "local.env")
+    assert local["KH_CONVERTER_URL"] == "http://kh-convert:8090"
+
+
+def test_local_only_group_with_external_embedding_refused():
+    text = "embedding: {mode: external, url: 'http://emb.example.com:11434'}\n"
+    for extra in ("", LOCAL_ON):
+        with pytest.raises(DeploymentError, match="local.embedding_is_local"):
+            render(dep(text + extra), kh_local())
+    ok = text + "local: {embedding_is_local: true}\n"
+    render(dep(ok), kh_local())
+    render(dep(text), kh())
+    render(dep("embedding: {mode: managed}\n"), kh_local())
