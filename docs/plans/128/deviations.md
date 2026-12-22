@@ -25,7 +25,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p6-local-clients
 
-- pending
+- worker: The migration and code were written before the new test file, not tests first.
+- retry: Blocked once: deploy/rollback-0006.sql had to drop the two new functions; sent back to add the two lines.
+- scope: scope: deploy/rollback-0006.sql (the plan edit list omitted the rollback script a new database function requires).
+- review: The local token and revoke routes use private helpers of the pinned mcp==2.3.0 SDK; an SDK upgrade must check them.
 
 ## p7-client-cli
 
