@@ -4,12 +4,15 @@ A rendition is identified by the original's content hash and the configuration h
 converter's ``/v1/info``). After an upgrade or a changed setting no rendition has the current hash, so the
 command queues one conversion per document; a passed result becomes active without a new approval
 (``kh.rendition_ready``). Documents that already have a rendition with the current hash queue nothing.
+The hash is per document: the audience and the content type decide whether the converter's picture
+description info is part of it (plan 130, 3.6).
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import uuid
 from typing import Any
 
@@ -19,7 +22,7 @@ from knowledge_hub.admin.cli import add_common
 from knowledge_hub.config import load_config
 from knowledge_hub.deps import make_converter_client
 from knowledge_hub.processing.client import ConverterRejected, ConverterUnavailable
-from knowledge_hub.processing.config import ProcessingConfig, config_hash
+from knowledge_hub.processing.config import ProcessingConfig, config_hash, effective_info
 from knowledge_hub.settings import Settings, load_settings
 from knowledge_hub.tools.docs import parse_id
 
@@ -28,7 +31,15 @@ DEFAULT_LIMIT = 1000
 # The processed revision a document is about: the published one, or the newest pending one of a document
 # that has none yet.
 _TARGETS = """
-SELECT d.id, r.id, r.sha256
+SELECT d.id, r.id, r.sha256, d.audience, r.content_type,
+       coalesce((SELECT jsonb_agg(jsonb_build_object(
+                   'hash', n.config_hash,
+                   'base', coalesce(n.config ->> 'base_hash', n.config_hash),
+                   'state', n.state,
+                   'attempt', coalesce((n.config ->> 'attempt')::int, 0),
+                   'enrichment', n.quality #>> '{metrics,enrichment,status}'))
+                   FROM kh.renditions n WHERE n.document_id = d.id AND n.sha256 = r.sha256),
+                '[]'::jsonb)
   FROM kh.documents d
   JOIN LATERAL (
         SELECT r.id, r.sha256, r.content_type FROM kh.document_revisions r
@@ -41,21 +52,39 @@ SELECT d.id, r.id, r.sha256
    AND (%(doc)s::uuid IS NULL OR d.id = %(doc)s::uuid)
    AND (%(ctype)s::text IS NULL OR r.content_type = %(ctype)s::text)
    AND NOT EXISTS (
-        SELECT 1 FROM kh.renditions n
-         WHERE n.document_id = d.id AND n.sha256 = r.sha256 AND n.config_hash = %(hash)s
-           AND NOT (%(retry)s::boolean AND n.state = 'failed'))
-   AND NOT EXISTS (
         SELECT 1 FROM kh.index_jobs j
          WHERE j.kind = 'process_revision' AND j.state = 'queued'
            AND j.payload ->> 'revision_id' = r.id::text)
  ORDER BY d.id
- LIMIT %(limit)s
 """
 
 _DELETE_FAILED = (
     "DELETE FROM kh.renditions"
-    " WHERE document_id = %s AND sha256 = %s AND config_hash = %s AND state = 'failed'"
+    " WHERE document_id = %s AND sha256 = %s AND state = 'failed'"
+    " AND (config_hash = %s OR config ->> 'base_hash' = %s)"
 )
+
+
+def _wanted(
+    renditions: list[dict[str, Any]], h: str, *, retry_failed: bool, retry_incomplete: bool
+) -> int | None:
+    """The attempt to queue for a document with these renditions, or ``None`` when it needs nothing.
+
+    A rendition belongs to the document's hash by its ``config_hash`` or its ``config.base_hash`` (a retry
+    has a derived ``config_hash``).
+    """
+    if retry_incomplete:
+        mine = [x for x in renditions if x["base"] == h]
+        if not mine:
+            return None
+        newest = max(mine, key=lambda x: x["attempt"])
+        return newest["attempt"] + 1 if newest["enrichment"] == "failed" else None
+    for x in renditions:
+        if (x["hash"] == h or x["base"] == h) and x["state"] != "superseded" and not (
+            retry_failed and x["state"] == "failed"
+        ):
+            return None
+    return 0
 
 
 async def reprocess(
@@ -67,28 +96,36 @@ async def reprocess(
     limit: int = DEFAULT_LIMIT,
     dry_run: bool = False,
     retry_failed: bool = False,
+    retry_incomplete: bool = False,
 ) -> int:
     """Queue the conversions (returns the number queued, or that would be queued with ``dry_run``)."""
-    h = config_hash(ProcessingConfig.from_settings(settings), (await client.info()).model_dump())
-    params = {
-        "doc": None if doc is None else str(doc),
-        "ctype": content_type,
-        "hash": h,
-        "retry": retry_failed,
-        "limit": limit,
-    }
+    cfg = ProcessingConfig.from_settings(settings)
+    info = (await client.info()).model_dump()
+    groups = settings.converter_describe_groups_set
+    hashes: dict[tuple[str, str], str] = {}  # the hash is per document: audience and type decide the info
+    params = {"doc": None if doc is None else str(doc), "ctype": content_type}
     async with await psycopg.AsyncConnection.connect(settings.dsn("indexer")) as conn, conn.transaction():
         cur = await conn.execute(_TARGETS, params)
-        targets = await cur.fetchall()
+        targets: list[tuple[Any, Any, str, str, int]] = []
+        for doc_id, rev_id, sha, audience, ctype, renditions in await cur.fetchall():
+            if (audience, ctype) not in hashes:
+                eff, _ = effective_info(info, audience=audience, content_type=ctype, groups=groups)
+                hashes[(audience, ctype)] = config_hash(cfg, eff)
+            h = hashes[(audience, ctype)]
+            attempt = _wanted(renditions, h, retry_failed=retry_failed, retry_incomplete=retry_incomplete)
+            if attempt is not None:
+                targets.append((doc_id, rev_id, sha, h, attempt))
+            if len(targets) >= limit:
+                break
         if dry_run:
             return len(targets)
-        for doc_id, rev_id, sha in targets:
+        for doc_id, rev_id, sha, h, attempt in targets:
             if retry_failed:
-                await conn.execute(_DELETE_FAILED, (doc_id, sha, h))
+                await conn.execute(_DELETE_FAILED, (doc_id, sha, h, h))
+            payload = {"revision_id": str(rev_id), **({"attempt": attempt} if retry_incomplete else {})}
             await conn.execute(
-                "INSERT INTO kh.index_jobs (kind, payload)"
-                " VALUES ('process_revision', jsonb_build_object('revision_id', %s::uuid))",
-                (str(rev_id),),
+                "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
+                (json.dumps(payload),),
             )
         return len(targets)
 
@@ -131,6 +168,9 @@ async def _run(args: argparse.Namespace) -> int:
         if args.cancel_queued:
             print(f"cancelled {await cancel_queued(settings)}")
             return 0
+        if args.retry_failed and args.retry_incomplete:
+            print("reprocess: --retry-failed and --retry-incomplete exclude each other")
+            return 2
         selection = _selection(args)
         if selection is None:
             return 2
@@ -150,6 +190,7 @@ async def _run(args: argparse.Namespace) -> int:
             limit=args.limit,
             dry_run=args.dry_run,
             retry_failed=args.retry_failed,
+            retry_incomplete=args.retry_incomplete,
         )
     except (ConverterUnavailable, ConverterRejected) as exc:
         print(f"reprocess: converter: {' '.join(str(exc).split())}")
@@ -178,6 +219,11 @@ def register(sub: Any) -> None:
         "--retry-failed",
         action="store_true",
         help="delete failed renditions of the selection and queue them again",
+    )
+    parser.add_argument(
+        "--retry-incomplete",
+        action="store_true",
+        help="queue again the documents whose picture descriptions failed",
     )
     add_common(parser, mutating=False)
     parser.add_argument("--dry-run", action="store_true", help="count what would be queued, queue nothing")
