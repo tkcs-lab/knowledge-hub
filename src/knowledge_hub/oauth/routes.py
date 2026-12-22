@@ -8,7 +8,11 @@ from typing import Any
 from urllib.parse import parse_qs
 
 from mcp.server.auth.handlers.metadata import MetadataHandler
+from mcp.server.auth.handlers.revoke import RevocationHandler
+from mcp.server.auth.handlers.token import TokenHandler
 from mcp.server.auth.routes import (
+    _body_limited,
+    _cors,
     build_metadata,
     cors_middleware,
     create_auth_routes,
@@ -18,9 +22,10 @@ from mcp.server.auth.settings import ClientRegistrationOptions, RevocationOption
 from pydantic import AnyHttpUrl
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, PlainTextResponse, Response
-from starlette.routing import BaseRoute, Route
+from starlette.routing import BaseRoute, Route, request_response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from knowledge_hub.oauth.client_auth import HashedSecretAuthenticator
 from knowledge_hub.oauth.consent import consent_headers, render_consent
 from knowledge_hub.oauth.flow import AuthorizationFlow, FlowError
 from knowledge_hub.ratelimit import RateLimiter
@@ -86,8 +91,11 @@ def build_oauth_routes(
     revocation = RevocationOptions(enabled=True)
 
     metadata = build_metadata(issuer, None, registration, revocation)
-    metadata.token_endpoint_auth_methods_supported = ["none"]
-    metadata.revocation_endpoint_auth_methods_supported = ["none"]
+    local = settings.trust_zone == "local"
+    auth_methods = ["client_secret_post"] if local else ["none"]
+    metadata.token_endpoint_auth_methods_supported = auth_methods
+    metadata.revocation_endpoint_auth_methods_supported = auth_methods
+    authenticator = HashedSecretAuthenticator(provider) if local else None
 
     routes: list[BaseRoute] = [
         Route(
@@ -108,6 +116,12 @@ def build_oauth_routes(
             app = _limited(route.endpoint, register_limiter, "register", now)
         elif route.path == "/authorize":
             app = _limited(route.endpoint, authorize_limiter, "authorize", now)
+        elif authenticator is not None and route.path == "/token":
+            handler = TokenHandler(provider, authenticator)
+            app = _cors(_body_limited(request_response(handler.handle)), ["POST", "OPTIONS"])
+        elif authenticator is not None and route.path == "/revoke":
+            revoker = RevocationHandler(provider, authenticator)
+            app = _cors(_body_limited(request_response(revoker.handle)), ["POST", "OPTIONS"])
         else:
             app = route.endpoint
         routes.append(Route(route.path, endpoint=app, methods=sorted(route.methods or [])))

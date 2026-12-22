@@ -39,6 +39,13 @@ class TokenRow:
     client_host: str | None
 
 
+@dataclass(frozen=True)
+class ClientRow:
+    info: dict[str, Any]
+    registered: bool
+    secret_sha256: str | None
+
+
 class OAuthStore:
     def __init__(self, pool: Any) -> None:
         self._pool = pool
@@ -53,8 +60,10 @@ class OAuthStore:
         return None if row is None else row[0]
 
     # clients
-    async def client_get(self, client_id: str) -> dict[str, Any] | None:
-        return await self._scalar("SELECT kh.oauth_client_get(%s)", (client_id,))
+    async def client_get(self, client_id: str, zone: str) -> ClientRow | None:
+        """The client of ``zone`` only: a client of the other zone is unknown here."""
+        row = await self._one("SELECT * FROM kh.oauth_client_get_v2(%s, %s)", (client_id, zone))
+        return None if row is None else ClientRow(*row)
 
     async def client_put(self, client_id: str, info: dict[str, Any], max_clients: int) -> bool:
         return bool(
@@ -136,8 +145,9 @@ class OAuthStore:
             ),
         )
 
-    async def token_get(self, token_hash: bytes, kind: str) -> TokenRow | None:
-        row = await self._one("SELECT * FROM kh.oauth_token_get_v2(%s, %s)", (token_hash, kind))
+    async def token_get(self, token_hash: bytes, kind: str, zone: str) -> TokenRow | None:
+        """The live token whose client belongs to ``zone``."""
+        row = await self._one("SELECT * FROM kh.oauth_token_get_v3(%s, %s, %s)", (token_hash, kind, zone))
         return None if row is None else TokenRow(*row)
 
     async def refresh_use(self, token_hash: bytes, grace_seconds: int) -> str:

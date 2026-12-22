@@ -15,7 +15,7 @@ from pydantic import AnyUrl
 from knowledge_hub.config import GroupConfig, KhConfig
 from knowledge_hub.directory.model import Membership
 from knowledge_hub.oauth.provider import HubAuthProvider
-from knowledge_hub.oauth.store import PendingRow
+from knowledge_hub.oauth.store import ClientRow, PendingRow
 from knowledge_hub.oauth.tokens import token_hash
 from knowledge_hub.settings import Settings
 
@@ -33,8 +33,9 @@ class FakeStore:
         self.touched: list = []
         self.tokens: list = []
 
-    async def client_get(self, cid):
-        return self.clients.get(cid)
+    async def client_get(self, cid, zone):
+        info = self.clients.get(cid)
+        return None if info is None else ClientRow(info, False, None)
 
     async def client_put(self, cid, info, max_clients):
         if not self.accept:
@@ -54,7 +55,7 @@ class FakeStore:
     async def refresh_use(self, digest, grace):
         return "ok"
 
-    async def token_get(self, digest, kind):
+    async def token_get(self, digest, kind, zone):
         return SimpleNamespace(
             client_id="c1",
             email="sam@x.org",
