@@ -17,7 +17,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-zone-callers
 
-- pending
+- None.
 
 ## p5-zone-transactions
 
