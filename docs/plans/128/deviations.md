@@ -33,7 +33,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-move-and-audit
 
-- pending
+- worker: A document move's audit row gets declassify from kh.move_document, which reads only kh.groups: a group marked local-only in kh.yaml but not yet applied by kh setup needs --declassify, yet its audit row lacks the flag.
 
 ## p9-panel-visibility
 
