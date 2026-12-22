@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
 MAX_CHUNKS = 5000
 MAX_CHUNK_TEXT = 20000
@@ -12,6 +12,7 @@ MAX_MARKDOWN = 16 * 1024 * 1024
 MAX_DOCUMENT_B64 = 32 * 1024 * 1024
 MAX_ERRORS = 50
 MAX_BOXES = 20
+MAX_ENRICHMENT_ITEMS = 200
 
 ErrorCategory = Literal[
     "timeout", "password_protected", "corrupt", "unsupported", "too_many_pages", "page", "table", "other"
@@ -31,6 +32,14 @@ class ConverterInfo(_Strict):
     tesseract: str
     ocr_langs: list[str]
     tokenizer: str
+    picture_description: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_picture_description(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("picture_description") is None:
+            data.pop("picture_description", None)  # keeps every config hash of a disabled install
+        return data
 
 
 class ConvertError(_Strict):
@@ -61,6 +70,29 @@ class ConvertChunk(_Strict):
     page_to: int | None
     table: str | None
     boxes: list[tuple[float, float, float, float, float]] = Field(max_length=MAX_BOXES)
+    ai: bool = False
+
+
+class EnrichmentItem(_Strict):
+    ref: str = Field(max_length=200)
+    image_sha256: str | None = Field(default=None, max_length=64)
+    page: int | None = None
+    outcome: str = Field(max_length=40)
+    seconds: float = Field(default=0, ge=0)
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+
+
+class Enrichment(_Strict):
+    status: Literal["none", "complete", "limited", "failed"]
+    pictures: int = Field(ge=0)
+    described: int = Field(ge=0)
+    skipped: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    model: str | None = Field(default=None, max_length=200)
+    model_revision: str = Field(default="", max_length=200)
+    prompt_sha256: str = Field(default="", max_length=64)
+    items: list[EnrichmentItem] = Field(max_length=MAX_ENRICHMENT_ITEMS)
 
 
 class ConvertResponse(_Strict):
@@ -72,3 +104,4 @@ class ConvertResponse(_Strict):
     markdown: str = Field(max_length=MAX_MARKDOWN)
     document_gz_b64: str = Field(max_length=MAX_DOCUMENT_B64)
     chunks: list[ConvertChunk] = Field(max_length=MAX_CHUNKS)
+    enrichment: Enrichment | None = None
