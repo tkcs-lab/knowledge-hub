@@ -228,6 +228,10 @@ def main(argv: list[str] | None = None) -> int:
         from knowledge_hub.audit.cli import main as audit_main
 
         return audit_main(argv[1:])
+    if argv and argv[0] == "client":
+        from knowledge_hub.admin.client_cmd import main as client_main
+
+        return client_main(argv[1:])
     if argv and argv[0] == "key":
         from knowledge_hub.auth.keys_cli import main as key_main
 
@@ -256,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("setup", help="plan or apply the deployment setup (kh setup --help)")
     sub.add_parser("distribution", help="the product bundle: render, secrets, versions")
     sub.add_parser("panel", help="run the admin panel (kh panel serve)")
+    sub.add_parser("client", help="registered OAuth clients of the local instance (kh client --help)")
     sub.add_parser("audit", help="list audit events (kh audit list --help)")
     sub.add_parser("dataset", help="define datasets and their columns (kh dataset --help)")
     args = parser.parse_args(argv)
