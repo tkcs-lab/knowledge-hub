@@ -191,13 +191,17 @@ class CallerMiddleware:
     def _dev_caller(self) -> Caller:
         ident = self.settings.dev_identity
         assert ident is not None
+        zone = self.settings.trust_zone
         if ident.principal_type == "claude_client":
             email = ident.email.lower() if ident.email else None
-            audiences = self.config.audiences_for_email(email)
+            held = self.config.audiences_for_email(email, "local")
+            audiences, withheld = self.config.split_served(held, zone)
         else:
             email = None
-            audiences = frozenset(a for a in ident.audiences if self.config.is_active(a))
-        return Caller(ident.sub, ident.principal_type, email, audiences, None, None)
+            audiences, withheld = self.config.split_served(ident.audiences, zone)
+        return Caller(
+            ident.sub, ident.principal_type, email, audiences, None, None, zone=zone, withheld=withheld
+        )
 
     @staticmethod
     def _replay(body: bytes, receive: Any) -> Any:

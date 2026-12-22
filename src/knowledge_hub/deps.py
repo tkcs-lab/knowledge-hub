@@ -167,7 +167,8 @@ async def build_deps(
                 )
     resource_url = settings.resource_url if provider is not None else None
     bearer = BearerResolver(
-        app_pool, config, provider, membership, resource_url, settings.oauth_scopes_tuple
+        app_pool, config, provider, membership, resource_url, settings.oauth_scopes_tuple,
+        settings.trust_zone,
     )
     log.info(
         "auth paths: oauth=%s review=%s keys=on dev_identity=%s",

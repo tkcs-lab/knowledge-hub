@@ -152,7 +152,7 @@ class UploadEndpoint:
         scheme, sep, token = header.partition(" ")
         if scheme.lower() != "bearer" or not sep or not token or token != token.strip():
             raise _Answer(401)
-        caller = await verify_key(self.deps.app_pool, self.deps.config, token)
+        caller = await verify_key(self.deps.app_pool, self.deps.config, token, self.settings.trust_zone)
         if caller is None or caller.principal_type != "n8n_workflow" or "upload" not in caller.tools:
             raise _Answer(401)
         return caller
@@ -206,7 +206,7 @@ class UploadEndpoint:
             policy is not None
             and policy.kind == "document"
             and policy.audience in caller.audiences
-            and self.deps.config.is_active(policy.audience)
+            and self.deps.config.is_served(policy.audience, self.settings.trust_zone)
             and content_type in policy.content_types
             and SOURCE_RE.fullmatch(source) is not None
             and source in policy.sources

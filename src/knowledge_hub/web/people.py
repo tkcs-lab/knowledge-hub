@@ -25,14 +25,18 @@ class WebUser:
     approver_groups: frozenset[str]
     admin: bool
     iat: int
+    zone: str = "public"
+    withheld: frozenset[str] = frozenset()
 
     @property
     def sub(self) -> str:
         return f"u:{self.email}"
 
 
-def approver_groups(membership: Membership, config: KhConfig, email: str) -> frozenset[str]:
-    """The active groups whose effective approvers include a login of ``email``."""
+def approver_groups(
+    membership: Membership, config: KhConfig, email: str, zone: str = "public"
+) -> frozenset[str]:
+    """The groups served in ``zone`` whose effective approvers include a login of ``email``."""
     low = email.lower()
     logins = {login.casefold() for login, e in membership.people.items() if e.lower() == low}
     if not logins:
@@ -40,7 +44,7 @@ def approver_groups(membership: Membership, config: KhConfig, email: str) -> fro
     return frozenset(
         group
         for group, approvers in membership.approvers.items()
-        if config.is_active(group) and logins & {a.casefold() for a in approvers}
+        if config.is_served(group, zone) and logins & {a.casefold() for a in approvers}
     )
 
 
@@ -70,11 +74,14 @@ def is_admin(web: WebContext, email: str) -> bool:
 def user_for(web: WebContext, email: str, iat: int) -> WebUser | None:
     """The person's rights now; None when they hold no group and are not an admin."""
     membership = _membership(web)
-    groups = membership.audiences_for_email(email, web.config.is_active)
+    zone = web.settings.trust_zone
+    held = membership.audiences_for_email(email, web.config.is_active)
+    groups, withheld = web.config.split_served(held, zone)
     admin = is_admin(web, email)
     if not groups and not admin:
         return None
-    return WebUser(email, groups, approver_groups(membership, web.config, email), admin, iat)
+    approvers = approver_groups(membership, web.config, email, zone)
+    return WebUser(email, groups, approvers, admin, iat, zone, withheld)
 
 
 async def resolve_user(request: Request, web: WebContext) -> WebUser | None:

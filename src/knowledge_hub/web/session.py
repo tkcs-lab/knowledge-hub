@@ -90,6 +90,8 @@ def build_session_routes(web: WebContext) -> list[Route]:
             email=email,
             audiences=user.groups,
             token_id=None,
+            zone=user.zone,
+            withheld=user.withheld,
         )
         try:
             async with caller_tx(web.app_pool, caller, timeout=5) as conn:

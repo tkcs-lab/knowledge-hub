@@ -53,6 +53,7 @@ CLAUDE_REDIRECT = "https://claude.ai/api/mcp/auth_callback"
 COOKIE = "__Host-kh_flow"
 SCOPE = "kh:read kh:write"
 
+_DEFAULT: Any = object()  # "the stack's own resource"; ``None`` omits the parameter
 CSRF_RE = re.compile(r'name="csrf" value="([^"]+)"')
 
 
@@ -164,7 +165,11 @@ class OAuthStack:
         provider: FakeProvider,
         ids: dict[str, dict[str, str]],
         migrator_dsn: str,
+        public_url: str = PUBLIC_URL,
+        resource: str = RESOURCE,
+        scope: str = SCOPE,
     ) -> None:
+        self.public_url, self.resource, self.scope = public_url, resource, scope
         self.settings, self.config, self.deps = settings, config, deps
         self.hub, self.idp, self.idp_state, self.provider = hub, idp, idp_state, provider
         self.ids = ids
@@ -205,7 +210,7 @@ class OAuthStack:
                 "grant_types": ["authorization_code", "refresh_token"],
                 "response_types": ["code"],
                 "client_name": "Claude",
-                "scope": SCOPE,
+                "scope": self.scope,
             },
         )
 
@@ -221,7 +226,7 @@ class OAuthStack:
         challenge: str,
         *,
         state: str = "st-1",
-        resource: str | None = RESOURCE,
+        resource: str | None = _DEFAULT,
     ) -> httpx.Response:
         params = {
             "response_type": "code",
@@ -230,8 +235,10 @@ class OAuthStack:
             "code_challenge": challenge,
             "code_challenge_method": "S256",
             "state": state,
-            "scope": SCOPE,
+            "scope": self.scope,
         }
+        if resource is _DEFAULT:
+            resource = self.resource
         if resource is not None:
             params["resource"] = resource
         return await self.hub.get("/authorize", params=params)
@@ -317,7 +324,7 @@ class OAuthStack:
                 "redirect_uri": redirect_uri or signed.redirect_uri,
                 "client_id": client_id or signed.client_id,
                 "code_verifier": verifier or signed.verifier,
-                "resource": RESOURCE,
+                "resource": self.resource,
             }
         )
 
@@ -390,15 +397,21 @@ async def _boot(
     read: bool = False,
     extra: dict[str, Any] | None = None,
     config: KhConfig | None = None,
+    public_url: str = PUBLIC_URL,
+    resource: str | None = None,
+    scope: str = SCOPE,
 ):
-    """``config`` replaces ``stack_config()``. ``read=True`` turns the browser application on (a session
-    key), so the read page is on unless ``extra`` sets ``read_page`` false, and serves the seeded bodies
-    from a ``MemoryBlobStore``."""
+    """``public_url``, ``resource`` (default ``<public_url>/mcp``) and ``scope`` let a second app run over the
+    same database. ``config`` replaces ``stack_config()``. ``read=True`` turns the browser application on
+    (a session key), so the read page is on unless ``extra`` sets ``read_page`` false, and serves the seeded
+    bodies from a ``MemoryBlobStore``."""
+    public_host = urlsplit(public_url).hostname or PUBLIC_HOST
+    resource = resource or f"{public_url}/mcp"
     cursor_key = tmp_path / "cursor.key"
     cursor_key.write_bytes(b"k" * 32)
     update: dict[str, Any] = {
         "env": "test",
-        "allowed_hosts": PUBLIC_HOST,
+        "allowed_hosts": public_host,
         "embed_provider": "fake",
         "cursor_key_file": cursor_key,
     }
@@ -408,7 +421,7 @@ async def _boot(
         secret = tmp_path / "oidc.secret"
         secret.write_text(IDP_CLIENT_SECRET)
         update.update(
-            public_url=PUBLIC_URL,
+            public_url=public_url,
             oidc_issuer=ISSUER,
             oidc_client_id=IDP_CLIENT_ID,
             oidc_client_secret_file=secret,
@@ -445,7 +458,7 @@ async def _boot(
         if task.done():
             task.result()
         raise TimeoutError("the app lifespan did not start")
-    hub = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=PUBLIC_URL)
+    hub = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=public_url)
     stack = OAuthStack(
         settings=settings,
         config=config,
@@ -456,6 +469,9 @@ async def _boot(
         provider=FakeProvider(),
         ids=ids,
         migrator_dsn=fresh_db.dsn("kh_migrator", FRESH_DB),
+        public_url=public_url,
+        resource=resource,
+        scope=scope,
     )
     stack.app = app  # the ASGI app, for clients other than ``hub`` (the MCP SDK client)
 
@@ -479,10 +495,15 @@ async def booted_stack(
     read: bool = False,
     extra: dict[str, Any] | None = None,
     config: KhConfig | None = None,
+    public_url: str = PUBLIC_URL,
+    resource: str | None = None,
+    scope: str = SCOPE,
 ) -> AsyncIterator[OAuthStack]:
-    """An OAuth stack with its own settings (``extra``) and config, synced once; for tests that need both."""
+    """An OAuth stack with its own settings (``extra``) and config, synced once; for tests that need both.
+    ``public_url``, ``resource`` and ``scope`` differ for a second app over the same database."""
     stack, teardown = await _boot(
-        db_settings, fresh_db, ids, tmp_path, oauth=True, read=read, extra=extra, config=config
+        db_settings, fresh_db, ids, tmp_path, oauth=True, read=read, extra=extra, config=config,
+        public_url=public_url, resource=resource, scope=scope,
     )
     try:
         await stack.sync()

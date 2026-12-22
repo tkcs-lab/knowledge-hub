@@ -75,7 +75,7 @@ async def create_key(
     return full
 
 
-async def verify_key(pool: Any, config: Any, text: str) -> Caller | None:
+async def verify_key(pool: Any, config: Any, text: str, zone: str = "public") -> Caller | None:
     parsed = parse_key(text)
     if parsed is None:
         return None
@@ -91,8 +91,8 @@ async def verify_key(pool: Any, config: Any, text: str) -> Caller | None:
         given = hashlib.sha256(secret.encode("ascii")).digest()
         if not hmac.compare_digest(bytes(stored), given):
             return None
-        if not config.is_active(audience):
-            return None
+        if not config.is_served(audience, zone):
+            return None  # unknown, inactive or withheld by the zone: one answer
         await conn.execute("SELECT kh.api_key_touch(%s)", (key_id,))
     return Caller(
         sub=f"key:{key_id}",
@@ -102,4 +102,5 @@ async def verify_key(pool: Any, config: Any, text: str) -> Caller | None:
         token_id=key_id,
         tools=frozenset(tools),
         policy=policy,
+        zone=zone,
     )

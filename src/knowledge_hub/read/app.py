@@ -68,9 +68,15 @@ class ReadContext:
     now: Callable[[], float] = field(default=time.time)
 
 
+def audiences_split(ctx: ReadContext, email: str) -> tuple[frozenset[str], frozenset[str]]:
+    """``(served, withheld)``: the person's groups now in this process's zone."""
+    held = _membership(ctx).audiences_for_email(email, ctx.config.is_active)  # type: ignore[arg-type]
+    return ctx.config.split_served(held, ctx.settings.trust_zone)
+
+
 def audiences(ctx: ReadContext, email: str) -> frozenset[str]:
-    """The person's groups now, by the membership lookup the browser application uses."""
-    return _membership(ctx).audiences_for_email(email, ctx.config.is_active)  # type: ignore[arg-type]
+    """The person's groups served now, by the membership lookup the browser application uses."""
+    return audiences_split(ctx, email)[0]
 
 
 def _html(body: str, status: int = 200, media_type: str = "text/html; charset=utf-8") -> Response:
@@ -138,7 +144,7 @@ def build_read_routes(ctx: ReadContext, deps: Deps) -> list[Route]:
             for name, value in HEADERS.items():
                 resp.headers[name] = value
             return resp
-        groups = audiences(ctx, email)
+        groups, withheld = audiences_split(ctx, email)
         if not groups:
             return _not_found()
         caller = Caller(
@@ -147,6 +153,8 @@ def build_read_routes(ctx: ReadContext, deps: Deps) -> list[Route]:
             email=email,
             audiences=frozenset(groups),
             token_id=None,
+            zone=ctx.settings.trust_zone,
+            withheld=withheld,
         )
         request_id = uuid.uuid4().hex
         started = time.monotonic()
