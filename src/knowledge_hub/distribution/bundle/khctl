@@ -54,8 +54,8 @@ preflight_networks() {
     [ -n "$n" ] || continue
     i="$(docker network inspect --format '{{.Name}}|{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$n" 2>/dev/null)" ||
       { echo "khctl: external network $n does not exist; create it with: docker network create --internal $n" >&2; return 2; }
-    case "$i" in *"|true|"*) ;; *) echo "khctl: external network $n is not internal; hub.networks needs a network created with --internal" >&2; return 2 ;; esac
-    case "$i" in *"|knowledge-hub") echo "khctl: network $n belongs to the knowledge-hub project; use a network you own" >&2; return 2 ;; esac
+    case "$i" in "$n|true|"*) ;; *) echo "khctl: external network $n is not internal; hub.networks needs a network created with --internal" >&2; return 2 ;; esac
+    case "$i" in "$n|"*"|knowledge-hub") echo "khctl: network $n belongs to the knowledge-hub project; use a network you own" >&2; return 2 ;; esac
   done <"$1/networks.txt"
 }
 
@@ -543,8 +543,13 @@ cmd_rollback() {
     mv "$H/deployment.yaml" "$H/deployment.yaml.before-rollback"
     mv "$H/deployment.yaml.rollback" "$H/deployment.yaml"
     swapped=1
-    render_try "$H/generated.check" ||
-      { mv -f "$H/deployment.yaml.before-rollback" "$H/deployment.yaml"; die 2 "khctl: release $prev rejects the pre-upgrade deployment.yaml too; deployment.yaml is untouched"; }
+    rc=0
+    render_try "$H/generated.check" || rc=$?
+    if [ "$rc" != 0 ]; then
+      mv -f "$H/deployment.yaml.before-rollback" "$H/deployment.yaml"
+      [ "$rc" = 2 ] || die "$rc" "khctl: rendering with release $prev failed (exit $rc, not a configuration error); deployment.yaml is untouched"
+      die 2 "khctl: release $prev rejects the pre-upgrade deployment.yaml too; deployment.yaml is untouched"
+    fi
   fi
   # a refused preflight (the current file, or the restored one) puts the current deployment.yaml back before current moves
   preflight_networks "$H/generated.check" || {

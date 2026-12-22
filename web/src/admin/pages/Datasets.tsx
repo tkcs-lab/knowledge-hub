@@ -105,7 +105,7 @@ export default function Datasets() {
                       <OpForm key={`${f}${on}`} op="dataset.set_flags" fixed={{ dataset: d.name, [f]: on }} fields={[{ name: "column", label: `Column to ${on ? "mark" : "unmark"} ${f}` }]} submitLabel={`${on ? "Mark" : "Unmark"} ${f}`} onApplied={refresh} />
                     )))}
                   </Group>
-                  <OpForm op="dataset.drop_column" fixed={{ dataset: d.name, confirm: true }} fields={[{ name: "column", label: "Column to drop" }]} submitLabel="Drop column" onApplied={refresh} />
+                  <OpForm op="dataset.drop_column" fixed={{ dataset: d.name, confirm: true }} confirmText={`Drop this column of ${d.name}? Its values are deleted and cannot be restored.`} fields={[{ name: "column", label: "Column to drop" }]} submitLabel="Drop column" onApplied={refresh} />
                 </Stack>
               </Paper>
             ))}

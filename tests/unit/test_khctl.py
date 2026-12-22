@@ -807,6 +807,21 @@ def test_unusable_network_fails_before_anything_stops(
     assert not (env.home / "generated.check").exists()
 
 
+@pytest.mark.parametrize(
+    ("known", "report", "message"),
+    [
+        ("kh-mon:false:x|true|y", "", "is not internal"),
+        ("kh-mon:true", "other-net", "is not internal"),
+        ("kh-mon:true:knowledge-hub", "", "belongs to the knowledge-hub project"),
+    ],
+)
+def test_network_checks_are_tied_to_the_asked_name(env: Env, known: str, report: str, message: str) -> None:
+    _ready(env, "panel")
+    r = env.run("up", FAKE_NETWORKS=known, FAKE_NETWORK_REPORT_NAME=report, **NETS)
+    assert r.returncode == 2, r.stderr
+    assert message in r.stderr
+
+
 @pytest.mark.parametrize("command", ["up", "restart", "backup"])
 def test_usable_network_passes_and_compose_carries_both_files(env: Env, tmp_path: Path, command: str) -> None:
     _ready(env, "panel")
