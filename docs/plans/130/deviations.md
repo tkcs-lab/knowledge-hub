@@ -51,4 +51,4 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: main moved during the final review (PR 132, plan 131); merged as fix-3. The converter now reaches the gate as kh-private-vlm-gate and both gate names are reserved hub.networks aliases, which the plan did not have.
