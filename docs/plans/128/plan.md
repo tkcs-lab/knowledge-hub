@@ -1,163 +1,819 @@
-# Plan 128 — KH-10: confidential knowledge and local trust
+# Plan 128: confidential knowledge is served only inside a local trust zone
 
 > Historical record once merged: read it only to understand why a change was made.
 
 ## Summary
 
-**Use it:** Administrators explicitly classify a group as cloud-eligible or local-only. The existing public Claude connection and a privately deployed Open WebUI retain each person's group permissions; only the approved local connection can retrieve local-only knowledge. Confidential citations open in a private reader, and a local inference failure returns an error rather than invoking a cloud model.
+**Use it:** An administrator marks a group `local_only: true` in `kh.yaml` and runs `khctl setup`. A second hub instance, reachable only on the private network, then serves that group to Open WebUI (registered once with `kh client create`) and to people's browsers. The public address behaves as before for every other group and treats a marked group as if nobody held it. Nothing changes until a group is marked.
 
-**Scope:** One knowledge model, one Postgres database, one search implementation; two trust zones for MCP, browser and administrative access; authenticated local OAuth registration, classification and safe migration, all read and ingestion paths, privacy-safe observability, and an isolated local consumer deployment profile. No product implementation or evaluation-host changes are authorized by this draft.
+**Scope:** One database, one index, one search implementation. New: the group flag, a `public` or `local` trust zone per hub process enforced in the application and in Postgres, admin-registered confidential OAuth clients, a `local` block in the deployment configuration, an isolated Open WebUI deployment profile with an egress check. Hub keys of a marked group move to the private address. Local OAuth clients are read-only. Ingestion into other groups is unchanged.
 
-**Security:** A redirect URI, Host header, IP, dynamic client ID, user identity or model alias alone never establishes local trust. Current membership AND the effective server-established trust zone must permit a read. Unknown classification or trust is restrictive. No confidential corpus until both Hub enforcement and consumer egress/history controls pass synthetic-canary validation.
+**Security:** Reading marked content needs group membership and a credential presented to the local instance. No redirect URI, Host header, IP address or client id grants it. The hub cannot prove which model reads the answer: that depends on the consumer profile and the private network. Compromise of the public process still exposes all content, because one database serves both.
 
-**Review focus:** group and dataset classification (3.1), authenticated private ingress/resource and refresh (3.2–3.3), alternate read paths and metadata (3.4), operational cutover and reclassification (3.5), downstream egress and history isolation (3.6).
+**Performance:** One extra SQL function call per request (about 0.2 ms measured). A second instance adds about 24 database connections.
 
-**Status: REVIEW DRAFT — not an executable TLD hand-off.** Prepared against main `9aa63c41b6c11f4f43ae9aaf816237d3d044370a` (v0.11.0), 2026-12-22. The GitHub connector can inspect and write files but cannot run the repository's local TLD CLI, board/status hooks, required independent roles, or disposable protocol experiments. This is a deliberate planning-only branch. Before implementation, a native make-plan session must complete section 5.1, review and validate the manifest, generate/validate the OpenSpec and SysML deltas and record the normal TLD hand-off. Do not run implement on this draft. No PR, main modification, release, or deployment action is part of this planning run.
+**Review focus:** every read path obeys the zone, including review queues (3.3); what a move and a classification change do (3.4); client registration and secrets (3.5); the network and consumer profile that the guarantee rests on (3.7, 3.8). Two choices to confirm: marking is opt-in, and people read marked content only through the private address.
 
 ## 1. Goal
 
-Deliver [issue #128](https://github.com/tkcs-lab/knowledge-hub/issues/128), following [#116](https://github.com/tkcs-lab/knowledge-hub/issues/116) and shared-host deployment #118. Issue #128 is the single tracking issue; #129 is related operational work, not a dependency or issue to close without evidence. Current functional acceptance is documented in the operator's Knowledge Hub v0.11.0 r4 runbook (2026-12-21, sections 12, 16, 17); only synthetic fixtures have been introduced. The evaluated installation remains unchanged.
+Deliver [#128](https://github.com/tkcs-lab/knowledge-hub/issues/128): a person's group membership is not enough to read confidential knowledge; the request must also arrive through a path that only a verified local client and the private network can use. Deny by default for marked groups, everywhere the hub returns content or facts about content.
 
-For every retrieval: authorized user + public client = cloud-eligible subset; authorized user + verified local client = both eligible and local-only subset; unauthorized user + any client = no protected item. Scope also includes original files, old revisions, rows, dataset metadata and derived artifacts. Prevent platform-mediated disclosure, not deliberate human copying, malicious administrators or a compromised trusted endpoint. Trusted operators, local infrastructure and Google identity provider are assumptions; sending identity claims to Google is not permission to send corpus content there. No DRM claim.
+## 2. Current state
 
-## 2. Current state (source review)
+Paths are under `src/knowledge_hub/`; line numbers at main `9aa63c4`.
 
-Pinned source: [main at review](https://github.com/tkcs-lab/knowledge-hub/tree/9aa63c41b6c11f4f43ae9aaf816237d3d044370a). Open issues at review: #126 dataset preview, #127 dataset validation, #128 confidentiality, #129 persistent external networks. #116 closed. No concurrent planning comments on #128 at review.
-
-| Surface | Evidence and consequence |
-|---|---|
-| MCP and client host | `app.py:218`, `auth/middleware.py:20,67-115` (under src/knowledge_hub) protect one /mcp. `auth/bearer.py:55-88` verifies key or OAuth token, checks one resource, recomputes membership and narrows groups with `audiences_for_client`. `config.py:481-489` permits groups without clients; `oauth/provider.py:91-108` accepts DCR with auth method none only; `oauth/routes.py:89-90` advertises none. `oauth/provider.py:197-251` persists redirect host through refresh. Migration 0025 adds client_host; older tokens have null. The AI consumption doc explicitly describes redirect spoofing as residual risk. PKCE authenticates the code flow, not the frontend. |
-| RLS | `db/caller_tx.py:25-34` sets transaction-local audiences, principal type, subject and policy. `migrations/0001_baseline.sql:129-149,225-233`: kh.can_read checks caller_audiences; RLS on documents/records/chunks. Do not replace these policies with response filtering. |
-| Typed data | `migrations/0007_datasets.sql:323-356`: catalog visibility by any held audience, saved queries/syncs by audience; `datasets/ddl.py:128-177,304-350` dynamic row/history tables have kh_app RLS and separate kh_bi policy; mirrored records retain audience. `tools/datasets.py:97-124,138-185` catalog and query, `tools/docs.py:106-157,351-378` row, ref and direct-ID retrieval. Dataset schema/title may be shared across audiences, so filtering rows alone is insufficient. |
-| Browser/citation/download | `read/app.py` calls get_doc with user's groups; `web/guard.py:68-110` creates caller from user.groups, `web/routes.py:95-109` covers facets, lists, search, revisions, content, original, datasets/rows and reviews. `web/content.py:173-200` original download currently private/must-revalidate, not no-store. `migrations/0024_reader_views.sql:24,46` checks published and kh.can_read inside definers. `links.py:9-28` constructs public URLs for all citations. `web/reviews.py:135-158` uses approver groups and separate review service. Browser SSO is person authentication, not a local client proof. |
-| Keys/ingestion/BI | `auth/keys.py:78-106` keys get one audience and tool set; no client trust. `auth/bearer.py:12-39`: public OAuth read tools, writes mark_record_outdated/save_query, key-only ingestion and list_source_documents. `policy/engine.py:62-78` source/scope/type/authority policy; `setup/governance.py:39-49,132-175` mirrors policy. `datasets/bi.py:30-60` role per group; BI RLS uses kh.bi_group, not caller_tx. CLI/panel/indexer/review roles need separate analysis; panel read routes return catalog, usage, renditions, keys and audit metadata with admin privilege. |
-| Metadata and leakage | `tools/catalog.py:16-41` builds all active groups and approvers, `tools/labels.py` global labels, `usage.py:31,73-94` writes query and owner keys, `tools/usage.py` returns query_norm/sample_queries. Two-person aggregation is not a confidentiality control. Audit line in mcp/audit.py is designed to avoid query text; verify all exception, access, converter, web and telemetry paths. `tools/docs.py:416-444` cursor binds subject/audiences but not trust/resource. `auth/hostguard.py:26-60` uses request Host, not listener identity. |
-
-Deployment facts from r4: public tunnel TLS ends at Cloudflare; both MCP clients currently use the same public resource, Open WebUI DCR callback exact allowlist, requested both scopes, local Ollama through shared Bifrost alias, no negative egress/fallback/history proof. The public reader/admin/UI and observability routes must be reviewed, not assumed private. The native Open WebUI source at [v0.14.3 utils/oauth.py](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/oauth.py#L708-L765) implements get/static client info with explicit client ID/secret, discovers resource/scopes, and supports client_secret_post/basic selection. This is source evidence, not proof of actual connector UI/config, PKCE, refresh or private endpoint behavior. Do not assume compatibility of newer versions. The existing Hub auth routes explicitly reject confidential DCR registration.
+- One `/mcp` resource and one public URL. Membership is recomputed per request (`auth/bearer.py:55-88`, `auth/keys.py:78-106`) and narrowed by the optional per-group `clients` list of redirect hosts (`config.py:481-489`), which `docs/architecture/ai-consumption.md` describes as spoofable.
+- OAuth accepts only public clients by dynamic registration (`oauth/provider.py:91-108`, `oauth/routes.py:89-90`). The SDK's client authenticator compares a plain-text secret.
+- Row-level security reads the GUC `kh.audiences`, set by `db/caller_tx.py` and `review/auth.py` (`review_tx`).
+- Review definers authorise by the **approver** group only, never by the document's audience: `kh.pending_for_reviewer` and `kh.revision_for_decision` (`migrations/0013`), `kh.revision_view` (`migrations/0021:241-275`).
+- `kh.move_document` (`migrations/0016:65`) changes a document's audience and leaves no tombstone, so the old policy's next sync recreates it in the old group. Records have one (`record_moves`).
+- The HTTP embedding provider has its own audience list (`embed/factory.py`); the panel reads through the indexer pool, which no group filter narrows (`panel/api_read.py`, `panel/stats.py`).
+- Unit tests at main: 1912 passed, 2 skipped.
 
 ## 3. Design
 
-### 3.1 Classification and invariant
+### 3.1 Policy and zone
 
-Proposed config: `groups.<group>.confidentiality: local_only | cloud_eligible`, default local_only. Group is the classification unit because every document and record has an audience, and typed rows/history and mirrors already use it. Classification is independent of authority, lifecycle, labels, and user permissions. Missing, invalid, unsynchronized or orphaned classification: deny public reads; unknown principal: deny protected access. Explicit cloud_eligible is a deliberate owner action. Keep the existing clients host ceiling as optional additional restriction; never elevate trust based on it.
+- `kh.yaml`: `groups.<g>.local_only: bool`, default `false`. The group is the unit because every document, record, dataset row and chunk already has an audience. It is independent of authority, lifecycle, labels and membership. Items that need different handling go into different groups.
+- `GroupConfig` forbids unknown keys, so an older release refuses a file that has the flag instead of ignoring it.
+- A policy whose audience group is not local-only may not name a local-only approver group (configuration error).
+- Settings: `KH_TRUST_ZONE` = `public` (default) or `local`, read once at start and never derived from a request; `KH_WORKERS` (default `true`). A `local` process refuses to start unless `KH_OAUTH_DCR=false` and, outside dev and test, OAuth is configured. The zone is not part of `KhConfig`, so the config watcher's digest is unaffected.
+- `KhConfig.is_served(group, zone)`: the group is active, and is not local-only or the zone is `local`. It replaces `is_active` only where a **caller** is resolved. Directory sync, approver sync, setup and admin validation keep `is_active`.
+- `Caller.zone` defaults to `public`; `Caller.withheld` names the groups the zone removed. The trusted command-line callers (`kh move`, `kh records`, dataset import, `kh eval`) pass `local`.
 
-Do not add a per-item field or independent ACL in KH-10: it creates contradictory inheritance and duplicated SQL. If documents of different class are required, put them in separate groups with the same membership where needed. A dataset's catalog, columns, descriptions, refs and saved queries are sensitive as well as row values. Require all audiences of a dataset to have the same class; multi-audience same-class datasets remain supported. Existing mixed/ambiguous datasets are wholly quarantined from public access (including mirrors and schema) pending explicit owner reconciliation; simplest migration is to mark every associated audience local_only or split into separate datasets. Reject new mixed-class definitions and cross-class ref definitions (including history/derived rows) rather than trying to redact individual schema fields. Cross-class document relations are rejected for new writes unless a documented safe public-to-public or local-to-local relation; existing relations to hidden objects are omitted, not exposed by ID or count. Public group names/labels/descriptions/authority taxonomy must be non-sensitive; list_groups returns held/effective groups only. For labels used as confidential metadata, public enumeration must restrict to labels on visible objects or an explicit public taxonomy; choose the former for this plan, retain public non-content authority definitions. No secret text in global names/branding.
+### 3.2 Alternatives
 
-Persist the group class in kh.groups through the existing setup reconciliation, new migration after 0025 with default local_only, check constraint and transactional validation. Reject mixed dataset configurations at creation/alteration and at governance apply; migrate existing mixed groups to local_only before any public grant, producing an operator inventory. The DB is authoritative for persisted policy; an absent/mismatched config cannot widen access. Existing group membership remains resolved per request from current directory/static configuration; effective audiences are the intersection of membership, optional legacy host ceiling and server-established trust. All SQL checks must use that effective set; shared caller transaction narrows before any query, and RLS kh.can_read plus dataset catalog caller_audiences must enforce the same restriction. Where code uses the Caller object outside SQL (metadata, cursor, tool validation) it must see the same effective audiences. Review all definer, special-role, history and mirror paths against the invariant. DB grants remain least privilege; no raw SQL user access via MCP.
+| Alternative | Why not, or why chosen |
+|---|---|
+| Redirect allowlist or a client id as proof | A public client can register itself or copy either. Rejected. |
+| One public endpoint plus an authenticated client | Confidential payload still crosses public TLS termination; a stolen bearer works from anywhere. Rejected. |
+| Separate path or hostname in one process | Host and path are request data; one routing fault spans both zones; shared cookies and keys. Rejected. |
+| Two listeners in one process | One set of pools and one worker, but one misroute spans both zones and limits are shared. Rejected. |
+| **Second hub instance on a private listener, same database** | Own network, issuer, cookies and session key; same code, data and search. **Chosen.** Cost: one more container, about 24 connections, per-process rate limits double. |
+| Database role per zone | Survives a wrong zone variable, but adds secrets and grants while the public process still holds `kh_indexer`. Not now. |
+| Second database or hub | Doubles ingestion, backups and authorisation. Rejected. |
+| mTLS or `private_key_jwt` | Stronger; client support unproven. Later option. |
+| Local adapter service | Another identity mapping. Only if the live Open WebUI test fails (new plan). |
 
-Implementation contract proposal: Caller.trust_zone enum public/local/ingest (default public), Caller.resource and verified_client_id optional, with a single resolver of effective audiences; scope must derive from validated credentials and listener identity, never request JSON/header/redirect. Preserve kh.audiences transaction isolation; validate restrictive fallback under missing GUC/pooled connections, no prior caller trust. Private browser is a distinct local human read context established by verified local listener + current OIDC session, not a token exception. Keep admin/indexer/processor role as explicitly trusted operations, not ordinary read bypass.
+### 3.3 Enforcement
 
-### 3.2 Alternatives and decision
+Two layers.
 
-| Alternative | Strengths | Problems | Decision |
-|---|---|---|---|
-| Redirect allowlist or DCR client ID | no product work | public client can self-register/redeem; does not bind provider or transport | reject as trust proof |
-| Single public endpoint + static authenticated OAuth client | fewer routes, existing flows reusable | token and confidential payload still cross public TLS termination; bearer replay; proxy misrouting | insufficient for this deployment |
-| Separate paths/hostnames only | simple routing | Host/path spoofing and DCR do not authenticate client; same public ingress | reject alone |
-| Same Hub implementation, separate private ingress/resource + pre-registered authenticated client + existing per-user OAuth | independent network, credential and resource gates; one data/index/RLS model | additional listener, private DNS/TLS and browser access, compatibility test | recommended |
-| Local trusted adapter | can provide missing OAuth client support | extra service, identity mapping, credentials and audit; risk of service-account collapse | contingency only, new review if native fails |
-| Duplicate Hub/DB per class | strongest physical separation | doubles lifecycle, ingestion, search, backups and inconsistent authorization | defer; disproportionate |
-| mTLS / sender-constrained OAuth | better replay resistance | client support and cert management not yet verified | defer unless private network + authenticated client insufficient in threat model |
+1. **Application:** callers are resolved with `is_served`, so the public instance never gives a caller a local-only audience. A person who holds only local-only groups cannot sign in or refresh publicly. A hub key of a local-only group answers 401 publicly, the same as an unknown key.
+2. **Database (migration 0026):** `kh.groups.local_only`; `kh.zone_audiences(audiences, zone)` (SECURITY DEFINER) drops local-only and unknown groups unless the zone is exactly `local`; `caller_tx` and `review_tx` set `kh.audiences` through it and set a new GUC `kh.zone`. `kh.zone_allows(audience)` (SECURITY DEFINER; a missing `kh.zone` counts as public) is added to `kh.pending_for_reviewer`, `kh.revision_view` and `kh.revision_for_decision`, and `review/service.py` checks `is_served` on the document's audience too. `kh.bi_group()` returns NULL for a local-only group, so its BI login reads nothing. Row-level security policies themselves do not change.
 
-Deploy the same application factory and database with separate server-established public and private listener profiles, ideally a second instance of the same Hub image for private ingress rather than a second product or indexing stack. Public listener retains /mcp and existing issuer/resource, DCR and browser cloud reads; private listener has /mcp, distinct resource URL, distinct issuer/discovery, no DCR, approved local read-only client and private reader/REST. It binds only to a private network/interface, with private DNS/TLS accessible to Open WebUI backend and the authorized local user's browser (LAN/VPN). No Cloudflare public tunnel route to the private listener/UI/reader/admin. Separate session signing purposes/keys and cookie host scope; no public cookies, redirects or token accepted by private listener. Same managed DB, blob store, embedding and converter; private listener must not start duplicate jobs/schedulers. Public /mcp cannot accept local resource; private /mcp cannot accept public resource. Server-established profile fixed on startup, never inferred from Host/X-Forwarded-*; exact accepted hostnames are defense in depth. No direct backend port exposure via monitoring/ingestion networks; verify network ACLs/port publishing, aliases, proxy routes and Host spoofing on every reachable service. If a truly distinct private listener cannot be deployed without exposure, stop; do not substitute a public route with a header.
+Other paths:
 
-Private admin and review APIs are needed for confidential classification, review and metadata; restrict existing privileged panel to local/private human ingress (all classes) rather than run two admin products. Public browser retains ordinary read and ordinary review only where review service enforces effective cloud group ceiling; if review role cannot do so, move review wholly private. Treat human private browser access as intentional authorized local exception (not AI connector proof). A local citation may open only there; public citation never redirects to private address or includes hidden IDs. For private user access outside LAN use trusted VPN, not Cloudflare public proxy. Public citation UX remains unchanged. Approved static client credential plus private resource does not prove downstream inference. See 3.6.
+- **Datasets:** all audiences of a dataset have the same class, and a `ref` column may not point from a non-local to a local-only dataset. Checked in `datasets/ddl.py` and by the setup step that marks a group.
+- **Embeddings:** the HTTP provider never embeds a group marked in `kh.yaml` (search falls back to full text). `KH_OLLAMA_URL` is trusted: the product refuses a marked group with an external Ollama unless the deployment states `local.embedding_is_local: true`.
+- **Listings:** on the local instance `list_groups` shows a local-only group only to its holders.
+- **Panel (public, admins only):** titles, dataset titles, descriptions and column labels, converter diagnostics and job errors of local-only groups are shown as `(local only)` through one helper. Counts, ids and settings stay visible; the Groups page shows the flag in `kh.yaml` and in the database.
+- **Audit:** every tool audit line gains `zone` and `withheld`.
+- **Non-sensitive by rule:** group, label and authority names and descriptions are company-wide. The guide says to put no secrets in them.
 
-### 3.3 OAuth, credentials, lifecycle
+### 3.4 Classification changes and moves
 
-Reuse existing upstream Google OIDC and per-user consent. Private client registered by admin (not DCR); generated unguessable ID and secret, secret file backed, digest stored/constant-time validated or supported SDK mechanism; exact callback URI, allowed grants authorization_code/refresh_token, PKCE S256, explicit local resource (RFC 8707), read scope only. Advertise confidential auth method supported by tested SDK/Open WebUI, prefer client_secret_basic; verify actual token endpoint authentication for both code and refresh; if only post supported, ensure request body logging off and private TLS. Keep public DCR method none, scopes and existing public resource intact. Public callback never grants local token, authorization/consent binds client, redirect, resource, scopes and server profile; token record persists resource, verified registration identity and credential generation. Access and refresh validated against current registration active flag/version, resource and live group policy, not only mint-time flags; local-only grant denied when approval revoked or rotated, revoke family; fresh consent required after rotation. Legacy tokens remain public-only and can retain cloud-eligible access; no privilege inferred from stored client_host. Wrong resource/token/key, missing proof, invalid secret, public DCR pretending approved client, auth code stolen/replayed, refresh misuse: 401 invalid_token or OAuth invalid_client/invalid_grant without disclosure. Existing resource mismatch mechanism reused. Private OAuth is read-only even when client requests write. Maintain Claude public scope semantics; public write calls still gated by tool/policy. No secrets in URL, config git, telemetry or error payload; credential rotation/revocation CLI + audit.
+- Marking applies on `kh setup` (run by `khctl setup`), in one transaction, and fails if it would leave a mixed dataset.
+- Unmarking needs an explicit step: setup keeps the database flag, prints a `!` line and exits 2 (so `khctl setup` and `upgrade` stop) until `khctl setup --declassify <group>` is run.
+- `kh move` out of a local-only group needs `--declassify`. The panel cannot declassify.
+- A document moved into a local-only group leaves a tombstone (`kh.document_moves`) that `kh.submit_revision` refuses to recreate (the feed is told the document was withdrawn), and its pending revisions are retired.
+- Marking recalls nothing: copies in chats, caches, backups and provider logs from before stay.
 
-Opaque access token is still bearer, not proof-of-possession: within approved private trust zone stolen token could be abused until expiry/revocation. Treat local network and hosts as managed boundary; reduce reachability to intended services, short-lived tokens, audit and rotate. If owner's threat model includes malicious local clients with captured tokens, require mTLS/sender constraint or adapter and revisit decision before accepting. A shared key or upstream OIDC bearer alone must never act as local user.
+### 3.5 Registered clients (migration 0027)
 
-### 3.4 Read and write path contract
+- `kh client create --name N --redirect-uri URI --out FILE`, `list`, `rotate`, `revoke`. Only the migrator role can create one. The secret is 256 random bits, written once to a mode 0600 file; the database stores its SHA-256. `rotate` and `revoke` end all the client's tokens and are audited.
+- `kh.oauth_clients` gains `zone`, `registered_by`, `secret_sha256`. A client is returned only in its own zone, and token lookup checks the client's zone, because both instances share the tables. Dynamic registration forces `zone='public'`. Registered clients are exempt from the client limit, the idle purge and the removal of never-authorised clients that every public registration runs.
+- The local instance's `/token` and `/revoke` use an authenticator that hashes the presented `client_secret` (`client_secret_post`) and compares in constant time. PKCE S256, the exact redirect URI and the `resource` check stay as today. The redirect allowlist does not apply to registered clients.
+- Local instance scopes are `kh:read` only, so a confidential session cannot write into a public group.
 
-- MCP search and fallback/authority counts filter BEFORE candidate ranking, FTS/vector pool, pagination, counts and snippets. get_doc doc/rec/row, section, old revision, links and refs enforce same visibility; hidden == missing response (no title, source, citation, ID, count or reason leak). Search/no-match results must be identical with and without hidden fixtures for fixed visible data (timing not claimed constant).
-- list_stale, list_groups, list_labels, list_authority, list_datasets, query, saved query, row history/as_of, aggregations, refs and search mirror: effective groups and dataset class; no shared schema leak. Explicit hidden group filters return same as absent/unavailable target as appropriate. Scope opaque cursors to subject, effective groups, resource/trust and query; legacy cursor invalidation documented.
-- REST list/search/facets/me, content, revision history, record detail, dataset rows, PDF preview and original downloads: same effective groups on public and private readers; no-store on all sensitive responses incl original, no public object-store URL or signed URL bypass; original streamed only after authorization. Avoid content/IDs in proxy access logs; disable caching and referrer leakage. In-flight response may finish after policy change; subsequent calls denied.
-- Review queue, pending diffs/extractions, approval and admin renditions/catalog/audit/usage: separate privileged role checks; only private trusted human path for confidential metadata. Admin CLI and job processing treated as trusted infrastructure, not public read alternatives; no remote privileged DSN. Verify all SEC DEFINER checks, direct DB grants and original object keys. Revoke/disallow kh_bi roles for local-only groups by default; migration terminates existing sessions for affected roles and RLS/view check prevents reconnect/read. Explicit future local BI exception requires independently gated private BI deployment, outside KH-10.
-- Key-only n8n: existing public/cloud-eligible policy-bound keys keep permitted actions. Local confidential ingestion requires new explicitly approved key bound to private ingestion profile, specific audience/policy/source and minimal tools, network isolation; upload/sync/list_source_documents can reveal sensitive metadata, so gate all by policy + class + private ingress. No general search/get_doc/query with ingest keys; no shared user key. Preserve existing n8n text/PDF workflow for cloud fixtures after explicit class marking; verify upload tokens cannot cross zones/policies. Approvers cannot change classification through ordinary approval. Publication/update/withdraw/delete, derived artifacts and ref/move checks preserve class. External URL/source_ref metadata filtered by class.
-- Usage query logging: default no raw query text or sample queries for ANY zone (a public query may contain copied sensitive text). Purge historical raw/normalized query text and derived query aggregates at migration, disable queries view and sample_queries output with documented contract change; retain safe aggregate record counts only when authorization can be proven for every item and event, otherwise deny usage tool pending separate review. No confidential content or credentials in audit/metrics; safe reason codes, resource/verified client identity (opaque or pseudonym), request ID, counts only where non-leaking. Audit/ops views private and retention bounded. Review logs from Hub, database, converter, n8n, Open WebUI, Bifrost, collector/LGTM; use canary and log inspection. No query/body/authorization headers in traces. Existing cached copies, history, exports cannot be retroactively recalled; invalidate relevant server caches and public token/cursor contexts on reclassification, operator purge/verify managed consumer caches/history/logs or block promotion/cutover. Scope any cache by current trust and membership or disable it; no caching sensitive content at edge.
+### 3.6 Deployment
 
-### 3.5 Migration and governance
+`deployment.yaml` gains:
 
-Migration 0026 (next number confirmed at base): add restrictive class, inventory all existing groups/datasets/keys/BI roles/links/derived artifacts; set all preexisting groups local_only until owner explicitly approves cloud eligibility. Provide dry-run classification report without content and an explicit allowlist to mark reviewed groups cloud_eligible; no implicit public backfill. Cloud-only pilot fixtures can be marked eligible after review (operator decides; not now). Fail closed if YAML/DB mismatch, migration incomplete, unsupported mixed dataset or older code could interpret new groups as unrestricted. Disable public content ingress before migration and old instances/keys; apply schema, governance reconciliation and new runtime atomically within maintenance window; enable public surface only after negative smoke tests. Existing public Claude OAuth can reconnect or reuse public token; new private client must authenticate anew. Do not change data in current pilot.
+```yaml
+local:
+  enabled: false
+  bind_address: 127.0.0.1     # loopback or a private address; never 0.0.0.0
+  port: 8082
+  public_url: https://kb-local.example.internal   # host differs from hub.public_url
+  allowed_hosts: []
+  embedding_is_local: false   # required true when a group is local_only and embedding.mode is external
+```
 
-Classification changes only by authorized operator with dry-run, explicit confirmation and audit; cloud -> local immediately narrows subsequent reads, revoke outstanding affected client/cache/BI capabilities; local -> cloud is explicit declassification of all group knowledge, original versions, rows, history, metadata and related derived data, with owner verification and acknowledgement that future cloud exposure is irreversible. No automatic downgrade from ingestion, group rename, move or policy update. Move/copy across boundary forbidden in ordinary workflow; explicit audited administrative reclassification/import required. Keep ingestion class inherited from policy group; caller cannot override classification. For source scope overlaps, require explicit distinct feed/source policies, no accidental duplication into cloud. Re-run setup/validate on new config, preserve rollback backups. Rollback to v0.11.0 after confidential data exists is NOT safe with public ingress: only isolated restore without public routes or a verified pre-confidential snapshot; no downgrade while local corpus present. Document backups and keys protected; do not claim pilot backup acceptance.
+It renders `generated/local.env` and starts the compose service `knowledge-hub-local` (profile `local`): same image, `KH_TRUST_ZONE=local`, `KH_WORKERS=false`, `KH_OAUTH_DCR=false`, `KH_OAUTH_SCOPES=kh:read`, the web app on, converter settings as the public hub has them, no migrator password. Its session key `kh_local_session_key` is generated, and is not one of the secrets whose loss blocks an upgrade. n8n feeds of a local-only group use `http://knowledge-hub-local:8080`; the public `/mcp` refuses them.
 
-### 3.6 Consumer/inference boundary (separate gate)
+### 3.7 Private network (operator)
 
-KH proves which credentials can retrieve, not which model receives retrieved content. The local Open WebUI instance is a trusted application only if its deployment is private and egress constrained. Reuse its native MCP OAuth static registration if experiment succeeds. The existing UI is cloud-tunnel exposed and points at a shared Bifrost router; do not just switch connector URL or system prompt. Prefer repurposing the existing Open WebUI as private local-only after separate synthetic evaluation, retaining cloud-eligible access there; Claude stays public. If mixed provider UI is needed, use separate instances/data stores/credentials/networks, not a per-chat model selection toggle. Private UI also prevents TLS terminator exposure of chat payloads. Keep no confidential content in old shared history.
+The private name and TLS certificate belong to the operator's own reverse proxy on the private network (the shared-host guide's pattern). The guarantee assumes that only the consumer host and staff devices can reach that listener.
 
-Prefer direct Mac Ollama local-only connection with network egress allowlist (private Hub, approved Ollama host/port, trusted DNS/identity and controlled maintenance only). A separately enforced local-only Bifrost listener/key is permissible only if network and server proof prevents every cloud route/fallback, content logging and alternate aliases; the shared router is not a proof. Loss of local model must fail closed. Disable external tools/filters, web search, remote image/embedding/reranking/title/summarization/speech/background model routes, user direct connections, outbound telemetry, community sharing and untrusted plugins. Validate persisted Open WebUI config, not environment only (r4 showed DB overrides). Local CPU embeddings and Docling processing remain local; verify external embedding config/processing endpoints and converter egress. Isolate chats/files/history/vector caches, DB, secrets, backups and export features; no cross-instance conversation reuse, model switch or external tool data forwarding. TLS on trusted networks where needed; local OIDC endpoints may contact Google for identity only. Deny arbitrary outbound networking at host/container firewall/proxy, account for DNS, updates, OAuth callback and local Ollama, then exercise controlled mock-cloud sink and capture outbound traffic on both success and failure. Do not send real secrets to external tests. Observability retains safe metadata only; losing alias telemetry is acceptable pending separate dashboard work.
+### 3.8 Consumer profile
 
-## 4. Acceptance criteria
+`deploy/open-webui-local/`, two services:
 
-Use synthetic canary strings unique to each class/user/source, 2 users (A holds eligible + local, B holds eligible only or unrelated group), third group hidden from both, 3 clients (existing Claude/public, verified private Open WebUI, unapproved DCR). Two users through same client and same user across clients. Seed text, PDF original/extracted sections, typed dataset current/history/refs/mirrored search records, saved query, stale metadata and review pending fixture. Run real Postgres RLS tests using non-owner app role and actual HTTP/MCP SDK, not only mocks.
+- `open-webui` (`ghcr.io/open-webui/open-webui:v0.14.3`) only on network `inside` (`internal: true`), with its own named volume, so chats and uploads are not shared with a cloud-connected installation.
+- `gateway` (`nginx:1.28-alpine`) on `inside` and `outside`: publishes the web UI on loopback (the operator's TLS proxy serves it at `WEBUI_URL`), and forwards with `stream` to exactly `${OLLAMA_HOST}:${OLLAMA_PORT}` and `${HUB_PRIVATE_HOST}:443`; the private hub name is a network alias of the gateway, so TLS verifies.
 
-| ID | Case | Required result |
-|---|---|---|
-| AC01 | A public vs A private | Public eligible only; private eligible + local; no hidden group through either. |
-| AC02 | B on same verified private client | Local/other group hidden; eligible still visible. |
-| AC03 | Search hybrid/FTS, fallback, authority counts, facets, labels, groups, list_stale, cursors | No hidden hits, titles, labels, counts, refs, IDs, pagination or ranking differences caused by hidden canaries. |
-| AC04 | Exact doc/rec/row ID, old revision/section, original/preview/citation and dataset query/history/schema/saved query | Hidden same as missing on public and unauthorized private; permitted results and private links work; no public direct download. |
-| AC05 | Spoofed Host, forwarded headers, path variants, direct backend through public/monitor/ingest route, DCR redirect or claimed client ID | No local trust or response; private resource not reachable from untrusted network. |
-| AC06 | Code/refresh wrong secret, PKCE/redirect mismatch, resource swaps, legacy/public token on private and reverse | No token elevation; failed grants; same-user public auth stays ordinary; rotate/revoke client then existing token and refresh fail. |
-| AC07 | Group removal, class upgrade/downgrade, policy change, stale session/cursor, pooled DB connection | Subsequent calls narrow immediately; no privilege inherited; refresh cannot restore removed group. |
-| AC08 | Public and private keys, upload token, source listing, approval, BI role | Public key cannot read/ingest local; explicitly scoped local feed succeeds only allowed source/tools; direct BI for local denied; review/admin private only; no cross-class move/mixed dataset/ref. |
-| AC09 | Existing migration, defaults, old tokens, rollback | All unknown data local-only; eligible only after explicit review, preserve ordinary data/authorization; migration inventory, no destructive reset; unsafe rollback blocked operationally. |
-| AC10 | Logs/metrics/usage/errors/cache | Synthetic canaries absent from public result, usage text, trace/log/metric payloads and shared cache; safe access/deny reason recorded; no secret/token recorded. |
-| AC11 | Real private Open WebUI OAuth + local model, auxiliary calls, model switch/fallback, local model unavailable | Eligible/local positive; no cloud/tool forwarding; private chat/history inaccessible to cloud-capable sessions; failed local inference errors; mock cloud sink receives zero canary; no unintended outbound traffic. |
-| AC12 | Existing Claude, n8n text/PDF and local Open WebUI flows | Positive ordinary retrieval, citations, ingestion, OAuth/refresh, group auth, observability and deployment/status regressions pass. |
-| AC13 | TLD spec/model/docs/deviations and security review | Validated before handoff; full CI and independent security reviewer before merge; end-to-end gate not marked passed by CI mocks. |
+`env.example`: `WEBUI_URL=https://...`, `ENABLE_PERSISTENT_CONFIG=false`, `ENABLE_SIGNUP=false`, `ENABLE_OPENAI_API=false`, `ENABLE_WEB_SEARCH=false`, `ENABLE_CODE_EXECUTION=false`, `ENABLE_CODE_INTERPRETER=false`, `ENABLE_IMAGE_GENERATION=false`, `ENABLE_COMMUNITY_SHARING=false`, `ENABLE_VERSION_UPDATE_CHECK=false`, `OFFLINE_MODE=true`, `RAG_EMBEDDING_ENGINE=ollama`, `OLLAMA_BASE_URL` through the gateway, `TOOL_SERVER_CONNECTIONS=[]`, `ENABLE_DIRECT_CONNECTIONS=false`. The names were found in the 0.14.3 source except the last, which is unconfirmed: direct connections are made by the **browser**, outside this network, so ma3 also turns them off in the admin UI. `WEBUI_SECRET_KEY` is in a separate mode 0600 env file that is never committed.
 
-## 5. Manual steps and workflow gates
+`check.sh`, run on the host, executes in the `open-webui` container: the two destinations connect, and `1.1.1.1:443`, `8.8.8.8:53`, `api.openai.com:443`, `huggingface.co:443`, `github.com:443` and the public hub host do not; otherwise it exits 1. A failed local model is an error; there is no fallback. The hub has no Open WebUI specific code.
 
-### 5.1 Before implementation — mandatory planning closure
+### 3.9 What was tried
 
-1. Owner independently reviews this architecture and unresolved questions (section 6); do not introduce confidential data. Run a native TLD make-plan session for #128 referencing this branch. Confirm the branch has no started implementation; follow active-run, board, role and DoD-exempt policies, using the current profile/pinned base and main SHA. This draft did not run those actions.
-2. On disposable infrastructure, not the evaluation host, pin Open WebUI v0.14.3 and MCP SDK used by v0.11.0. Build a minimal isolated fake private resource/issuer with static client registration, secret validation, PKCE, explicit resource and read scope. Test private DNS/TLS browser authorize/callback, discovery, native integration settings, code exchange, refresh, revoke and failed credential/resource paths. Verify static credential server-side storage/no log. Record exact config/API and request assertions with redacted secrets. If native flow cannot support it, stop and return adapter architecture for review; do not weaken local trust. Verify network isolation topology (private listener, browser and UI) and real SDK support; confirm local-only Bifrost or direct Ollama route. No production changes.
-3. Complete precise source-file inventory including every definer/grant, review/CLI/admin/BI role, worker and deploy path, all current spec capabilities and SysML files; read source files in full before freezing phase file lists and line budgets. Use TLD architect/reviewer roles to challenge design, resolve blocking findings. Confirm migration algorithm, private ingress deployment shape and exact OAuth method, finalize names/interfaces and tests.
-4. Materialize OpenSpec change `kh-confidentiality`: proposal + deltas under openspec/changes/kh-confidentiality/specs for access-control, caller-authentication, oauth-server, configuration, datasets-and-queries, mcp-search-and-read, document-reader-page, web-ui, knowledge-governance, distribution, admin-panel-and-ops as applicable; include scenarios named AC01–AC13 where observable. Copy full modified requirement blocks, add new confidentiality requirements, no design.md. Run `tld ops spec validate --profile .tld/toolkit.yaml --change kh-confidentiality`.
-5. Materialize SysML change `kh-confidentiality` via TLD new-change for hubruntime.sysml, operations.sysml, webclient.sysml and adapters.sysml as required after review. Model the public and private ingress/resource profiles, local consumer boundary, shared persistence/RLS and trusted internal processors; no duplicate indexing. Copy whole files, validate with `tld ops sysml check --profile .tld/toolkit.yaml --change kh-confidentiality` and record diff in design. Do not hand-edit generated architecture docs.
-6. Replace candidate work packages below with validated manifest_version 2: exact edit/read/touches, verify commands, sizing S/M, named tests, stop conditions, manual before/after, spec_change/sysml_change, max_parallel 1 initially; no protected paths. Run manifest, summary, secret/handover checks and required roles per make-plan; post actual handover only when green. Native tool can revise this plan in place. No PR in planning stage.
+At `9aa63c4`, in a scratch copy:
 
-### 5.2 After implementation / before acceptance
+- The real hub app with a directly inserted client, a digest-only secret and a replaced authenticator, driven by Authlib 1.9.11 configured as Open WebUI 0.14.3's source does it: sign-in, consent, code exchange with PKCE and `resource`, and refresh succeed; a wrong or missing secret and an unregistered redirect URI are refused.
+- `kh.zone_audiences` hid a marked group for `public`, unset and wrong-case zones and showed it for `local`, at 0.2 ms.
+- Not tried: a running Open WebUI with a real Ollama. That is the release gate ma4.
 
-Owner/operator: disposable synthetic deployment (not current evaluation without separate approval), run AC01–AC13, publish evidence for private DNS/TLS and actual local-only egress, negative public path checks, restart/upgrade network persistence (#129 or documented safe reconciliation), data migration/reclassification, credential rotation and clean rollback. Redact logs, no credentials or real corpus. No confidential corpus until all gates green. Runbook update and final installation/recovery remain separate owner action. Do not merge a security-critical feature on mock-only proof.
+### 3.10 Spec and architecture model
 
-## 6. Risks and owner decisions for independent review
+`openspec/changes/kh-confidentiality/` adds the capability `trust-zones` and changes `oauth-server`, `admin-cli` and `distribution`. `sysml/changes/kh-confidentiality/` changes the model as `tld ops sysml check --change kh-confidentiality` prints:
 
-- Recommend group-level policy and same-class datasets; confirm grouping and whether legacy mixed datasets need an explicit split procedure rather than all-local quarantine. Owner must explicitly approve each existing cloud group, no default public.
-- Recommend private human reader/admin/review and private Open WebUI UI on LAN/VPN, no Cloudflare path carrying confidential content. Confirm whether owner needs remote private access; choose existing trusted VPN or local-only access, not a new internet proxy. Human intentional export is a residual risk.
-- Recommend direct Ollama for confidential instance unless a dedicated local-only Bifrost route can be verified; confirm trade-off of retaining telemetry/alias vs smaller egress surface. No new hardware needed by design, but extra private listener memory and Mac contention must be measured.
-- Confirm whether public usage-query reporting and global label enumeration may be reduced for privacy; recommended no query text anywhere and visible-only labels. No local BI exception in this release. Audit/event migration and schema compatibility require tests.
-- A malicious local process with stolen bearer, privileged administrator, deliberately re-uploaded public copy, compromised client, external source link, old exported history, and prior cloud disclosure are not solved by classification. Review assumptions; require sender-constrained tokens if untrusted local peers are in scope.
-- Open WebUI static OAuth support is source-confirmed only. If native flow fails or SDK auth stores secrets insecurely, block. If private ingress requires significant product changes, choose isolated identical image listener with distinct role/lifecycle; no duplicate product/store.
-- Ingestion/workflow source classification is an operator decision. No automatic semantic classifier or DLP guarantee; a cloud-eligible document can contain a misclassified secret. Require explicit feed allowlists and approval before real feeds.
-- Pending full TLD preflight/role review and live experiment: candidate phases are not implementation instructions; worker must not improvise around blockers.
+```text
+changed part def HubRuntime::AuthOAuth
+added part def HubRuntime::TrustZone
+added dependency HubRuntime::dependency(AuthOAuth->TrustZone)
+added dependency HubRuntime::dependency(McpTools->TrustZone)
+added dependency HubRuntime::dependency(ReviewPage->TrustZone)
+added dependency HubRuntime::dependency(TrustZone->Adapters::Persistence)
+added dependency HubRuntime::dependency(WebSession->TrustZone)
+changed part def Operations::Distribution
+added part def Operations::LocalConsumer
+added dependency Operations::dependency(LocalConsumer->HubRuntime::AuthOAuth)
+added dependency Operations::dependency(LocalConsumer->HubRuntime::McpTools)
+sysml: ok (28 elements)
+```
 
-## 7. Candidate implementation work packages (for native make-plan completion)
+## 4. ADRs
 
-Sequential by default, split further to TLD S/M sizing after inventory. No runtime work now. Every package uses the existing full tests and ruff; targeted tests named here are existing anchors or proposed new files, not evidence that tests passed.
+Not used in this repository.
 
-| Package | Source scope and intended result | Test/stop gate |
-|---|---|---|
-| P1 classification/schema | config.py, setup/postgres.py, setup/governance.py, migration 0026, group admin/panel config validation: restrictive defaults, explicit inventory, sync | test_governance_rls.py, test_rls_policies.py; migration from 0025, config mismatch, all existing groups local. Stop on implicit widening. |
-| P2 effective caller/RLS | auth/claims.py, auth/bearer.py, db/caller_tx.py, shared trust resolver, migrations and RLS/definers; filter both Caller and SQL | test_two_users_oauth_search.py, test_rls_tables.py, new test_confidentiality_rls.py; AC01/02/07. Stop if a role bypasses. |
-| P3 private OAuth | oauth/provider.py, oauth/store.py, oauth/routes.py, oauth/flow.py, auth/middleware.py and next migration(s); static client provisioning, verified resource, client revocation/refresh; split into registration and token phases | test_oauth_http_security.py, test_oauth_provider_db.py, test_oauth_flow_db.py, test_oauth_store.py; AC06. Stop if proof absent. |
-| P4 isolated ingress | app.py, settings.py, deps.py, auth/hostguard.py, distribution/config.py, render.py, bundle/compose.yaml, deployment example; split into app and distribution phases; explicit public/private profile and issuer/resource, private UI/reader routing | test_consumers_openwebui.py, new test_private_ingress.py; AC05/12; no public route or second job runner. |
-| P5 dataset and metadata | datasets/ddl.py, catalog.py, query.py, tools/datasets.py, tools/docs.py, tools/catalog.py, tools/labels.py, datasets/bi.py, SQL migrations; split schema/BI, query/metadata, refs/mirror phases | test_dataset_ddl.py, test_dataset_bi.py, test_dataset_history.py, test_dataset_query.py, test_dataset_get_doc.py, test_dataset_mirror.py, new canary matrix; AC03/04/08. |
-| P6 reader, review, admin | web/guard.py, web/routes.py, web/content.py, web/reads.py, web/reviews.py, review/service.py, read/app.py, links.py, panel auth/read routes, API contracts/UI where needed; separate reader and privileged review phases | test_read_page.py, test_reader_definers.py, test_panel_reads.py, new cross-zone REST/original tests; AC04/05/08. |
-| P7 keys and ingestion | auth/keys.py, keys_cli.py, ingest/upload.py, policy/engine.py, tools/sync.py, tools/rows.py, tools/records.py, admin/move.py, policy/store.py, SQL definers; split by keys/uploads and write/lifecycle | test_governance_rls.py, test_dataset_rows.py; new scoped key/cross-class and source-list tests; AC08/09/12. |
-| P8 privacy & integrated matrix | usage.py, tools/usage.py, jobs/usage.py, mcp/audit.py, mcp/errors.py, metrics.py, search/cursor.py, web/cursor.py, tools/docs.py, deployment logs; split usage migration and cursor/audit tests; test all registered read surfaces | test_usage_rls.py, test_usage_logging.py, test_tool_usage.py, test_consumers_openwebui.py; AC03/07/10, all synthetic canaries; preserve non-content metrics. |
-| P9 deployment/consumer acceptance | guide and reproducible disposable profile + manual test harness for native Open WebUI, private DNS/TLS, egress, no fallback/history leakage, regression; no actual changes on live pilot | AC11/12; canary capture and mock sink evidence, owner signs gate. |
-| P10 retirement | archive validated OpenSpec/SysML changes, docs/architecture/design.md, ai-consumption.md, guides/open-webui.md, deployment.md, shared-host.md, governance.md, runbook-identity.md, runbook.md, feeds.md, reference/configuration.md, distribution.md, README/docs index and CHANGELOG Unreleased; generated architecture docs via TLD only | AC13, spec/sysml/docs-index/deviations checks; independent security review and full CI. |
+## 5. Manual steps
 
-Expected native manifest header: plan_slug kh-confidentiality; feature_branch feature/kh-confidentiality; tracking_issue 128; manifest_version 2; spec_change and sysml_change kh-confidentiality; max_parallel 1; manual_before native compatibility/owner decision; manual_after disposable E2E and cutover checks. Deliberately no runnable YAML manifest in this draft until preflight resolves compatibility, scopes and validators. After each implementation phase: `.venv/bin/python -m ruff check .`, `.venv/bin/python -m pytest -q -m unit`, targeted integration tests; final `.venv/bin/python -m pytest -q`, `npm --prefix web run verify` if UI changes, TLD deviations, docs-index, OpenSpec and SysML checks and render. Protected release workflow/profile not edited. No new release or version heading in plan.
+Nothing is needed before implementation.
 
-## References
+**ma1: Release and prepare the private name (about 1 hour).**
 
-- [Issue #128](https://github.com/tkcs-lab/knowledge-hub/issues/128); [#116](https://github.com/tkcs-lab/knowledge-hub/issues/116); [#129](https://github.com/tkcs-lab/knowledge-hub/issues/129).
-- [AI consumption architecture at reviewed main](https://github.com/tkcs-lab/knowledge-hub/blob/9aa63c41b6c11f4f43ae9aaf816237d3d044370a/docs/architecture/ai-consumption.md), [TLD profile](https://github.com/tkcs-lab/knowledge-hub/blob/9aa63c41b6c11f4f43ae9aaf816237d3d044370a/.tld/toolkit.yaml), [prior plan format #121](https://github.com/tkcs-lab/knowledge-hub/blob/9aa63c41b6c11f4f43ae9aaf816237d3d044370a/docs/plans/121/plan.md), [make-plan playbook](https://github.com/tkcs-lab/tkcs-lab-devflow/blob/main/playbooks/make-plan.md).
-- [Open WebUI v0.14.3 OAuth source](https://github.com/open-webui/open-webui/blob/v0.14.3/backend/open_webui/utils/oauth.py#L708-L765).
-- Operator-provided Knowledge-Hub-Setup-Runbook-v0.11.0-r4.md; sections 12, 16, 17. Deployment claims are operator evidence; no live host access, protocol execution, test run, CI or native TLD review was performed here.
+1. Release the version with this change with `/tld:release`.
+2. Choose a private DNS name, for example `kb-local.<your domain>`, that resolves only on your private network, and give your private reverse proxy a certificate for it.
+3. In [Google Cloud Credentials](https://console.cloud.google.com/apis/credentials), open the hub's OAuth client and add `https://<private name>/oauth/callback`, `https://<private name>/auth/callback` and `https://<private name>/read/callback` as authorised redirect URIs.
+4. Report: `ma1: pass` with the name.
+
+**ma2: Start the local instance (about 30 minutes).**
+
+1. In the install directory, `khctl upgrade <version>`.
+2. Add the `local:` block of 3.6 to `deployment.yaml` with `enabled: true`, your port and `public_url`.
+3. `khctl setup`, then `khctl status`: every line is `ok`.
+4. Point your private proxy at `127.0.0.1:8082`, and check that the name does not resolve or answer from outside your network.
+5. Report: `ma2: pass` or the failing status line.
+
+**ma3: Deploy the isolated Open WebUI (about 1 hour).** Follow [the guide](https://github.com/tkcs-lab/knowledge-hub/blob/feature/kh-confidentiality/docs/guides/local-confidential.md): register the client with `kh client create`, store the secret file, start the profile, add the MCP connection with "OAuth 2.1 (static)", turn off Direct Connections and user tool servers in the admin settings, and run `check.sh`. Report: `ma3: pass` or the output of `check.sh`.
+
+**ma4: Release gate, then mark real groups (about 1 hour).**
+
+1. Add a synthetic group `canary` with `local_only: true` and two test people, run `khctl setup`, and ingest a canary document through the private address.
+2. In the local Open WebUI with a local model, the member finds it and the non-member does not; the citation opens in the private reader.
+3. In Claude on the public connector, neither finds it by search, id or listing.
+4. Stop Ollama: the chat errors and nothing is sent elsewhere (`check.sh` again, and your gateway log).
+5. On the Ollama host, turn off Ollama's cloud-backed models and confirm no cloud model is listed.
+6. Only then set `local_only: true` on real groups and run `khctl setup`.
+7. Report: `ma4: pass`, or the step that failed. A failure means: do not mark real groups.
+
+## 6. Risks and open questions
+
+- The hub proves the client and the path, not the model behind them. A trusted but misconfigured consumer can leak.
+- An Ollama host that offers cloud models defeats the gateway; ma4 step 5 covers it, and its setting is not verified here.
+- A stolen token works inside the private network until it expires or is revoked.
+- The public process holds `kh_indexer` and object-store credentials and indexes local-only text: a compromise there exposes everything.
+- Public panel and review traffic passes the public TLS proxy; the panel masks content, admins still see counts.
+- With the HTTP embedding provider, removing a mark from `kh.yaml` re-allows remote embedding before `--declassify` is run (the bundle always uses Ollama).
+- Membership can lag by the directory sync interval, and falls back to static members after 6 hours of stale data.
+- Rate limits and read budgets are per process.
+- `kh.yaml` that fails validation keeps the old configuration, so a new mark may not apply until fixed; `khctl setup` shows the error.
+- Rollback: `khctl rollback` restores the pre-upgrade backup, which has no local-only data handling; content ingested as local-only since then is lost with the restore, and what existed before is served publicly again. An older image started by hand refuses both the key and the new migrations.
+- A worker finding that a `clients`-list or existing test depends on unknown groups staying in `kh.audiences` stops with status=blocked.
+- Early warnings: the live Open WebUI test needs an adapter, or a canary test needs a per-route exception. Either one means: stop and re-plan.
+
+## Implementation manifest
+
+```yaml
+manifest_version: 2
+plan_slug: kh-confidentiality
+feature_branch: feature/kh-confidentiality
+tracking_issue: 128
+spec_change: kh-confidentiality
+sysml_change: kh-confidentiality
+max_parallel: 2
+manual_before: []
+manual_after:
+  - id: ma1-release-and-private-name
+    title: Release, choose the private name with a certificate, and add its three redirect URIs at Google
+    why: the release environment approval, private DNS and the identity provider console are yours alone
+  - id: ma2-start-local-instance
+    title: Upgrade, enable the local block, run khctl setup and publish the listener on the private network only
+    why: it changes your host and your private proxy
+  - id: ma3-deploy-local-open-webui
+    title: Register the local client, deploy the isolated Open WebUI and run check.sh
+    why: it needs your host, your Ollama and the client secret
+  - id: ma4-release-gate-and-mark-groups
+    title: Run the canary test with a real local model, then mark the real groups local-only
+    why: only your deployment has Open WebUI, Ollama and Claude together, and marking real groups is your decision
+verify_after_merge:
+  - .venv/bin/python -m pytest -q -m unit
+final_checks:
+  - "`tld plan deviations check --file docs/plans/128/deviations.md --plan docs/plans/128/plan.md --all` exits 0"
+  - "CHANGELOG.md has entries under ## [Unreleased] and no new version heading"
+  - "`tld ops docs-index check --profile .tld/toolkit.yaml` exits 0"
+  - "`tld ops spec validate --profile .tld/toolkit.yaml` exits 0 and openspec/changes/kh-confidentiality does not exist"
+  - "`tld ops sysml check --profile .tld/toolkit.yaml` exits 0 and sysml/changes/kh-confidentiality does not exist"
+phases:
+  - id: p1-zone-config
+    title: "The local_only flag, the served-group rule and the zone settings"
+    depends_on: []
+    complexity: S
+    touches:
+      - src/knowledge_hub/config.py
+      - src/knowledge_hub/settings.py
+      - src/knowledge_hub/auth/claims.py
+      - tests/unit/test_config.py
+      - tests/unit/test_settings.py
+    edit:
+      - src/knowledge_hub/config.py
+      - src/knowledge_hub/settings.py
+      - src/knowledge_hub/auth/claims.py
+      - tests/unit/test_config.py
+      - tests/unit/test_settings.py
+    read: []
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md section 3.1
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      1. config.py: `GroupConfig.local_only: bool = False`; `KhConfig.is_served(name: str, zone: str) -> bool` (active, and not local_only or zone == "local") and `KhConfig.split_served(names, zone) -> tuple[frozenset[str], frozenset[str]]` returning (served, withheld), where withheld are the active local_only names the zone removed. Give `audiences_for_email` a `zone: str = "public"` argument that filters with is_served. Do not change is_active or active_groups.
+      2. config.py validation: a policy whose audience group is not local_only may not have a local_only approver group: `policy <name>: a local-only group cannot approve for a public group`.
+      3. settings.py: `trust_zone: Literal["public","local"] = "public"`, `workers: bool = True`. In zone local, `oauth_dcr` must be false in every env (`KH_TRUST_ZONE=local needs KH_OAUTH_DCR=false`) and OAuth must be configured unless env is dev or test (`KH_TRUST_ZONE=local needs OAuth`).
+      4. auth/claims.py: `Caller.zone: str = "public"`, `Caller.withheld: frozenset[str] = frozenset()`.
+      Do not put the zone into KhConfig: config_watch digests that model.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/unit/test_config.py proves the default, that unknown group keys are still refused, is_served and split_served for both zones and an archived group, and the approver rule both ways"
+      - "tests/unit/test_settings.py proves the two startup errors and the defaults"
+  - id: p2-zone-database
+    title: "Migration 0026: database zone backstop and move tombstones"
+    depends_on: [p1-zone-config]
+    complexity: M
+    touches:
+      - src/knowledge_hub/migrations/0026_trust_zone.sql
+      - tests/integration/test_migration_0026.py
+      - tests/integration/test_migrate_runner.py
+      - tests/integration/test_migration_0017.py
+      - tests/integration/test_schema_tables.py
+      - tests/integration/test_rls_policies.py
+    edit:
+      - src/knowledge_hub/migrations/0026_trust_zone.sql
+      - tests/integration/test_migration_0026.py
+      - tests/integration/test_migrate_runner.py
+      - tests/integration/test_migration_0017.py
+      - tests/integration/test_schema_tables.py
+      - tests/integration/test_rls_policies.py
+    read:
+      - src/knowledge_hub/migrations/0005_move_record.sql
+      - src/knowledge_hub/migrations/0013_publish_definers.sql
+      - src/knowledge_hub/migrations/0016_admin_definers.sql
+      - src/knowledge_hub/migrations/0020_submit_processing.sql
+      - src/knowledge_hub/migrations/0021_rendition_definers.sql
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+      - run: ".venv/bin/python -m pytest -q"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md sections 3.3 and 3.4
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      1. `kh.groups.local_only boolean NOT NULL DEFAULT false`.
+      2. `kh.zone_audiences(p_audiences text, p_zone text) RETURNS text` (SQL, STABLE, SECURITY DEFINER, search_path kh, pg_temp): comma list of the names that exist in kh.groups and are not local_only, or all existing ones when p_zone = 'local'; '' (never NULL) when none is left. `kh.zone_allows(p_audience text) RETURNS boolean` (same attributes): the group exists and (not local_only or current_setting('kh.zone', true) = 'local'). Revoke both from PUBLIC, grant to kh_app and kh_review.
+      3. CREATE OR REPLACE kh.pending_for_reviewer, kh.revision_view and kh.revision_for_decision from their latest bodies, adding `kh.zone_allows(d.audience)` (revision_for_decision raises its existing not-found when false). kh.bi_group() returns NULL for a local_only group.
+      4. Table kh.document_moves(audience, source, source_ref, moved_at; primary key of the first three), FORCE RLS with a kh_migrator policy, like kh.record_moves.
+      5. CREATE OR REPLACE kh.move_document (from 0016): a local_only source adds `"declassify": true` to the audit detail; a local_only target inserts the tombstone (p_from, source, source_ref) and sets the document's pending revisions to 'retired'; a target that is not local_only deletes a tombstone for (p_to, source, source_ref).
+      6. CREATE OR REPLACE kh.submit_revision (copy the whole latest body, 0020): when no document exists for (pol.audience, source, source_ref) and a tombstone does, raise 'document was moved' with ERRCODE P0K12. The sync tool reports P0K12 as withdrawn; leave that.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/integration/test_migration_0026.py proves: zone_audiences and zone_allows for zone public, unset, LOCAL and local; the three review definers return nothing for a local-only document outside zone local even with a public approver group; kh.bi_group is NULL; a move into a local-only group blocks submit_revision for the old policy and retires pending revisions; a move out records declassify"
+      - "tests/integration/test_rls_policies.py lists the new definers and kh.document_moves"
+  - id: p3-zone-setup
+    title: "Setup applies the mark, declassify, and the dataset rules"
+    depends_on: [p2-zone-database]
+    complexity: M
+    touches:
+      - src/knowledge_hub/setup/postgres.py
+      - src/knowledge_hub/setup/cli.py
+      - src/knowledge_hub/distribution/cli.py
+      - src/knowledge_hub/datasets/ddl.py
+      - tests/integration/test_setup_postgres.py
+      - tests/integration/test_dataset_ddl.py
+      - tests/unit/test_setup_cli.py
+      - tests/unit/test_distribution_cli.py
+    edit:
+      - src/knowledge_hub/setup/postgres.py
+      - src/knowledge_hub/setup/cli.py
+      - src/knowledge_hub/distribution/cli.py
+      - src/knowledge_hub/datasets/ddl.py
+      - tests/integration/test_setup_postgres.py
+      - tests/integration/test_dataset_ddl.py
+      - tests/unit/test_setup_cli.py
+      - tests/unit/test_distribution_cli.py
+    read:
+      - src/knowledge_hub/setup/steps.py
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+      - run: ".venv/bin/python -m pytest -q"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md sections 3.3 and 3.4
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      1. setup/postgres.py groups step: write local_only from the config, all group updates in one transaction. In plan mode a missing column reads as false. A flag true in the database and false in the config stays true and yields the `!` change `group <g> stays local-only: run khctl setup --declassify <g>` (the run then exits 2).
+      2. `--declassify GROUP` (repeatable) on `kh setup apply` (setup/cli.py) and on `kh distribution setup` (distribution/cli.py), passed to the step.
+      3. Marking fails, naming the dataset, when a dataset would mix local-only and other groups or a ref column would point from a non-local to a local-only dataset.
+      4. datasets/ddl.py: the same two rules on create, set audiences and column changes (`DatasetError`).
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/integration/test_setup_postgres.py proves marking, the `!` line, --declassify and the mixed-dataset refusal (scenarios: Marking is applied by setup, Unmarking needs declassify)"
+      - "tests/integration/test_dataset_ddl.py proves both rules (scenario: Mixed dataset refused)"
+  - id: p4-zone-callers
+    title: "Every caller is resolved with the zone"
+    depends_on: [p2-zone-database]
+    complexity: M
+    touches:
+      - src/knowledge_hub/oauth/provider.py
+      - src/knowledge_hub/oauth/flow.py
+      - src/knowledge_hub/auth/middleware.py
+      - src/knowledge_hub/auth/bearer.py
+      - src/knowledge_hub/auth/keys.py
+      - src/knowledge_hub/ingest/upload.py
+      - src/knowledge_hub/web/people.py
+      - src/knowledge_hub/web/guard.py
+      - src/knowledge_hub/web/session.py
+      - src/knowledge_hub/read/app.py
+      - src/knowledge_hub/deps.py
+      - tests/support/oauth_app.py
+      - tests/unit/_web_fakes.py
+      - tests/unit/test_web_people.py
+      - tests/unit/test_oauth_flow.py
+      - tests/integration/test_oauth_flow_db.py
+      - tests/unit/test_bearer_middleware.py
+      - tests/unit/test_catalog.py
+      - tests/integration/test_trust_zone.py
+    edit:
+      - src/knowledge_hub/oauth/provider.py
+      - src/knowledge_hub/oauth/flow.py
+      - src/knowledge_hub/auth/middleware.py
+      - src/knowledge_hub/auth/bearer.py
+      - src/knowledge_hub/auth/keys.py
+      - src/knowledge_hub/ingest/upload.py
+      - src/knowledge_hub/web/people.py
+      - src/knowledge_hub/web/guard.py
+      - src/knowledge_hub/web/session.py
+      - src/knowledge_hub/read/app.py
+      - src/knowledge_hub/deps.py
+      - tests/support/oauth_app.py
+      - tests/unit/_web_fakes.py
+      - tests/unit/test_web_people.py
+      - tests/unit/test_oauth_flow.py
+      - tests/integration/test_oauth_flow_db.py
+      - tests/unit/test_bearer_middleware.py
+      - tests/unit/test_catalog.py
+      - tests/integration/test_trust_zone.py
+    read:
+      - src/knowledge_hub/config.py
+      - src/knowledge_hub/auth/claims.py
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+      - run: ".venv/bin/python -m pytest -q"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md sections 3.1 and 3.3
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      1. Every place that computes a caller's or approver's groups uses `config.split_served(..., zone)` or `is_served`, instead of is_active: provider.py, flow.py, middleware.py, bearer.py, keys.py, web/people.py (groups and approver_groups), read/app.py. Every Caller built there and in web/guard.py and web/session.py gets `zone` and `withheld`.
+      2. Signatures: `verify_key(pool, config, text, zone="public")`, `BearerResolver(..., zone="public")`; ingest/upload.py passes `self.settings.trust_zone`; deps.py passes `settings.trust_zone` to what it builds. A key of a withheld group gets the same 401 as an unknown key.
+      3. tests/support/oauth_app.py: let booted_stack and OAuthStack take the public URL, the resource and the scope (today hard-coded), with the present values as defaults, so a second app can run over the same database.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/integration/test_trust_zone.py proves with a public and a local app over one database, using hub keys and the browser session (not dynamic registration): the public app gives a local-only group to nobody, the local app gives it to its members only (scenarios: Public instance serves no local-only group, Non-member gets nothing, Key of a local-only group is refused publicly)"
+  - id: p5-zone-transactions
+    title: "Transactions, review, listings, embeddings and the command line obey the zone"
+    depends_on: [p4-zone-callers]
+    complexity: M
+    touches:
+      - src/knowledge_hub/db/caller_tx.py
+      - src/knowledge_hub/review/auth.py
+      - src/knowledge_hub/review/service.py
+      - src/knowledge_hub/tools/catalog.py
+      - src/knowledge_hub/embed/factory.py
+      - src/knowledge_hub/deps.py
+      - src/knowledge_hub/admin/move_cmd.py
+      - src/knowledge_hub/admin/records_cmd.py
+      - src/knowledge_hub/admin/eval_cmd.py
+      - src/knowledge_hub/datasets/importer.py
+      - tests/unit/test_embed_providers.py
+      - tests/unit/test_catalog.py
+      - tests/integration/test_trust_zone.py
+    edit:
+      - src/knowledge_hub/db/caller_tx.py
+      - src/knowledge_hub/review/auth.py
+      - src/knowledge_hub/review/service.py
+      - src/knowledge_hub/tools/catalog.py
+      - src/knowledge_hub/embed/factory.py
+      - src/knowledge_hub/deps.py
+      - src/knowledge_hub/admin/move_cmd.py
+      - src/knowledge_hub/admin/records_cmd.py
+      - src/knowledge_hub/admin/eval_cmd.py
+      - src/knowledge_hub/datasets/importer.py
+      - tests/unit/test_embed_providers.py
+      - tests/unit/test_catalog.py
+      - tests/integration/test_trust_zone.py
+    read:
+      - src/knowledge_hub/config.py
+      - src/knowledge_hub/auth/claims.py
+      - tests/unit/_web_fakes.py
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+      - run: ".venv/bin/python -m pytest -q"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md sections 3.1 and 3.3
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      1. db/caller_tx.py and review/auth.py review_tx: `set_config('kh.audiences', kh.zone_audiences(<list>, <zone>), true)` and `set_config('kh.zone', <zone>, true)`.
+      2. review/auth.py approver_groups uses is_served; review/service.py: every approver check also requires is_served(document audience, zone).
+      3. tools/catalog.py `build_groups(config, membership, caller=None, zone="public")`: a local_only group is listed only in the local zone and only to a caller who holds it.
+      4. `make_embedder(settings, config: KhConfig | None = None)`: with a config the http provider's allowed audiences never include a local_only group. deps.py passes the config; eval_cmd passes `load_config(settings.config_file)` when that is set.
+      5. The command-line callers in admin/move_cmd.py, records_cmd.py, eval_cmd.py and datasets/importer.py build `zone="local"`.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/integration/test_trust_zone.py also proves the review routes and kh.audiences under each zone (scenarios: Missing zone counts as public, Review queue hides local-only proposals)"
+      - "tests/unit/test_embed_providers.py proves the http provider refuses a local-only audience (scenario: Remote embedding never receives local-only text)"
+      - "the model part HubRuntime::TrustZone of sysml/changes/kh-confidentiality matches the built zone rule; record any difference as a deviation"
+  - id: p6-local-clients
+    title: "Registered confidential OAuth clients bound to the local zone"
+    depends_on: [p5-zone-transactions]
+    complexity: M
+    touches:
+      - src/knowledge_hub/migrations/0027_oauth_local_clients.sql
+      - src/knowledge_hub/oauth/store.py
+      - src/knowledge_hub/oauth/provider.py
+      - src/knowledge_hub/oauth/routes.py
+      - src/knowledge_hub/oauth/flow.py
+      - src/knowledge_hub/oauth/client_auth.py
+      - tests/support/oauth_app.py
+      - tests/integration/test_local_clients.py
+      - tests/integration/test_migration_0006.py
+      - tests/integration/test_oauth_store.py
+      - tests/integration/test_oauth_flow_db.py
+      - tests/integration/test_oauth_provider_db.py
+      - tests/unit/test_oauth_flow.py
+      - tests/unit/test_oauth_routes.py
+      - tests/unit/test_oauth_provider.py
+      - tests/integration/test_migrate_runner.py
+      - tests/integration/test_migration_0017.py
+      - tests/integration/test_schema_tables.py
+      - tests/integration/test_rls_policies.py
+    edit:
+      - src/knowledge_hub/migrations/0027_oauth_local_clients.sql
+      - src/knowledge_hub/oauth/store.py
+      - src/knowledge_hub/oauth/provider.py
+      - src/knowledge_hub/oauth/routes.py
+      - src/knowledge_hub/oauth/flow.py
+      - src/knowledge_hub/oauth/client_auth.py
+      - tests/support/oauth_app.py
+      - tests/integration/test_local_clients.py
+      - tests/integration/test_migration_0006.py
+      - tests/integration/test_oauth_store.py
+      - tests/integration/test_oauth_flow_db.py
+      - tests/integration/test_oauth_provider_db.py
+      - tests/unit/test_oauth_flow.py
+      - tests/unit/test_oauth_routes.py
+      - tests/unit/test_oauth_provider.py
+      - tests/integration/test_migrate_runner.py
+      - tests/integration/test_migration_0017.py
+      - tests/integration/test_schema_tables.py
+      - tests/integration/test_rls_policies.py
+    read:
+      - src/knowledge_hub/migrations/0006_identity.sql
+      - src/knowledge_hub/migrations/0025_oauth_client_host.sql
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+      - run: ".venv/bin/python -m pytest -q"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md sections 3.5 and 3.9
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      1. 0027: kh.oauth_clients gains zone text NOT NULL DEFAULT 'public', registered_by text, secret_sha256 text. New functions (the old ones stay for the previous release, as 0025 did): `kh.oauth_client_get_v2(p_id text, p_zone text) RETURNS TABLE(info jsonb, registered boolean, secret_sha256 text)` and `kh.oauth_token_get_v3(p_token bytea, p_kind text, p_zone text)` shaped like the current token getter and also requiring the client's zone. CREATE OR REPLACE kh.oauth_client_put: forces zone 'public', and BOTH its own delete of never-authorised clients and the client limit skip registered_by IS NOT NULL; kh.oauth_purge skips them too.
+      2. The zone is passed on each call from `settings.trust_zone` (provider and flow); deps.py does not change.
+      3. oauth/client_auth.py: `HashedSecretAuthenticator(ClientAuthenticator)`: client_secret_post only; SHA-256 of the presented secret against the digest from oauth_client_get_v2 with hmac.compare_digest; no digest means refused.
+      4. oauth/routes.py: in zone local build /token and /revoke with that authenticator (wrap TokenHandler and RevocationHandler as mcp create_auth_routes does) and advertise client_secret_post; the public zone is unchanged.
+      5. provider.py and flow.py skip the redirect allowlist for a registered client (the SDK enforces its exact URI); flow looks the client up by the pending row's client_id.
+      6. A registered client's info keys: client_id, client_name, redirect_uris, token_endpoint_auth_method "client_secret_post", grant_types ["authorization_code","refresh_token"], response_types ["code"], scope "kh:read".
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/integration/test_local_clients.py proves: sign-in, exchange and refresh with the secret (scenarios: Registered client signs in, Local instance serves members); wrong and missing secret give 401 (scenario: Wrong secret); a DCR client is unknown locally and a local client publicly (scenario: Clients do not cross zones); /register is 404 locally; a public token is refused locally (scenario: Token from the other zone); a registered, never-authorised client older than an hour survives a public registration and the purge (scenario: Registered client is not purged)"
+      - "tests/unit/test_oauth_routes.py and tests/unit/test_oauth_provider.py still prove the public behaviour (scenarios: Metadata fetch, Loopback any port, Lookalike host, Wrong resource, Upstream redirect)"
+  - id: p7-client-cli
+    title: "kh client create, list, rotate and revoke"
+    depends_on: [p6-local-clients]
+    complexity: S
+    touches:
+      - src/knowledge_hub/admin/client_cmd.py
+      - src/knowledge_hub/cli.py
+      - tests/unit/test_client_cmd.py
+      - tests/integration/test_client_cmd_db.py
+    edit:
+      - src/knowledge_hub/admin/client_cmd.py
+      - src/knowledge_hub/cli.py
+      - tests/unit/test_client_cmd.py
+      - tests/integration/test_client_cmd_db.py
+    read:
+      - src/knowledge_hub/auth/keys_cli.py
+      - src/knowledge_hub/oauth/store.py
+      - src/knowledge_hub/migrations/0027_oauth_local_clients.sql
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+      - run: ".venv/bin/python -m pytest -q"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md section 3.5
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      Like auth/keys_cli.py (migrator DSN). `kh client create --name N --redirect-uri URI --out FILE [--by EMAIL] --config kh.yaml` inserts client id `khc_<hex>`, zone local, registered_by (--by or the OS user), secret_sha256 and the info keys of 0027's client shape (scope kh:read, client_secret_post). The URI must be https without userinfo or fragment. --out is required; open it with O_CREAT|O_EXCL, mode 0600, and refuse with `client: <file> exists`; print `shown once: store it as a secret`. `list [--json]` never shows a secret or digest. `rotate ID --out FILE` and `revoke ID` delete every token of the client. Audit events client_create, client_rotate, client_revoke.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/unit/test_client_cmd.py and tests/integration/test_client_cmd_db.py prove the file mode, that only the digest is stored, that rotate and revoke end tokens, and the audit events (scenarios: Client is registered by an administrator, Rotation ends tokens)"
+  - id: p8-move-and-audit
+    title: "Declassifying move and zone fields in the audit line"
+    depends_on: [p5-zone-transactions]
+    complexity: S
+    touches:
+      - src/knowledge_hub/admin/move.py
+      - src/knowledge_hub/admin/move_cmd.py
+      - src/knowledge_hub/mcp/audit.py
+      - tests/unit/test_admin_move_cmd.py
+      - tests/unit/test_audit.py
+      - tests/integration/test_admin_move_doc.py
+      - tests/integration/test_admin_move_record.py
+    edit:
+      - src/knowledge_hub/admin/move.py
+      - src/knowledge_hub/admin/move_cmd.py
+      - src/knowledge_hub/mcp/audit.py
+      - tests/unit/test_admin_move_cmd.py
+      - tests/unit/test_audit.py
+      - tests/integration/test_admin_move_doc.py
+      - tests/integration/test_admin_move_record.py
+    read: []
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+      - run: ".venv/bin/python -m pytest -q"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md sections 3.3 and 3.4
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      1. `kh move` gets `--declassify`. A move from a group that is local_only in kh.yaml OR in kh.groups to one that is not is refused without it: `move: <from> is local-only; add --declassify`. A record move's audit detail says declassify true (documents get it from kh.move_document). The panel does not pass the flag.
+      2. mcp/audit.py write_line adds `zone` and `withheld` (sorted group names).
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/integration/test_admin_move_doc.py and tests/integration/test_admin_move_record.py prove refusal and success (scenarios: Move out of a local-only group needs declassify, Document move keeps its id) and that the old key cannot recreate a moved document (scenario: Old feed cannot republish a moved document)"
+      - "tests/unit/test_audit.py proves the two fields (scenario: Audit names the zone)"
+  - id: p9-panel-visibility
+    title: "The panel shows the flag and masks local-only content"
+    depends_on: [p3-zone-setup]
+    complexity: M
+    touches:
+      - src/knowledge_hub/panel/api_read.py
+      - src/knowledge_hub/panel/masking.py
+      - src/knowledge_hub/api/admin_models.py
+      - web/openapi-admin.json
+      - web/src/shared/api/admin-schema.d.ts
+      - web/src/shared/mocks/admin/directory.ts
+      - web/src/admin/pages/Groups.tsx
+      - web/src/admin/pages/Groups.test.tsx
+      - tests/unit/test_panel_read_api.py
+      - tests/unit/test_admin_api_contract.py
+      - tests/integration/test_panel_reads.py
+    edit:
+      - src/knowledge_hub/panel/api_read.py
+      - src/knowledge_hub/panel/masking.py
+      - src/knowledge_hub/api/admin_models.py
+      - web/openapi-admin.json
+      - web/src/shared/api/admin-schema.d.ts
+      - web/src/shared/mocks/admin/directory.ts
+      - web/src/admin/pages/Groups.tsx
+      - web/src/admin/pages/Groups.test.tsx
+      - tests/unit/test_panel_read_api.py
+      - tests/unit/test_admin_api_contract.py
+      - tests/integration/test_panel_reads.py
+    read:
+      - src/knowledge_hub/api/openapi.py
+      - src/knowledge_hub/panel/stats.py
+      - src/knowledge_hub/panel/health.py
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+      - run: ".venv/bin/python -m pytest -q"
+      - run: "npm --prefix web run verify"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md section 3.3 (Panel)
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      1. panel/masking.py: `async local_groups(pool, config) -> frozenset[str]` (local_only in kh.yaml or in kh.groups) and `mask(value, audiences, local) -> value or "(local only)"`. Apply them in panel/api_read.py to the answers it returns (stats.py stays as it is): rendition and usage titles, dataset titles, descriptions and column labels, converter diagnostics, job last_error (masked when any group is local-only).
+      2. Group answers gain `local_only` (kh.yaml) and `local_only_applied` (database). Regenerate web/openapi-admin.json with `kh api openapi --which admin` and the types with `npm --prefix web run gen:api`.
+      3. Groups.tsx: a `Local only` badge, and `Not applied yet` when the two differ.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/integration/test_panel_reads.py proves that no canary title, description, diagnostic or error of a local-only group appears in any admin read (scenario: Panel masks local-only content)"
+      - "npm --prefix web run verify passes (scenario: Panel shows the classification)"
+  - id: p10-local-instance
+    title: "Worker switch and the local block of the deployment configuration"
+    depends_on: [p6-local-clients]
+    complexity: M
+    touches:
+      - src/knowledge_hub/deps.py
+      - src/knowledge_hub/distribution/config.py
+      - src/knowledge_hub/distribution/render.py
+      - src/knowledge_hub/distribution/status.py
+      - tests/unit/test_distribution_config.py
+      - tests/unit/test_distribution_render.py
+      - tests/unit/test_distribution_status.py
+      - tests/unit/test_wiring_workers.py
+    edit:
+      - src/knowledge_hub/deps.py
+      - src/knowledge_hub/distribution/config.py
+      - src/knowledge_hub/distribution/render.py
+      - src/knowledge_hub/distribution/status.py
+      - tests/unit/test_distribution_config.py
+      - tests/unit/test_distribution_render.py
+      - tests/unit/test_distribution_status.py
+      - tests/unit/test_wiring_workers.py
+    read:
+      - src/knowledge_hub/app.py
+      - src/knowledge_hub/settings.py
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md section 3.6, docs/reference/distribution.md
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      1. deps.py: with `settings.workers` false build no Worker.
+      2. distribution/config.py: `local: LocalConfig` with exactly the keys of 3.6. Enabled requires hub.oidc; bind_address loopback or private, never unspecified (public_bind does not relax it); port differs from hub and panel; public_url https with a host that differs from hub.public_url and panel.public_url. Error messages name the key.
+      3. render.py: refuse when any kh.yaml group is local_only, embedding.mode is external and local.embedding_is_local is not true (whether or not local is enabled). Always render KH_LOCAL_BIND_ADDRESS (default 127.0.0.1) and KH_LOCAL_PORT (8082) and generated/local.env. Only when enabled: profile `local`, KH_DISTRIBUTION_LOCAL=true, kh_local_session_key in required-secrets.txt, and local.env filled with the hub's app, indexer and review database secrets, S3, cursor key, OIDC, config file, embedding and converter settings, KH_TRUST_ZONE=local, KH_WORKERS=false, KH_OAUTH_DCR=false, KH_OAUTH_SCOPES=kh:read, KH_PUBLIC_URL=local.public_url, KH_ALLOWED_HOSTS including knowledge-hub-local:8080, KH_SESSION_KEY_FILE=/run/secrets/kh_local_session_key.
+      4. status.py: add knowledge-hub-local to KH_SERVICES, and to the expected services when KH_DISTRIBUTION_LOCAL is true.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/unit/test_distribution_config.py and tests/unit/test_distribution_render.py prove each refusal (scenario: Unsafe local settings refused), local.env and the profile, and that no other value changes with local off (scenario: Local instance follows the configuration)"
+      - "tests/unit/test_wiring_workers.py proves no worker with KH_WORKERS=false (scenario: Local instance runs no workers)"
+  - id: p11-bundle
+    title: "The compose service and khctl support"
+    depends_on: [p10-local-instance, p3-zone-setup]
+    complexity: M
+    touches:
+      - src/knowledge_hub/distribution/bundle/compose.yaml
+      - src/knowledge_hub/distribution/bundle/khctl
+      - src/knowledge_hub/distribution/bundle/deployment.example.yaml
+      - tests/support/fake_docker.sh
+      - tests/unit/test_khctl.py
+      - tests/unit/test_khctl_upgrade.py
+      - tests/unit/test_distribution_bundle.py
+    edit:
+      - src/knowledge_hub/distribution/bundle/compose.yaml
+      - src/knowledge_hub/distribution/bundle/khctl
+      - src/knowledge_hub/distribution/bundle/deployment.example.yaml
+      - tests/support/fake_docker.sh
+      - tests/unit/test_khctl.py
+      - tests/unit/test_khctl_upgrade.py
+      - tests/unit/test_distribution_bundle.py
+    read:
+      - src/knowledge_hub/distribution/render.py
+      - src/knowledge_hub/distribution/cli.py
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md sections 3.4 and 3.6
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      1. compose.yaml: service knowledge-hub-local, profile local, image and command as knowledge-hub, env_file ./generated/local.env, port ${KH_LOCAL_BIND_ADDRESS}:${KH_LOCAL_PORT}:8080, networks db, s3, kh, convert, egress, the hub's secrets without pg_kh_migrator and with kh_local_session_key instead of kh_session_key; declare that secret; kh-init mounts it.
+      2. khctl: generate kh_local_session_key (kind token) with the others but keep it out of check_lost_secrets; writers() and stop_writers include the service; `khctl setup --declassify G` (repeatable) passes to `distribution setup`.
+      3. deployment.example.yaml: the local block, disabled, commented.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/unit/test_khctl.py proves setup with local on and off and the --declassify pass-through (scenario: Local service starts only when enabled)"
+      - "tests/unit/test_khctl_upgrade.py proves an upgrade of an install without the new secret succeeds"
+      - "tests/unit/test_distribution_bundle.py proves the service mounts no migrator password"
+  - id: p12-canary-matrix
+    title: "Authorization matrix with canary data"
+    depends_on: [p7-client-cli, p8-move-and-audit, p9-panel-visibility]
+    complexity: M
+    touches:
+      - tests/integration/test_confidential_matrix.py
+    edit:
+      - tests/integration/test_confidential_matrix.py
+    read:
+      - tests/support/oauth_app.py
+      - tests/integration/test_consumers_openwebui.py
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+      - run: ".venv/bin/python -m pytest -q"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md sections 1 and 3.3
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      One database, a public and a local app. A local-only group `vault` with a canary string in a document, a section, an old revision, an uploaded original, a record, a dataset row and title, a saved query, a pending proposal (on a policy whose approver is vault itself) and a usage event; two members (one also in a public group), one non-member, a public DCR client, a registered local client, a hub key of each group. Enumerate from the code, so that a new entry fails until classified: the MCP tool registry, the /api/v1 routes, the review routes, /read and /ingest/upload. Assert the canary, its ids, titles and counts never appear on the public app nor to the non-member, a hidden id answers like an unknown one, and members see it locally. Do not change product code: a failure is status=blocked naming the path that leaked; the orchestrator reopens the phase that owns it.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/integration/test_confidential_matrix.py passes (scenarios: No leak through any tool, Hidden id looks unknown, Citations point at the private address)"
+  - id: p13-consumer-profile
+    title: "Isolated Open WebUI profile, egress check and guide"
+    depends_on: [p11-bundle, p7-client-cli]
+    complexity: M
+    touches:
+      - deploy/open-webui-local/compose.yaml
+      - deploy/open-webui-local/gateway.conf.template
+      - deploy/open-webui-local/env.example
+      - deploy/open-webui-local/check.sh
+      - docs/guides/local-confidential.md
+      - tests/unit/test_local_profile.py
+    edit:
+      - deploy/open-webui-local/compose.yaml
+      - deploy/open-webui-local/gateway.conf.template
+      - deploy/open-webui-local/env.example
+      - deploy/open-webui-local/check.sh
+      - docs/guides/local-confidential.md
+      - tests/unit/test_local_profile.py
+    read:
+      - docs/guides/open-webui.md
+      - docs/guides/deployment.md
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md sections 3.7, 3.8 and 5
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      Write exactly what 3.8 lists: the two services with those image tags and networks, the env file, check.sh with its probe list, and `bash -n` of check.sh asserted by the test. Guide: register the client, the secret file, start, add the MCP server with OAuth 2.1 (static), move n8n feeds to http://knowledge-hub-local:8080, check.sh, the release gate ma4, what the setup does not protect against, secret rotation. Do not research setting names; 3.8 says which are confirmed and the guide must say the same.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tests/unit/test_local_profile.py proves the application is only on an internal network, the gateway forwards to exactly two destinations, the env values of 3.8, and `bash -n check.sh` (scenario: Consumer profile has no other way out)"
+      - "the model part Operations::LocalConsumer of sysml/changes/kh-confidentiality matches the profile; record any difference as a deviation"
+  - id: p14-retirement
+    title: "Documentation, spec and model archive"
+    depends_on: [p12-canary-matrix, p13-consumer-profile]
+    complexity: M
+    touches:
+      - README.md
+      - CHANGELOG.md
+      - docs/README.md
+      - docs/reference/changelog-archive.md
+      - docs/reference/configuration.md
+      - docs/reference/distribution.md
+      - docs/architecture/ai-consumption.md
+      - docs/architecture/design.md
+      - docs/guides/local-confidential.md
+      - docs/guides/deployment.md
+      - docs/guides/open-webui.md
+      - docs/guides/governance.md
+      - docs/guides/feeds.md
+      - docs/guides/embedding.md
+      - docs/guides/runbook.md
+      - docs/guides/runbook-identity.md
+      - docs/architecture.md
+      - docs/architecture.svg
+      - openspec/**
+      - sysml/**
+    edit:
+      - README.md
+      - CHANGELOG.md
+      - docs/README.md
+      - docs/reference/changelog-archive.md
+      - docs/reference/configuration.md
+      - docs/reference/distribution.md
+      - docs/architecture/ai-consumption.md
+      - docs/architecture/design.md
+      - docs/guides/local-confidential.md
+      - docs/guides/deployment.md
+      - docs/guides/open-webui.md
+      - docs/guides/governance.md
+      - docs/guides/feeds.md
+      - docs/guides/embedding.md
+      - docs/guides/runbook.md
+      - docs/guides/runbook-identity.md
+      - docs/architecture.md
+      - docs/architecture.svg
+    read: []
+    verify:
+      - run: ".venv/bin/python -m ruff check ."
+      - run: ".venv/bin/python -m pytest -q -m unit"
+      - run: ".venv/bin/python -m pytest -q"
+    brief: |
+      Read first: README.md, docs/plans/128/plan.md, docs/plans/128/deviations.md, docs/README.md
+      Verify with `.venv/bin/python -m ruff check .` and `.venv/bin/python -m pytest -q`; create the venv as the tld python stack guide says if it is missing. Write the failing tests first.
+      Spec, in this order: (1) reconcile openspec/changes/kh-confidentiality/ with the deviations file; (2) `git diff --quiet $(git merge-base HEAD origin/main) origin/main -- openspec/specs`, else stop with status=blocked; (3) `tld ops spec archive --profile .tld/toolkit.yaml kh-confidentiality`; (4) `tld ops spec validate --profile .tld/toolkit.yaml`, and `grep -rn "TBD" openspec/specs` prints nothing; commit.
+      Model, in this order: (1) reconcile sysml/changes/kh-confidentiality/ with the deviations file; (2) `git diff --quiet $(git merge-base HEAD origin/main) origin/main -- sysml/model`, else stop; (3) `tld ops sysml archive --profile .tld/toolkit.yaml kh-confidentiality` (a `changed since` finding means stop); (4) `tld ops sysml check --profile .tld/toolkit.yaml` and `tld ops sysml render --check --profile .tld/toolkit.yaml`; commit. docs/architecture.md and .svg are only regenerated by these tools.
+      Docs: ai-consumption.md and design.md get the two-zone design and drop "a separate instance is rejected" and "confidential clients are a follow-up"; configuration.md, distribution.md and the guides get local_only, KH_TRUST_ZONE, KH_WORKERS, kh client, feed cut-over, review, BI, embeddings, move, declassify, migration and rollback notes. CHANGELOG.md and configuration.md are at the 400-line limit: move the changelog sections [0.5.1] and older into docs/reference/changelog-archive.md with a link from CHANGELOG.md, then add the Unreleased entry; move configuration.md detail into docs/guides/local-confidential.md. docs/README.md gets rows for the two new docs and any a phase report names. Run `tld ops docs-index check --profile .tld/toolkit.yaml`.
+      Adding new names, migrations, tables, columns or settings attributes to the lists, fakes and stubs of a test in your edit list is expected, not weakening. Stop with status=blocked if a test has to lose an assertion or a file outside your edit list must change (name it).
+    acceptance:
+      - "tld ops spec validate --profile .tld/toolkit.yaml exits 0 and openspec/changes/kh-confidentiality does not exist"
+      - "tld ops sysml check and render --check exit 0 and sysml/changes/kh-confidentiality does not exist"
+      - "tld ops docs-index check --profile .tld/toolkit.yaml exits 0"
+```
