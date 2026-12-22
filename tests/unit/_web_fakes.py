@@ -97,6 +97,7 @@ def make_web(config=None, upstream=None, clock=None, minutes=480, config_file=No
     config = config or make_config()
     settings = SimpleNamespace(
         public_url=PUBLIC,
+        trust_zone="public",
         session_minutes=minutes,
         config_file=config_file,
         read_session_key=lambda: KEY,

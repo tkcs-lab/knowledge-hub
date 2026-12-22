@@ -119,8 +119,10 @@ async def env():
                 audiences_for_email=lambda email, active: frozenset(g for g in holder["groups"] if active(g))
             )
         )
-        config = SimpleNamespace(is_active=lambda g: True)
-        settings = SimpleNamespace(redirect_allowlist_tuple=(REDIRECT, "http://localhost"))
+        config = SimpleNamespace(is_active=lambda g: True, is_served=lambda g, zone: True)
+        settings = SimpleNamespace(
+            redirect_allowlist_tuple=(REDIRECT, "http://localhost"), trust_zone="public"
+        )
         flow = AuthorizationFlow(store, upstream, settings, config, membership, now=lambda: clock[0])
         e = Env(flow, store, app.state.idp, upstream, clock)
         holder["groups"] = e.groups

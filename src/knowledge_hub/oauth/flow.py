@@ -76,7 +76,9 @@ class AuthorizationFlow:
         )
 
     def _has_group(self, email: str) -> bool:
-        return bool(self._membership.current().audiences_for_email(email, self._config.is_active))
+        zone = self._settings.trust_zone
+        current = self._membership.current()
+        return bool(current.audiences_for_email(email, lambda group: self._config.is_served(group, zone)))
 
     # --- upstream callback --------------------------------------------------------------------------------
 

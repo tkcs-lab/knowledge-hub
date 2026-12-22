@@ -40,8 +40,9 @@ def flow(store):
     membership = SimpleNamespace(
         current=lambda: SimpleNamespace(audiences_for_email=lambda e, a: frozenset({"eng"}))
     )
-    settings = SimpleNamespace(redirect_allowlist_tuple=(REDIRECT,))
-    return AuthorizationFlow(store, None, settings, SimpleNamespace(is_active=lambda g: True), membership)
+    settings = SimpleNamespace(redirect_allowlist_tuple=(REDIRECT,), trust_zone="public")
+    config = SimpleNamespace(is_active=lambda g: True, is_served=lambda g, zone: True)
+    return AuthorizationFlow(store, None, settings, config, membership)
 
 
 def migrator(world):

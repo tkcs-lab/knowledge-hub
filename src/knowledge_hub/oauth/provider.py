@@ -242,7 +242,10 @@ class HubAuthProvider:
         if outcome != "ok" or row is None:
             raise invalid  # ``reuse_grace`` changes nothing; ``gone`` has nothing to change
         ttl = self._settings.oauth_refresh_ttl_days * 86400
-        audiences = self._membership.current().audiences_for_email(row.email, self._config.is_active)
+        zone = self._settings.trust_zone
+        audiences = self._membership.current().audiences_for_email(
+            row.email, lambda group: self._config.is_served(group, zone)
+        )
         if not audiences or row.family_started_at.timestamp() + ttl <= self._now():
             await self._store.family_revoke(row.family_id)
             raise invalid
