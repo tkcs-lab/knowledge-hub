@@ -9,7 +9,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-zone-database
 
-- pending
+- review: kh group remove does not yet clear kh.document_moves rows of the removed group, as it does record_moves; handed to p3-zone-setup.
 
 ## p3-zone-setup
 
