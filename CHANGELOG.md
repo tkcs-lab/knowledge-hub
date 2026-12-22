@@ -4,6 +4,12 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- Optional local picture descriptions (issue 130, off by default): `deployment.yaml` `converter.picture_description` (endpoint, model, groups, limits) starts the gate `kh-vlm-gate` (`kh distribution vlm-gate`) on the internal network `vlm`, the only way from the converter to a local vision model; the key is the file `secrets/kh_vlm_api_key` and `khctl status` expects the gate. For the listed groups (`KH_CONVERTER_DESCRIBE_GROUPS`), diagrams and charts in PDF, PowerPoint and image files get a description chunk marked `[AI-generated picture description, unverified]`; native chunks and quality are unchanged. A file with no text of its own is held for review (`ai_only`). No database migration. See [picture descriptions](docs/guides/picture-descriptions.md). Upgrade the hub and the converter of one release together: an older hub refuses the new `deployment.yaml` key, and `khctl rollback` restores the earlier file.
+- `kh reprocess --retry-incomplete` queues again the documents whose picture descriptions failed; it cannot be combined with `--retry-failed`. A reprocess after the feature is turned off restores the earlier text without descriptions (a `superseded` rendition can become active again). Metrics `kh_enrichment_total`, `kh_enrichment_pictures_total`, `kh_enrichment_tokens_total` and `kh_enrichment_seconds`.
+- Search hits carry `ai_generated` and `get_doc` of a processed document carries `ai_generated_content`; the server instructions say that such text is an unverified model observation. The web application shows the badge `AI-generated, unverified` on search hits, the document page and the review page, and explains the reasons `ai_descriptions`, `ai_only` and `enrichment_incomplete`.
+
 ## [0.11.0] - 2026-12-15
 
 ### Breaking
@@ -382,19 +388,13 @@ Breaking release: fresh install only. A database with the old migrations is refu
 - The indexer skips paths with a dot-prefixed segment, so `.forgejo/pull_request_template.md` raises no alert.
 - The PrivacyFence declaration example sets `email_for_visibility: true`.
 
-## [0.1.1] - 2026-11-16
-
-### Changed
-
-- Entity kinds are configurable in `kh.yaml`: each kind names its Grist table, its audiences and an optional label, so the hub is no longer limited to products, components, versions and customers. The old list form keeps working.
-
-## [0.1.0] - 2026-11-15
+## [0.1.1] - 2026-11-16 and [0.1.0] - 2026-11-15
 
 ### Added
 
 - Deployment examples: the release image from GHCR, Ollama with its limits and a one-off model pull, a PrivacyFence upstream declaration, and the install order for a fresh host.
-- MCP tools for agents to search, read, list and follow records, plus write tools for raw ingest and derived notes.
-- Indexer that builds the database from the canonical Git repositories on every Forgejo webhook push.
-- `kh` commands for serving, migrating, rebuilding, checking, recomputing visibility and requeueing embeddings.
-- Row-level security that enforces audience visibility, so a caller never sees or detects records outside their audience.
-- Container image published to GHCR for linux/arm64.
+- MCP tools for agents to search, read, list and follow records, plus write tools for raw ingest and derived notes; Indexer that builds the database from the canonical Git repositories on every Forgejo webhook push; `kh` commands for serving, migrating, rebuilding, checking, recomputing visibility and requeueing embeddings; Row-level security that enforces audience visibility, so a caller never sees or detects records outside their audience; Container image published to GHCR for linux/arm64.
+
+### Changed
+
+- Entity kinds are configurable in `kh.yaml`: each kind names its Grist table, its audiences and an optional label, so the hub is no longer limited to products, components, versions and customers. The old list form keeps working.

@@ -20,6 +20,7 @@ One row per doc. Open the rows that match your task, nothing else. Plans under `
 - [Knowledge hub runbook](guides/runbook.md) - routine tasks, alerts, moves, backup, restore and upgrade with khctl, rotation, releasing, the admin application on its own host name, branding and the cut-over to the unified model; read when you operate the hub.
 - [Identity runbook](guides/runbook-identity.md) - browser and connector sign-in, the directory, hub keys and the move to them; read when you work on sign-in or keys.
 - [Document processing](guides/document-processing.md) - formats, the processing pipeline and states, quality, citations, reprocessing and the benchmark; read when you feed originals, review extracted text or upgrade the converter.
+- [Picture descriptions](guides/picture-descriptions.md) - enable local model descriptions of pictures, review, retry and rollback; read when you configure or debug them.
 - [Open WebUI guide](guides/open-webui.md) - registering the hub in Open WebUI, citations, permissions, limits and troubleshooting; read when you connect Open WebUI or another MCP frontend.
 
 ## Reference

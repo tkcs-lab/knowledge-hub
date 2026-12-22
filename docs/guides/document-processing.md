@@ -60,6 +60,8 @@ Upgrade order:
 3. `kh reprocess --all --limit 200`, repeated in batches. The conversions run one at a time; the `index_document` jobs of the new renditions embed in the main lane and can delay records for a while after a large batch.
 4. `kh renditions list --state failed` and `--state degraded` show what needs attention; `kh reprocess --all --retry-failed` queues the failed ones again. `kh reprocess --cancel-queued` drops what is still queued.
 
+With picture descriptions on, `kh reprocess --all --retry-incomplete` queues again the documents whose descriptions failed, and a reprocess after turning the feature off restores the text without them; see [picture descriptions](picture-descriptions.md).
+
 `kh reindex` rebuilds chunks from the active rendition's artifacts; it does not convert.
 
 ## Benchmark and thresholds
@@ -83,7 +85,7 @@ When a threshold fails, change the `KH_PROCESSING_*` settings (`KH_PROCESSING_MA
 
 ## Limits
 
-- **Diagrams, charts, engineering drawings and screenshots** give only their text and captions. They are not interpreted and pictures are not described: a person must verify anything that depends on them. Text hidden in an image becomes searchable to the document's audience, as if typed.
+- **Diagrams, charts, engineering drawings and screenshots** give only their text and captions. They are not interpreted unless an administrator turns on [picture descriptions](picture-descriptions.md) for a group, which adds marked, unverified model text for raster pictures of PDF, PowerPoint and image files: a person must verify anything that depends on them. Text hidden in an image becomes searchable to the document's audience, as if typed.
 - **Scans** depend on OCR quality, which for Hungarian on old scans is not known in advance: measure it with the benchmark and read a sample.
 - **Full-text search** uses the `english` configuration; on Hungarian text recall relies on the vector list.
 - **One converter serves every group.** Isolation is the child process per conversion, the read-only container and the missing database, blob store and internet; see the design, "Accepted residuals".
