@@ -19,6 +19,15 @@ REJECTION_CODES = frozenset(
 )  # fmt: skip
 WRITE_FAILURE_REASONS = frozenset({"refused"})
 RENDITION_STATES = frozenset({"passed", "degraded", "failed"})
+ENRICHMENT_STATUSES = frozenset({"none", "complete", "limited", "failed"})
+ENRICHMENT_OUTCOMES = frozenset(
+    {
+        "described", "too_small", "no_image", "not_attempted", "budget", "forbidden_destination",
+        "unreachable", "timeout", "bad_response", "model_mismatch", "upstream_status", "truncated", "empty",
+    }
+)  # fmt: skip
+ENRICHMENT_TOKEN_KINDS = frozenset({"prompt", "completion"})
+ENRICHMENT_BUCKETS = (1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 80.0, 160.0)
 UPLOAD_RESULTS = frozenset({"ok", "refused", "too_large", "unsupported", "busy", "unavailable"})
 SIGNIN_RESULTS = frozenset({"ok", "refused", "no_access", "error"})
 DOWNLOAD_RESULTS = frozenset({"ok", "not_found", "limited"})
@@ -46,6 +55,11 @@ class Metrics:
             self._buckets: dict[str, list[int]] = {}
             self._renditions: dict[str, int] = {}
             self._conversion = [0.0, 0]  # [sum, count]
+            self._enrichments: dict[str, int] = {}
+            self._enrichment_pictures: dict[str, int] = {}
+            self._enrichment_tokens: dict[str, int] = {}
+            self._enrichment_seconds = [0.0, 0]  # [sum, count]
+            self._enrichment_buckets = [0] * len(ENRICHMENT_BUCKETS)
             self._uploads: dict[str, int] = {}
             self._keyword_fallback = 0
             self._signins: dict[str, int] = {}
@@ -83,6 +97,30 @@ class Metrics:
         with self._lock:
             self._conversion[0] += max(0.0, float(seconds))
             self._conversion[1] += 1
+
+    def enrichment_final(self, status: str) -> None:
+        status = status if status in ENRICHMENT_STATUSES else "other"
+        with self._lock:
+            self._enrichments[status] = self._enrichments.get(status, 0) + 1
+
+    def enrichment_picture(self, outcome: str, prompt_tokens: int = 0, completion_tokens: int = 0) -> None:
+        """One picture of an answer: its outcome and the tokens the model used."""
+        outcome = outcome if outcome in ENRICHMENT_OUTCOMES else "other"
+        with self._lock:
+            self._enrichment_pictures[outcome] = self._enrichment_pictures.get(outcome, 0) + 1
+            for kind, n in (("prompt", prompt_tokens), ("completion", completion_tokens)):
+                if kind in ENRICHMENT_TOKEN_KINDS and n > 0:
+                    self._enrichment_tokens[kind] = self._enrichment_tokens.get(kind, 0) + int(n)
+
+    def enrichment_seconds(self, seconds: float) -> None:
+        """Seconds of one described or failed picture."""
+        seconds = max(0.0, float(seconds))
+        with self._lock:
+            self._enrichment_seconds[0] += seconds
+            self._enrichment_seconds[1] += 1
+            for i, bound in enumerate(ENRICHMENT_BUCKETS):
+                if seconds <= bound:
+                    self._enrichment_buckets[i] += 1
 
     def upload_result(self, result: str) -> None:
         result = result if result in UPLOAD_RESULTS else "other"
@@ -139,6 +177,11 @@ class Metrics:
             renditions = sorted(self._renditions.items())
             conv_sum, conv_count = self._conversion
             uploads = sorted(self._uploads.items())
+            enrichments = sorted(self._enrichments.items())
+            enrichment_pictures = sorted(self._enrichment_pictures.items())
+            enrichment_tokens = sorted(self._enrichment_tokens.items())
+            enr_sum, enr_count = self._enrichment_seconds
+            enr_buckets = list(self._enrichment_buckets)
             dropped = self._usage_dropped
             fallback = self._keyword_fallback
             signins = sorted(self._signins.items())
@@ -204,6 +247,31 @@ class Metrics:
             "Converter calls timed.",
             [("kh_conversion_seconds_count", int(conv_count))],
         )
+        block(
+            "kh_enrichment_total",
+            "counter",
+            "Picture description runs by status.",
+            [(f'kh_enrichment_total{{status="{s}"}}', n) for s, n in enrichments],
+        )
+        block(
+            "kh_enrichment_pictures_total",
+            "counter",
+            "Pictures of description runs by outcome.",
+            [(f'kh_enrichment_pictures_total{{outcome="{o}"}}', n) for o, n in enrichment_pictures],
+        )
+        block(
+            "kh_enrichment_tokens_total",
+            "counter",
+            "Model tokens used by picture descriptions.",
+            [(f'kh_enrichment_tokens_total{{kind="{k}"}}', n) for k, n in enrichment_tokens],
+        )
+        out.append("# HELP kh_enrichment_seconds Seconds per described or failed picture.")
+        out.append("# TYPE kh_enrichment_seconds histogram")
+        for bound, n in zip(ENRICHMENT_BUCKETS, enr_buckets, strict=True):
+            out.append(f'kh_enrichment_seconds_bucket{{le="{bound!r}"}} {n}')
+        out.append(f'kh_enrichment_seconds_bucket{{le="+Inf"}} {int(enr_count)}')
+        out.append(f"kh_enrichment_seconds_sum {round(enr_sum, 6)}")
+        out.append(f"kh_enrichment_seconds_count {int(enr_count)}")
         block(
             "kh_uploads_total",
             "counter",

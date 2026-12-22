@@ -1,6 +1,6 @@
 import pytest
 
-from knowledge_hub.processing.config import ProcessingConfig, config_hash
+from knowledge_hub.processing.config import ProcessingConfig, config_hash, effective_info
 from knowledge_hub.settings import load_settings
 
 pytestmark = pytest.mark.unit
@@ -49,3 +49,42 @@ def test_hash_pinned_for_converter_info_dump():
     assert config_hash(CFG, dumped) == "a0588feb370890a99d3e37a9536df1ff5ea73303ae88fe715024646c02804bd6"
     with_pd = ConverterInfo(**{**dumped, "picture_description": {"version": 1}})
     assert with_pd.model_dump()["picture_description"] == {"version": 1}
+
+
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+DESCRIBING = {**INFO, "picture_description": {"version": 1, "model": "m"}}
+LISTED = frozenset({"hr"})
+
+
+def test_effective_info_keeps_the_key_for_a_listed_audience_and_described_type():
+    for ct in ("application/pdf", PPTX, "image/png", "image/jpeg", "image/tiff"):
+        assert effective_info(DESCRIBING, audience="hr", content_type=ct, groups=LISTED) == (DESCRIBING, True)
+
+
+def test_effective_info_group_not_listed_keeps_todays_hash():
+    got, describe = effective_info(DESCRIBING, audience="all", content_type="application/pdf", groups=LISTED)
+    assert (got, describe) == (INFO, False)
+    assert config_hash(CFG, got) == config_hash(CFG, INFO)
+    assert "picture_description" in DESCRIBING  # the argument is not changed
+
+
+def test_effective_info_disabled_and_other_types_change_nothing():
+    off = effective_info(DESCRIBING, audience="hr", content_type="application/pdf", groups=frozenset())
+    assert off == (INFO, False)
+    assert effective_info(DESCRIBING, audience="hr", content_type="text/html", groups=LISTED) == (INFO, False)
+    docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    word = effective_info(DESCRIBING, audience="hr", content_type=docx, groups=LISTED)
+    assert word == (INFO, False)
+    plain = effective_info(INFO, audience="hr", content_type="application/pdf", groups=frozenset())
+    assert plain == (INFO, False)
+
+
+def test_effective_info_converter_without_the_feature_converts_without_descriptions():
+    got, describe = effective_info(INFO, audience="hr", content_type="application/pdf", groups=LISTED)
+    assert (got, describe) == (INFO, False)
+
+
+def test_listed_audience_gets_its_own_hash():
+    kept, _ = effective_info(DESCRIBING, audience="hr", content_type="application/pdf", groups=LISTED)
+    other, _ = effective_info(DESCRIBING, audience="all", content_type="application/pdf", groups=LISTED)
+    assert config_hash(CFG, kept) != config_hash(CFG, other)

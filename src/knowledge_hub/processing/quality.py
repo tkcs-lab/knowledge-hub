@@ -26,7 +26,7 @@ class ConvertResult(Protocol):
 class Quality:
     state: Literal["passed", "degraded", "failed"]
     reasons: list[str] = field(default_factory=list)
-    metrics: dict[str, float | int] = field(default_factory=dict)
+    metrics: dict[str, Any] = field(default_factory=dict)
 
 
 def _get(obj: Any, name: str, default: Any = 0) -> Any:
@@ -35,13 +35,46 @@ def _get(obj: Any, name: str, default: Any = 0) -> Any:
     return getattr(obj, name, default)
 
 
+def _enrichment_metrics(enrichment: Any) -> dict[str, Any]:
+    items = _get(enrichment, "items", []) or []
+    return {
+        "enrichment": {
+            "status": _get(enrichment, "status", "none"),
+            "described": _get(enrichment, "described"),
+            "skipped": _get(enrichment, "skipped"),
+            "failed": _get(enrichment, "failed"),
+        },
+        "described_images": sorted(
+            {
+                h
+                for i in items
+                if _get(i, "outcome", "") == "described" and (h := _get(i, "image_sha256", None))
+            }
+        ),
+    }
+
+
+def enrichment_incomplete(q: Quality, enrichment: Any, earlier_images: list[str]) -> Quality:
+    """Hold a passed result whose failed enrichment lost pictures the active rendition had described.
+
+    ``earlier_images`` are the ``described_images`` of the document's active rendition of the same
+    original. A ``limited`` result is not held.
+    """
+    if q.state != "passed" or enrichment is None or _get(enrichment, "status", "") != "failed":
+        return q
+    now = q.metrics.get("described_images", [])
+    if not any(h not in now for h in earlier_images):
+        return q
+    return Quality("degraded", [*q.reasons, "enrichment_incomplete"], q.metrics)
+
+
 def assess(resp: ConvertResult, content_type: str) -> Quality:
     pages, stats = resp.pages, resp.stats
     count = _get(pages, "count")
     without = len(_get(pages, "without_text", []) or [])
     ocr = len(_get(pages, "ocr", []) or [])
     chars = _get(stats, "chars")
-    metrics: dict[str, float | int] = {
+    metrics: dict[str, Any] = {
         "pages": count,
         "pages_without_text": without,
         "ocr_pages": ocr,
@@ -51,6 +84,10 @@ def assess(resp: ConvertResult, content_type: str) -> Quality:
         "seconds": _get(stats, "seconds"),
         "peak_rss_bytes": _get(stats, "peak_rss_bytes"),
     }
+    enrichment = getattr(resp, "enrichment", None)
+    if enrichment is not None:
+        metrics.update(_enrichment_metrics(enrichment))
+    described = _get(enrichment, "described") if enrichment is not None else 0
     paged = content_type in PAGED_TYPES
     categories = [_get(e, "category", "other") for e in (resp.errors or [])]
 
@@ -60,6 +97,8 @@ def assess(resp: ConvertResult, content_type: str) -> Quality:
     if paged and count == 0:
         return Quality("failed", ["no_pages"], metrics)
     if chars == 0:
+        if described > 0:
+            return Quality("degraded", ["ai_only", "ai_descriptions"], metrics)
         return Quality("failed", ["empty_text"], metrics)
 
     reasons: list[str] = []
@@ -72,4 +111,7 @@ def assess(resp: ConvertResult, content_type: str) -> Quality:
         reasons.append("little_text")
     if _get(stats, "table_errors") > 0:
         reasons.append("table_errors")
-    return Quality("degraded" if reasons else "passed", reasons, metrics)
+    state: Literal["passed", "degraded"] = "degraded" if reasons else "passed"
+    if described > 0:
+        reasons.append("ai_descriptions")  # a mark for the review page; it does not change the state
+    return Quality(state, reasons, metrics)
