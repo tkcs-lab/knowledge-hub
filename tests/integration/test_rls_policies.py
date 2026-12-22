@@ -13,7 +13,7 @@ DB = "kh_fresh"
 SUB = "n8n-token:a"
 NOW = datetime.now(UTC)
 TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chunks",
-          "index_jobs", "usage_events", "record_moves",
+          "index_jobs", "usage_events", "record_moves", "document_moves",
           "api_keys", "oauth_clients", "oauth_pending", "oauth_codes", "oauth_tokens", "oauth_consents",
           "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles",
           "authority", "policies", "governance_state", "approvers", "audit_events",
@@ -53,7 +53,7 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "audit_put", "approvers_put",
             "submit_revision", "withdraw_source_documents", "revision_view", "published_revision",
             "retire_pending", "publish_revision", "decide_revision", "pending_for_reviewer",
-            "rendition_ready")
+            "rendition_ready", "zone_audiences", "zone_allows")
 HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 
@@ -240,7 +240,7 @@ def test_indexer_cannot_write_records_or_groups(seeded_db, fresh_db):
 
 
 @pytest.mark.parametrize("table", ["index_jobs",
-                                   "schema_migrations", "record_moves",
+                                   "schema_migrations", "record_moves", "document_moves",
                                    "api_keys", "oauth_clients", "oauth_pending", "oauth_codes",
                                    "oauth_tokens", "oauth_consents", "directory_snapshot"])
 def test_app_has_no_access_to_internal_tables(seeded_db, fresh_db, table):

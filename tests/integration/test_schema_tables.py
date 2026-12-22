@@ -7,6 +7,7 @@ from tests.support.seed import add_chunk, add_doc, add_record
 
 EXPECTED = {
     "record_moves": ["audience", "source", "source_ref", "moved_at"],
+    "document_moves": ["audience", "source", "source_ref", "moved_at"],
     "usage_events": ["id", "at", "kind", "who", "audiences", "query", "query_norm", "min_authority",
                      "top_fts_hits", "record_fts_hits", "owner_keys"],
     "schema_migrations": ["name", "sha256", "applied_at"],
@@ -19,7 +20,7 @@ EXPECTED = {
                      "scopes", "resource", "expires_at", "used_at", "revoked_at", "client_host"],
     "oauth_consents": ["email", "client_id", "granted_at"],
     "directory_snapshot": ["id", "data", "fetched_at"],
-    "groups": ["name"],
+    "groups": ["name", "local_only"],
     "labels": ["name", "description", "created_at"],
     "documents": ["id", "doc_key", "audience", "title", "labels", "review_by",
                   "stale", "indexed_at", "updated_at", "supersedes",
