@@ -26,7 +26,13 @@ MESSAGE_CHARS = 200
 HUB_URL = "http://knowledge-hub:8080"
 PANEL_URL = "http://knowledge-hub-panel:8081"
 CORE_SERVICES = ("postgres", "garage", "knowledge-hub", "knowledge-hub-jobs")
-KH_SERVICES = ("knowledge-hub", "knowledge-hub-panel", "knowledge-hub-directory", "knowledge-hub-jobs")
+KH_SERVICES = (
+    "knowledge-hub",
+    "knowledge-hub-panel",
+    "knowledge-hub-directory",
+    "knowledge-hub-jobs",
+    "kh-vlm-gate",
+)
 
 Check = dict[str, str]
 CheckFn = Callable[[], Awaitable[Check]]
@@ -72,6 +78,8 @@ def expected_services(config: KhConfig, env: Mapping[str, str]) -> list[str]:
         names.append("knowledge-hub-directory")
     if env.get("KH_DISTRIBUTION_CONVERTER") == "true":
         names.append("kh-convert")
+    if env.get("KH_DISTRIBUTION_VLM_GATE") == "true":
+        names.append("kh-vlm-gate")
     return names
 
 

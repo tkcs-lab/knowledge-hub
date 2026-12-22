@@ -170,7 +170,7 @@ services:
     <<: *hardened
     image: ${KH_CONVERTER_IMAGE}
     profiles: [convert]
-    networks: [convert]
+    networks: [convert, vlm]   # vlm is internal: the gate is the only way out
     env_file: ./generated/convert.env
     mem_limit: ${KH_CONVERTER_MEMORY}
     pids_limit: 256
@@ -184,6 +184,27 @@ services:
       start_period: 60s
     secrets:
       - kh_convert_token
+      - kh_vlm_gate_token
+
+  # Picture description gate (plan 130): the only service that holds the model key and reaches the
+  # model endpoint; kh-convert reaches it on the internal network `vlm`.
+  kh-vlm-gate:
+    <<: *hardened
+    image: ${KH_IMAGE}
+    profiles: [vlm]
+    entrypoint: ["kh", "distribution", "vlm-gate"]
+    networks: [vlm, egress]
+    mem_limit: 256m
+    env_file: ./generated/vlm-gate.env
+    secrets:
+      - kh_vlm_gate_token
+      - kh_vlm_api_key
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8091/healthz', timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   # One-off tools (profile tools): `up` never starts them.
   kh-init:
@@ -247,6 +268,7 @@ networks:
   s3: {internal: true}
   kh: {internal: true}
   convert: {internal: true}   # knowledge-hub and kh-convert only
+  vlm: {internal: true}       # kh-convert and kh-vlm-gate only
   egress: {}   # not internal: Docker publishes ports only on a non-internal network
 
 volumes:
@@ -274,3 +296,5 @@ secrets:
   kh_panel_oidc_client_secret: {file: ./secrets/kh_panel_oidc_client_secret}
   kh_directory_google_key: {file: ./secrets/kh_directory_google_key}
   kh_directory_keycloak_secret: {file: ./secrets/kh_directory_keycloak_secret}
+  kh_vlm_gate_token: {file: ./secrets/kh_vlm_gate_token}
+  kh_vlm_api_key: {file: ./secrets/kh_vlm_api_key}

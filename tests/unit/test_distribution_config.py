@@ -294,3 +294,93 @@ def test_oauth_scopes_default_and_rules():
     assert err("version: 1\nhub: {oauth_scopes: [kh:read, kh:admin]}\n")[0].startswith(
         "deployment.yaml: hub.oauth_scopes"
     )
+
+
+def pd(body):
+    return f"converter: {{enabled: true, picture_description: {body}}}\n"
+
+ON = "{enabled: true, url: 'http://gw.lan/v1/chat/completions', model: m, groups: [eng]}"
+
+
+def test_picture_description_defaults_off():
+    cfg = load_deployment("version: 1\n").converter.picture_description
+    assert cfg.enabled is False
+    assert (cfg.timeout_seconds, cfg.max_pictures, cfg.min_area, cfg.max_seconds) == (60, 10, 0.05, 180)
+    assert (cfg.max_output_tokens, cfg.max_total_tokens, cfg.reasoning_effort) == (1024, 10000, "none")
+    assert (cfg.model_revision, cfg.groups) == ("", [])
+
+
+def test_picture_description_enabled_valid():
+    cfg = load_deployment("version: 1\n" + pd(ON)).converter.picture_description
+    assert cfg.enabled and cfg.groups == ["eng"]
+
+
+def test_picture_description_needs_converter():
+    assert err(f"version: 1\nconverter: {{picture_description: {ON}}}\n") == [
+        "deployment.yaml: converter.picture_description.enabled needs converter.enabled or converter.image"
+    ]
+    assert load_deployment(
+        f"version: 1\nconverter: {{image: 'kh-convert:1.0.0', picture_description: {ON}}}\n"
+    )
+
+
+def test_picture_description_missing_group_list():
+    lines = err("version: 1\n" + pd("{enabled: true, url: 'http://gw/v1', model: m}"))
+    assert lines == [
+        "deployment.yaml: converter.picture_description.groups needs at least one group "
+        "when converter.picture_description.enabled is true"
+    ]
+
+
+def test_picture_description_needs_url_and_model():
+    lines = err("version: 1\n" + pd("{enabled: true, groups: [eng]}"))
+    assert len(lines) == 2
+    assert "picture_description.url is required" in lines[0]
+    assert "picture_description.model is required" in lines[1]
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["ftp://gw/v1", "http://u:p@gw/v1", "http://gw/v1?k=1", "http://gw/v1#x", "gw/v1", "http://gw:0/v1"],
+)
+def test_picture_description_url_refused(url):
+    lines = err("version: 1\n" + pd(f"{{enabled: true, url: '{url}', model: m, groups: [eng]}}"))
+    assert lines == [
+        "deployment.yaml: converter.picture_description.url must be an http or https URL "
+        "without credentials, query or fragment"
+    ]
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "timeout_seconds: 4", "timeout_seconds: 121", "max_pictures: 0", "max_pictures: 51",
+        "min_area: -0.1", "min_area: 1.1", "max_seconds: 9", "max_seconds: 181",
+        "max_output_tokens: 63", "max_output_tokens: 4097", "max_total_tokens: 99",
+        "max_total_tokens: 100001", "reasoning_effort: max", "groups: [Bad Group]", "prompt: ''",
+    ],
+)  # fmt: skip
+def test_picture_description_limits(field):
+    lines = err("version: 1\n" + pd(f"{{{field}}}"))
+    assert len(lines) == 1 and "converter.picture_description." in lines[0]
+
+
+def test_picture_description_unknown_key():
+    assert err("version: 1\n" + pd("{colour: red}")) == [
+        "deployment.yaml: converter.picture_description.colour: Extra inputs are not permitted"
+    ]
+
+
+def test_picture_description_bounds_accepted():
+    body = "{max_seconds: 10, timeout_seconds: 120, max_pictures: 50, min_area: 1, max_total_tokens: 100000}"
+    assert load_deployment("version: 1\n" + pd(body))
+
+
+def test_converter_timeouts_stay_below_the_hub_timeout():
+    from knowledge_hub.settings import Settings
+
+    cfg = load_deployment("version: 1\n").converter.picture_description
+    default_hub = Settings.model_fields["converter_timeout_seconds"].default
+    assert 600 + 30 + cfg.max_seconds + 30 < default_hub
+    assert 600 + 30 + 180 + 30 == 840 < 900 == default_hub
+    assert Settings.model_fields["processing_document_timeout"].default == 600

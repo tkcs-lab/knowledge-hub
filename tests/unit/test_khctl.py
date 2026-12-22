@@ -99,7 +99,7 @@ def test_generated_secrets_are_kept(env: Env) -> None:
     (env.home / "secrets/pg_kh_app").write_text("keepme\n")
     assert env.run("setup").returncode == 0
     first = [c for c in env.calls() if "gen-secret" in c]
-    assert len(first) == 13
+    assert len(first) == 14
     assert not (env.home / "secrets/kh_oidc_client_secret").read_text()
     assert (env.home / "secrets/pg_kh_app").read_text() == "keepme\n"
     assert (env.home / "secrets/kh_cursor_key").read_text() == "secret-token\n"

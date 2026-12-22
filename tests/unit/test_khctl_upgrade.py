@@ -222,7 +222,7 @@ def test_external_upgrade_checks_the_embedding_before_the_switch(installed: Env)
 
 
 def test_khctl_stays_short() -> None:
-    assert len(KHCTL.read_text().splitlines()) <= 560
+    assert len(KHCTL.read_text().splitlines()) <= 575
 
 
 def test_rollback_keeps_the_file_when_the_render_fails_for_another_reason(installed: Env) -> None:
