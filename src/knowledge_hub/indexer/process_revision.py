@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import gzip
+import hashlib
 import json
 import logging
 import time
@@ -14,16 +15,16 @@ from typing import Any
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.processing.artifacts import artifact_key, write_artifact
 from knowledge_hub.processing.client import ConverterRejected, ConverterTimeout
-from knowledge_hub.processing.config import config_hash
+from knowledge_hub.processing.config import config_hash, effective_info
 from knowledge_hub.processing.normalize import normalize_extracted
-from knowledge_hub.processing.quality import assess
+from knowledge_hub.processing.quality import assess, enrichment_incomplete
 from knowledge_hub.revisions.store import read_verified
 
 log = logging.getLogger(__name__)
 
 _REVISION = """
 SELECT r.document_id, r.blob_key, r.sha256, r.content_type, r.state, d.state,
-       kh.is_processed_type(r.content_type)
+       kh.is_processed_type(r.content_type), d.audience
   FROM kh.document_revisions r JOIN kh.documents d ON d.id = r.document_id
  WHERE r.id = %s
 """
@@ -41,6 +42,12 @@ SELECT id, state, job_id FROM kh.renditions
 
 _OWNER_ALIVE = """
 SELECT EXISTS (SELECT 1 FROM kh.index_jobs WHERE id = %s AND state = 'running' AND lease_until > now())
+"""
+
+_ACTIVE_IMAGES = """
+SELECT r.quality #> '{metrics,described_images}'
+  FROM kh.documents d JOIN kh.renditions r ON r.id = d.active_rendition
+ WHERE d.id = %s AND r.sha256 = %s
 """
 
 _FINISH = """
@@ -99,8 +106,29 @@ async def _fail(pool: Any, rendition_id: Any, reason: str, detail: str) -> None:
     METRICS.rendition_final("failed")
 
 
+def _artifact_name(name: str, data: bytes, described: bool) -> str:
+    """A rendition with descriptions keeps the hash of its bytes in the name: a retried job whose model
+    answered differently must not collide with the write-once artifact of an earlier try."""
+    return f"{hashlib.sha256(data).hexdigest()[:16]}-{name}" if described else name
+
+
+def _record_enrichment(enrichment: Any) -> None:
+    METRICS.enrichment_final(enrichment.status)
+    for item in enrichment.items:
+        METRICS.enrichment_picture(item.outcome, item.prompt_tokens, item.completion_tokens)
+        if item.outcome != "too_small" and item.seconds > 0:
+            METRICS.enrichment_seconds(item.seconds)
+
+
 async def process_revision(
-    pool: Any, blobs: Any, client: Any, cfg: Any, payload: Any, *, job_id: int | None = None
+    pool: Any,
+    blobs: Any,
+    client: Any,
+    cfg: Any,
+    payload: Any,
+    *,
+    job_id: int | None = None,
+    describe_groups: frozenset[str] = frozenset(),
 ) -> None:
     rev_id = payload.get("revision_id") if isinstance(payload, dict) else None
     if not isinstance(rev_id, str):
@@ -110,15 +138,18 @@ async def process_revision(
         row = await cur.fetchone()
     if row is None:
         return
-    doc_id, blob_key, sha256, content_type, rev_state, doc_state, processed = row
+    doc_id, blob_key, sha256, content_type, rev_state, doc_state, processed, audience = row
     if rev_state not in ("pending", "published") or doc_state == "withdrawn" or not processed:
         return
     if blobs is None:
         raise RuntimeError("no blob store configured")
 
-    info = (await client.info()).model_dump()
+    converter_info = (await client.info()).model_dump()
+    info, describe = effective_info(
+        converter_info, audience=audience, content_type=content_type, groups=describe_groups
+    )
     h = config_hash(cfg, info)
-    config = {**asdict(cfg), "contract": 1}
+    config = {**asdict(cfg), "contract": 1, "base_hash": h, "attempt": 0}
 
     async with pool.connection() as conn, conn.transaction():
         await conn.execute(_CLAIM_RENDITION, (doc_id, sha256, h, job_id, _dump(info), _dump(config)))
@@ -144,7 +175,11 @@ async def process_revision(
     try:
         data = await read_verified(blobs, blob_key, sha256)
         started = time.monotonic()
-        resp = await client.convert(data, content_type, cfg)
+        resp = await (
+            client.convert(data, content_type, cfg, describe=True)
+            if describe
+            else client.convert(data, content_type, cfg)
+        )
     except ConverterTimeout as exc:
         METRICS.conversion_seconds(time.monotonic() - started)
         await _fail(pool, rendition_id, "timeout_total", str(exc)[:200])
@@ -175,10 +210,19 @@ async def process_revision(
             "page_to": c.page_to,
             "table": c.table,
             "boxes": [list(b) for b in c.boxes],
+            **({"ai": True} if c.ai else {}),
         }
         for c in resp.chunks
     ]
+    enrichment = resp.enrichment
+    with_descriptions = enrichment is not None and enrichment.described > 0
     q = assess(resp, content_type)
+    if enrichment is not None:
+        _record_enrichment(enrichment)
+        async with pool.connection() as conn:
+            cur = await conn.execute(_ACTIVE_IMAGES, (doc_id, sha256))
+            earlier = await cur.fetchone()
+        q = enrichment_incomplete(q, enrichment, list(earlier[0] or []) if earlier else [])
     quality = {"reasons": q.reasons, "metrics": {**q.metrics, "chunks": len(chunks)}}
     diagnostics = {
         "errors": [
@@ -188,6 +232,14 @@ async def process_revision(
         "seconds": resp.stats.seconds,
         "peak_rss_bytes": resp.stats.peak_rss_bytes,
     }
+    if enrichment is not None:
+        # identity and per-picture outcomes only: never the text of a description
+        diagnostics["enrichment"] = {
+            "model": enrichment.model,
+            "model_revision": enrichment.model_revision,
+            "prompt_sha256": enrichment.prompt_sha256,
+            "items": [i.model_dump() for i in enrichment.items],
+        }
     artifacts: dict[str, Any] = {}
     state_out = q.state
     if state_out in ("passed", "degraded"):
@@ -199,15 +251,19 @@ async def process_revision(
             diagnostics["error"] = "invalid document encoding"
         else:
             chunks_gz = gzip.compress(_dump(chunks).encode("utf-8"), mtime=0)
+            md_bytes = markdown.encode("utf-8")
+
+            def key(name: str, data: bytes) -> str:
+                return artifact_key(str(doc_id), sha256, h, _artifact_name(name, data, with_descriptions))
+
             artifacts["markdown"] = await write_artifact(
-                blobs, artifact_key(str(doc_id), sha256, h, "content.md"), markdown.encode("utf-8"),
-                "text/markdown",
+                blobs, key("content.md", md_bytes), md_bytes, "text/markdown"
             )
             artifacts["document"] = await write_artifact(
-                blobs, artifact_key(str(doc_id), sha256, h, "document.json.gz"), document, "application/gzip"
+                blobs, key("document.json.gz", document), document, "application/gzip"
             )
             artifacts["chunks"] = await write_artifact(
-                blobs, artifact_key(str(doc_id), sha256, h, "chunks.json.gz"), chunks_gz, "application/gzip"
+                blobs, key("chunks.json.gz", chunks_gz), chunks_gz, "application/gzip"
             )
     async with pool.connection() as conn, conn.transaction():
         await conn.execute(

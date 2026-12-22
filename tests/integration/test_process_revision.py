@@ -17,12 +17,13 @@ from knowledge_hub.mcp.server import Deps
 from knowledge_hub.processing.client import ConverterClient
 from knowledge_hub.processing.config import ProcessingConfig, config_hash
 from tests.integration.test_publish_definers import admin as _admin
+from tests.integration.test_publish_definers import review_conn
 from tests.integration.test_rendition_definers import key_sub, policy_key
 from tests.integration.test_rendition_definers import policies as _policies
 from tests.integration.test_submit_definer import submit
 from tests.support.bearer import TestBearerResolver
 from tests.support.blobs import MemoryBlobStore
-from tests.support.fake_converter import INFO, TOKEN, FakeConverter
+from tests.support.fake_converter import DESCRIPTION, INFO, TOKEN, FakeConverter
 from tests.support.principals import KH_CONFIG, alice_all
 from tests.support.processed import make_upload
 
@@ -50,9 +51,11 @@ def deps(app_settings, kh_config, app_pool, indexer_pool, blobs) -> Deps:
                 bearer=TestBearerResolver(kh_config), blobs=blobs, embedder=FakeEmbedder(1024))
 
 
-def lane(indexer_pool, blobs, fake: FakeConverter, client: ConverterClient | None = None) -> Worker:
+def lane(indexer_pool, blobs, fake: FakeConverter, client: ConverterClient | None = None,
+         describe_groups: frozenset[str] = frozenset()) -> Worker:
     return Worker(indexer_pool, None, FakeEmbedder(1024), KH_CONFIG, blobs, chunker_version=1,
-                  kinds=("process_revision",), converter=client or fake.client(), processing_config=CFG)
+                  kinds=("process_revision",), converter=client or fake.client(), processing_config=CFG,
+                  describe_groups=describe_groups)
 
 
 def main_lane(indexer_pool, blobs) -> Worker:
@@ -302,3 +305,202 @@ def test_converter_client_needs_a_token_file_of_32_bytes(tmp_path):
         make_converter_client(settings_with(tmp_path, None))
     with pytest.raises(ValueError, match="at least 32 bytes"):
         make_converter_client(settings_with(tmp_path, b"short\n"))
+
+
+# --- picture descriptions (plan 130, 3.4) ---
+
+LISTED = frozenset({"all"})
+AI_ONLY_REASONS = ["ai_only", "ai_descriptions"]
+
+
+async def process(admin, fresh_db, blobs, indexer_pool, fake, groups=LISTED, data=b"%PDF-1.7 pic") -> dict:
+    got = submit_pdf(admin, fresh_db, data)
+    await drain(lane(indexer_pool, blobs, fake, describe_groups=groups))
+    return got
+
+
+def rendition_row(admin, doc: str, n: int = 0) -> tuple:
+    return admin.execute(
+        "SELECT state, quality, diagnostics, artifacts, config, config_hash, versions FROM kh.renditions"
+        " WHERE document_id = %s ORDER BY created_at", (doc,)).fetchall()[n]
+
+
+def plain_hash() -> str:
+    return config_hash(CFG, dict(INFO))
+
+
+async def test_disabled_changes_nothing(admin, fresh_db, policies, blobs, indexer_pool):
+    """No listed group: a converter that offers descriptions is asked for none and the hash is today's."""
+    fake = FakeConverter("described")
+    got = await process(admin, fresh_db, blobs, indexer_pool, fake, groups=frozenset())
+    assert [c["params"].get("describe") for c in fake.calls] == [None]
+    state, quality, diagnostics, _art, config, h, versions = rendition_row(admin, got["document_id"])
+    assert (state, quality["reasons"]) == ("passed", [])
+    assert h == plain_hash() and "picture_description" not in versions
+    assert "enrichment" not in quality["metrics"] and "enrichment" not in diagnostics
+    assert config["base_hash"] == h and config["attempt"] == 0
+    await drain(main_lane(indexer_pool, blobs))
+    assert all("ai" not in r[4] for r in chunk_rows(admin, got["document_id"]))
+
+
+async def test_group_not_listed(admin, fresh_db, policies, blobs, indexer_pool):
+    """The document's audience is not in the list: converted as before, with today's hash."""
+    fake = FakeConverter("described")
+    got = await process(admin, fresh_db, blobs, indexer_pool, fake, groups=frozenset({"hr"}))
+    assert "describe" not in fake.calls[0]["params"]
+    state, quality, _d, _a, _c, h, _v = rendition_row(admin, got["document_id"])
+    assert (state, quality["reasons"], h) == ("passed", [], plain_hash())
+
+
+async def test_converter_without_the_feature_converts_without_descriptions(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    fake = FakeConverter("success")
+    got = await process(admin, fresh_db, blobs, indexer_pool, fake)
+    assert "describe" not in fake.calls[0]["params"]
+    assert rendition_row(admin, got["document_id"])[5] == plain_hash()
+
+
+async def test_listed_group_gets_marked_descriptions(admin, fresh_db, policies, blobs, indexer_pool):
+    fake = FakeConverter("described")
+    got = await process(admin, fresh_db, blobs, indexer_pool, fake)
+    doc = got["document_id"]
+    assert fake.calls[0]["params"]["describe"] == "1"
+    state, quality, diagnostics, artifacts, config, h, versions = rendition_row(admin, doc)
+    assert state == "passed" and quality["reasons"] == ["ai_descriptions"]
+    assert h != plain_hash() and versions["picture_description"]["model"] == "vlm-test"
+    assert config["base_hash"] == h and config["attempt"] == 0
+    assert quality["metrics"]["enrichment"] == {
+        "status": "complete", "described": 1, "skipped": 0, "failed": 0}
+    assert quality["metrics"]["described_images"] == ["p" * 64]
+    # the diagnostics name the model and the outcome of each picture, never a description
+    assert diagnostics["enrichment"]["model"] == "vlm-test"
+    assert diagnostics["enrichment"]["items"][0]["outcome"] == "described"
+    assert "pump" not in json.dumps(diagnostics) and "pump" not in json.dumps(quality)
+    # artifacts of a rendition with descriptions carry the hash of their bytes
+    for name in ("content.md", "document.json.gz", "chunks.json.gz"):
+        key = {"content.md": "markdown", "document.json.gz": "document", "chunks.json.gz": "chunks"}[name]
+        leaf = artifacts[key]["key"].rsplit("/", 1)[1]
+        assert leaf.endswith(f"-{name}") and len(leaf) == 16 + 1 + len(name)
+    # a passed result is live at once, and the AI chunk is flagged in its locator
+    await drain(main_lane(indexer_pool, blobs))
+    rows = chunk_rows(admin, doc)
+    flagged = [r for r in rows if r[4].get("ai")]
+    assert [r[0] for r in flagged] == [DESCRIPTION] and len(rows) == 3
+    assert all("ai" not in r[4] for r in rows if r not in flagged)
+    assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s",
+                         (got["revision_id"],)).fetchone() == ("published",)
+
+
+async def test_same_bytes_of_native_artifacts_stay_unprefixed_without_descriptions(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    got = await process(admin, fresh_db, blobs, indexer_pool, FakeConverter("success"))
+    artifacts = rendition_row(admin, got["document_id"])[3]
+    assert artifacts["chunks"]["key"].endswith(f"/{plain_hash()}/chunks.json.gz")
+
+
+async def test_text_free_picture_is_held(admin, fresh_db, policies, blobs, indexer_pool):
+    fake = FakeConverter("ai_only")
+    got = await process(admin, fresh_db, blobs, indexer_pool, fake)
+    state, quality, *_ = rendition_row(admin, got["document_id"])
+    assert (state, quality["reasons"]) == ("degraded", AI_ONLY_REASONS)
+    assert quality["metrics"]["chars"] == 0
+    assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s",
+                         (got["revision_id"],)).fetchone() == ("pending",)
+    await drain(main_lane(indexer_pool, blobs))
+    assert chunk_rows(admin, got["document_id"]) == []
+
+
+def rendition_id(admin, doc: str, n: int = 0) -> str:
+    return str(admin.execute("SELECT id FROM kh.renditions WHERE document_id = %s ORDER BY created_at",
+                             (doc,)).fetchall()[n][0])
+
+
+def digest(admin, rev: str) -> str:
+    return admin.execute("SELECT digest FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone()[0]
+
+
+async def test_approving_an_ai_only_proposal_publishes_its_description(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    got = await process(admin, fresh_db, blobs, indexer_pool, FakeConverter("ai_only"))
+    doc, rev = got["document_id"], got["revision_id"]
+    with review_conn(fresh_db) as review:
+        review.execute("SELECT kh.publish_revision(%s, %s, '', %s, true)",
+                       (rev, digest(admin, rev), rendition_id(admin, doc)))
+    assert await drain(main_lane(indexer_pool, blobs)) == 1
+    ((text, _h, _pf, _pt, locator, *_),) = chunk_rows(admin, doc)
+    assert text == DESCRIPTION and locator["ai"] is True
+    assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone() == (
+        "published",)
+
+
+async def test_rejecting_an_ai_only_proposal_publishes_nothing(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    got = await process(admin, fresh_db, blobs, indexer_pool, FakeConverter("ai_only"))
+    doc, rev = got["document_id"], got["revision_id"]
+    with review_conn(fresh_db) as review:
+        review.execute("SELECT kh.decide_revision(%s, %s, 'rejected', 'no')", (rev, digest(admin, rev)))
+    assert await drain(main_lane(indexer_pool, blobs)) == 0
+    assert chunk_rows(admin, doc) == []
+    state = admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone()
+    assert state == ("rejected",)
+    active = admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone()
+    assert active == (None,)
+
+
+def reprocess(admin, rev: str) -> None:
+    admin.execute("INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
+                  (json.dumps({"revision_id": rev}),))
+
+
+async def test_reprocess_while_the_model_is_down_keeps_the_published_rendition(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    fake = FakeConverter("described")
+    got = await process(admin, fresh_db, blobs, indexer_pool, fake)
+    await drain(main_lane(indexer_pool, blobs))
+    doc, rev = got["document_id"], got["revision_id"]
+    before = chunk_rows(admin, doc)
+    active = admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone()
+    # a new model revision is a new configuration; the model is unreachable
+    fake.info["picture_description"] = {**fake.info["picture_description"], "model_revision": "r2"}
+    fake.mode = "enrichment_failed"
+    reprocess(admin, rev)
+    await drain(lane(indexer_pool, blobs, fake, describe_groups=LISTED))
+    await drain(main_lane(indexer_pool, blobs))
+    assert len(fake.calls) == 2
+    state, quality, diagnostics, *_ = rendition_row(admin, doc, 1)
+    assert (state, quality["reasons"]) == ("degraded", ["enrichment_incomplete"])
+    assert quality["metrics"]["enrichment"]["status"] == "failed"
+    assert diagnostics["enrichment"]["items"][0]["outcome"] == "unreachable"
+    now = admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone()
+    assert now == active
+    assert chunk_rows(admin, doc) == before and any(r[4].get("ai") for r in before)
+    kept = admin.execute("SELECT state FROM kh.renditions WHERE id = %s", (active[0],)).fetchone()
+    assert kept == ("passed",)
+
+
+async def test_failed_enrichment_without_earlier_descriptions_passes(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    got = await process(admin, fresh_db, blobs, indexer_pool, FakeConverter("enrichment_failed"))
+    state, quality, *_ = rendition_row(admin, got["document_id"])
+    assert (state, quality["reasons"]) == ("passed", [])
+    assert quality["metrics"]["enrichment"]["status"] == "failed"
+
+
+async def test_enrichment_metrics_are_counted(admin, fresh_db, policies, blobs, indexer_pool):
+    from knowledge_hub.metrics import METRICS
+
+    METRICS.reset()
+    await process(admin, fresh_db, blobs, indexer_pool, FakeConverter("described"))
+    out = METRICS.render()
+    assert 'kh_enrichment_total{status="complete"} 1' in out
+    assert 'kh_enrichment_pictures_total{outcome="described"} 1' in out
+    assert 'kh_enrichment_tokens_total{kind="prompt"} 400' in out
+    assert 'kh_enrichment_tokens_total{kind="completion"} 60' in out
+    assert "kh_enrichment_seconds_count 1" in out and 'kh_enrichment_seconds_bucket{le="10.0"} 1' in out
+    METRICS.reset()

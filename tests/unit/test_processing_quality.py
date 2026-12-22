@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from knowledge_hub.processing.quality import assess
+from knowledge_hub.processing.quality import assess, enrichment_incomplete
 
 pytestmark = pytest.mark.unit
 
@@ -38,6 +38,7 @@ class Resp:
     errors: list = field(default_factory=list)
     pages: Pages = field(default_factory=Pages)
     stats: Stats = field(default_factory=Stats)
+    enrichment: object = None
 
 
 def test_passed_with_metrics():
@@ -105,3 +106,74 @@ def test_little_text():
 def test_table_errors():
     q = assess(Resp(stats=Stats(table_errors=1)), DOCX)
     assert (q.state, q.reasons) == ("degraded", ["table_errors"])
+
+
+@dataclass
+class Item:
+    outcome: str
+    image_sha256: str | None = None
+
+
+@dataclass
+class Enr:
+    status: str = "complete"
+    described: int = 0
+    skipped: int = 0
+    failed: int = 0
+    items: list = field(default_factory=list)
+
+
+def _enriched(chars: int = 5000, **kw):
+    return Resp(stats=Stats(chars=chars), enrichment=Enr(**kw))
+
+
+def test_no_enrichment_is_unchanged():
+    q = assess(Resp(), PDF)
+    assert q.state == "passed" and "enrichment" not in q.metrics and "described_images" not in q.metrics
+
+
+def test_descriptions_add_a_reason_without_changing_the_state():
+    items = [Item("described", "a" * 64), Item("too_small"), Item("described", "b" * 64)]
+    items.append(Item("described", "a" * 64))  # the same picture twice
+    q = assess(_enriched(described=3, skipped=1, items=items), PDF)
+    assert (q.state, q.reasons) == ("passed", ["ai_descriptions"])
+    assert q.metrics["enrichment"] == {"status": "complete", "described": 3, "skipped": 1, "failed": 0}
+    assert q.metrics["described_images"] == ["a" * 64, "b" * 64]
+
+
+def test_descriptions_next_to_another_reason_keep_the_degraded_state():
+    q = assess(_enriched(chars=100, described=1), PDF)  # 100 chars over 10 pages
+    assert (q.state, q.reasons) == ("degraded", ["little_text", "ai_descriptions"])
+
+
+def test_text_free_file_with_a_description_is_held_as_ai_only():
+    q = assess(_enriched(chars=0, described=1, items=[Item("described", "a" * 64)]), "image/png")
+    assert (q.state, q.reasons) == ("degraded", ["ai_only", "ai_descriptions"])
+
+
+def test_text_free_file_without_a_description_still_fails():
+    lost = [Item("unreachable", "a" * 64)]
+    q = assess(_enriched(chars=0, status="failed", failed=1, items=lost), "image/png")
+    assert (q.state, q.reasons) == ("failed", ["empty_text"])
+    assert q.metrics["enrichment"]["status"] == "failed" and q.metrics["described_images"] == []
+
+
+def test_enrichment_incomplete_holds_a_passed_result_that_lost_pictures():
+    old = ["a" * 64, "b" * 64]
+    failed = assess(_enriched(status="failed", failed=1, items=[Item("unreachable", "a" * 64)]), PDF)
+    assert failed.state == "passed"
+    held = enrichment_incomplete(failed, _enriched(status="failed").enrichment, old)
+    assert (held.state, held.reasons) == ("degraded", ["enrichment_incomplete"])
+
+
+def test_enrichment_incomplete_is_not_raised_when_nothing_was_lost_or_not_failed():
+    failed = Enr(status="failed", failed=1)
+    q = assess(Resp(), PDF)
+    assert enrichment_incomplete(q, failed, []) is q  # nothing described before
+    ok = assess(_enriched(described=1, items=[Item("described", "a" * 64)]), PDF)
+    assert enrichment_incomplete(ok, failed, ["a" * 64]).state == "passed"  # the picture is described again
+    limited = Enr(status="limited")
+    assert enrichment_incomplete(q, limited, ["a" * 64]) is q  # a limited result is not held
+    assert enrichment_incomplete(q, None, ["a" * 64]) is q
+    degraded = assess(Resp(stats=Stats(chars=10)), PDF)
+    assert enrichment_incomplete(degraded, failed, ["a" * 64]) is degraded

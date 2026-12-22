@@ -487,3 +487,11 @@ def test_retrieval_limit_defaults_and_read_page_needs_the_session_key():
     s = load_settings()
     assert (s.mcp_max_hits, s.mcp_max_body_bytes, s.mcp_opens_per_hour) == (50, 1048576, 300)
     assert s.read_page is True and s.read_enabled is False
+
+
+def test_converter_describe_groups(monkeypatch):
+    assert load_settings().converter_describe_groups_set == frozenset()
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", " hr, Finance ,,hr")
+    assert load_settings().converter_describe_groups_set == frozenset({"hr", "Finance"})
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", "")
+    assert load_settings().converter_describe_groups_set == frozenset()
