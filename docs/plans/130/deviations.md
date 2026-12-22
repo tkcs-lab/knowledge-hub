@@ -10,7 +10,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1b-wiring
 
-- pending
+- review: While describing, the native answer already has picture image data stripped from the stored document, which keeps the fallback answer small.
+- worker: The PNG self-test and the convert-image CI job have not run yet: the layout model and tokenizer cannot be downloaded here. The PowerPoint path was checked with real Docling and a stand-in chunker.
 
 ## p2-gate
 
