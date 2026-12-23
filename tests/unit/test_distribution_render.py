@@ -668,10 +668,12 @@ def test_picture_description_refuses_a_local_only_group():
     assert render(dep(PD_ON.replace("groups: [eng, ops]", "groups: [eng]")), marked)
 
 
-def test_local_env_carries_the_describe_groups_and_nothing_of_the_gate():
-    """merge-main-2: the local instance has the public hub's converter settings, but no gate key or URL."""
+def test_local_env_has_no_describe_groups_and_nothing_of_the_gate():
+    """The local instance has the public hub's converter address, but no picture groups, gate key or URL."""
     files = render(dep(LOCAL_ON + PD_ON), PD_KH)
     hub, local = env(files, "hub.env"), env(files, "local.env")
-    assert local["KH_CONVERTER_DESCRIBE_GROUPS"] == hub["KH_CONVERTER_DESCRIBE_GROUPS"] == "eng,ops"
+    assert hub["KH_CONVERTER_DESCRIBE_GROUPS"] == "eng,ops"
+    assert "KH_CONVERTER_DESCRIBE_GROUPS" not in local
+    assert local["KH_CONVERTER_URL"] == "http://kh-convert:8090"
     assert local["KH_WORKERS"] == "false"  # it converts nothing, so it never asks for a description
     assert "vlm" not in files["local.env"].lower() and "KHG_" not in files["local.env"]
