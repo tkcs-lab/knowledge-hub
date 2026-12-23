@@ -471,6 +471,11 @@ export interface components {
          *     ``rendition`` and ``history_count``.
          */
         DocumentDetail: {
+            /**
+             * Ai Generated Content
+             * @default null
+             */
+            ai_generated_content: boolean | null;
             /** Approved By */
             approved_by: string | null;
             /** Audience */
@@ -979,6 +984,8 @@ export interface components {
          * @description A hit as ``tools/search.py`` ``_hit`` builds it, plus ``url``.
          */
         SearchHit: {
+            /** Ai Generated */
+            ai_generated: boolean;
             /** Audience */
             audience: string;
             /** Authority */

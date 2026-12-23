@@ -94,6 +94,7 @@ WITH hidden AS (
 scored AS (
   SELECT c.id, c.owner_key, c.authority, c.stale, c.text, c.document_id, c.record_id,
          c.heading_path, c.page_from, c.page_to, c.rendition_id, rn.state AS rendition_state,
+         coalesce(c.locator @> jsonb_build_object('ai', true), false) AS ai_generated,
          (h.owner_key IS NOT NULL) AS outdated,
          m.rrf * a.weight
                * CASE WHEN h.owner_key IS NOT NULL THEN %(stale_weight)s
@@ -134,6 +135,7 @@ meta AS (
 )
 SELECT p.id, p.owner_key, p.authority, p.stale, p.outdated, p.text, p.score, p.similarity,
        p.document_id, p.heading_path, p.page_from, p.page_to, p.rendition_id, p.rendition_state,
+       p.ai_generated,
        d.superseded_by AS doc_superseded_by, d.source AS doc_source, d.source_url AS doc_source_url,
        d.title AS doc_title, d.audience AS doc_audience, d.labels AS doc_labels,
        r.title AS rec_title, r.audience AS rec_audience, r.labels AS rec_labels,

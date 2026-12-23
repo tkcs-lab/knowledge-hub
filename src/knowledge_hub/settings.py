@@ -137,6 +137,7 @@ class Settings(BaseSettings):
     processing_max_tokens: int = Field(512, ge=128, le=2048)
     processing_document_timeout: int = Field(600, ge=30, le=7200)
     processing_lease_seconds: int = Field(1200, ge=120, le=14400)
+    converter_describe_groups: str = ""
 
     @field_validator("dev_identity", mode="before")
     @classmethod
@@ -251,6 +252,11 @@ class Settings(BaseSettings):
     @property
     def allowed_domains_tuple(self) -> tuple[str, ...]:
         return _csv(self.oidc_allowed_domains)
+
+    @property
+    def converter_describe_groups_set(self) -> frozenset[str]:
+        """Audiences whose pictures get descriptions (``KH_CONVERTER_DESCRIBE_GROUPS``); empty means off."""
+        return frozenset(p for p in (x.strip() for x in self.converter_describe_groups.split(",")) if p)
 
     @property
     def hosted_domains_tuple(self) -> tuple[str, ...]:

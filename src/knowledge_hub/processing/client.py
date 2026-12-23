@@ -43,13 +43,17 @@ class ConverterClient:
         except ValidationError as exc:
             raise ConverterRejected("invalid info answer") from exc
 
-    async def convert(self, data: bytes, content_type: str, cfg: ProcessingConfig) -> ConvertResponse:
-        params = {
+    async def convert(
+        self, data: bytes, content_type: str, cfg: ProcessingConfig, *, describe: bool = False
+    ) -> ConvertResponse:
+        params: dict[str, object] = {
             "ocr_lang": cfg.ocr_lang,
             "max_pages": cfg.max_pages,
             "timeout": cfg.document_timeout,
             "max_tokens": cfg.max_tokens,
         }
+        if describe:
+            params["describe"] = 1
         body = await self._request(
             "POST", "/v1/convert", params=params, content=data, content_type=content_type
         )

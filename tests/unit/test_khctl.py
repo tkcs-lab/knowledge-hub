@@ -99,7 +99,7 @@ def test_generated_secrets_are_kept(env: Env) -> None:
     (env.home / "secrets/pg_kh_app").write_text("keepme\n")
     assert env.run("setup").returncode == 0
     first = [c for c in env.calls() if "gen-secret" in c]
-    assert len(first) == 13
+    assert len(first) == 14
     assert not (env.home / "secrets/kh_oidc_client_secret").read_text()
     assert (env.home / "secrets/pg_kh_app").read_text() == "keepme\n"
     assert (env.home / "secrets/kh_cursor_key").read_text() == "secret-token\n"
@@ -124,6 +124,15 @@ def test_missing_external_secret_named(env: Env) -> None:
     r = env.run("setup", FAKE_REQUIRED_SECRETS="kh_oidc_client_secret hub.oidc")
     assert r.returncode == 2
     assert "khctl: secrets/kh_oidc_client_secret is missing or empty (needed by hub.oidc)" in r.stderr
+
+
+def test_setup_removes_the_gate_when_picture_descriptions_are_off(env: Env) -> None:
+    env.configured()
+    assert env.run("setup").returncode == 0
+    assert any("--profile vlm rm -sf kh-vlm-gate" in c for c in env.calls())
+    env.log.write_text("")
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="vlm").returncode == 0
+    assert all("rm -sf kh-vlm-gate" not in c for c in env.calls())
 
 
 def test_setup_pull_policy(env: Env) -> None:

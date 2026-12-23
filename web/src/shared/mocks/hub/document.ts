@@ -30,6 +30,7 @@ const rendition = {
 function detail(doc: (typeof catalogDocuments)[number], extra: Partial<DocumentDetail>): DocumentDetail {
   return {
     id: doc.id,
+    ai_generated_content: null,
     authority: doc.authority,
     state: "published",
     audience: doc.group,

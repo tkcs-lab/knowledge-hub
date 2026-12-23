@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from knowledge_hub.distribution import versions
 from knowledge_hub.settings import check_public_url
+from knowledge_hub.vlm_gate.settings import DEFAULT_PROMPT
 
 GOOGLE_ISSUER_HOST = "accounts.google.com"
 
@@ -62,6 +63,8 @@ RESERVED_ALIASES = (
     "kh-private-garage",
     "kh-private-ollama",
     "kh-private-convert",
+    "kh-vlm-gate",
+    "kh-private-vlm-gate",
 )
 
 
@@ -213,15 +216,80 @@ def memory_bytes(text: str) -> int:
     return int(digits) * _MEMORY_UNITS[text[len(digits) :].lower()]
 
 
+_GROUP = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")]
+
+
+def _bad_gate_url(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = parts.port  # raises ValueError for a non-numeric or out-of-range port
+    except ValueError:
+        return True
+    return (
+        parts.scheme not in ("http", "https")
+        or not host
+        or port == 0
+        or "@" in parts.netloc
+        or bool(parts.query)
+        or bool(parts.fragment)
+        or "?" in url
+        or "#" in url
+    )
+
+
+class PictureDescriptionConfig(BaseModel):
+    """``converter.picture_description`` (plan 130, 3.8); off by default."""
+
+    model_config = _strict()
+    enabled: bool = False
+    url: str | None = Field(None, min_length=1)
+    model: str | None = Field(None, min_length=1)
+    response_model: str | None = Field(None, min_length=1)
+    model_revision: str = ""
+    prompt: str = Field(DEFAULT_PROMPT, min_length=1)
+    groups: list[_GROUP] = []
+    timeout_seconds: int = Field(60, ge=5, le=120)
+    max_pictures: int = Field(10, ge=1, le=50)
+    min_area: float = Field(0.05, ge=0, le=1)
+    max_seconds: int = Field(180, ge=10, le=180)
+    max_output_tokens: int = Field(1024, ge=64, le=4096)
+    max_total_tokens: int = Field(10000, ge=100, le=100000)
+    reasoning_effort: Literal["none", "low", "medium", "high"] = "none"
+
+    @model_validator(mode="after")
+    def _rules(self) -> PictureDescriptionConfig:
+        errors = []
+        p = "converter.picture_description"
+        if self.url and _bad_gate_url(self.url):
+            errors.append(f"{p}.url must be an http or https URL without credentials, query or fragment")
+        if self.enabled:
+            if not self.url:
+                errors.append(f"{p}.url is required when {p}.enabled is true")
+            if not self.model:
+                errors.append(f"{p}.model is required when {p}.enabled is true")
+            if not self.groups:
+                errors.append(f"{p}.groups needs at least one group when {p}.enabled is true")
+        if errors:
+            raise ValueError("\n".join(errors))
+        return self
+
+
 class ConverterConfig(BaseModel):
     model_config = _strict()
     enabled: bool = False
     image: str | None = None
+    picture_description: PictureDescriptionConfig = PictureDescriptionConfig()
 
     @model_validator(mode="after")
     def _exclusive(self) -> ConverterConfig:
+        errors = []
         if self.enabled and self.image:
-            raise ValueError("converter.enabled and converter.image are mutually exclusive")
+            errors.append("converter.enabled and converter.image are mutually exclusive")
+        if self.picture_description.enabled and not (self.enabled or self.image):
+            errors.append("converter.picture_description.enabled needs converter.enabled or converter.image")
+        if errors:
+            raise ValueError("\n".join(errors))
         return self
 
 
@@ -250,7 +318,7 @@ class EmbeddingConfig(BaseModel):
     model: str = Field(versions.EMBED_MODEL, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
     pull_missing: bool = False
     model_digest: str | None = Field(None, pattern=r"^(sha256:)?[0-9a-f]{12,64}$")
-    groups: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,62}$")]] | None = None
+    groups: list[_GROUP] | None = None
 
     @model_validator(mode="after")
     def _rules(self) -> EmbeddingConfig:

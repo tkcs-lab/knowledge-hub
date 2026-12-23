@@ -20,6 +20,7 @@ import { hubApi } from "../../shared/api/client";
 import { unwrap } from "../../shared/api/errors";
 import { queryKeys, staleTime } from "../../shared/api/queries";
 import type { components } from "../../shared/api/schema";
+import { AiBadge } from "../../shared/components/AiBadge";
 import { AuthorityBadge } from "../../shared/components/AuthorityBadge";
 import { slug } from "../components/MarkdownView";
 
@@ -222,6 +223,7 @@ function HitView({ hit, highlight }: { hit: Hit; highlight: string[] }) {
         <AuthorityBadge name={hit.authority} />
         {hit.outdated ? <Badge color="gray">history</Badge> : null}
         {hit.stale ? <Badge color="yellow">stale</Badge> : null}
+        {hit.ai_generated ? <AiBadge /> : null}
       </Group>
       {where.length ? (
         <Text size="xs" c="dimmed">

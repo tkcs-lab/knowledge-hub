@@ -31,18 +31,48 @@ INFO = {
 }
 
 
+DESCRIPTION = "[AI-generated picture description, unverified] A pump feeds a tank through a valve."
+PICTURE_HASH = "p" * 64
+PICTURE_DESCRIPTION = {"version": 1, "model": "vlm-test", "model_revision": "", "prompt_sha256": "e" * 64}
+DESCRIBE_MODES = ("described", "ai_only", "enrichment_failed")
+
+
+def _item(outcome: str) -> dict[str, Any]:
+    return {"ref": "#/pictures/0", "image_sha256": PICTURE_HASH, "page": 1, "outcome": outcome,
+            "seconds": 7.0, "prompt_tokens": 400 if outcome == "described" else 0,
+            "completion_tokens": 60 if outcome == "described" else 0}
+
+
+def _enrichment(status: str, described: int, failed: int, outcome: str) -> dict[str, Any]:
+    return {"status": status, "pictures": 1, "described": described, "skipped": 0, "failed": failed,
+            "model": "vlm-test", "model_revision": "", "prompt_sha256": "e" * 64, "items": [_item(outcome)]}
+
+
+def _ai_chunk(text: str) -> dict[str, Any]:
+    return {"text": text, "embed_text": f"Jelentés\n{text}", "headings": ["Jelentés"], "page_from": 1,
+            "page_to": 1, "table": None, "boxes": [[1, 10.0, 200.0, 300.0, 100.0]], "ai": True}
+
+
 class FakeConverter:
     """Answers ``GET /v1/info`` and ``POST /v1/convert`` from the fixture response.
 
     ``mode`` is ``success`` (the fixture), ``failure`` (status failure, category ``corrupt``),
     ``partial`` (status partial_success), ``http503`` (every route answers 503) or ``convert503`` (only
     the conversion does). ``delay`` makes every conversion slow.
+
+    The describe modes offer ``picture_description`` in ``/v1/info`` and answer as a converter does when the
+    request carries ``describe=1`` (a request without it gets the plain fixture): ``described`` adds an AI
+    chunk to the native answer, ``ai_only`` is a file without text of its own with one description, and
+    ``enrichment_failed`` is the native answer with a failed enrichment. ``text`` replaces the description.
     """
 
     def __init__(self, mode: str = "success", delay: float = 0.0) -> None:
         self.mode = mode
         self.delay = delay
         self.info = dict(INFO)
+        self.text = DESCRIPTION
+        if mode in DESCRIBE_MODES:
+            self.info["picture_description"] = dict(PICTURE_DESCRIPTION)
         self.calls: list[dict[str, Any]] = []
         self.app = Starlette(
             routes=[
@@ -64,6 +94,20 @@ class FakeConverter:
         if self.mode == "http503":
             return Response(status_code=503)
         return JSONResponse(self.info)
+
+    def _describe(self, resp: dict[str, Any]) -> None:
+        if self.mode == "enrichment_failed":
+            resp["enrichment"] = _enrichment("failed", 0, 1, "unreachable")
+            return
+        ai = _ai_chunk(self.text)
+        if self.mode == "described":
+            resp["markdown"] += f"\n{self.text} [end of AI description]\n"
+            resp["chunks"].append(ai)
+        else:  # ai_only: nothing native
+            resp.update(markdown=f"{self.text} [end of AI description]\n", chunks=[ai])
+            resp["pages"] = {"count": 1, "without_text": [1], "ocr": []}
+            resp["stats"].update(chars=0, tables=0, pictures=1)
+        resp["enrichment"] = _enrichment("complete", 1, 0, "described")
 
     async def _convert(self, request: Request) -> Response:
         if not self._authorized(request):
@@ -89,4 +133,6 @@ class FakeConverter:
             resp["stats"]["chars"] = 0
         elif self.mode == "partial":
             resp.update(status="partial_success", errors=[{"category": "page", "message": "page 2 failed"}])
+        elif self.mode in DESCRIBE_MODES and request.query_params.get("describe") == "1":
+            self._describe(resp)
         return JSONResponse(resp)

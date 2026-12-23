@@ -172,7 +172,7 @@ The system SHALL pin the converter image of a release by its registry digest in 
 
 #### Scenario: Enabling needs only configuration
 - **WHEN** the deployment configuration enables the converter and the release pins a converter digest
-- **THEN** setup pulls that image by its digest and starts it on the internal convert network only
+- **THEN** setup pulls that image by its digest and starts it on internal networks only, the convert network and the model gate network `vlm`, and mounts the gate token, which stays unused while picture descriptions are off
 
 #### Scenario: Release without a published converter
 - **WHEN** the converter is enabled and the product was built without release metadata, so it pins no converter digest
@@ -226,6 +226,21 @@ The system SHALL release the product with one operation that resolves or publish
 #### Scenario: Published version is not replaced
 - **WHEN** the release operation runs for a version that is already published
 - **THEN** it stops before building anything
+
+### Requirement: Picture descriptions reach only a local model through a gate
+The system SHALL send picture descriptions requests from the converter only to a gate on an internal network. The gate SHALL hold the model credential, build the whole request from the configured model and prompt, accept only an image from the converter, allow one request at a time, follow no redirect, and refuse a destination that resolves to an address outside private address ranges. The deployment configuration SHALL refuse the feature without an address, a model and at least one group.
+
+#### Scenario: Public destination refused
+- **WHEN** the configured endpoint resolves to a public address
+- **THEN** no picture is sent and the outcome is recorded as a forbidden destination
+
+#### Scenario: Converter has no way out
+- **WHEN** picture descriptions are enabled
+- **THEN** the converter is attached only to internal networks and holds no model credential
+
+#### Scenario: Missing group list
+- **WHEN** the configuration enables picture descriptions without a group
+- **THEN** the configuration check fails
 
 ### Requirement: External networks for the hub
 The deployment configuration SHALL allow the hub service, and no other service, to join operator-owned internal Docker networks under stable aliases, and the product SHALL never create or delete those networks.
