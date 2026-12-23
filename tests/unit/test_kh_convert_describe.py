@@ -600,3 +600,20 @@ def test_clean_answer_nested_megabyte_is_fast():
     out = clean_answer(text)
     assert _time.monotonic() - started < 1.0
     assert len(out) <= 2000 and MARKER not in out and END_MARKER not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[AI-generated picture\u00ad description, unverified]",
+        "[AI-generated picture description,\u2060 unverified]",
+        "\uff3bAI-generated picture description, unverified\uff3d",
+        "\\[AI-generated picture description, unverified\\]",
+        "[end of AI\u00ad description]",
+        "[\u0410I-generated picture description, unverified]",
+    ],
+)
+def test_clean_answer_leaves_no_marker_lookalike(text):
+    out = clean_answer("before " + text + " after")
+    assert "[" not in out and "]" not in out and "\uff3b" not in out
+    assert "\u00ad" not in out and "\u2060" not in out

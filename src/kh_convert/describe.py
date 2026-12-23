@@ -19,6 +19,7 @@ import io
 import json
 import re
 import time
+import unicodedata
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -80,7 +81,11 @@ def clean_answer(text: str) -> str:
     # Every step can rebuild what an earlier one removed (a link or marker taken out can join the halves of a
     # tag, a marker or a nested marker), so repeat until nothing changes. Replacements are never longer than
     # what they replace, so this ends, and the result holds no marker, tag, comment or hidden character.
-    text = text[: 4 * MAX_ANSWER_CHARS]  # bound the work: the repeat below is slow on long nested input
+    limit = 4 * MAX_ANSWER_CHARS  # bound the work: the repeat below is slow on long nested input
+    # format characters (soft hyphen, word joiner, ...) are deleted and compatibility forms (fullwidth
+    # brackets) folded, so a look-alike of a marker becomes the marker and is removed below
+    text = unicodedata.normalize("NFKC", "".join(c for c in text[:limit] if unicodedata.category(c) != "Cf"))
+    text = text[:limit]
     while True:
         before = text
         text = _CONTROL.sub(" ", text)
@@ -94,7 +99,8 @@ def clean_answer(text: str) -> str:
         text = _MARKERS.sub(" ", text)
         if text == before:
             break
-    return text[:MAX_ANSWER_CHARS].rstrip()
+    # no bracket is left, so nothing in the answer can look like a marker (escaped or homoglyph too)
+    return text[:MAX_ANSWER_CHARS].replace("[", "(").replace("]", ")").rstrip()
 
 
 def _int(value: Any) -> int:
