@@ -13,7 +13,15 @@ from types import SimpleNamespace as NS
 import pytest
 
 from kh_convert import describe
-from kh_convert.describe import GateAnswer, GateError, clean_answer, describe_document, gate_client
+from kh_convert.describe import (
+    END_MARKER,
+    MARKER,
+    GateAnswer,
+    GateError,
+    clean_answer,
+    describe_document,
+    gate_client,
+)
 from kh_convert.settings import DescribeSettings, SettingsError, load, load_describe
 from knowledge_hub.processing.contract import Enrichment
 
@@ -581,3 +589,14 @@ def test_clean_answer_never_holds_a_marker_even_after_hub_normalisation(variant)
             assert "[end of ai description]" not in low
             assert "[ai-generated picture description, unverified]" not in low
         assert normalize_extracted(out) == out
+
+
+def test_clean_answer_nested_megabyte_is_fast():
+    import time as _time
+
+    unit = "[x](<!-- <b> ![a](u) [AI-generated picture description, unverified] "
+    text = (unit * (1_048_576 // len(unit) + 1))[:1_048_576]
+    started = _time.monotonic()
+    out = clean_answer(text)
+    assert _time.monotonic() - started < 1.0
+    assert len(out) <= 2000 and MARKER not in out and END_MARKER not in out
