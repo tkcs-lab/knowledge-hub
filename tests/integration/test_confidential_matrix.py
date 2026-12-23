@@ -1174,7 +1174,8 @@ async def test_members_see_every_kind_of_canary_locally(world):
         old = await actor.get(f"/api/v1/documents/{v['document']}/content?revision=1")
         assert old.status_code == 200 and T_OLD in old.text
         revisions = await actor.get(f"/api/v1/documents/{v['document']}/revisions")
-        assert revisions.status_code == 200 and v["old_revision"] in revisions.text or "1" in revisions.text
+        assert revisions.status_code == 200
+        assert sorted(i["number"] for i in revisions.json()["items"]) == [1, 2]
         original = await actor.get(f"/api/v1/documents/{v['upload_document']}/original")
         assert original.status_code == 200 and original.content.startswith(b"%PDF")
         scan = await actor.get(f"/api/v1/documents/{v['upload_document']}/content")
