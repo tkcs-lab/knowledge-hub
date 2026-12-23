@@ -64,7 +64,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p14-retirement
 
-- pending
+- worker: Two spec scenarios were added from earlier deviations before the archive; no failing tests were written first because the phase changes only docs, spec and model.
 
 ## Final review
 
