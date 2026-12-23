@@ -4,6 +4,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-23
+
 ### Added
 
 - Confidential knowledge is served only inside a local trust zone (plan 128, issue #128). `kh.yaml` `groups.<g>.local_only: true`, applied by `khctl setup`, makes a group readable only on a second hub instance on a private address (`KH_TRUST_ZONE=local`, `KH_WORKERS=false`), by its members, through clients an administrator registered; the public instance treats the group as one nobody holds and answers a hub key of it with the 401 of an unknown key. Postgres enforces the zone too (migration 0026: `kh.zone_audiences`, `kh.zone_allows`, the review definers, `kh.bi_group()`). Nothing changes until a group is marked. See [local confidential](docs/guides/local-confidential.md).
