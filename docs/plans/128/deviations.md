@@ -49,7 +49,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p11-bundle
 
-- pending
+- retry: The worker stopped on the account usage limit and was resumed after the reset.
+- review: The khctl line-count test limit was raised from 560 to 600 (the script stood at 559 lines; main has since raised the limit to 640).
 
 ## p12-canary-matrix
 
