@@ -1,0 +1,50 @@
+# Isolated Open WebUI for local-only knowledge (plan 128, 3.8).
+# Start: docker compose --env-file env --env-file secrets.env up -d
+# The application has no route out except through the gateway.
+name: open-webui-local
+
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.14.3
+    restart: unless-stopped
+    env_file:
+      - env
+      - secrets.env
+    volumes:
+      - open-webui-local-data:/app/backend/data
+    networks:
+      - inside
+    depends_on:
+      - gateway
+
+  gateway:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: ${OLLAMA_HOST}
+      OLLAMA_PORT: ${OLLAMA_PORT:-11434}
+      HUB_PRIVATE_HOST: ${HUB_PRIVATE_HOST}
+    volumes:
+      - ./gateway.conf.template:/etc/nginx/gateway.conf.template:ro
+    command:
+      - sh
+      - -c
+      - >-
+        envsubst '$$OLLAMA_HOST $$OLLAMA_PORT $$HUB_PRIVATE_HOST'
+        < /etc/nginx/gateway.conf.template > /etc/nginx/nginx.conf
+        && exec nginx -g 'daemon off;'
+    ports:
+      - "127.0.0.1:${WEBUI_PORT:-3000}:8081"
+    networks:
+      inside:
+        aliases:
+          - ${HUB_PRIVATE_HOST}
+      outside: {}
+
+networks:
+  inside:
+    internal: true
+  outside: {}
+
+volumes:
+  open-webui-local-data: {}
