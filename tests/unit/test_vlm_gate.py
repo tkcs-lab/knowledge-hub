@@ -410,3 +410,21 @@ def test_idle_connection_is_closed(tmp_path: Path, stub: Stub, monkeypatch: pyte
     finally:
         g.shutdown()
         g.server_close()
+
+
+def test_early_answers_read_the_body_first(gate: str, stub: Stub) -> None:
+    host, port = gate.removeprefix("http://").split(":")
+    for token, ctype, want in ((None, "image/png", b"401"), (TOKEN, "text/plain", b"415")):
+        auth = f"Authorization: Bearer {token}\r\n" if token else ""
+        body = PNG * 1000
+        with socket.create_connection((host, int(port)), timeout=5) as c:
+            c.sendall(
+                f"POST /v1/describe HTTP/1.1\r\nHost: x\r\n{auth}Content-Type: {ctype}\r\n"
+                f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+            )
+            c.shutdown(socket.SHUT_WR)
+            data = b""
+            while chunk := c.recv(1000):  # a reset instead of the answer would raise here
+                data += chunk
+        assert data.startswith(b"HTTP/1.0 " + want)
+    assert stub.requests == []

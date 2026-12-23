@@ -68,16 +68,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "not_found"})
             return
         started = time.monotonic()
+        self._body_left = 0
         try:
             status, category, body = self._describe()
         except TimeoutError:
             status, category, body = 408, "timeout", {"error": "timeout"}
+            self._body_left = 0
         log.info(
             "describe status=%d category=%s ms=%d",
             status,
             category or "-",
             (time.monotonic() - started) * 1000,
         )
+        self._drain()
         self._send(status, body)
 
     def _read_body(self, length: int) -> bytes:
@@ -94,7 +97,17 @@ class _Handler(BaseHTTPRequestHandler):
                 break
             chunks.append(chunk)
             length -= len(chunk)
+            self._body_left = length
         return b"".join(chunks)
+
+    def _drain(self) -> None:
+        """Read the unread body (at most MAX_IMAGE_BYTES, BODY_SECONDS) so the answer is not met by reset."""
+        left = min(self._body_left, MAX_IMAGE_BYTES)
+        self._body_left = 0
+        try:
+            self._read_body(left)
+        except OSError:
+            self.close_connection = True
 
     def _describe(self) -> tuple[int, str, dict[str, Any]]:
         supplied = self.headers.get("Authorization", "")
@@ -107,6 +120,8 @@ class _Handler(BaseHTTPRequestHandler):
             return 400, "bad_request", {"error": "bad_request"}
         if length < 0:
             return 400, "bad_request", {"error": "bad_request"}
+        if length <= MAX_IMAGE_BYTES:
+            self._body_left = length  # drained before any early answer; a larger body is not read
         if length > MAX_IMAGE_BYTES:
             return 413, "too_large", {"error": "too_large"}
         ctype = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
@@ -116,6 +131,7 @@ class _Handler(BaseHTTPRequestHandler):
             return 429, "busy", {"error": "busy"}
         try:
             png = self._read_body(length)
+            self._body_left = 0
             if len(png) != length or not png.startswith(PNG_SIGNATURE):
                 return 415, "unsupported", {"error": "unsupported"}
             try:
