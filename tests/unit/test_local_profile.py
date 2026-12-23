@@ -1,6 +1,8 @@
 """The isolated Open WebUI profile (plan 128, 3.8): no other way out than the gateway."""
 
+import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -119,3 +121,64 @@ def test_check_script_syntax_and_probes():
     assert '"$HUB_UPSTREAM" = "$HUB_PRIVATE_HOST"' in text
     assert "https://" in text and ".well-known/oauth-authorization-server" in text
     assert "exit 1" in text
+
+
+# --- check.sh against a fake docker: each probe is answered from a list of what "connects" ---------------
+
+FAKE_DOCKER = """#!/usr/bin/env bash
+# compose --env-file E --env-file S exec -T open-webui python3 -c CODE ARGS...: answer by the ARGS
+while [ "$1" != "-c" ]; do shift; done
+shift 2
+echo "$*" >> "$FAKE_LOG"
+grep -qxF -- "$*" "$FAKE_REACH"
+"""
+
+GOOD = (
+    "gateway 11434",
+    "http://gateway:11434/api/version",
+    "kb-local.example.internal 443",
+    "https://kb-local.example.internal/.well-known/oauth-authorization-server",
+)
+
+
+def run_check(tmp_path: Path, reach, env_text: str | None = None) -> subprocess.CompletedProcess:
+    deploy = tmp_path / "deploy"
+    deploy.mkdir()
+    shutil.copy(ROOT / "check.sh", deploy / "check.sh")
+    (deploy / "env").write_text(env_text if env_text is not None else (ROOT / "env.example").read_text())
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(FAKE_DOCKER)
+    docker.chmod(0o755)
+    (tmp_path / "reach").write_text("".join(f"{line}\n" for line in reach))
+    (tmp_path / "log").write_text("")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "FAKE_REACH": str(tmp_path / "reach"),
+        "FAKE_LOG": str(tmp_path / "log"),
+    }
+    return subprocess.run(
+        ["bash", str(deploy / "check.sh")], env=env, capture_output=True, text=True, timeout=60
+    )
+
+
+def test_check_passes_when_only_the_two_destinations_answer(tmp_path):
+    done = run_check(tmp_path, GOOD)
+    assert done.returncode == 0, done.stdout
+    assert "check: ok" in done.stdout
+
+
+def test_check_needs_ollama_behind_the_gateway(tmp_path):
+    """nginx listens even when Ollama is stopped: only an answer to /api/version proves the model host."""
+    done = run_check(tmp_path, [g for g in GOOD if "api/version" not in g])
+    assert done.returncode == 1
+    assert "FAIL" in done.stdout and "api/version" in done.stdout
+
+
+def test_check_fails_when_an_outside_name_resolves(tmp_path):
+    done = run_check(tmp_path, [*GOOD, "api.openai.com"])
+    assert done.returncode == 1
+    assert "FAIL" in done.stdout and "resolves api.openai.com" in done.stdout
+    assert "api.openai.com" in (tmp_path / "log").read_text().splitlines()

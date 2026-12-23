@@ -83,7 +83,7 @@ The release adds migrations 0026 (zone functions, `kh.document_moves`) and 0027 
 
 ## check.sh
 
-Run on the host. It executes inside the `open-webui` container and requires that the gateway (Ollama) and `HUB_PRIVATE_HOST:443` connect, that a verified HTTPS request to `https://<HUB_PRIVATE_HOST>/.well-known/oauth-authorization-server` succeeds (this proves the forward reaches the hub and the certificate is trusted), and that `1.1.1.1:443`, `8.8.8.8:53`, `api.openai.com:443`, `huggingface.co:443`, `github.com:443` and `HUB_PUBLIC_HOST:443` do not. Any other result exits 1.
+Run on the host. It executes inside the `open-webui` container and requires that the gateway (port 11434) and `HUB_PRIVATE_HOST:443` connect, that `GET http://gateway:11434/api/version` answers 200 (so Ollama itself runs behind the gateway), that a verified HTTPS request to `https://<HUB_PRIVATE_HOST>/.well-known/oauth-authorization-server` succeeds (this proves the forward reaches the hub and the certificate is trusted), and that `1.1.1.1:443`, `8.8.8.8:53`, `api.openai.com:443`, `huggingface.co:443`, `github.com:443` and `HUB_PUBLIC_HOST:443` do not connect, and that `api.openai.com` does not resolve (no DNS leak). Any other result exits 1.
 
 ## What this does not protect against
 
