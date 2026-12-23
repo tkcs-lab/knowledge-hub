@@ -18,6 +18,8 @@ from knowledge_hub.vlm_gate.settings import Settings, SettingsError, from_env
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+SOCKET_TIMEOUT = 10.0  # one socket operation of a client, idle connections included
+BODY_SECONDS = 30.0  # the whole request body
 
 log = logging.getLogger("kh.vlm_gate")
 
@@ -41,6 +43,7 @@ class _Handler(BaseHTTPRequestHandler):
     server: Gate
     server_version = "kh-vlm-gate"
     sys_version = ""
+    timeout = SOCKET_TIMEOUT
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
@@ -65,7 +68,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "not_found"})
             return
         started = time.monotonic()
-        status, category, body = self._describe()
+        try:
+            status, category, body = self._describe()
+        except TimeoutError:
+            status, category, body = 408, "timeout", {"error": "timeout"}
         log.info(
             "describe status=%d category=%s ms=%d",
             status,
@@ -73,6 +79,22 @@ class _Handler(BaseHTTPRequestHandler):
             (time.monotonic() - started) * 1000,
         )
         self._send(status, body)
+
+    def _read_body(self, length: int) -> bytes:
+        """Read `length` bytes within BODY_SECONDS in total; a stalled client raises TimeoutError."""
+        deadline = time.monotonic() + BODY_SECONDS
+        chunks: list[bytes] = []
+        while length > 0:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            self.connection.settimeout(min(left, SOCKET_TIMEOUT))
+            chunk = self.rfile.read1(min(length, 65536))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            length -= len(chunk)
+        return b"".join(chunks)
 
     def _describe(self) -> tuple[int, str, dict[str, Any]]:
         supplied = self.headers.get("Authorization", "")
@@ -93,7 +115,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.server.busy.acquire(blocking=False):
             return 429, "busy", {"error": "busy"}
         try:
-            png = self.rfile.read(length)
+            png = self._read_body(length)
             if len(png) != length or not png.startswith(PNG_SIGNATURE):
                 return 415, "unsupported", {"error": "unsupported"}
             try:

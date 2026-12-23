@@ -382,3 +382,31 @@ def test_cli_registers_vlm_gate(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(server, "serve", lambda *a, **k: 7)
     assert cli.main(["vlm-gate"]) == 7
+
+
+def test_stalled_body_does_not_block_later_requests(
+    gate: str, stub: Stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "BODY_SECONDS", 0.3)
+    host, port = gate.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port)), timeout=5) as c:
+        c.sendall(
+            f"POST /v1/describe HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n"
+            "Content-Type: image/png\r\nContent-Length: 1000\r\n\r\nabc".encode()
+        )
+        time.sleep(0.1)  # let the server take the lock
+        assert _post(gate)[0] == 429  # the stalled request holds the lock for now
+        assert c.recv(100).startswith(b"HTTP/1.0 408")
+    assert _post(gate)[0] == 200
+
+
+def test_idle_connection_is_closed(tmp_path: Path, stub: Stub, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server._Handler, "timeout", 0.2)
+    g, url = _start(tmp_path)
+    try:
+        host, port = url.removeprefix("http://").split(":")
+        with socket.create_connection((host, int(port)), timeout=5) as c:
+            assert c.recv(10) == b""
+    finally:
+        g.shutdown()
+        g.server_close()

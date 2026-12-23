@@ -251,6 +251,7 @@ def test_vlm_gate_service():
     assert gate["image"] == "${KH_IMAGE}"
     assert gate["entrypoint"] == ["kh", "distribution", "vlm-gate"]
     assert gate["mem_limit"] == "256m"
+    assert gate["pids_limit"] == 64
     assert gate["env_file"] == "./generated/vlm-gate.env"
     assert "/healthz" in gate["healthcheck"]["test"][-1]
 
