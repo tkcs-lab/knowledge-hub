@@ -39,6 +39,21 @@ directory:                      # non-secret provider settings; the provider its
 converter:
   enabled: false                # true uses the converter image this release pins; image is a custom override and excludes it
   image: null                   # e.g. kh-convert:0.11.0 built per docs/guides/deployment.md; null = no converter
+  # picture_description:         # optional: a local model describes pictures; save the key in secrets/kh_vlm_api_key
+  #   enabled: false             # true needs converter.enabled or converter.image, url, model and groups
+  #   url: https://gateway.example.internal/v1/chat/completions   # full chat completions URL on a private address
+  #   model: local-vision        # the model alias the key is restricted to
+  #   response_model: local-vision   # the model the answer names; default: model
+  #   model_revision: ""
+  #   groups: [engineering]      # only documents of these groups get descriptions
+  #   timeout_seconds: 60        # 5..120 per picture
+  #   max_pictures: 10           # 1..50 per document
+  #   min_area: 0.05             # 0..1, share of the page below which a picture is skipped
+  #   max_seconds: 180           # 10..180 per document
+  #   max_output_tokens: 1024    # 64..4096
+  #   max_total_tokens: 10000    # 100..100000 per document
+  #   reasoning_effort: none     # none | low | medium | high
+  #   prompt: null               # default: the built-in prompt
 embedding:
   mode: managed                 # managed (bundled Ollama) | external (an Ollama you run elsewhere)
   url: null                     # external only: http(s)://host[:port], no credentials, path, query or fragment

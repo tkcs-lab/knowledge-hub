@@ -131,3 +131,17 @@ async def test_proxy_settings_of_the_environment_are_ignored(monkeypatch) -> Non
     monkeypatch.setattr(httpx, "AsyncClient", Spy)
     resp = await _convert(lambda request: httpx.Response(200, content=FIXTURE.read_bytes()))
     assert resp.status == "success" and seen == [False]
+
+
+async def test_describe_parameter_only_when_asked() -> None:
+    urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        return httpx.Response(200, content=FIXTURE.read_bytes())
+
+    client = _client(handler)
+    await client.convert(b"%PDF", "application/pdf", CFG)
+    await client.convert(b"%PDF", "application/pdf", CFG, describe=True)
+    assert "describe" not in urls[0]
+    assert urls[1].endswith("&describe=1")

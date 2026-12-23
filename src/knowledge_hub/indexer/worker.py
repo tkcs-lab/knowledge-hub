@@ -54,6 +54,7 @@ class Worker:
         lease_seconds: int = 600,
         converter: Any = None,
         processing_config: Any = None,
+        describe_groups: frozenset[str] = frozenset(),
     ) -> None:
         self.pool = indexer_pool
         self.reader = reader
@@ -67,6 +68,7 @@ class Worker:
         self.lease_seconds = lease_seconds
         self.converter = converter
         self.processing_config = processing_config
+        self.describe_groups = describe_groups
         self._job_id: int | None = None
         self._stop = asyncio.Event()
 
@@ -155,7 +157,14 @@ class Worker:
             if self.converter is None or self.processing_config is None:
                 raise RuntimeError("no converter configured")
             await process_revision(
-                self.pool, self.blobs, self.converter, self.processing_config, payload, job_id=self._job_id
+                self.pool,
+                self.blobs,
+                self.converter,
+                self.processing_config,
+                payload,
+                job_id=self._job_id,
+                describe_groups=self.describe_groups,
+                local_groups=frozenset(n for n, g in self.config.groups.items() if g.local_only),
             )
         else:
             raise ValueError(f"unknown job kind {kind}")

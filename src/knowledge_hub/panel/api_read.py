@@ -132,11 +132,18 @@ def _rendition(row: tuple[Any, ...], local: frozenset[str]) -> dict[str, Any]:
         "created_at": _iso(created),
         "finished_at": _iso(finished),
         "reasons": list(quality.get("reasons") or []),
-        "metrics": quality.get("metrics") or {},
+        "metrics": _metrics(quality.get("metrics") or {}, group, local),
         "diagnostics_errors": errors,
         "versions": versions or {},
         "accepted_by": accepted,
     }
+
+
+def _metrics(metrics: dict[str, Any], group: str, local: frozenset[str]) -> dict[str, Any]:
+    """The rendition's metrics; a local-only group loses its picture fingerprints, the counts stay."""
+    if group in local and "described_images" in metrics:
+        return {k: v for k, v in metrics.items() if k != "described_images"}
+    return metrics
 
 
 def _iso(value: datetime | None) -> str | None:

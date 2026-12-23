@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import gzip
+import hashlib
 import json
 import logging
 import time
@@ -14,16 +15,17 @@ from typing import Any
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.processing.artifacts import artifact_key, write_artifact
 from knowledge_hub.processing.client import ConverterRejected, ConverterTimeout
-from knowledge_hub.processing.config import config_hash
+from knowledge_hub.processing.config import config_hash, effective_info
 from knowledge_hub.processing.normalize import normalize_extracted
-from knowledge_hub.processing.quality import assess
+from knowledge_hub.processing.quality import assess, enrichment_incomplete
 from knowledge_hub.revisions.store import read_verified
 
 log = logging.getLogger(__name__)
 
 _REVISION = """
 SELECT r.document_id, r.blob_key, r.sha256, r.content_type, r.state, d.state,
-       kh.is_processed_type(r.content_type)
+       kh.is_processed_type(r.content_type), d.audience,
+       coalesce((SELECT g.local_only FROM kh.groups g WHERE g.name = d.audience), false)
   FROM kh.document_revisions r JOIN kh.documents d ON d.id = r.document_id
  WHERE r.id = %s
 """
@@ -41,6 +43,43 @@ SELECT id, state, job_id FROM kh.renditions
 
 _OWNER_ALIVE = """
 SELECT EXISTS (SELECT 1 FROM kh.index_jobs WHERE id = %s AND state = 'running' AND lease_until > now())
+"""
+
+_ACTIVE_IMAGES = """
+SELECT r.quality #> '{metrics,described_images}'
+  FROM kh.documents d JOIN kh.renditions r ON r.id = d.active_rendition
+ WHERE d.id = %s AND r.sha256 = %s
+"""
+
+_PICK = """
+SELECT r.config_hash, coalesce((r.config ->> 'attempt')::int, 0)
+  FROM kh.renditions r
+ WHERE r.document_id = %s AND r.sha256 = %s AND coalesce(r.config ->> 'base_hash', r.config_hash) = %s
+   AND r.state IN ('passed', 'degraded')
+ ORDER BY (r.id = (SELECT active_rendition FROM kh.documents WHERE id = r.document_id)) DESC,
+          (r.state = 'passed') DESC, coalesce((r.config ->> 'attempt')::int, 0) DESC
+ LIMIT 1
+"""
+
+# A superseded rendition comes back in the state its quality says (older rows: passed without reasons).
+_RESTORE = """
+UPDATE kh.renditions
+   SET state = coalesce(
+         nullif(quality ->> 'state', ''),
+         CASE WHEN jsonb_array_length(coalesce(quality -> 'reasons', '[]'::jsonb)) = 0
+              THEN 'passed' ELSE 'degraded' END)
+ WHERE id = %s AND state = 'superseded'
+"""
+
+# A failed retry (attempt above 0) is deleted when a usable rendition of the same base hash exists, so it
+# hides nothing and the retry can be queued again.
+_DROP_FAILED_RETRY = """
+DELETE FROM kh.renditions r
+ WHERE r.id = %s AND r.state = 'failed' AND coalesce((r.config ->> 'attempt')::int, 0) > 0
+   AND EXISTS (SELECT 1 FROM kh.renditions o
+                WHERE o.document_id = r.document_id AND o.sha256 = r.sha256 AND o.id <> r.id
+                  AND coalesce(o.config ->> 'base_hash', o.config_hash) = %s
+                  AND o.state IN ('passed', 'degraded', 'superseded'))
 """
 
 _FINISH = """
@@ -64,6 +103,13 @@ ERROR_TEXT: dict[str, str] = {
 }
 
 
+def attempt_hash(base_hash: str, attempt: int) -> str:
+    """The configuration hash of a retry: the base hash for attempt 0, else a derived one."""
+    if attempt <= 0:
+        return base_hash
+    return hashlib.sha256(f"{base_hash}:retry:{attempt}".encode()).hexdigest()
+
+
 def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -71,6 +117,11 @@ def _dump(value: Any) -> str:
 async def _ready(pool: Any, rendition_id: Any) -> None:
     async with pool.connection() as conn, conn.transaction():
         await conn.execute("SELECT kh.rendition_ready(%s)", (rendition_id,))
+
+
+async def _drop_failed_retry(pool: Any, rendition_id: Any, base_hash: str) -> None:
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute(_DROP_FAILED_RETRY, (rendition_id, base_hash))
 
 
 async def _requeue(pool: Any, rendition_id: Any) -> None:
@@ -99,9 +150,32 @@ async def _fail(pool: Any, rendition_id: Any, reason: str, detail: str) -> None:
     METRICS.rendition_final("failed")
 
 
+def _artifact_name(name: str, data: bytes, described: bool) -> str:
+    """A rendition with descriptions keeps the hash of its bytes in the name: a retried job whose model
+    answered differently must not collide with the write-once artifact of an earlier try."""
+    return f"{hashlib.sha256(data).hexdigest()[:16]}-{name}" if described else name
+
+
+def _record_enrichment(enrichment: Any) -> None:
+    METRICS.enrichment_final(enrichment.status)
+    for item in enrichment.items:
+        METRICS.enrichment_picture(item.outcome, item.prompt_tokens, item.completion_tokens)
+        if item.outcome != "too_small" and item.seconds > 0:
+            METRICS.enrichment_seconds(item.seconds)
+
+
 async def process_revision(
-    pool: Any, blobs: Any, client: Any, cfg: Any, payload: Any, *, job_id: int | None = None
+    pool: Any,
+    blobs: Any,
+    client: Any,
+    cfg: Any,
+    payload: Any,
+    *,
+    job_id: int | None = None,
+    describe_groups: frozenset[str] = frozenset(),
+    local_groups: frozenset[str] = frozenset(),
 ) -> None:
+    """Convert one revision. ``local_groups`` are the groups ``kh.yaml`` marks local-only."""
     rev_id = payload.get("revision_id") if isinstance(payload, dict) else None
     if not isinstance(rev_id, str):
         raise ValueError("process_revision job without a revision_id")
@@ -110,15 +184,31 @@ async def process_revision(
         row = await cur.fetchone()
     if row is None:
         return
-    doc_id, blob_key, sha256, content_type, rev_state, doc_state, processed = row
+    doc_id, blob_key, sha256, content_type, rev_state, doc_state, processed, audience, applied_local = row
     if rev_state not in ("pending", "published") or doc_state == "withdrawn" or not processed:
         return
     if blobs is None:
         raise RuntimeError("no blob store configured")
 
-    info = (await client.info()).model_dump()
-    h = config_hash(cfg, info)
-    config = {**asdict(cfg), "contract": 1}
+    converter_info = (await client.info()).model_dump()
+    info, describe = effective_info(
+        converter_info,
+        audience=audience,
+        content_type=content_type,
+        groups=describe_groups,
+        local_only=applied_local or audience in local_groups,
+    )
+    base = config_hash(cfg, info)
+    attempt = payload.get("attempt")
+    if isinstance(attempt, int) and not isinstance(attempt, bool) and attempt >= 0:
+        h = attempt_hash(base, attempt)
+    else:
+        # no attempt asked for: the document's active rendition of this base hash, else the best usable one
+        async with pool.connection() as conn:
+            cur = await conn.execute(_PICK, (doc_id, sha256, base))
+            picked = await cur.fetchone()
+        h, attempt = picked if picked is not None else (base, 0)
+    config = {**asdict(cfg), "contract": 1, "base_hash": base, "attempt": attempt}
 
     async with pool.connection() as conn, conn.transaction():
         await conn.execute(_CLAIM_RENDITION, (doc_id, sha256, h, job_id, _dump(info), _dump(config)))
@@ -137,6 +227,9 @@ async def process_revision(
                 (job_id, rendition_id),
             )
     if final:
+        if state == "superseded":
+            async with pool.connection() as conn, conn.transaction():
+                await conn.execute(_RESTORE, (rendition_id,))
         await _ready(pool, rendition_id)  # idempotent: publishes or activates what an earlier run left
         return
 
@@ -144,22 +237,29 @@ async def process_revision(
     try:
         data = await read_verified(blobs, blob_key, sha256)
         started = time.monotonic()
-        resp = await client.convert(data, content_type, cfg)
+        resp = await (
+            client.convert(data, content_type, cfg, describe=True)
+            if describe
+            else client.convert(data, content_type, cfg)
+        )
     except ConverterTimeout as exc:
         METRICS.conversion_seconds(time.monotonic() - started)
         await _fail(pool, rendition_id, "timeout_total", str(exc)[:200])
         await _ready(pool, rendition_id)
+        await _drop_failed_retry(pool, rendition_id, base)
         return
     except ConverterRejected as exc:
         METRICS.conversion_seconds(time.monotonic() - started)
         await _fail(pool, rendition_id, "converter_error", str(exc)[:200])
         await _ready(pool, rendition_id)
+        await _drop_failed_retry(pool, rendition_id, base)
         return
     except Exception as exc:  # ConverterUnavailable and anything unexpected: the job retries and runs again
         if await _last_attempt(pool, job_id):
             # no retry follows: a failed rendition is what kh reprocess --retry-failed queues again
             await _fail(pool, rendition_id, "converter_error", f"{type(exc).__name__}: {exc}"[:200])
             await _ready(pool, rendition_id)
+            await _drop_failed_retry(pool, rendition_id, base)
         else:
             await _requeue(pool, rendition_id)
         raise
@@ -175,11 +275,20 @@ async def process_revision(
             "page_to": c.page_to,
             "table": c.table,
             "boxes": [list(b) for b in c.boxes],
+            **({"ai": True} if c.ai else {}),
         }
         for c in resp.chunks
     ]
+    enrichment = resp.enrichment
+    with_descriptions = enrichment is not None and enrichment.described > 0
     q = assess(resp, content_type)
-    quality = {"reasons": q.reasons, "metrics": {**q.metrics, "chunks": len(chunks)}}
+    if enrichment is not None:
+        _record_enrichment(enrichment)
+        async with pool.connection() as conn:
+            cur = await conn.execute(_ACTIVE_IMAGES, (doc_id, sha256))
+            earlier = await cur.fetchone()
+        q = enrichment_incomplete(q, enrichment, list(earlier[0] or []) if earlier else [])
+    quality: dict[str, Any] = {"reasons": q.reasons, "metrics": {**q.metrics, "chunks": len(chunks)}}
     diagnostics = {
         "errors": [
             {"category": e.category, "message": ERROR_TEXT.get(e.category, ERROR_TEXT["other"])}
@@ -188,6 +297,14 @@ async def process_revision(
         "seconds": resp.stats.seconds,
         "peak_rss_bytes": resp.stats.peak_rss_bytes,
     }
+    if enrichment is not None:
+        # identity and per-picture outcomes only: never the text of a description
+        diagnostics["enrichment"] = {
+            "model": enrichment.model,
+            "model_revision": enrichment.model_revision,
+            "prompt_sha256": enrichment.prompt_sha256,
+            "items": [i.model_dump() for i in enrichment.items],
+        }
     artifacts: dict[str, Any] = {}
     state_out = q.state
     if state_out in ("passed", "degraded"):
@@ -199,19 +316,26 @@ async def process_revision(
             diagnostics["error"] = "invalid document encoding"
         else:
             chunks_gz = gzip.compress(_dump(chunks).encode("utf-8"), mtime=0)
+            md_bytes = markdown.encode("utf-8")
+
+            def key(name: str, data: bytes) -> str:
+                return artifact_key(str(doc_id), sha256, h, _artifact_name(name, data, with_descriptions))
+
             artifacts["markdown"] = await write_artifact(
-                blobs, artifact_key(str(doc_id), sha256, h, "content.md"), markdown.encode("utf-8"),
-                "text/markdown",
+                blobs, key("content.md", md_bytes), md_bytes, "text/markdown"
             )
             artifacts["document"] = await write_artifact(
-                blobs, artifact_key(str(doc_id), sha256, h, "document.json.gz"), document, "application/gzip"
+                blobs, key("document.json.gz", document), document, "application/gzip"
             )
             artifacts["chunks"] = await write_artifact(
-                blobs, artifact_key(str(doc_id), sha256, h, "chunks.json.gz"), chunks_gz, "application/gzip"
+                blobs, key("chunks.json.gz", chunks_gz), chunks_gz, "application/gzip"
             )
+    quality["state"] = state_out  # a later restore of this rendition (3.6) needs it
     async with pool.connection() as conn, conn.transaction():
         await conn.execute(
             _FINISH, (state_out, _dump(quality), _dump(diagnostics), _dump(artifacts), rendition_id)
         )
     await _ready(pool, rendition_id)
+    if state_out == "failed":
+        await _drop_failed_retry(pool, rendition_id, base)
     METRICS.rendition_final(state_out)

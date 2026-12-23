@@ -41,3 +41,48 @@ def test_contract_2_is_refused() -> None:
     data["contract"] = 2
     with pytest.raises(ValidationError):
         ConvertResponse.model_validate(data)
+
+
+def test_enrichment_and_ai_are_optional() -> None:
+    data = _load()
+    resp = ConvertResponse.model_validate(data)
+    assert resp.enrichment is None and resp.chunks[0].ai is False
+    data["enrichment"] = {
+        "status": "limited",
+        "pictures": 2,
+        "described": 1,
+        "skipped": 1,
+        "failed": 0,
+        "model": "m",
+        "model_revision": "",
+        "prompt_sha256": "a" * 64,
+        "items": [
+            {
+                "ref": "#/pictures/0",
+                "image_sha256": "b" * 64,
+                "page": 1,
+                "outcome": "described",
+                "seconds": 1.5,
+                "prompt_tokens": 10,
+                "completion_tokens": 5,
+            }
+        ],
+    }
+    data["chunks"][0]["ai"] = True
+    resp = ConvertResponse.model_validate(data)
+    assert resp.enrichment.items[0].outcome == "described" and resp.chunks[0].ai is True
+
+
+def test_enrichment_is_strict_and_bounded() -> None:
+    base = {"status": "none", "pictures": 0, "described": 0, "skipped": 0, "failed": 0, "items": []}
+    data = _load()
+    data["enrichment"] = {**base, "surprise": 1}
+    with pytest.raises(ValidationError):
+        ConvertResponse.model_validate(data)
+    data["enrichment"] = {**base, "status": "weird"}
+    with pytest.raises(ValidationError):
+        ConvertResponse.model_validate(data)
+    item = {"ref": "r", "outcome": "described"}
+    data["enrichment"] = {**base, "items": [item] * 201}
+    with pytest.raises(ValidationError):
+        ConvertResponse.model_validate(data)

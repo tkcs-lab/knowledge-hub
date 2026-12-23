@@ -509,6 +509,18 @@
         "additionalProperties": false,
         "description": "The ``get_doc`` answer of a document without ``body``, plus ``url``, ``superseded_by_title``,\n``rendition`` and ``history_count``.",
         "properties": {
+          "ai_generated_content": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ai Generated Content"
+          },
           "approved_by": {
             "anyOf": [
               {
@@ -2004,6 +2016,10 @@
         "additionalProperties": false,
         "description": "A hit as ``tools/search.py`` ``_hit`` builds it, plus ``url``.",
         "properties": {
+          "ai_generated": {
+            "title": "Ai Generated",
+            "type": "boolean"
+          },
           "audience": {
             "title": "Audience",
             "type": "string"
@@ -2219,6 +2235,7 @@
           "page_from",
           "page_to",
           "heading_path",
+          "ai_generated",
           "url",
           "hub_url",
           "authority_rank",

@@ -74,11 +74,15 @@ The system SHALL stop the old source policy from recreating a document moved int
 - **THEN** the write is refused
 
 ### Requirement: Local-only text stays off remote services
-The system SHALL never send text of a local-only group to the HTTP embedding provider.
+The system SHALL never send text of a local-only group to the HTTP embedding provider, and SHALL never send a picture of a local-only group to the picture description model.
 
 #### Scenario: Remote embedding never receives local-only text
 - **WHEN** a local-only item is indexed or searched with the HTTP provider
 - **THEN** no request carries its text or a query over only such groups
+
+#### Scenario: Pictures of a local-only group are never described
+- **WHEN** a document's group is local-only in kh.yaml or in the database and picture descriptions are on
+- **THEN** the hub converts it without asking for descriptions, and rendering refuses the group in `converter.picture_description.groups`
 
 ### Requirement: Zone decisions are auditable
 The system SHALL name in each tool audit line the zone and the groups the zone withheld, without query text or content.
@@ -88,7 +92,7 @@ The system SHALL name in each tool audit line the zone and the groups the zone w
 - **THEN** the line has zone public and the withheld group
 
 ### Requirement: Panel shows the classification and masks content
-The system SHALL show each group's mark in kh.yaml and in the database on the admin panel, and SHALL mask titles, dataset texts, column labels, converter diagnostics and job errors of local-only groups.
+The system SHALL show each group's mark in kh.yaml and in the database on the admin panel, and SHALL mask titles, dataset texts, column labels, converter diagnostics, picture fingerprints and job errors of local-only groups.
 
 #### Scenario: Panel shows the classification
 - **WHEN** an administrator opens the groups page
