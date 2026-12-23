@@ -7,6 +7,7 @@ or a token is.
 
 from __future__ import annotations
 
+import psycopg
 import pytest
 
 from tests.support.oauth_app import booted_stack, stack_config
@@ -69,12 +70,24 @@ async def test_wrong_and_missing_secret_give_401(zones):
     assert await local.search_ids(tokens["access_token"]) == [local.doc("all")]
 
 
-async def test_a_registered_client_without_a_digest_is_refused(zones):
+async def test_the_table_refuses_a_registered_client_without_a_digest(zones):
     _, local = zones
-    client_id, secret = local.insert_registered_client(OWUI_REDIRECT)
-    local.sql("UPDATE kh.oauth_clients SET secret_sha256 = NULL WHERE client_id = %s", (client_id,))
-    signed = await local.sign_in(ALICE, client_id=client_id, redirect_uri=OWUI_REDIRECT)
-    assert (await local.exchange(signed, secret=secret)).status_code == 401
+    client_id, _ = local.insert_registered_client(OWUI_REDIRECT)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        local.sql("UPDATE kh.oauth_clients SET secret_sha256 = NULL WHERE client_id = %s", (client_id,))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        local.sql(
+            "INSERT INTO kh.oauth_clients (client_id, info, zone, registered_by)"
+            " VALUES ('kh_x', '{}', 'local', 't')"
+        )
+    # a dynamically registered client has no secret
+    local.sql("INSERT INTO kh.oauth_clients (client_id, info) VALUES ('dcr_x', '{}')")
+
+
+async def test_the_table_bounds_the_zone(zones):
+    _, local = zones
+    with pytest.raises(psycopg.errors.CheckViolation):
+        local.insert_registered_client(OWUI_REDIRECT, zone="private")
 
 
 async def test_clients_do_not_cross_zones(zones):
