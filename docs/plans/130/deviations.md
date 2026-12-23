@@ -48,6 +48,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - final: Blocking: clean_answer removed the AI markers before normalising whitespace, control characters and HTML, so a variant could rebuild the end marker; sent to a fix worker.
 - final: Blocking: the MCP client docs (ai-consumption.md, open-webui.md) lacked ai_generated, ai_generated_content and the new instruction sentence; sent to a fix worker.
+- final: The fix for the second blocking finding changed docs/architecture/ai-consumption.md and docs/guides/open-webui.md, which no phase had listed.
 
 ## Finishing
 
