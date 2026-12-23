@@ -28,7 +28,9 @@ kh_s3_access_key:garage-key-id kh_s3_secret_key:garage-secret kh_cursor_key:toke
 kh_panel_session_key:token kh_metrics_token:token kh_convert_token:token kh_local_session_key:token"
 # a lost kh_local_session_key only signs users out: it is generated, but never blocks (check_lost_secrets)
 NONBLOCKING_SECRETS="kh_local_session_key"
-EXTERNAL_SECRETS="kh_oidc_client_secret kh_panel_oidc_client_secret kh_directory_google_key kh_directory_keycloak_secret"
+# not in GENERATED_SECRETS: check_lost_secrets would refuse every upgrade of an install that lacks it
+RECREATABLE_SECRETS="kh_vlm_gate_token:token"
+EXTERNAL_SECRETS="kh_oidc_client_secret kh_panel_oidc_client_secret kh_directory_google_key kh_directory_keycloak_secret kh_vlm_api_key"
 
 die() { c="$1"; shift; echo "$*" >&2; exit "$c"; }
 
@@ -213,7 +215,7 @@ check_lost_secrets() {
 
 setup_secrets() {
   check_lost_secrets
-  for entry in $GENERATED_SECRETS; do
+  for entry in $GENERATED_SECRETS $RECREATABLE_SECRETS; do
     ensure_secret "${entry%%:*}" "${entry#*:}"
   done
   required=""
@@ -353,6 +355,8 @@ cmd_setup() {
     embed_check $pullarg || die 1 "khctl: the external embedding service is not ready; see the line above"
     compose up -d --wait postgres garage
   fi
+  # a service whose profile is off is not stopped by --remove-orphans
+  profile_on vlm || compose --profile vlm rm -sf kh-vlm-gate
   setup_tail
 }
 

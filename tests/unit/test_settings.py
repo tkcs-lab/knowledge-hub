@@ -529,6 +529,14 @@ def test_workers_can_be_turned_off(monkeypatch):
     assert Settings().workers is False
 
 
+def test_converter_describe_groups(monkeypatch):
+    assert load_settings().converter_describe_groups_set == frozenset()
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", " hr, Finance ,,hr")
+    assert load_settings().converter_describe_groups_set == frozenset({"hr", "Finance"})
+    monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", "")
+    assert load_settings().converter_describe_groups_set == frozenset()
+
+
 def test_dsn_requires_scram_for_a_network_host(monkeypatch, tmp_path):
     pw = tmp_path / "pw"
     pw.write_text("s3cret\n")

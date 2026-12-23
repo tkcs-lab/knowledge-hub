@@ -6,6 +6,7 @@ import { hubApi } from "../../shared/api/client";
 import { ApiError, unwrap } from "../../shared/api/errors";
 import { queryKeys } from "../../shared/api/queries";
 import type { components } from "../../shared/api/schema";
+import AiBadge from "../../shared/components/AiBadge";
 import AuthorityBadge from "../../shared/components/AuthorityBadge";
 import ExtractionBadge from "../../shared/components/ExtractionBadge";
 import LifecycleBadge from "../../shared/components/LifecycleBadge";
@@ -59,9 +60,15 @@ function Preview({ doc, id, revision, hash }: { doc: Detail; id: string; revisio
   const reasons = qualityReasons(doc.rendition?.quality);
   const page = /^#page=(\d+)$/.exec(hash);
   const authored = TEXT_TYPES.includes(doc.content_type);
+  const aiGenerated = doc.ai_generated_content === true || reasons.includes("ai_descriptions");
 
   return (
     <Stack>
+      {aiGenerated ? (
+        <Group>
+          <AiBadge />
+        </Group>
+      ) : null}
       {degraded ? (
         <Alert color="yellow" title={`Extraction is incomplete: ${reasons.map(reasonText).join(", ") || "reason unknown"}`}>
           {reasons.map((c) => (

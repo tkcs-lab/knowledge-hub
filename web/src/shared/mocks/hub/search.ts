@@ -83,6 +83,7 @@ function documentHit(d: (typeof catalogDocuments)[number], i: number): Hit {
     published_at: "",
     updated_at: "",
     citation: d.title,
+    ai_generated: false,
   };
 }
 

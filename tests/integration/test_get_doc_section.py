@@ -120,3 +120,31 @@ async def test_section_for_a_record_is_invalid(mcp_client, seeded_db):
 async def test_hidden_document_is_not_found(mcp_client, md_doc):
     res = await _get(mcp_client, dave_none, md_doc, "Intro")
     assert res.is_error and res.text.endswith(NOT_FOUND)
+
+
+async def test_section_says_whether_it_holds_an_ai_description(mcp_client, fresh_db, seeded_db):
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
+        doc, rendition = add_processed_doc(conn, heading_path="Native", page_from=1, page_to=1)
+        rev = _revision(conn, doc)
+        conn.execute("UPDATE kh.chunks SET revision_id = %s WHERE document_id = %s", (rev, doc))
+        add_chunk(
+            conn, document_id=doc, revision_id=rev, ordinal=1, text="[AI-generated picture description, "
+            "unverified] a valve", heading_path="Pictures", rendition_id=rendition, page_from=2, page_to=2,
+        )
+        conn.execute(
+            "UPDATE kh.chunks SET locator = '{\"ai\": true}'::jsonb WHERE document_id = %s AND ordinal = 1",
+            (doc,),
+        )
+    with_ai = await _get(mcp_client, alice_all, doc, "Pictures")
+    assert not with_ai.is_error, with_ai.text
+    assert with_ai.data["ai_generated_content"] is True
+    by_page = await _get(mcp_client, alice_all, doc, "page:2")
+    assert by_page.data["ai_generated_content"] is True
+    without = await _get(mcp_client, alice_all, doc, "Native")
+    assert without.data["ai_generated_content"] is False
+
+
+async def test_section_of_a_native_document_has_no_ai_flag(mcp_client, md_doc):
+    res = await _get(mcp_client, alice_all, md_doc, "Setup")
+    assert not res.is_error, res.text
+    assert "ai_generated_content" not in res.data

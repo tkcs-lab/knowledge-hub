@@ -116,6 +116,7 @@ async def build_deps(
             lease_seconds=settings.processing_lease_seconds,
             converter=converter,
             processing_config=ProcessingConfig.from_settings(settings),
+            describe_groups=settings.converter_describe_groups_set,
         )
     membership = MembershipCache(app_pool, config, settings)
     provider = flow = upstream = web = read = None

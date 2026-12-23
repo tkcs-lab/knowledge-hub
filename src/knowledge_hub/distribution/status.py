@@ -32,6 +32,7 @@ KH_SERVICES = (
     "knowledge-hub-directory",
     "knowledge-hub-jobs",
     "knowledge-hub-local",
+    "kh-vlm-gate",
 )
 
 Check = dict[str, str]
@@ -80,6 +81,8 @@ def expected_services(config: KhConfig, env: Mapping[str, str]) -> list[str]:
         names.append("knowledge-hub-directory")
     if env.get("KH_DISTRIBUTION_CONVERTER") == "true":
         names.append("kh-convert")
+    if env.get("KH_DISTRIBUTION_VLM_GATE") == "true":
+        names.append("kh-vlm-gate")
     return names
 
 

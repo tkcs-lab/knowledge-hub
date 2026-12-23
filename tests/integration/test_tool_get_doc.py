@@ -373,3 +373,25 @@ async def test_get_doc_rec_with_section_does_not_spend_the_budget(mcp_client, se
     assert rec.is_error and "section" in rec.text
     ident = f"doc:{seeded_db['documents']['all']}"
     assert not (await mcp_client.call(alice_all, "get_doc", {"id": ident})).is_error
+
+
+async def test_get_doc_whole_says_whether_the_rendition_holds_ai_text(mcp_client, seeded_db, fresh_db):
+    from tests.support.processed import add_processed_doc
+
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
+        plain, _ = add_processed_doc(conn, title="Plain scan")
+        described, rendition = add_processed_doc(conn, title="Described scan")
+        conn.execute(
+            "UPDATE kh.renditions SET quality = '{\"reasons\": [\"ai_descriptions\"]}'::jsonb WHERE id = %s",
+            (rendition,),
+        )
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{described}"})
+    assert not res.is_error, res.text
+    assert res.data["ai_generated_content"] is True
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{plain}"})
+    assert res.data["ai_generated_content"] is False
+
+
+async def test_native_get_doc_has_no_ai_flag(mcp_client, seeded_db):
+    res = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{seeded_db['documents']['all']}"})
+    assert "ai_generated_content" not in res.data

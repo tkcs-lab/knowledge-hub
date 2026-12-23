@@ -131,7 +131,9 @@ async def _index_rendition(
             content_sha = hashlib.sha256(
                 f"docling|{config_hash}|{heading_path}|{c['text']}".encode()
             ).hexdigest()
-            locator = {"table": c["table"], "boxes": c["boxes"][:20]}
+            locator: dict[str, Any] = {"table": c["table"], "boxes": c["boxes"][:20]}
+            if c.get("ai"):
+                locator["ai"] = True  # old artifacts lack the key
             await conn.execute(
                 "INSERT INTO kh.chunks (document_id, revision_id, rendition_id, ordinal, heading_path, text,"
                 " content_sha, embedding, embedding_model, page_from, page_to, locator,"

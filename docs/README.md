@@ -21,6 +21,7 @@ One row per doc. Open the rows that match your task, nothing else. Plans under `
 - [Identity runbook](guides/runbook-identity.md) - browser and connector sign-in, the directory, hub keys and the move to them; read when you work on sign-in or keys.
 - [Document processing](guides/document-processing.md) - formats, the processing pipeline and states, quality, citations, reprocessing and the benchmark; read when you feed originals, review extracted text or upgrade the converter.
 - [Local confidential knowledge](guides/local-confidential.md) - local-only groups, the private local instance, registered clients, the isolated Open WebUI profile, declassifying, moves, upgrade and rollback; read when you mark a group local-only or run the local instance.
+- [Picture descriptions](guides/picture-descriptions.md) - enable local model descriptions of pictures, review, retry and rollback; read when you configure or debug them.
 - [Open WebUI guide](guides/open-webui.md) - registering the hub in Open WebUI, citations, permissions, limits and troubleshooting; read when you connect Open WebUI or another MCP frontend.
 
 ## Reference
