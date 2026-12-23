@@ -329,6 +329,15 @@ def describe_document(
         if pic.fraction is not None and pic.fraction < settings.min_area:
             out.outcome = "too_small"
             continue
+        # Rendering is the slow step: once stopped or out of time no picture is rendered, so the loop ends
+        # within max_seconds. A picture over the count or token budget is still rendered, because a repeat
+        # of an answered picture costs no request.
+        if stopped:
+            out.outcome = "not_attempted"
+            continue
+        if settings.max_seconds - (clock() - started) <= 0:
+            out.outcome = "budget"
+            continue
         try:
             image = pic.item.get_image(document)
             png = to_png(image) if image is not None else None
@@ -342,10 +351,7 @@ def describe_document(
         if known is not None:  # one request per distinct image, one chunk per occurrence
             out.outcome, out.text = known.outcome, known.text
             continue
-        if stopped:
-            out.outcome = "not_attempted"
-            continue
-        remaining = settings.max_seconds - (clock() - started)
+        remaining = settings.max_seconds - (clock() - started)  # rendering took time
         if requests >= settings.max_pictures or remaining <= 0 or tokens >= settings.max_total_tokens:
             out.outcome = "budget"
             continue

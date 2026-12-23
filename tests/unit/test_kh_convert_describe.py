@@ -617,3 +617,22 @@ def test_clean_answer_leaves_no_marker_lookalike(text):
     out = clean_answer("before " + text + " after")
     assert "[" not in out and "]" not in out and "\uff3b" not in out
     assert "\u00ad" not in out and "\u2060" not in out
+
+
+def test_no_picture_is_rendered_once_stopped_or_out_of_time():
+    renders = []
+
+    class Counted(Pic):
+        def get_image(self, doc):
+            renders.append(self.self_ref)
+            return super().get_image(doc)
+
+    gate = FakeGate(GateError("timeout"), GateError("unreachable"))
+    _run([Counted(i, tag=f"t{i}") for i in range(5)], gate)
+    assert len(renders) == 2  # the two that were asked; the other three are not rendered
+
+    renders.clear()
+    clock = Clock()
+    gate = FakeGate(clock=clock, cost=100.0)
+    _run([Counted(i, tag=f"t{i}") for i in range(5)], gate, _settings(max_seconds=150), clock=clock)
+    assert len(renders) == 2  # one asked, one rendered when the time was nearly out, then none
