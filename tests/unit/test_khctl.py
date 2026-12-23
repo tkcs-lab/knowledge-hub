@@ -807,3 +807,134 @@ def test_setup_refuses_a_bad_declassify_argument(env: Env) -> None:
         assert r.returncode == 2, args
         assert ("usage: khctl setup" in r.stderr or "not a group name" in r.stderr)
     assert not any("gen-secret" in c for c in env.calls())
+
+
+# --- external networks (plan 131, 3.3) ---
+
+NETS = {"FAKE_HUB_NETWORKS": "kh-mon"}
+NOT_STOPPING = (" stop ", " down", " pull", " up ", " rm ")
+
+
+def _networks_ready(env: Env, tmp_path: Path) -> list[str]:
+    """An installed home whose generated/ already carries the networks files; returns the restore args."""
+    _ready(env, "panel")
+    (env.home / "generated/compose.networks.yaml").write_text("services: {}\n")
+    (env.home / "generated/networks.txt").write_text("kh-mon\n")
+    return [str(_archive(tmp_path)), "--yes"]
+
+
+@pytest.mark.parametrize("command", ["setup", "up", "restart", "backup", "restore"])
+@pytest.mark.parametrize(
+    ("known", "message"),
+    [
+        (
+            "",
+            "khctl: external network kh-mon does not exist; "
+            "create it with: docker network create --internal kh-mon",
+        ),
+        (
+            "kh-mon:false",
+            "khctl: external network kh-mon is not internal; "
+            "hub.networks needs a network created with --internal",
+        ),
+        (
+            "kh-mon:true:knowledge-hub",
+            "khctl: network kh-mon belongs to the knowledge-hub project; use a network you own",
+        ),
+    ],
+)
+def test_unusable_network_fails_before_anything_stops(
+    env: Env, tmp_path: Path, command: str, known: str, message: str
+) -> None:
+    args = _networks_ready(env, tmp_path) if command == "restore" else []
+    if command != "restore":
+        _ready(env, "panel")
+    r = env.run(command, *args, FAKE_NETWORKS=known, **NETS)
+    assert r.returncode == 2, r.stderr
+    assert message in r.stderr
+    calls = env.calls()
+    assert any(c.startswith("network inspect") and c.endswith(" kh-mon") for c in calls)
+    assert not any(o in c for c in calls if c.startswith("compose") for o in NOT_STOPPING)
+    assert not any("network rm" in c for c in calls)
+    assert not (env.home / ".khctl.lock").exists()
+    assert not (env.home / "generated.check").exists()
+
+
+@pytest.mark.parametrize(
+    ("known", "report", "message"),
+    [
+        ("kh-mon:false:x|true|y", "", "is not internal"),
+        ("kh-mon:true", "other-net", "is not internal"),
+        ("kh-mon:true:knowledge-hub", "", "belongs to the knowledge-hub project"),
+    ],
+)
+def test_network_checks_are_tied_to_the_asked_name(env: Env, known: str, report: str, message: str) -> None:
+    _ready(env, "panel")
+    r = env.run("up", FAKE_NETWORKS=known, FAKE_NETWORK_REPORT_NAME=report, **NETS)
+    assert r.returncode == 2, r.stderr
+    assert message in r.stderr
+
+
+@pytest.mark.parametrize("command", ["up", "restart", "backup"])
+def test_usable_network_passes_and_compose_carries_both_files(env: Env, tmp_path: Path, command: str) -> None:
+    _ready(env, "panel")
+    r = env.run(command, FAKE_NETWORKS="kh-mon:true", **NETS)
+    assert r.returncode == 0, r.stderr
+    both = f"-f {env.home}/current/compose.yaml -f {env.home}/generated/compose.networks.yaml --env-file"
+    # restart's down still uses the old generated/, which here has no networks file
+    compose = [c for c in env.calls() if c.startswith("compose --project-directory") and " down " not in c]
+    assert compose
+    assert all(both in c for c in compose)
+
+
+def test_restart_downs_with_the_old_files_then_ups_with_the_new(env: Env) -> None:
+    _ready(env)
+    (env.home / "generated/compose.networks.yaml").write_text("services: {}\n")
+    r = env.run("restart", FAKE_NETWORKS="kh-mon:true", **NETS)
+    assert r.returncode == 0, r.stderr
+    calls = env.calls()
+    inspect = next(i for i, c in enumerate(calls) if c.startswith("network inspect"))
+    down = next(i for i, c in enumerate(calls) if c.endswith(" down --remove-orphans"))
+    up = next(i for i, c in enumerate(calls) if c.endswith(" up -d --wait --remove-orphans"))
+    assert inspect < down < up
+    assert "compose.networks.yaml" in calls[down]
+
+
+def test_without_networks_the_compose_argv_is_unchanged(env: Env) -> None:
+    _ready(env)
+    assert env.run("up").returncode == 0
+    compose = [c for c in env.calls() if c.startswith("compose --project-directory")]
+    assert compose
+    expected = (
+        f"compose --project-directory {env.home} -f {env.home}/current/compose.yaml"
+        f" --env-file {env.home}/generated/compose.env"
+    )
+    assert all(c.startswith(expected) for c in compose)
+    assert not any("compose.networks.yaml" in c or c.startswith("network") for c in env.calls())
+
+
+def test_down_and_reset_skip_the_preflight_and_never_remove_a_network(env: Env) -> None:
+    _ready(env)
+    (env.home / "generated/compose.networks.yaml").write_text("services: {}\n")
+    (env.home / "generated/networks.txt").write_text("kh-mon\n")
+    assert env.run("down").returncode == 0
+    assert env.run("reset", "--yes").returncode == 0
+    calls = env.calls()
+    assert not any(c.startswith("network") for c in calls)
+    assert all("compose.networks.yaml" in c for c in calls if " down" in c)
+
+
+@pytest.mark.parametrize("command", ["restart", "backup"])
+def test_local_service_comes_back_with_the_networks_file(env: Env, command: str) -> None:
+    # the local instance (plan 128) runs under the same compose files as the hub with external networks
+    _ready(env, "panel,local")
+    r = env.run(command, FAKE_NETWORKS="kh-mon:true", **NETS)
+    assert r.returncode == 0, r.stderr
+    calls = env.calls()
+    both = f"-f {env.home}/current/compose.yaml -f {env.home}/generated/compose.networks.yaml --env-file"
+    if command == "backup":
+        back = [c for c in calls if "up -d --no-recreate knowledge-hub " in c]
+        assert back and all("knowledge-hub-local" in c and both in c for c in back)
+    else:
+        assert any(c.endswith(" up -d --wait --remove-orphans") and both in c for c in calls)
+    assert any(c.startswith("network inspect") and c.endswith(" kh-mon") for c in calls)

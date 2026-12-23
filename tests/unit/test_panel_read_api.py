@@ -18,6 +18,7 @@ from knowledge_hub.config import (
 from knowledge_hub.panel import api_read, masking, stats
 from knowledge_hub.panel.app import build_panel_app
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.ops import PREVIEWABLE_OPS
 from knowledge_hub.panel.settings import PanelSettings
 
 pytestmark = pytest.mark.unit
@@ -96,7 +97,10 @@ def test_me(setup):
     assert body == {
         "email": "admin@example.test",
         "config_sha256": hashlib.sha256(YAML.encode()).hexdigest(),
+        "previewable_ops": PREVIEWABLE_OPS,
     }
+    assert "documents.reprocess" in body["previewable_ops"]
+    assert "dataset.create" not in body["previewable_ops"]
 
 
 def test_labels(setup):
@@ -127,9 +131,29 @@ def test_groups_with_directory_and_zero_stats(setup):
 def test_datasets(setup):
     client, _, _ = setup
     body = client.get("/api/datasets").json()
-    assert body == {
-        "datasets": [{"name": "deals", "columns": [{"name": "stage"}], "rows_estimate": None}]
+    assert body["datasets"] == [{"name": "deals", "columns": [{"name": "stage"}], "rows_estimate": None}]
+    assert body["audience_options"] == ["all", "ops"]  # active groups, in file order; "dir" is archived
+    assert body["rules"] == {
+        "name_pattern": r"^[a-z](?:_?[a-z0-9])*$",
+        "name_max": 40,
+        "title_max": 200,
+        "description_max": 200,
+        "column_pattern": "^[a-z][a-z0-9_]{0,62}$",
+        "column_max": 63,
     }
+
+
+def test_datasets_answer_without_a_loadable_config(setup):
+    client, state, _ = setup
+
+    def bad() -> KhConfig:
+        raise ConfigError("config: broken")
+
+    state["load"] = bad
+    res = client.get("/api/datasets")
+    assert res.status_code == 200
+    assert res.json()["audience_options"] == []
+    assert res.json()["rules"]["name_max"] == 40
 
 
 def test_pipeline(setup):
@@ -230,3 +254,45 @@ def test_datasets_are_masked_by_audience(setup, monkeypatch):
     a, b = client.get("/api/datasets").json()["datasets"]
     assert (a["title"], a["description"], a["columns"][0]["label"]) == ("(local only)",) * 3
     assert (b["title"], b["description"], b["columns"][0]["label"]) == ("T", "D", "L")
+
+
+def _two_datasets():
+    async def catalog(pool):
+        return [
+            {"name": "a", "title": "T", "description": "D", "audiences": ["ops"],
+             "columns": [{"name": "c", "label": "L"}], "rows_estimate": 1},
+            {"name": "b", "title": "T", "description": "D", "audiences": ["all"],
+             "columns": [{"name": "c", "label": "L"}], "rows_estimate": 1},
+        ]
+
+    return catalog
+
+
+def test_datasets_mask_everything_without_a_loadable_config(setup, monkeypatch):
+    # a mark that is only in kh.yaml cannot be read, so no dataset text is shown (fail closed)
+    client, state, _ = setup
+
+    def bad() -> KhConfig:
+        raise ConfigError("config: broken")
+
+    state["load"] = bad
+    monkeypatch.setattr(stats, "dataset_catalog", _two_datasets())
+    body = client.get("/api/datasets").json()
+    for d in body["datasets"]:
+        assert (d["title"], d["description"], d["columns"][0]["label"]) == ("(local only)",) * 3
+        assert d["columns"][0]["name"] == "c" and d["rows_estimate"] == 1
+    assert body["audience_options"] == []
+
+
+def test_datasets_mask_a_group_marked_only_in_kh_yaml(setup, monkeypatch):
+    client, state, _ = setup
+    cfg = _config()
+    cfg.groups["ops"] = cfg.groups["ops"].model_copy(update={"local_only": True})
+    state["load"] = lambda: cfg
+    monkeypatch.setattr(stats, "dataset_catalog", _two_datasets())
+    body = client.get("/api/datasets").json()
+    a, b = body["datasets"]
+    assert (a["title"], a["description"], a["columns"][0]["label"]) == ("(local only)",) * 3
+    assert (b["title"], b["description"], b["columns"][0]["label"]) == ("T", "D", "L")
+    # group names are company-wide (plan 128, 3.3): a local-only group stays an audience option
+    assert body["audience_options"] == ["all", "ops"]

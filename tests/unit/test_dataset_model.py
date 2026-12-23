@@ -87,14 +87,31 @@ def test_valid_column_passes():
     check_new_column(_ds(), _col(source_name="Amount__c"))
 
 
-@pytest.mark.parametrize("name", ["a__b", "a_", "A", "1a", "", "a" * 41])
+@pytest.mark.parametrize("name", ["a-b", "a__b", "a_", "A", "1a", "", "a" * 41])
 def test_dataset_name_refused(name):
     with pytest.raises(DatasetError, match="is not valid"):
         check_dataset_name(name)
 
 
-def test_dataset_name_ok():
-    assert check_dataset_name("sf_opportunities") == "sf_opportunities"
+@pytest.mark.parametrize("name", ["a", "a_b", "a1", "a" * 40, "sf_opportunities"])
+def test_dataset_name_ok(name):
+    assert check_dataset_name(name) == name
+
+
+def test_dataset_name_pattern_is_the_whole_rule():
+    import re
+
+    from knowledge_hub.datasets.model import DATASET_NAME_MAX, DATASET_NAME_PATTERN
+
+    rx = re.compile(DATASET_NAME_PATTERN)
+    assert DATASET_NAME_MAX == 40
+    for name in ["a", "a_b", "a1", "a-b", "a__b", "a_", "1a", "a" * 40, "a" * 41]:
+        try:
+            check_dataset_name(name)
+            ok = True
+        except DatasetError:
+            ok = False
+        assert ok == bool(rx.fullmatch(name) and len(name) <= DATASET_NAME_MAX), name
 
 
 def test_check_text():

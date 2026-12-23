@@ -364,3 +364,73 @@ def test_local_public_url_rules():
     assert "deployment.yaml: local.public_url host must differ from panel.public_url" in err(
         local(GOOD_LOCAL, extra=panel)
     )
+
+
+def _nets(*items: str) -> str:
+    return "hub:\n  networks:\n" + "".join(f"    - {i}\n" for i in items)
+
+
+def test_networks_default_is_empty():
+    assert load_deployment("version: 1\n").hub.networks == []
+
+
+def test_networks_load():
+    cfg = load_deployment("version: 1\n" + _nets("{name: shared.net-1, aliases: [kh-a, b2]}"))
+    assert cfg.hub.networks[0].name == "shared.net-1"
+    assert cfg.hub.networks[0].aliases == ["kh-a", "b2"]
+
+
+@pytest.mark.parametrize("name", ["bridge", "host", "none", "default", "knowledge-hub_db"])
+def test_networks_reserved_name_refused(name):
+    with pytest.raises(DeploymentError) as exc:
+        load_deployment("version: 1\n" + _nets(f"{{name: {name}, aliases: [a]}}"))
+    assert f"hub.networks[0].name {name} is reserved" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "alias",
+    ["localhost", "postgres", "garage", "ollama", "kh-convert", "knowledge-hub-panel",
+     "kh-private-postgres", "kh-private-garage", "kh-private-ollama", "kh-private-convert"],
+)  # fmt: skip
+def test_networks_reserved_alias_refused(alias):
+    with pytest.raises(DeploymentError) as exc:
+        load_deployment("version: 1\n" + _nets(f"{{name: n, aliases: [ok, {alias}]}}"))
+    assert f"hub.networks[0].aliases: {alias} is reserved" in str(exc.value)
+
+
+def test_networks_repeated_name_refused():
+    with pytest.raises(DeploymentError) as exc:
+        load_deployment("version: 1\n" + _nets("{name: n, aliases: [a]}", "{name: n, aliases: [b]}"))
+    assert "hub.networks: n is listed twice" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "{name: '-bad', aliases: [a]}",
+        "{name: 'bad name', aliases: [a]}",
+        "{name: n, aliases: []}",
+        "{name: n}",
+        "{name: n, aliases: [Upper]}",
+        "{name: n, aliases: ['-x']}",
+        "{name: n, aliases: [a, b, c, d, e, f, g, h, i]}",
+        "{name: n, aliases: [a], extra: 1}",
+    ],
+)
+def test_networks_shape_refused(item):
+    with pytest.raises(DeploymentError):
+        load_deployment("version: 1\n" + _nets(item))
+
+
+def test_networks_at_most_eight():
+    ok = [f"{{name: n{i}, aliases: [a{i}]}}" for i in range(8)]
+    assert len(load_deployment("version: 1\n" + _nets(*ok)).hub.networks) == 8
+    with pytest.raises(DeploymentError):
+        load_deployment("version: 1\n" + _nets(*ok, "{name: n8, aliases: [a8]}"))
+
+
+def test_networks_local_service_name_is_reserved():
+    # the hub must not answer as knowledge-hub-local: local-only feeds address that name (plan 128, 3.6)
+    with pytest.raises(DeploymentError) as exc:
+        load_deployment("version: 1\n" + _nets("{name: n, aliases: [knowledge-hub-local]}"))
+    assert "hub.networks[0].aliases: knowledge-hub-local is reserved" in str(exc.value)

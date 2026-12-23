@@ -40,7 +40,35 @@ version_key() {
   sed -n "s/^ *\"$2\": *\"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$1"
 }
 
-compose() { docker compose --project-directory "$H" -f "$H/current/compose.yaml" --env-file "$H/generated/compose.env" "$@"; }
+# compose: the second -f (the hub's external networks, plan 131 3.3) is added only when the render wrote it.
+compose() {
+  if [ -f "$H/generated/compose.networks.yaml" ]; then
+    docker compose --project-directory "$H" -f "$H/current/compose.yaml" -f "$H/generated/compose.networks.yaml" --env-file "$H/generated/compose.env" "$@"
+  else
+    docker compose --project-directory "$H" -f "$H/current/compose.yaml" --env-file "$H/generated/compose.env" "$@"
+  fi
+}
+
+# preflight_networks <generated dir>: every network of networks.txt exists, is internal and is not ours; returns 2 with the message otherwise.
+preflight_networks() {
+  [ -f "$1/networks.txt" ] || return 0
+  while read -r n; do
+    [ -n "$n" ] || continue
+    i="$(docker network inspect --format '{{.Name}}|{{.Internal}}|{{index .Labels "com.docker.compose.project"}}' "$n" 2>/dev/null)" ||
+      { echo "khctl: external network $n does not exist; create it with: docker network create --internal $n" >&2; return 2; }
+    case "$i" in "$n|true|"*) ;; *) echo "khctl: external network $n is not internal; hub.networks needs a network created with --internal" >&2; return 2 ;; esac
+    case "$i" in "$n|"*"|knowledge-hub") echo "khctl: network $n belongs to the knowledge-hub project; use a network you own" >&2; return 2 ;; esac
+  done <"$1/networks.txt"
+}
+
+# check_networks: renders the current files to generated.check and preflights them, before anything stops or switches.
+check_networks() {
+  render_to "$H/generated.check"
+  rc=0
+  preflight_networks "$H/generated.check" || rc=$?
+  rm -rf "$H/generated.check"
+  [ "$rc" = 0 ] || exit "$rc"
+}
 
 init_run() { compose run --rm -T kh-init distribution "$@"; }
 
@@ -308,6 +336,7 @@ cmd_setup() {
     exit 3
   fi
   render
+  preflight_networks "$H/generated" || exit 2
   setup_secrets
   cp="" pol="" pullarg=""
   ! profile_on convert || cp="--profile convert"
@@ -327,7 +356,10 @@ cmd_setup() {
   setup_tail
 }
 
-cmd_up() { render; compose up -d --wait --remove-orphans; }
+cmd_up() { check_networks; render; compose up -d --wait --remove-orphans; }
+
+# cmd_restart: preflight first, then down with the old generated/ (it still names the attached networks), then up.
+cmd_restart() { check_networks; cmd_down; render; compose up -d --wait --remove-orphans; }
 
 cmd_down() { [ -f "$H/generated/compose.env" ] || render; compose down --remove-orphans; }
 
@@ -392,6 +424,7 @@ prune_backups() {
 do_backup() {
   [ -f "$H/generated/compose.env" ] || die 2 "khctl: nothing to back up; run khctl setup first"
   render
+  preflight_networks "$H/generated" || exit 2
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   name="kh-$(version_key "$H/current/VERSIONS.json" product)-$stamp$1"
   WRITERS="$(writers)"
@@ -447,6 +480,7 @@ cmd_restore() {
   $CHOWN -R "$HUB_UID:$HUB_UID" "$WORK"
   work_run "$stamp" verify
   render
+  preflight_networks "$H/generated" || exit 2
   # the writers come back if a failure happens before the database is replaced; after restore-prepare
   # the data is half replaced, so the hub stays stopped and the operator reruns khctl restore
   WRITERS="$(writers)"
@@ -487,6 +521,7 @@ cmd_upgrade() {
     die 1 "upgrade: exporting the release from $UPGRADE_IMAGE failed"
   tar -x -C "$NEW_REL" -f "$NEW_REL.tar"; rm -f "$NEW_REL.tar"
   render_to "$H/generated.check"
+  preflight_networks "$H/generated.check" || exit 2
   a="$(version_key "$H/current/VERSIONS.json" postgres_major)"
   b="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" postgres_major)"
   [ "$a" = "$b" ] ||
@@ -516,9 +551,9 @@ cmd_rollback() {
   [ -d "$H/releases/$prev" ] && [ -f "$archive" ] ||
     die 2 "khctl: release $prev or archive $archive from .previous is missing"
   UPGRADE_IMAGE="${KHCTL_IMAGE:-ghcr.io/tkcs-lab/knowledge-hub:$prev}"
-  rc=0
+  rc=0 swapped=0
   render_try "$H/generated.check" || rc=$?
-  if [ "$rc" = 0 ]; then rm -rf "$H/generated.check"; elif [ "$rc" != 2 ]; then
+  if [ "$rc" = 0 ]; then :; elif [ "$rc" != 2 ]; then
     die "$rc" "khctl: rendering with release $prev failed (exit $rc, not a configuration error); deployment.yaml is untouched"
   else
     rm -f "$H/deployment.yaml.rollback"
@@ -526,8 +561,27 @@ cmd_rollback() {
       [ -s "$H/deployment.yaml.rollback" ] || { rm -f "$H/deployment.yaml.rollback"; die 2 "khctl: release $prev rejects deployment.yaml and $archive holds no reference/deployment.yaml"; }
     mv "$H/deployment.yaml" "$H/deployment.yaml.before-rollback"
     mv "$H/deployment.yaml.rollback" "$H/deployment.yaml"
-    echo "khctl: release $prev rejects the current deployment.yaml; restored the pre-upgrade one, the current one is deployment.yaml.before-rollback"
+    swapped=1
+    rc=0
+    render_try "$H/generated.check" || rc=$?
+    if [ "$rc" != 0 ]; then
+      mv -f "$H/deployment.yaml.before-rollback" "$H/deployment.yaml"
+      [ "$rc" = 2 ] || die "$rc" "khctl: rendering with release $prev failed (exit $rc, not a configuration error); deployment.yaml is untouched"
+      die 2 "khctl: release $prev rejects the pre-upgrade deployment.yaml too; deployment.yaml is untouched"
+    fi
   fi
+  # a refused preflight (the current file, or the restored one) puts the current deployment.yaml back before current moves
+  preflight_networks "$H/generated.check" || {
+    rc=$?; rm -rf "$H/generated.check"
+    [ "$swapped" = 0 ] || mv -f "$H/deployment.yaml.before-rollback" "$H/deployment.yaml"
+    exit "$rc"
+  }
+  if [ "$swapped" = 1 ]; then
+    echo "khctl: release $prev rejects the current deployment.yaml; restored the pre-upgrade one, the current one is deployment.yaml.before-rollback"
+    [ ! -f "$H/generated/networks.txt" ] || [ -f "$H/generated.check/networks.txt" ] ||
+      echo "khctl: release $prev has no hub.networks; the hub is no longer attached to external networks"
+  fi
+  rm -rf "$H/generated.check"
   UPGRADE_IMAGE=""
   ln -s "releases/$prev" "$H/current.new"; mv -T "$H/current.new" "$H/current"
   mv -f "$H/.previous" "$H/.previous.used"
@@ -563,7 +617,7 @@ main() {
     setup) cmd_setup "$@" ;;
     up) lock; cmd_up ;;
     down) lock; cmd_down ;;
-    restart) lock; cmd_down; cmd_up ;;
+    restart) lock; cmd_restart ;;
     status) cmd_status "$@" ;;
     logs) cmd_logs "$@" ;;
     config) cmd_config_check "$@" ;;

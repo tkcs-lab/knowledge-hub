@@ -14,6 +14,10 @@ hub:
   #   hosted_domains: [example.com]   # required for a Google issuer
   web_app: false                # true needs public_url and oidc; mounts secrets/kh_session_key (generated)
   metrics: false                # true mounts kh_metrics_token
+  networks: []                  # up to 8 external Docker networks the hub joins, each created with: docker network create --internal <name>
+  # networks:
+  #   - name: shared-services     # not bridge, host, none, default or knowledge-hub_*; listed once
+  #     aliases: [knowledge-hub-shared]   # 1 to 8 names other containers on that network can use for the hub
 panel:
   enabled: false
   port: 8081

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminApi } from "../../shared/api/client";
 import { unwrap } from "../../shared/api/errors";
 import { queryKeys } from "../../shared/api/queries";
-import OpForm from "../components/OpForm";
+import OpForm, { type OpField } from "../components/OpForm";
 import QueryState from "../components/QueryState";
 
 const FLAGS = ["filterable", "embed", "sensitive", "indexed"] as const;
@@ -17,7 +17,23 @@ export default function Datasets() {
     <Stack>
       <Title order={1} size="h2">Datasets</Title>
       <QueryState query={datasets}>
-        {({ datasets: rows }) => (
+        {({ datasets: rows, rules, audience_options: audiences }) => {
+          const titleField: OpField = {
+            name: "title",
+            label: "Title",
+            maxLength: rules.title_max,
+            errorText: `Enter 1 to ${rules.title_max} characters.`,
+          };
+          const descriptionField: OpField = {
+            name: "description",
+            label: "Description",
+            required: false,
+            maxLength: rules.description_max,
+            counter: true,
+            errorText: `At most ${rules.description_max} characters.`,
+          };
+          const audienceHint = "Active groups from kh.yaml. Their members can read the dataset's rows.";
+          return (
           <>
             {rows.length === 0 ? <Text>No datasets yet.</Text> : null}
             {rows.map((d) => (
@@ -46,10 +62,10 @@ export default function Datasets() {
                     fixed={{ dataset: d.name }}
                     summary="Leave a field empty to keep it."
                     fields={[
-                      { name: "title", label: "Title", required: false },
-                      { name: "description", label: "Description", required: false },
+                      { ...titleField, required: false },
+                      descriptionField,
                       { name: "title_column", label: "Title column", required: false },
-                      { name: "audiences", label: "Audiences (comma separated)", list: true, required: false },
+                      { name: "audiences", label: "Audiences", options: audiences, hint: audienceHint, required: false },
                       { name: "max_outdated_percent", label: "Max outdated percent", number: true, required: false },
                     ]}
                     submitLabel="Save settings"
@@ -57,14 +73,21 @@ export default function Datasets() {
                   />
                   <Group align="flex-start">
                     <OpForm op="dataset.set" fixed={{ dataset: d.name, history: true }} submitLabel="Keep history" onApplied={refresh} />
-                    <OpForm op="dataset.set" fixed={{ dataset: d.name, history: false }} submitLabel="Stop history" onApplied={refresh} />
+                    <OpForm op="dataset.set" fixed={{ dataset: d.name, history: false, confirm: true }} confirmText={`Stop keeping history of ${d.name}? The stored history is deleted and cannot be restored.`} submitLabel="Stop history" onApplied={refresh} />
                   </Group>
                   <Title order={3} size="h4">Columns</Title>
                   <OpForm
                     op="dataset.add_column"
                     fixed={{ dataset: d.name }}
                     fields={[
-                      { name: "column", label: "New column name" },
+                      {
+                        name: "column",
+                        label: "New column name",
+                        hint: `Lower case letters, digits and underscores; starts with a letter; at most ${rules.column_max} characters.`,
+                        pattern: rules.column_pattern,
+                        maxLength: rules.column_max,
+                        errorText: "Use the characters and length described above.",
+                      },
                       { name: "type", label: "Type" },
                       { name: "label", label: "Label", required: false },
                       { name: "choices", label: "Choices (comma separated)", list: true, required: false },
@@ -82,7 +105,7 @@ export default function Datasets() {
                       <OpForm key={`${f}${on}`} op="dataset.set_flags" fixed={{ dataset: d.name, [f]: on }} fields={[{ name: "column", label: `Column to ${on ? "mark" : "unmark"} ${f}` }]} submitLabel={`${on ? "Mark" : "Unmark"} ${f}`} onApplied={refresh} />
                     )))}
                   </Group>
-                  <OpForm op="dataset.drop_column" fixed={{ dataset: d.name, confirm: true }} fields={[{ name: "column", label: "Column to drop" }]} submitLabel="Drop column" onApplied={refresh} />
+                  <OpForm op="dataset.drop_column" fixed={{ dataset: d.name, confirm: true }} confirmText={`Drop this column of ${d.name}? Its values are deleted and cannot be restored.`} fields={[{ name: "column", label: "Column to drop" }]} submitLabel="Drop column" onApplied={refresh} />
                 </Stack>
               </Paper>
             ))}
@@ -90,16 +113,24 @@ export default function Datasets() {
             <OpForm
               op="dataset.create"
               fields={[
-                { name: "dataset", label: "Dataset name" },
-                { name: "title", label: "Title" },
-                { name: "audiences", label: "Audiences (comma separated)", list: true },
-                { name: "description", label: "Description", required: false },
+                {
+                  name: "dataset",
+                  label: "Dataset name",
+                  hint: `Lower case letters, digits and single underscores; starts with a letter; no underscore at the end; at most ${rules.name_max} characters. It cannot be changed later.`,
+                  pattern: rules.name_pattern,
+                  maxLength: rules.name_max,
+                  errorText: "Use the characters and length described above.",
+                },
+                titleField,
+                { name: "audiences", label: "Audiences", options: audiences, hint: audienceHint },
+                descriptionField,
               ]}
               submitLabel="Create dataset"
               onApplied={refresh}
             />
           </>
-        )}
+          );
+        }}
       </QueryState>
     </Stack>
   );

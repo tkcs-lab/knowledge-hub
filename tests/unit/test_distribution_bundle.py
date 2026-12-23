@@ -240,3 +240,11 @@ def test_resource_limits_are_templated():
     assert services["garage"]["mem_limit"] == "${KH_GARAGE_MEMORY}"
     assert services["kh-convert"]["cpus"] == "${KH_CONVERTER_CPUS}"
     assert "cpus: 6" not in (BUNDLE / "compose.yaml").read_text()
+
+
+def test_private_aliases_are_declared_on_the_private_networks():
+    svc = _compose()["services"]
+    assert svc["postgres"]["networks"] == {"db": {"aliases": ["kh-private-postgres"]}}
+    assert svc["garage"]["networks"] == {"s3": {"aliases": ["kh-private-garage"]}}
+    assert svc["ollama"]["networks"] == {"kh": {"aliases": ["kh-private-ollama"]}}
+    assert svc["kh-convert"]["networks"] == {"convert": {"aliases": ["kh-private-convert"]}}

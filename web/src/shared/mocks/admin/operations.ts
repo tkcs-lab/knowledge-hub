@@ -1,5 +1,6 @@
 import { http, HttpResponse } from "msw";
 import type { components } from "../../api/admin-schema";
+import previewableOps from "./previewableOps.json";
 
 type Health = components["schemas"]["HealthAnswer"];
 type Pipeline = components["schemas"]["PipelineAnswer"];
@@ -69,6 +70,12 @@ export const handlers = [
   http.get("*/api/keys", () => HttpResponse.json({ items: keys })),
   http.post("*/api/ops", async ({ request }) => {
     const req = (await request.json()) as OpRequest;
+    if (req.dry_run && !previewableOps.includes(req.op)) {
+      return HttpResponse.json(
+        { error: "bad_args", detail: "dry_run is not available for this operation" },
+        { status: 400 },
+      );
+    }
     const id = (++counter).toString(16).padStart(32, "0");
     jobs.set(id, { req, polls: 0 });
     return HttpResponse.json({ id, state: "running" });

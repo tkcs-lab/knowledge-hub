@@ -527,3 +527,15 @@ def test_local_zone_starts_with_oauth_and_no_dcr(monkeypatch):
 def test_workers_can_be_turned_off(monkeypatch):
     monkeypatch.setenv("KH_WORKERS", "false")
     assert Settings().workers is False
+
+
+def test_dsn_requires_scram_for_a_network_host(monkeypatch, tmp_path):
+    pw = tmp_path / "pw"
+    pw.write_text("s3cret\n")
+    monkeypatch.setenv("KH_DB_HOST", "kh-private-postgres")
+    monkeypatch.setenv("KH_DB_APP_PASSWORD_FILE", str(pw))
+    assert Settings().dsn("app") == (
+        "host=kh-private-postgres port=5432 dbname=kh user=kh_app password=s3cret require_auth=scram-sha-256"
+    )
+    monkeypatch.delenv("KH_DB_APP_PASSWORD_FILE")
+    assert "require_auth" not in Settings().dsn("app")
