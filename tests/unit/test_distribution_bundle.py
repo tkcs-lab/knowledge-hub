@@ -23,6 +23,7 @@ KH_SERVICES = (
     "knowledge-hub-panel",
     "knowledge-hub-directory",
     "knowledge-hub-jobs",
+    "knowledge-hub-local",
     "kh-convert",
 )
 
@@ -104,7 +105,7 @@ def test_ports_templated():
     assert services["knowledge-hub"]["ports"] == ["${KH_BIND_ADDRESS}:${KH_HUB_PORT}:8080"]
     assert services["knowledge-hub-panel"]["ports"] == ["${KH_BIND_ADDRESS}:${KH_PANEL_PORT}:8081"]
     for name, svc in services.items():
-        if name not in ("knowledge-hub", "knowledge-hub-panel"):
+        if name not in ("knowledge-hub", "knowledge-hub-panel", "knowledge-hub-local"):
             assert "ports" not in svc, name
 
 
@@ -120,7 +121,7 @@ def test_every_secret_declared():
         *("garage_rpc_secret", "garage_admin_token", "kh_s3_access_key", "kh_s3_secret_key"),
         *("kh_cursor_key", "kh_session_key", "kh_panel_session_key", "kh_metrics_token"),
         *("kh_convert_token", "kh_oidc_client_secret", "kh_panel_oidc_client_secret"),
-        *("kh_directory_google_key", "kh_directory_keycloak_secret"),
+        *("kh_directory_google_key", "kh_directory_keycloak_secret", "kh_local_session_key"),
     }
 
 
@@ -130,6 +131,24 @@ def test_session_key_replaces_the_review_key():
     assert not any("kh_review_key" in svc.get("secrets", []) for svc in services.values())
     khctl = (BUNDLE / "khctl").read_text()
     assert "kh_session_key:token" in khctl and "kh_review_key" not in khctl
+
+
+def test_local_service_mounts_no_migrator_password():
+    services = _compose()["services"]
+    hub, local = services["knowledge-hub"], services["knowledge-hub-local"]
+    assert local["profiles"] == ["local"]
+    assert local["image"] == hub["image"] and local.get("command") == hub.get("command")
+    assert local["env_file"] == "./generated/local.env"
+    assert local["ports"] == ["${KH_LOCAL_BIND_ADDRESS}:${KH_LOCAL_PORT}:8080"]
+    assert local["networks"] == ["db", "s3", "kh", "convert", "egress"]
+    assert "pg_kh_migrator" not in local["secrets"]
+    assert "kh_session_key" not in local["secrets"] and "kh_local_session_key" in local["secrets"]
+    expected = {s for s in hub["secrets"] if s not in ("pg_kh_migrator", "kh_session_key")}
+    assert set(local["secrets"]) == expected | {"kh_local_session_key"}
+    assert "kh_local_session_key" in services["kh-init"]["secrets"]
+    holders = {n for n, s in services.items() if "kh_local_session_key" in s.get("secrets", [])}
+    assert holders == {"knowledge-hub-local", "kh-init"}
+    assert local["read_only"] is True and local["cap_drop"] == ["ALL"]
 
 
 def test_kh_services_are_hardened():

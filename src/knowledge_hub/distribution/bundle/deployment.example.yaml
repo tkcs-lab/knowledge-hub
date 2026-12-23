@@ -19,6 +19,13 @@ panel:
   port: 8081
   public_url: null              # required when enabled
   oidc: null                    # required when enabled; same shape as hub.oidc; secret secrets/kh_panel_oidc_client_secret
+# local:                        # the local instance for local-only groups (plan 128); off unless enabled: true
+#   enabled: false
+#   bind_address: 127.0.0.1     # loopback or a private address, never 0.0.0.0
+#   port: 8082
+#   public_url: https://kb-local.example.internal   # host differs from hub.public_url; needs hub.oidc
+#   allowed_hosts: []
+#   embedding_is_local: false   # must be true when a group is local_only and embedding.mode is external
 public_bind: false              # true allows a bind_address that is not loopback
 directory:                      # non-secret provider settings; the provider itself is directory.provider in kh.yaml
   google_subject: null
