@@ -90,13 +90,18 @@ def _secret(name: str) -> str:
 
 
 def _picture_description(
-    deployment: DeploymentConfig, converter: str | None
+    deployment: DeploymentConfig, kh: KhConfig, converter: str | None
 ) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
     """(gate env, converter env, hub env) of ``converter.picture_description``, one source; empty when off."""
     pd = deployment.converter.picture_description
     if not (pd.enabled and converter):
         return {}, {}, {}
     p = "converter.picture_description"
+    unknown = [g for g in pd.groups if g not in kh.groups]
+    if unknown:
+        raise DeploymentError(
+            f"deployment.yaml: {p}.groups names a group that kh.yaml does not define: " + ", ".join(unknown)
+        )
     url = _safe(f"{p}.url", pd.url)
     model = _safe(f"{p}.model", pd.model)
     prompt = _safe(f"{p}.prompt", pd.prompt)
@@ -168,7 +173,7 @@ def render(
         profiles.append("directory")
     if converter:
         profiles.append("convert")
-    gate_env, describe_convert, describe_hub = _picture_description(deployment, converter)
+    gate_env, describe_convert, describe_hub = _picture_description(deployment, kh, converter)
     if gate_env:
         profiles.append("vlm")
     embedding = deployment.embedding
