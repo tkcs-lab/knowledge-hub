@@ -59,7 +59,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p13-consumer-profile
 
-- pending
+- review: Plan 3.8 forwards the gateway to HUB_PRIVATE_HOST, which is also the gateway alias, so it forwarded to itself. It now forwards to a separate required HUB_UPSTREAM.
+- review: check.sh also makes a verified HTTPS request to the hub (/.well-known/oauth-authorization-server); a TCP connect alone passed with the loop.
 
 ## p14-retirement
 
