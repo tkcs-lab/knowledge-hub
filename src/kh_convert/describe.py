@@ -19,6 +19,7 @@ import io
 import json
 import re
 import time
+import unicodedata
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -80,6 +81,11 @@ def clean_answer(text: str) -> str:
     # Every step can rebuild what an earlier one removed (a link or marker taken out can join the halves of a
     # tag, a marker or a nested marker), so repeat until nothing changes. Replacements are never longer than
     # what they replace, so this ends, and the result holds no marker, tag, comment or hidden character.
+    limit = 4 * MAX_ANSWER_CHARS  # bound the work: the repeat below is slow on long nested input
+    # format characters (soft hyphen, word joiner, ...) are deleted and compatibility forms (fullwidth
+    # brackets) folded, so a look-alike of a marker becomes the marker and is removed below
+    text = unicodedata.normalize("NFKC", "".join(c for c in text[:limit] if unicodedata.category(c) != "Cf"))
+    text = text[:limit]
     while True:
         before = text
         text = _CONTROL.sub(" ", text)
@@ -93,7 +99,8 @@ def clean_answer(text: str) -> str:
         text = _MARKERS.sub(" ", text)
         if text == before:
             break
-    return text[:MAX_ANSWER_CHARS].rstrip()
+    # no bracket is left, so nothing in the answer can look like a marker (escaped or homoglyph too)
+    return text[:MAX_ANSWER_CHARS].replace("[", "(").replace("]", ")").rstrip()
 
 
 def _int(value: Any) -> int:
@@ -123,17 +130,27 @@ def gate_client(settings: DescribeSettings) -> Gate:
                 raise GateError("timeout")
             return remaining
 
-        cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-        conn = cls(parts.hostname, parts.port, timeout=left())
+        base = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+
+        class Held(base):  # type: ignore[valid-type, misc]
+            hold = True
+
+            def close(self) -> None:
+                # getresponse() closes the connection of a "Connection: close" answer before its body is
+                # read; keep the socket open until the exchange is done so its timeout can still be set.
+                if not self.hold:
+                    super().close()
+
+        conn = Held(parts.hostname, parts.port, timeout=left())
         try:
             conn.request("POST", path, body=png, headers=headers)
-            conn.sock.settimeout(left())  # type: ignore[union-attr]
+            kept = conn.sock  # our own reference: getresponse() sets conn.sock to None
+            kept.settimeout(left())  # type: ignore[union-attr]
             response = conn.getresponse()
             body = bytearray()
             while len(body) <= MAX_RESPONSE_BYTES:
-                if conn.sock is not None:
-                    conn.sock.settimeout(left())
-                chunk = response.read(65536)
+                kept.settimeout(left())  # type: ignore[union-attr]
+                chunk = response.read1(65536)
                 if not chunk:
                     break
                 body += chunk
@@ -145,6 +162,7 @@ def gate_client(settings: DescribeSettings) -> Gate:
         except (OSError, http.client.HTTPException) as exc:
             raise GateError("unreachable") from exc
         finally:
+            conn.hold = False
             conn.close()
         if len(body) > MAX_RESPONSE_BYTES:
             raise GateError("bad_response")
@@ -188,6 +206,8 @@ def to_png(image: Any, max_side: int = MAX_IMAGE_SIDE) -> bytes:
     if longest > max_side:
         factor = max_side / longest
         image = image.resize((max(1, round(width * factor)), max(1, round(height * factor))))
+    if getattr(image, "mode", "RGB") not in ("1", "L", "LA", "P", "RGB", "RGBA", "I", "I;16"):
+        image = image.convert("RGB")  # CMYK and the like cannot be saved as PNG
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
@@ -199,7 +219,7 @@ class Picture:
     ref: str
     page: int | None
     box: tuple[float, float, float, float] | None
-    heading: str | None
+    headings: list[str]  # the heading trail the native chunks around the picture carry
     fraction: float | None  # share of the page area, None when unknown
 
 
@@ -209,14 +229,18 @@ def _label(item: Any) -> str:
 
 
 def collect_pictures(document: Any) -> list[Picture]:
-    """Pictures in document order with their nearest preceding heading, page, box and share of the page."""
+    """Pictures in document order with heading trail, page, box and share of the page."""
     pictures: list[Picture] = []
-    heading: str | None = None
+    by_level: dict[int, str] = {}  # as the native chunker: a title is level 0, a header its own level
     for item, _level in document.iterate_items():
         label = _label(item)
         if label in ("title", "section_header"):
             text = str(getattr(item, "text", "") or "").strip()
-            heading = text or heading
+            if text:
+                level = 0 if label == "title" else int(getattr(item, "level", 1) or 1)
+                by_level[level] = text
+                for deeper in [k for k in by_level if k > level]:
+                    del by_level[deeper]
         elif label == "picture":
             page: int | None = None
             box = None
@@ -229,7 +253,8 @@ def collect_pictures(document: Any) -> list[Picture]:
                 size = getattr(document.pages.get(page), "size", None) if hasattr(document, "pages") else None
                 if size is not None and size.width > 0 and size.height > 0:
                     fraction = abs((box[2] - box[0]) * (box[1] - box[3])) / (size.width * size.height)
-            pictures.append(Picture(item, str(getattr(item, "self_ref", "")), page, box, heading, fraction))
+            trail = [by_level[k] for k in sorted(by_level)]
+            pictures.append(Picture(item, str(getattr(item, "self_ref", "")), page, box, trail, fraction))
     return pictures
 
 
@@ -272,7 +297,7 @@ def _set_description(item: Any, text: str) -> None:
 
 def _ai_chunk(pic: Picture, text: str) -> dict[str, Any]:
     marked = f"{MARKER} {text}"
-    headings = [pic.heading] if pic.heading else []
+    headings = list(pic.headings)
     boxes = [[pic.page, *pic.box]] if pic.page is not None and pic.box is not None else []
     return {
         "text": marked,
@@ -311,6 +336,15 @@ def describe_document(
         if pic.fraction is not None and pic.fraction < settings.min_area:
             out.outcome = "too_small"
             continue
+        # Rendering is the slow step: once stopped or out of time no picture is rendered, so the loop ends
+        # within max_seconds. A picture over the count or token budget is still rendered, because a repeat
+        # of an answered picture costs no request.
+        if stopped:
+            out.outcome = "not_attempted"
+            continue
+        if settings.max_seconds - (clock() - started) <= 0:
+            out.outcome = "budget"
+            continue
         try:
             image = pic.item.get_image(document)
             png = to_png(image) if image is not None else None
@@ -324,10 +358,7 @@ def describe_document(
         if known is not None:  # one request per distinct image, one chunk per occurrence
             out.outcome, out.text = known.outcome, known.text
             continue
-        if stopped:
-            out.outcome = "not_attempted"
-            continue
-        remaining = settings.max_seconds - (clock() - started)
+        remaining = settings.max_seconds - (clock() - started)  # rendering took time
         if requests >= settings.max_pictures or remaining <= 0 or tokens >= settings.max_total_tokens:
             out.outcome = "budget"
             continue

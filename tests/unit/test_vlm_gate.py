@@ -22,7 +22,7 @@ from knowledge_hub.vlm_gate.settings import DEFAULT_PROMPT, SettingsError, from_
 pytestmark = pytest.mark.unit
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake-picture-bytes"
-KEY = "sk-secret-api-key-0123456789"
+KEY = "test-vlm-key-0123456789"
 TOKEN = "t" * 40
 PRIVATE = "10.0.0.5"
 
@@ -252,6 +252,42 @@ def test_timeout_is_a_total_deadline(tmp_path: Path, stub: Stub) -> None:
     g.server_close()
 
 
+def test_slow_resolution_ends_as_timeout(tmp_path: Path, stub: Stub) -> None:
+    def slow(host: str, port: int) -> list[str]:
+        time.sleep(1.3)
+        return [PRIVATE]
+
+    g, url = _start(tmp_path, resolver=slow, KHG_TIMEOUT_SECONDS="1")
+    try:
+        assert _post(url) == (502, {"error": "timeout"})
+        assert stub.requests == []
+    finally:
+        g.shutdown()
+        g.server_close()
+
+
+@pytest.mark.parametrize("key", ["abc\ndef", "abc\rdef", "abc def", "k\u00e9y", "a\x00b"])
+def test_key_with_unprintable_characters_is_refused(tmp_path: Path, key: str) -> None:
+    env = _env(tmp_path)
+    (tmp_path / "key").write_bytes(key.encode() + b"\n")
+    with pytest.raises(SettingsError) as exc:
+        from_env(env)
+    assert key not in str(exc.value)
+
+
+def test_header_value_error_is_a_fixed_category(tmp_path: Path, stub: Stub) -> None:
+    import dataclasses
+
+    g, url = _start(tmp_path)
+    g.settings = dataclasses.replace(g.settings, api_key="bad\nkey-value")
+    try:
+        assert _post(url) == (502, {"error": "unreachable"})
+        assert stub.requests == []
+    finally:
+        g.shutdown()
+        g.server_close()
+
+
 def test_unreachable(tmp_path: Path) -> None:
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -382,3 +418,49 @@ def test_cli_registers_vlm_gate(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(server, "serve", lambda *a, **k: 7)
     assert cli.main(["vlm-gate"]) == 7
+
+
+def test_stalled_body_does_not_block_later_requests(
+    gate: str, stub: Stub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "BODY_SECONDS", 0.3)
+    host, port = gate.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port)), timeout=5) as c:
+        c.sendall(
+            f"POST /v1/describe HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n"
+            "Content-Type: image/png\r\nContent-Length: 1000\r\n\r\nabc".encode()
+        )
+        time.sleep(0.1)  # let the server take the lock
+        assert _post(gate)[0] == 429  # the stalled request holds the lock for now
+        assert c.recv(100).startswith(b"HTTP/1.0 408")
+    assert _post(gate)[0] == 200
+
+
+def test_idle_connection_is_closed(tmp_path: Path, stub: Stub, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server._Handler, "timeout", 0.2)
+    g, url = _start(tmp_path)
+    try:
+        host, port = url.removeprefix("http://").split(":")
+        with socket.create_connection((host, int(port)), timeout=5) as c:
+            assert c.recv(10) == b""
+    finally:
+        g.shutdown()
+        g.server_close()
+
+
+def test_early_answers_read_the_body_first(gate: str, stub: Stub) -> None:
+    host, port = gate.removeprefix("http://").split(":")
+    for token, ctype, want in ((None, "image/png", b"401"), (TOKEN, "text/plain", b"415")):
+        auth = f"Authorization: Bearer {token}\r\n" if token else ""
+        body = PNG * 1000
+        with socket.create_connection((host, int(port)), timeout=5) as c:
+            c.sendall(
+                f"POST /v1/describe HTTP/1.1\r\nHost: x\r\n{auth}Content-Type: {ctype}\r\n"
+                f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+            )
+            c.shutdown(socket.SHUT_WR)
+            data = b""
+            while chunk := c.recv(1000):  # a reset instead of the answer would raise here
+                data += chunk
+        assert data.startswith(b"HTTP/1.0 " + want)
+    assert stub.requests == []

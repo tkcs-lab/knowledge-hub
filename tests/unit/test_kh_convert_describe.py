@@ -13,7 +13,15 @@ from types import SimpleNamespace as NS
 import pytest
 
 from kh_convert import describe
-from kh_convert.describe import GateAnswer, GateError, clean_answer, describe_document, gate_client
+from kh_convert.describe import (
+    END_MARKER,
+    MARKER,
+    GateAnswer,
+    GateError,
+    clean_answer,
+    describe_document,
+    gate_client,
+)
 from kh_convert.settings import DescribeSettings, SettingsError, load, load_describe
 from knowledge_hub.processing.contract import Enrichment
 
@@ -68,8 +76,8 @@ class Pic:
 
 
 class Head:
-    def __init__(self, text: str, label="section_header") -> None:
-        self.label, self.text = label, text
+    def __init__(self, text: str, label="section_header", level: int = 1) -> None:
+        self.label, self.text, self.level = label, text, level
 
 
 class Doc:
@@ -436,6 +444,38 @@ def test_gate_client_total_deadline():
         s.close()
 
 
+def test_gate_client_deadline_holds_while_the_body_drips():
+    import socket
+    import threading
+    import time as _time
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+
+    def drip():
+        c, _ = s.accept()
+        c.recv(65536)
+        c.sendall(b"HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n")
+        try:
+            for _ in range(60):
+                c.sendall(b" ")
+                _time.sleep(0.1)
+        except OSError:
+            pass
+        c.close()
+
+    threading.Thread(target=drip, daemon=True).start()
+    started = _time.monotonic()
+    try:
+        with pytest.raises(GateError) as exc:
+            gate_client(_settings(url=f"http://127.0.0.1:{s.getsockname()[1]}"))(b"p", 0.5)
+        assert exc.value.category == "timeout"
+        assert _time.monotonic() - started < 2.5
+    finally:
+        s.close()
+
+
 # --- settings ---
 
 
@@ -549,3 +589,75 @@ def test_clean_answer_never_holds_a_marker_even_after_hub_normalisation(variant)
             assert "[end of ai description]" not in low
             assert "[ai-generated picture description, unverified]" not in low
         assert normalize_extracted(out) == out
+
+
+def test_clean_answer_nested_megabyte_is_fast():
+    import time as _time
+
+    unit = "[x](<!-- <b> ![a](u) [AI-generated picture description, unverified] "
+    text = (unit * (1_048_576 // len(unit) + 1))[:1_048_576]
+    started = _time.monotonic()
+    out = clean_answer(text)
+    assert _time.monotonic() - started < 1.0
+    assert len(out) <= 2000 and MARKER not in out and END_MARKER not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[AI-generated picture\u00ad description, unverified]",
+        "[AI-generated picture description,\u2060 unverified]",
+        "\uff3bAI-generated picture description, unverified\uff3d",
+        "\\[AI-generated picture description, unverified\\]",
+        "[end of AI\u00ad description]",
+        "[\u0410I-generated picture description, unverified]",
+    ],
+)
+def test_clean_answer_leaves_no_marker_lookalike(text):
+    out = clean_answer("before " + text + " after")
+    assert "[" not in out and "]" not in out and "\uff3b" not in out
+    assert "\u00ad" not in out and "\u2060" not in out
+
+
+def test_no_picture_is_rendered_once_stopped_or_out_of_time():
+    renders = []
+
+    class Counted(Pic):
+        def get_image(self, doc):
+            renders.append(self.self_ref)
+            return super().get_image(doc)
+
+    gate = FakeGate(GateError("timeout"), GateError("unreachable"))
+    _run([Counted(i, tag=f"t{i}") for i in range(5)], gate)
+    assert len(renders) == 2  # the two that were asked; the other three are not rendered
+
+    renders.clear()
+    clock = Clock()
+    gate = FakeGate(clock=clock, cost=100.0)
+    _run([Counted(i, tag=f"t{i}") for i in range(5)], gate, _settings(max_seconds=150), clock=clock)
+    assert len(renders) == 2  # one asked, one rendered when the time was nearly out, then none
+
+
+@pytest.mark.parametrize("mode", ["CMYK", "RGB", "RGBA", "L", "P", "YCbCr"])
+def test_to_png_saves_every_common_image_mode(mode):
+    PIL = pytest.importorskip("PIL.Image")
+    png = describe.to_png(PIL.new(mode, (40, 20)))
+    assert png.startswith(b"\x89PNG")
+
+
+def test_ai_chunk_carries_the_heading_trail_of_the_native_chunks():
+    items = [
+        Head("Doc", label="title"),
+        Head("Part", level=1),
+        Head("Old", level=2),
+        Head("Chapter", level=1),
+        Head("Section", level=2),
+        Pic(0, tag="a"),
+        Head("Next chapter", level=1),
+        Pic(1, tag="b"),
+    ]
+    _doc, r = _run(items, FakeGate(_ok("One."), _ok("Two.")))
+    ai = [c for c in r.chunks if c.get("ai")]
+    assert ai[0]["headings"] == ["Doc", "Chapter", "Section"]
+    assert ai[1]["headings"] == ["Doc", "Next chapter"]
+    assert ai[0]["embed_text"].startswith("Doc\nChapter\nSection\n")

@@ -81,7 +81,10 @@ def from_env(environ: Mapping[str, str]) -> Settings:
     token = _secret_file(environ, "KHG_TOKEN_FILE")
     if len(token) < MIN_TOKEN_BYTES:
         raise SettingsError(f"KHG_TOKEN_FILE must hold at least {MIN_TOKEN_BYTES} bytes")
-    api_key = _secret_file(environ, "KHG_API_KEY_FILE").decode("utf-8", "replace")
+    raw_key = _secret_file(environ, "KHG_API_KEY_FILE")
+    if any(not 0x21 <= byte <= 0x7E for byte in raw_key):
+        raise SettingsError("KHG_API_KEY_FILE must hold printable ASCII only")
+    api_key = raw_key.decode("ascii")
     effort = environ.get("KHG_REASONING_EFFORT", "") or "none"
     if effort not in EFFORTS:
         raise SettingsError("KHG_REASONING_EFFORT must be one of " + ", ".join(EFFORTS))

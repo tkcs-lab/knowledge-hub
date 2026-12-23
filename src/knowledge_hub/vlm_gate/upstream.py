@@ -155,6 +155,10 @@ def describe(settings: Settings, png: bytes, resolver: Resolver = resolve) -> di
     scheme = parts.scheme
     port = parts.port or (443 if scheme == "https" else 80)
     address = destination(host, port, resolver)
+    try:
+        deadline.left()  # name resolution has no deadline of its own
+    except TimeoutError as exc:
+        raise UpstreamError("timeout") from exc
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     host_header = host if port == (443 if scheme == "https" else 80) else f"{host}:{port}"
     if ":" in host:
@@ -166,9 +170,10 @@ def describe(settings: Settings, png: bytes, resolver: Resolver = resolve) -> di
         "Accept": "application/json",
         "Connection": "close",
     }
-    conn = _connection(scheme, host, port, address, deadline)
+    conn: http.client.HTTPConnection | None = None
     try:
         try:
+            conn = _connection(scheme, host, port, address, deadline)
             conn.request("POST", target, body=request_body(settings, png), headers=headers)
             conn.kept.settimeout(deadline.left())  # type: ignore[attr-defined]
             resp = conn.getresponse()
@@ -187,11 +192,15 @@ def describe(settings: Settings, png: bytes, resolver: Resolver = resolve) -> di
             raise
         except TimeoutError as exc:
             raise UpstreamError("timeout") from exc
+        except ValueError:
+            # a header value the HTTP library refuses; its message holds the value, so it is dropped
+            raise UpstreamError("unreachable") from None
         except (OSError, http.client.HTTPException) as exc:
             raise UpstreamError("unreachable") from exc
         if not 200 <= resp.status < 300:
             raise UpstreamError("upstream_status")
         return _answer(settings, b"".join(chunks))
     finally:
-        conn.hold = False  # type: ignore[attr-defined]
-        conn.close()
+        if conn is not None:
+            conn.hold = False  # type: ignore[attr-defined]
+            conn.close()

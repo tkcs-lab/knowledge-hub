@@ -204,6 +204,7 @@ services:
       vlm: {aliases: [kh-private-vlm-gate]}
       egress: {}
     mem_limit: 256m
+    pids_limit: 64
     env_file: ./generated/vlm-gate.env
     secrets:
       - kh_vlm_gate_token

@@ -31,6 +31,11 @@ def kh(provider: str = "none"):
     return parse_config({"directory": {"provider": provider, "domains": ["example.com"]}})
 
 
+def kh_groups(*names: str):
+    groups = {n: {"members": ["ann"], "approvers": ["ann"]} for n in names}
+    return parse_config({"people": {"ann": "ann@example.com"}, "groups": groups})
+
+
 def env(files: dict[str, str], name: str) -> dict[str, str]:
     out = {}
     for line in files[name].splitlines():
@@ -369,6 +374,9 @@ PD_ON = (
 )
 
 
+PD_KH = kh_groups("eng", "ops")
+
+
 def _off_files():
     return render(dep("converter: {image: 'kh-convert:1.0.0'}\n"), kh())
 
@@ -388,7 +396,7 @@ def test_picture_description_off_leaves_the_env_files_unchanged():
 
 
 def test_picture_description_rendered_values():
-    files = render(dep(PD_ON), kh())
+    files = render(dep(PD_ON), PD_KH)
     gate, conv, hub = env(files, "vlm-gate.env"), env(files, "convert.env"), env(files, "hub.env")
     assert gate["KHG_UPSTREAM_URL"] == "https://gw.lan/v1/chat/completions"
     assert gate["KHG_API_KEY_FILE"] == "/run/secrets/kh_vlm_api_key"
@@ -419,7 +427,7 @@ def test_picture_description_custom_values_and_prompt_hash():
         "max_pictures: 3, min_area: 0.2, max_seconds: 90, max_output_tokens: 256, "
         "max_total_tokens: 2000, reasoning_effort: low}"
     )
-    files = render(dep(f"converter: {{image: 'kh-convert:1.0.0', picture_description: {body}}}\n"), kh())
+    files = render(dep(f"converter: {{image: 'kh-convert:1.0.0', picture_description: {body}}}\n"), PD_KH)
     gate, conv = env(files, "vlm-gate.env"), env(files, "convert.env")
     assert gate["KHG_RESPONSE_MODEL"] == "alias" and gate["KHG_PROMPT"] == "Say what you see."
     assert conv["KHC_DESCRIBE_PROMPT_SHA256"] == hashlib.sha256(b"Say what you see.").hexdigest()
@@ -432,7 +440,7 @@ def test_picture_description_rendered_values_are_accepted_by_gate_and_converter(
     from kh_convert.settings import load_describe
     from knowledge_hub.vlm_gate.settings import from_env
 
-    files = render(dep(PD_ON), kh())
+    files = render(dep(PD_ON), PD_KH)
     (tmp_path / "token").write_text("t" * 40)
     (tmp_path / "key").write_text("k")
     gate = env(files, "vlm-gate.env")
@@ -454,7 +462,7 @@ def test_picture_description_values_pass_safe(field):
     base[field] = "a$b" if field != "url" else "http://gw/$v1"
     body = "{" + ", ".join(f"{k}: '{v}'" if k != "groups" else f"{k}: {v}" for k, v in base.items()) + "}"
     with pytest.raises(DeploymentError, match=rf"converter\.picture_description\.{field}: characters"):
-        render(dep(f"converter: {{image: 'kh-convert:1.0.0', picture_description: {body}}}\n"), kh())
+        render(dep(f"converter: {{image: 'kh-convert:1.0.0', picture_description: {body}}}\n"), PD_KH)
 
 
 NETS = (
@@ -521,3 +529,12 @@ def test_networks_other_services_keep_plain_names():
     files = render(dep(NETS), kh())
     for name in ("panel.env", "jobs.env", "init.env", "directory.env"):
         assert env(files, name)["KH_DB_HOST"] == "postgres"
+
+
+def test_picture_description_group_must_be_defined_in_kh_yaml():
+    with pytest.raises(DeploymentError, match=r"groups names a group that kh.yaml does not define: ops"):
+        render(dep(PD_ON), kh_groups("eng"))
+    assert render(dep(PD_ON), PD_KH)
+    # off: the list is not looked at
+    off = PD_ON.replace("enabled: true", "enabled: false")
+    assert render(dep(off), kh())
