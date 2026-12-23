@@ -252,6 +252,20 @@ def test_timeout_is_a_total_deadline(tmp_path: Path, stub: Stub) -> None:
     g.server_close()
 
 
+def test_slow_resolution_ends_as_timeout(tmp_path: Path, stub: Stub) -> None:
+    def slow(host: str, port: int) -> list[str]:
+        time.sleep(1.3)
+        return [PRIVATE]
+
+    g, url = _start(tmp_path, resolver=slow, KHG_TIMEOUT_SECONDS="1")
+    try:
+        assert _post(url) == (502, {"error": "timeout"})
+        assert stub.requests == []
+    finally:
+        g.shutdown()
+        g.server_close()
+
+
 def test_unreachable(tmp_path: Path) -> None:
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
