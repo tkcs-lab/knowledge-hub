@@ -204,3 +204,33 @@ async def test_review_queue_hides_local_only_proposals(review_rig):
     assert rig.revision(hr)[0] == "pending"
     await service.decide(local, SAM, hr, reject)
     assert rig.revision(hr)[0] != "pending"
+
+
+@pytest.mark.parametrize("how", ["archived", "absent"])
+@pytest.mark.parametrize("zone", ["public", "local"])
+async def test_proposal_of_an_unserved_group_is_not_listed(review_rig, fresh_db, how, zone):
+    """Scenario "Proposal of an unserved group is not listed": the document's own group is archived
+    or missing from kh.yaml, while the approver group ("all") is served: no approver sees it."""
+    rig, context = review_rig
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('gone') ON CONFLICT DO NOTHING")
+        add_policy(conn, "gone-docs", "gone", "all")
+    gone = (await rig.submit("gone-docs", "gone", b"gone body", title="Gone plan"))["revision_id"]
+    pub = (await rig.submit("all-docs", "all", b"all body", title="All plan"))["revision_id"]
+    ctx = context(zone)
+    if how == "archived":
+        config = review_config()
+        config.groups["gone"] = GroupConfig(members=["sam"], approvers=["sam"], archived=True)
+        ctx = dataclasses.replace(ctx, config=config)
+    assert "gone" not in ctx.config.groups or ctx.config.groups["gone"].archived
+    # the approver group is served, the document group is not: the queue lists the other proposal only
+    listed = {i.revision for i in await service.pending_for(ctx, SAM)}
+    assert gone not in listed
+    assert pub in listed
+    # and it looks unknown, to show and to decide
+    with pytest.raises(service.NotFound):
+        await service.proposal(ctx, SAM, gone)
+    reject = service.Decision(decision="reject", digest="0" * 64)
+    with pytest.raises(service.NotFound):
+        await service.decide(ctx, SAM, gone, reject)
+    assert rig.revision(gone)[0] == "pending"
