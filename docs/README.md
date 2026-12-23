@@ -11,9 +11,9 @@ One row per doc. Open the rows that match your task, nothing else. Plans under `
 
 ## Guides
 
-- [Deployment guide](guides/deployment.md) - the self-contained product: install layout, khctl setup, deployment.yaml, secrets, ports, the admin host name, status and verify; read when you install or change the distribution.
+- [Deployment guide](guides/deployment.md) - the self-contained product: install layout, khctl setup, deployment.yaml, secrets, ports, the admin host name, external networks for the hub, status and verify; read when you install or change the distribution.
 - [Embedding](guides/embedding.md) - managed or external Ollama, what setup and status check, outage behaviour and the safe change of model; read when you choose the embedding mode or change the model.
-- [Shared host](guides/shared-host.md) - running the hub next to other tools with embeddings on another machine: layout, ports, egress, backup and one complete `deployment.yaml`; read when you install on a shared host.
+- [Shared host](guides/shared-host.md) - running the hub next to other tools with embeddings on another machine: layout, ports, egress, external networks for other stacks, backup and one complete `deployment.yaml`; read when you install on a shared host.
 - [Capacity and benchmark](guides/capacity.md) - starting limits for memory and CPU and the steps and scripts that measure a real host; read when you size or tune a host.
 - [Governance: authority, policies and review](guides/governance.md) - authority categories, ingestion policies, hub key policies, revisions, reviewing in the application and the audit log; read when you set up who may write what, or approve knowledge.
 - [Feeding a dataset from n8n](guides/feeds.md) - how a workflow keeps a dataset in step with a source system, with the Salesforce recipe; read when you build or change a feed.
@@ -25,7 +25,7 @@ One row per doc. Open the rows that match your task, nothing else. Plans under `
 ## Reference
 
 - [Knowledge hub configuration](reference/configuration.md) - every `KH_*` variable, every `kh.yaml` key including `ui`, the `kh` commands including `kh api openapi`, and `kh setup`; read when you add or look up a setting.
-- [Distribution reference](reference/distribution.md) - the deployment.yaml keys (including `hub.web_app`), the kh distribution commands, kh daily --every and the khctl commands; read when you configure or operate the self-contained distribution.
+- [Distribution reference](reference/distribution.md) - the deployment.yaml keys (including `hub.web_app` and `hub.networks`), the kh distribution commands, kh daily --every and the khctl commands; read when you configure or operate the self-contained distribution.
 
 ## Plan hand-offs
 

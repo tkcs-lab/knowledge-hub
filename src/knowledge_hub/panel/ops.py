@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from knowledge_hub.config import GROUP_RE, LABEL_RE, LOGIN_RE
-from knowledge_hub.datasets.model import COLUMN_RE, COLUMN_TYPES, DATASET_RE, MAX_TEXT
+from knowledge_hub.datasets.model import COLUMN_RE, COLUMN_TYPES, MAX_TEXT, DatasetError, check_dataset_name
 from knowledge_hub.processing.formats import PROCESSED_TYPES
 
 MAX_LIST = 50
@@ -53,6 +53,10 @@ class Op:
     @property
     def is_config_op(self) -> bool:
         return self.kind == "cli" and self.config_op
+
+    @property
+    def previewable(self) -> bool:
+        return self.is_config_op or self.native_dry_run
 
 
 @dataclass(frozen=True)
@@ -140,7 +144,7 @@ def _ids(value: Any) -> list[int]:
     return list(value)
 
 
-def _text(key: str) -> Callable[[Any], str]:
+def _text(key: str, message: str | None = None) -> Callable[[Any], str]:
     """Free text as ``datasets.model.check_text`` accepts it (1-MAX_TEXT chars, no control character)."""
 
     def check(value: Any) -> str:
@@ -150,7 +154,7 @@ def _text(key: str) -> Callable[[Any], str]:
             or len(value) > MAX_TEXT
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
         ):
-            raise OpError(f"{key} is not valid")
+            raise OpError(message or f"{key} is not valid")
         return value
 
     return check
@@ -204,7 +208,20 @@ def _reprocess_limit(value: Any) -> int:
 
 
 _key_id = _pattern("key id", KEY_ID_RE)
-_dataset = _pattern("dataset name", DATASET_RE)
+DATASET_NAME_MESSAGE = (
+    "dataset name is not valid: use lower case letters, digits and single underscores, "
+    "start with a letter, do not end with an underscore, at most 40 characters"
+)
+TITLE_MESSAGE = "title must be 1 to 200 characters without control characters"
+
+
+def _dataset(value: Any) -> str:
+    try:
+        return check_dataset_name(value)
+    except DatasetError:
+        raise OpError(DATASET_NAME_MESSAGE) from None
+
+
 _column = _pattern("column name", COLUMN_RE)
 _item_id = _pattern("item id", ITEM_ID_RE)
 _label = _pattern("label name", LABEL_RE)
@@ -231,7 +248,7 @@ RULES: dict[str, Callable[[Any], Any]] = {
     "new_name": _column,
     "title_column": _title_column,
     "type": _column_type,
-    "title": _text("title"),
+    "title": _text("title", TITLE_MESSAGE),
     "label": _text("label"),
     "source_name": _text("source_name"),
     "choices": _choices,
@@ -545,6 +562,7 @@ def _build_ops() -> dict[str, Op]:
 
 
 OPS: dict[str, Op] = _build_ops()
+PREVIEWABLE_OPS: list[str] = sorted(name for name, op in OPS.items() if op.previewable)
 
 # which kind of name each op takes
 _NAME_KIND = {
@@ -584,7 +602,7 @@ def validate(op: str, args: object, dry_run: object, config_sha256: object) -> V
         clean[key] = rule(value)
     if not isinstance(dry_run, bool):
         raise OpError("dry_run must be true or false")
-    if dry_run and not (spec.is_config_op or spec.native_dry_run):
+    if dry_run and not spec.previewable:
         raise OpError("dry_run is not available for this operation")
     if op == "key.revoke" and clean["confirm"] is not True:
         raise OpError("confirm must be true")

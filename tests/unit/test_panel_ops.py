@@ -1,11 +1,13 @@
 import argparse
 import importlib
+import json
+from pathlib import Path
 
 import pytest
 
 from knowledge_hub.admin.cli import COMMAND_MODULES
 from knowledge_hub.panel import ops
-from knowledge_hub.panel.ops import OPS, OpError, argv, validate
+from knowledge_hub.panel.ops import OPS, PREVIEWABLE_OPS, OpError, argv, validate
 
 pytestmark = pytest.mark.unit
 
@@ -642,3 +644,47 @@ def test_key_revoke_is_previewless_and_needs_the_confirm():
         validate("key.revoke", {"id": "abcdefghij", "confirm": False}, False, None)
     with pytest.raises(OpError, match="missing argument: confirm"):
         validate("key.revoke", {"id": "abcdefghij"}, False, None)
+
+
+def test_previewable_ops_are_the_config_ops_and_native_dry_runs():
+    assert PREVIEWABLE_OPS == sorted(n for n, o in OPS.items() if o.is_config_op or o.native_dry_run)
+    assert "documents.reprocess" in PREVIEWABLE_OPS and "member.add" in PREVIEWABLE_OPS
+    for name in ("dataset.create", "jobs.retry", "key.revoke", "item.move"):
+        assert name not in PREVIEWABLE_OPS
+
+
+def test_the_web_mock_lists_the_same_previewable_ops():
+    path = Path(__file__).resolve().parents[2] / "web/src/shared/mocks/admin/previewableOps.json"
+    assert json.loads(path.read_text()) == PREVIEWABLE_OPS
+
+
+DATASET_NAME_MESSAGE = (
+    "dataset name is not valid: use lower case letters, digits and single underscores, "
+    "start with a letter, do not end with an underscore, at most 40 characters"
+)
+
+
+@pytest.mark.parametrize("name", ["a-b", "a__b", "a_", "1a", "A", "", "a" * 41])
+def test_dataset_name_refused_with_the_rule(name):
+    with pytest.raises(OpError) as err:
+        validate("dataset.create", {"dataset": name, "title": "T", "audiences": ["all"]}, False, None)
+    assert str(err.value) == DATASET_NAME_MESSAGE
+
+
+@pytest.mark.parametrize("name", ["a", "a_b", "a1", "a" * 40])
+def test_dataset_name_accepted(name):
+    validate("dataset.create", {"dataset": name, "title": "T", "audiences": ["all"]}, False, None)
+
+
+@pytest.mark.parametrize("title", ["", "x" * 201, "a\nb"])
+def test_dataset_title_refused_with_the_rule(title):
+    with pytest.raises(OpError) as err:
+        validate("dataset.create", {"dataset": "deals", "title": title, "audiences": ["all"]}, False, None)
+    assert str(err.value) == "title must be 1 to 200 characters without control characters"
+
+
+def test_dataset_description_limit():
+    base = {"dataset": "deals", "title": "T", "audiences": ["all"]}
+    validate("dataset.create", {**base, "description": "x" * 200}, False, None)
+    with pytest.raises(OpError, match="description is longer than 200 characters"):
+        validate("dataset.create", {**base, "description": "x" * 201}, False, None)

@@ -103,6 +103,15 @@ export const datasets: DatasetAdminList = {
       ],
     },
   ],
+  audience_options: ["sales", "mgmt"],
+  rules: {
+    name_pattern: "^[a-z](?:_?[a-z0-9])*$",
+    name_max: 40,
+    title_max: 200,
+    description_max: 200,
+    column_pattern: "^[a-z][a-z0-9_]{0,62}$",
+    column_max: 63,
+  },
 };
 
 export const handlers = [

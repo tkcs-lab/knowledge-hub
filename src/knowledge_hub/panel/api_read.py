@@ -20,8 +20,10 @@ from starlette.routing import Route
 
 from knowledge_hub.branding import ui_config_answer
 from knowledge_hub.config import ConfigError, KhConfig, governance_digest
+from knowledge_hub.datasets.model import COLUMN_RE, DATASET_NAME_MAX, DATASET_NAME_PATTERN, MAX_TEXT
 from knowledge_hub.panel import masking, stats
 from knowledge_hub.panel.context import PanelContext
+from knowledge_hub.panel.ops import MAX_DESCRIPTION, PREVIEWABLE_OPS
 
 log = logging.getLogger(__name__)
 
@@ -319,7 +321,11 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
 
     async def me(request: Request) -> Response:
         return JSONResponse(
-            {"email": getattr(request.state, "email", None), "config_sha256": _config_sha256(ctx)}
+            {
+                "email": getattr(request.state, "email", None),
+                "config_sha256": _config_sha256(ctx),
+                "previewable_ops": PREVIEWABLE_OPS,
+            }
         )
 
     async def labels(request: Request, config: KhConfig) -> dict[str, Any]:
@@ -380,9 +386,26 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
             "in_sync": applied_digest == wanted,
         }
 
-    async def datasets(request: Request, config: KhConfig) -> dict[str, Any]:
-        local = await masking.local_groups(ctx.pool, config)
-        return {"datasets": [_mask_dataset(d, local) for d in await stats.dataset_catalog(ctx.pool)]}
+    async def datasets(request: Request) -> Response:
+        config = _load(ctx)
+        loaded = not isinstance(config, JSONResponse)
+        # group names are company-wide (plan 128, 3.3); only content of local-only groups is masked
+        options = [g for g in config.groups if config.is_active(g)] if loaded else []
+        local = await masking.local_groups(ctx.pool, config) if loaded else None
+        rules = {
+            "name_pattern": DATASET_NAME_PATTERN,
+            "name_max": DATASET_NAME_MAX,
+            "title_max": MAX_TEXT,
+            "description_max": MAX_DESCRIPTION,
+            "column_pattern": COLUMN_RE.pattern,
+            "column_max": 63,
+        }
+        # without a loadable kh.yaml a mark that is only there cannot be read: every dataset is masked
+        catalog = [
+            _mask_dataset(d, frozenset(d.get("audiences") or ()) if local is None else local)
+            for d in await stats.dataset_catalog(ctx.pool)
+        ]
+        return JSONResponse({"datasets": catalog, "audience_options": options, "rules": rules})
 
     async def pipeline(request: Request, config: KhConfig) -> dict[str, Any]:
         answer = await stats.pipeline(ctx.pool)
@@ -486,6 +509,6 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
         Route("/api/groups", with_config(groups), methods=["GET"]),
         Route("/api/authority", authority, methods=["GET"]),
         Route("/api/policies", with_config(policies), methods=["GET"]),
-        Route("/api/datasets", with_config(datasets), methods=["GET"]),
+        Route("/api/datasets", datasets, methods=["GET"]),
         Route("/api/pipeline", with_config(pipeline), methods=["GET"]),
     ]
