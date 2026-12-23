@@ -406,3 +406,42 @@ async def test_the_hash_is_per_audience_in_one_run(
     assert await kh("reprocess", "--all") == 0
     assert capsys.readouterr().out == "queued 1\n"
     assert sorted(queued_jobs(admin)) == sorted([a["revision_id"], b["revision_id"]])
+
+
+async def test_marking_a_described_group_local_only_reprocesses_it_without_descriptions(
+    admin, fresh_db, policies, blobs, describing, indexer_pool, monkeypatch, tmp_path, capsys
+):
+    """plan 128 with plan 130 (merge-main-2): a mark, applied or only in kh.yaml, ends the descriptions."""
+    describing.mode = "described"
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 to be marked")
+    doc = got["document_id"]
+    await run(admin, blobs, indexer_pool, describing)
+    assert states(admin, doc) == [("passed", 0, "complete")]
+
+    marked = tmp_path / "marked.yaml"
+    marked.write_text("people: {a: a@example.com}\n"
+                      "groups: {all: {members: [a], approvers: [a], local_only: true}}\n")
+    monkeypatch.setenv("KH_CONFIG_FILE", str(marked))  # marked in kh.yaml, setup not run yet
+    capsys.readouterr()
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    groups = {**KH_CONFIG.groups, "all": KH_CONFIG.groups["all"].model_copy(update={"local_only": True})}
+    cfg = ProcessingConfig.from_settings(load_settings())
+    worker = Worker(indexer_pool, None, FakeEmbedder(1024), KH_CONFIG.model_copy(update={"groups": groups}),
+                    blobs, chunker_version=1, kinds=("process_revision",), converter=describing.client(),
+                    processing_config=cfg, describe_groups=load_settings().converter_describe_groups_set)
+    await drain(worker)
+    await drain(main_lane(indexer_pool, blobs))
+    assert describing.calls[-1]["params"].get("describe") is None
+    assert states(admin, doc) == [("superseded", 0, "complete"), ("passed", 0, None)]
+    assert not any(r[4].get("ai") for r in chunk_rows(admin, doc))
+    for extra in ([], ["--retry-incomplete"]):
+        assert await kh("reprocess", "--all", *extra) == 0
+        assert capsys.readouterr().out == "queued 0\n", extra
+
+    # applied in the database while kh.yaml no longer marks it (declassify not run): still no descriptions
+    admin.execute("UPDATE kh.groups SET local_only = true WHERE name = 'all'")
+    monkeypatch.setenv("KH_CONFIG_FILE", str(tmp_path / "kh.yaml"))
+    for extra in ([], ["--retry-incomplete"]):
+        assert await kh("reprocess", "--all", *extra) == 0
+        assert capsys.readouterr().out == "queued 0\n", extra

@@ -19,7 +19,7 @@ from typing import Any
 import psycopg
 
 from knowledge_hub.admin.cli import add_common
-from knowledge_hub.config import load_config
+from knowledge_hub.config import KhConfig, load_config
 from knowledge_hub.deps import make_converter_client
 from knowledge_hub.processing.client import ConverterRejected, ConverterUnavailable
 from knowledge_hub.processing.config import ProcessingConfig, config_hash, effective_info
@@ -32,6 +32,7 @@ DEFAULT_LIMIT = 1000
 # that has none yet.
 _TARGETS = """
 SELECT d.id, r.id, r.sha256, d.audience, r.content_type,
+       coalesce((SELECT g.local_only FROM kh.groups g WHERE g.name = d.audience), false),
        coalesce((SELECT jsonb_agg(jsonb_build_object(
                    'hash', n.config_hash,
                    'base', coalesce(n.config ->> 'base_hash', n.config_hash),
@@ -97,21 +98,29 @@ async def reprocess(
     dry_run: bool = False,
     retry_failed: bool = False,
     retry_incomplete: bool = False,
+    config: KhConfig | None = None,
 ) -> int:
-    """Queue the conversions (returns the number queued, or that would be queued with ``dry_run``)."""
+    """Queue the conversions (returns the number queued, or that would be queued with ``dry_run``).
+
+    A group local-only in ``config`` (``kh.yaml``) or in the database is never described, as in the job.
+    """
     cfg = ProcessingConfig.from_settings(settings)
     info = (await client.info()).model_dump()
     groups = settings.converter_describe_groups_set
-    hashes: dict[tuple[str, str], str] = {}  # the hash is per document: audience and type decide the info
+    marked = frozenset() if config is None else frozenset(n for n, g in config.groups.items() if g.local_only)
+    hashes: dict[tuple[str, str, bool], str] = {}  # per document: audience, type and the mark decide the info
     params = {"doc": None if doc is None else str(doc), "ctype": content_type}
     async with await psycopg.AsyncConnection.connect(settings.dsn("indexer")) as conn, conn.transaction():
         cur = await conn.execute(_TARGETS, params)
         targets: list[tuple[Any, Any, str, str, int]] = []
-        for doc_id, rev_id, sha, audience, ctype, renditions in await cur.fetchall():
-            if (audience, ctype) not in hashes:
-                eff, _ = effective_info(info, audience=audience, content_type=ctype, groups=groups)
-                hashes[(audience, ctype)] = config_hash(cfg, eff)
-            h = hashes[(audience, ctype)]
+        for doc_id, rev_id, sha, audience, ctype, applied_local, renditions in await cur.fetchall():
+            key = (audience, ctype, bool(applied_local) or audience in marked)
+            if key not in hashes:
+                eff, _ = effective_info(
+                    info, audience=audience, content_type=ctype, groups=groups, local_only=key[2]
+                )
+                hashes[key] = config_hash(cfg, eff)
+            h = hashes[key]
             attempt = _wanted(renditions, h, retry_failed=retry_failed, retry_incomplete=retry_incomplete)
             if attempt is not None:
                 targets.append((doc_id, rev_id, sha, h, attempt))
@@ -157,7 +166,7 @@ def _selection(args: argparse.Namespace) -> tuple[uuid.UUID | None, str | None] 
 async def _run(args: argparse.Namespace) -> int:
     try:
         settings = load_settings()
-        load_config(args.config)
+        config = load_config(args.config)
     except ValueError as exc:
         print(exc)
         return 2
@@ -191,6 +200,7 @@ async def _run(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             retry_failed=args.retry_failed,
             retry_incomplete=args.retry_incomplete,
+            config=config,
         )
     except (ConverterUnavailable, ConverterRejected) as exc:
         print(f"reprocess: converter: {' '.join(str(exc).split())}")

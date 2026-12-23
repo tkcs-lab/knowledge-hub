@@ -164,6 +164,7 @@ class Worker:
                 payload,
                 job_id=self._job_id,
                 describe_groups=self.describe_groups,
+                local_groups=frozenset(n for n, g in self.config.groups.items() if g.local_only),
             )
         else:
             raise ValueError(f"unknown job kind {kind}")

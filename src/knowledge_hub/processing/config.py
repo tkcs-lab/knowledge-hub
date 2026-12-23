@@ -34,15 +34,17 @@ DESCRIBED_TYPES = frozenset(
 
 
 def effective_info(
-    info: dict, *, audience: str, content_type: str, groups: frozenset[str]
+    info: dict, *, audience: str, content_type: str, groups: frozenset[str], local_only: bool = False
 ) -> tuple[dict, bool]:
     """The converter info that identifies this document's rendition, and whether to send ``describe=1``.
 
     ``picture_description`` stays only when the document's audience is listed and its type is described, so
     every other document keeps the hash it had before the feature. When the audience and type ask for
-    descriptions but the converter does not offer them, the document is converted without.
+    descriptions but the converter does not offer them, the document is converted without. A local-only
+    audience (``local_only``: marked in ``kh.yaml`` or in the database) is never described, listed or not:
+    the model endpoint is not proven local (plan 128, fail closed).
     """
-    wanted = audience in groups and content_type in DESCRIBED_TYPES
+    wanted = not local_only and audience in groups and content_type in DESCRIBED_TYPES
     if not wanted:
         if "picture_description" not in info:
             return info, False

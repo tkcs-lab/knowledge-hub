@@ -260,9 +260,9 @@ def local_seeded(seeded, fresh_db):
             conn.execute(
                 "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, versions,"
                 " quality, diagnostics, artifacts, created_at, finished_at)"
-                " VALUES (%s, %s, %s, %s, 'docling', 'failed', '{}'::jsonb, '{}'::jsonb, %s::jsonb,"
+                " VALUES (%s, %s, %s, %s, 'docling', 'failed', '{}'::jsonb, %s::jsonb, %s::jsonb,"
                 " '{}'::jsonb, %s, %s)",
-                (rid, doc, sha, f"h-{rid}",
+                (rid, doc, sha, f"h-{rid}", json.dumps(ENRICHED),
                  json.dumps({"errors": [{"category": "ocr", "message": f"{CANARY} diagnostic"}]}), T0, T0),
             )
             for who in ("a" * 32, "b" * 32):
@@ -298,6 +298,10 @@ def _local_config() -> KhConfig:
     )
 
 
+ENRICHED = {"metrics": {"enrichment": {"status": "complete", "described": 1, "skipped": 0, "failed": 0},
+                        "described_images": ["c" * 64]}}
+
+
 async def test_panel_masks_local_only_content(local_seeded, indexer_pool, tmp_path):
     ctx = _ctx(indexer_pool, tmp_path)
     ctx.load_config = _local_config
@@ -312,6 +316,9 @@ async def test_panel_masks_local_only_content(local_seeded, indexer_pool, tmp_pa
         for item in masked:
             assert item["title"] == "(local only)"
             assert item["diagnostics_errors"] == [{"category": "ocr", "message": "(local only)"}]
+            # picture fingerprints are content facts (merge-main-2); the counts stay
+            assert "described_images" not in item["metrics"] and "c" * 64 not in json.dumps(item)
+            assert item["metrics"]["enrichment"]["described"] == 1
             one = (await c.get(f"/api/renditions/{item['id']}")).json()
             assert CANARY not in json.dumps(one) and one["title"] == "(local only)"
         datasets = {d["name"]: d for d in (await c.get("/api/datasets")).json()["datasets"]}

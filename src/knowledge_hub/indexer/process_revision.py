@@ -24,7 +24,8 @@ log = logging.getLogger(__name__)
 
 _REVISION = """
 SELECT r.document_id, r.blob_key, r.sha256, r.content_type, r.state, d.state,
-       kh.is_processed_type(r.content_type), d.audience
+       kh.is_processed_type(r.content_type), d.audience,
+       coalesce((SELECT g.local_only FROM kh.groups g WHERE g.name = d.audience), false)
   FROM kh.document_revisions r JOIN kh.documents d ON d.id = r.document_id
  WHERE r.id = %s
 """
@@ -172,7 +173,9 @@ async def process_revision(
     *,
     job_id: int | None = None,
     describe_groups: frozenset[str] = frozenset(),
+    local_groups: frozenset[str] = frozenset(),
 ) -> None:
+    """Convert one revision. ``local_groups`` are the groups ``kh.yaml`` marks local-only."""
     rev_id = payload.get("revision_id") if isinstance(payload, dict) else None
     if not isinstance(rev_id, str):
         raise ValueError("process_revision job without a revision_id")
@@ -181,7 +184,7 @@ async def process_revision(
         row = await cur.fetchone()
     if row is None:
         return
-    doc_id, blob_key, sha256, content_type, rev_state, doc_state, processed, audience = row
+    doc_id, blob_key, sha256, content_type, rev_state, doc_state, processed, audience, applied_local = row
     if rev_state not in ("pending", "published") or doc_state == "withdrawn" or not processed:
         return
     if blobs is None:
@@ -189,7 +192,11 @@ async def process_revision(
 
     converter_info = (await client.info()).model_dump()
     info, describe = effective_info(
-        converter_info, audience=audience, content_type=content_type, groups=describe_groups
+        converter_info,
+        audience=audience,
+        content_type=content_type,
+        groups=describe_groups,
+        local_only=applied_local or audience in local_groups,
     )
     base = config_hash(cfg, info)
     attempt = payload.get("attempt")

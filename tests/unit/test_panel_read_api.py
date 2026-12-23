@@ -296,3 +296,14 @@ def test_datasets_mask_a_group_marked_only_in_kh_yaml(setup, monkeypatch):
     assert (b["title"], b["description"], b["columns"][0]["label"]) == ("T", "D", "L")
     # group names are company-wide (plan 128, 3.3): a local-only group stays an audience option
     assert body["audience_options"] == ["all", "ops"]
+
+
+def test_rendition_keeps_picture_fingerprints_outside_local_only_groups():
+    """merge-main-2: ``described_images`` is dropped for a local-only group only."""
+    from knowledge_hub.panel import api_read
+
+    quality = {"metrics": {"enrichment": {"described": 1}, "described_images": ["d" * 64]}}
+    row = ("r", "d", "T", "all", "passed", "application/pdf", None, None, quality, {}, {}, None)
+    assert api_read._rendition(row, frozenset({"secret"}))["metrics"]["described_images"] == ["d" * 64]
+    masked = api_read._rendition((*row[:3], "secret", *row[4:]), frozenset({"secret"}))
+    assert masked["metrics"] == {"enrichment": {"described": 1}}

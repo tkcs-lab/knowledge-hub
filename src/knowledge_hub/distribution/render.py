@@ -102,6 +102,13 @@ def _picture_description(
         raise DeploymentError(
             f"deployment.yaml: {p}.groups names a group that kh.yaml does not define: " + ", ".join(unknown)
         )
+    # the endpoint is not proven local, so no picture of a local-only group goes to it (plan 128, fail closed)
+    marked = [g for g in pd.groups if kh.groups[g].local_only]
+    if marked:
+        raise DeploymentError(
+            f"deployment.yaml: {p}.groups names a local_only group: " + ", ".join(marked)
+            + "; pictures of local-only groups are never sent to the model"
+        )
     url = _safe(f"{p}.url", pd.url)
     model = _safe(f"{p}.model", pd.model)
     prompt = _safe(f"{p}.prompt", pd.prompt)

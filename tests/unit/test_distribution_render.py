@@ -631,3 +631,29 @@ def test_picture_description_group_must_be_defined_in_kh_yaml():
     # off: the list is not looked at
     off = PD_ON.replace("enabled: true", "enabled: false")
     assert render(dep(off), kh())
+
+
+def test_picture_description_refuses_a_local_only_group():
+    """No picture of a local-only group goes to the model endpoint, whatever its address (merge-main-2)."""
+    groups = {n: {"members": ["ann"], "approvers": ["ann"]} for n in ("eng", "ops")}
+    groups["ops"]["local_only"] = True
+    marked = parse_config({"people": {"ann": "ann@example.com"}, "groups": groups})
+    for url in ("https://gw.lan/v1/chat/completions", "http://127.0.0.1:4000/v1/chat/completions"):
+        text = PD_ON.replace("https://gw.lan/v1/chat/completions", url)
+        refused = r"picture_description\.groups names a local_only group: ops"
+        with pytest.raises(DeploymentError, match=refused):
+            render(dep(text), marked)
+        with pytest.raises(DeploymentError, match="local_only"):
+            render(dep(text + "local: {embedding_is_local: true}\n"), marked)
+    # off: the list is not looked at; a local-only group outside the list is fine
+    assert render(dep(PD_ON.replace("enabled: true", "enabled: false")), marked)
+    assert render(dep(PD_ON.replace("groups: [eng, ops]", "groups: [eng]")), marked)
+
+
+def test_local_env_carries_the_describe_groups_and_nothing_of_the_gate():
+    """merge-main-2: the local instance has the public hub's converter settings, but no gate key or URL."""
+    files = render(dep(LOCAL_ON + PD_ON), PD_KH)
+    hub, local = env(files, "hub.env"), env(files, "local.env")
+    assert local["KH_CONVERTER_DESCRIBE_GROUPS"] == hub["KH_CONVERTER_DESCRIBE_GROUPS"] == "eng,ops"
+    assert local["KH_WORKERS"] == "false"  # it converts nothing, so it never asks for a description
+    assert "vlm" not in files["local.env"].lower() and "KHG_" not in files["local.env"]

@@ -504,3 +504,39 @@ async def test_enrichment_metrics_are_counted(admin, fresh_db, policies, blobs, 
     assert 'kh_enrichment_tokens_total{kind="completion"} 60' in out
     assert "kh_enrichment_seconds_count 1" in out and 'kh_enrichment_seconds_bucket{le="10.0"} 1' in out
     METRICS.reset()
+
+
+# --- picture descriptions and local-only groups (plan 128 with plan 130, merge-main-2) ---
+
+def _local_config():
+    groups = {**KH_CONFIG.groups, "all": KH_CONFIG.groups["all"].model_copy(update={"local_only": True})}
+    return KH_CONFIG.model_copy(update={"groups": groups})
+
+
+def local_lane(indexer_pool, blobs, fake: FakeConverter, config=None) -> Worker:
+    return Worker(indexer_pool, None, FakeEmbedder(1024), config or KH_CONFIG, blobs, chunker_version=1,
+                  kinds=("process_revision",), converter=fake.client(), processing_config=CFG,
+                  describe_groups=LISTED)
+
+
+async def test_a_group_marked_in_kh_yaml_is_never_described(admin, fresh_db, policies, blobs, indexer_pool):
+    """A local-only audience sends no picture to the model, even listed and before setup applies the mark."""
+    fake = FakeConverter("described")
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 local yaml")
+    await drain(local_lane(indexer_pool, blobs, fake, _local_config()))
+    assert [c["params"].get("describe") for c in fake.calls] == [None]
+    state, quality, diagnostics, _a, _c, h, versions = rendition_row(admin, got["document_id"])
+    assert (state, quality["reasons"], h) == ("passed", [], plain_hash())
+    assert "picture_description" not in versions and "enrichment" not in diagnostics
+
+
+async def test_a_group_marked_in_the_database_is_never_described(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    """The applied flag alone (kh.yaml unmarked, not yet declassified) also keeps the pictures local."""
+    fake = FakeConverter("described")
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 local db")
+    admin.execute("UPDATE kh.groups SET local_only = true WHERE name = 'all'")
+    await drain(local_lane(indexer_pool, blobs, fake))
+    assert [c["params"].get("describe") for c in fake.calls] == [None]
+    assert rendition_row(admin, got["document_id"])[5] == plain_hash()
