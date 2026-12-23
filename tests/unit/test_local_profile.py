@@ -211,3 +211,9 @@ def test_check_script_is_strict():
     assert "set -euo pipefail" in text
     assert not re.search(r"^\s*(\.|source)\s", text, re.M)
     assert 'probe "$1" "$2"' in text and "probe $" not in text
+
+
+def test_the_secret_key_exception_is_documented():
+    guide = (ROOT.parents[1] / "docs" / "guides" / "local-confidential.md").read_text()
+    assert "WEBUI_SECRET_KEY" in guide and "docker inspect" in guide
+    assert "docker inspect" in (ROOT / "env.example").read_text()
