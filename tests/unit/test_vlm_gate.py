@@ -22,7 +22,7 @@ from knowledge_hub.vlm_gate.settings import DEFAULT_PROMPT, SettingsError, from_
 pytestmark = pytest.mark.unit
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake-picture-bytes"
-KEY = "sk-secret-api-key-0123456789"
+KEY = "test-vlm-key-0123456789"
 TOKEN = "t" * 40
 PRIVATE = "10.0.0.5"
 
