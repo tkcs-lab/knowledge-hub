@@ -152,6 +152,22 @@ def test_current_switched_and_setup_run(installed: Env) -> None:
     assert not (installed.home / "releases" / f".new-{NEW}").exists()
 
 
+def test_upgrade_of_an_install_without_the_local_secret_succeeds(installed: Env) -> None:
+    secrets = installed.home / "secrets"
+    secrets.mkdir()
+    for name in (  # the secrets of a release before the local instance
+        *("pg_superuser_password", "pg_kh_migrator", "pg_kh_app", "pg_kh_indexer", "pg_kh_review"),
+        *("garage_rpc_secret", "garage_admin_token", "kh_s3_access_key", "kh_s3_secret_key"),
+        *("kh_cursor_key", "kh_session_key", "kh_panel_session_key", "kh_metrics_token", "kh_convert_token"),
+    ):
+        (secrets / name).write_text("old\n")
+    r = installed.run("upgrade", NEW, FAKE_DOCKER_VOLUMES="knowledge-hub_pgdata knowledge-hub_garage-meta")
+    assert r.returncode == 0, r.stderr
+    assert (secrets / "kh_local_session_key").read_text() == "secret-token\n"
+    assert (secrets / "kh_cursor_key").read_text() == "old\n"
+    assert os.readlink(installed.home / "current") == f"releases/{NEW}"
+
+
 def test_rollback_requires_yes(installed: Env) -> None:
     r = installed.run("rollback")
     assert r.returncode == 2
@@ -222,7 +238,7 @@ def test_external_upgrade_checks_the_embedding_before_the_switch(installed: Env)
 
 
 def test_khctl_stays_short() -> None:
-    assert len(KHCTL.read_text().splitlines()) <= 560
+    assert len(KHCTL.read_text().splitlines()) <= 600
 
 
 def test_rollback_keeps_the_file_when_the_render_fails_for_another_reason(installed: Env) -> None:

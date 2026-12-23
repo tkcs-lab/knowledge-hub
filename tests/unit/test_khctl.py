@@ -99,7 +99,8 @@ def test_generated_secrets_are_kept(env: Env) -> None:
     (env.home / "secrets/pg_kh_app").write_text("keepme\n")
     assert env.run("setup").returncode == 0
     first = [c for c in env.calls() if "gen-secret" in c]
-    assert len(first) == 13
+    assert len(first) == 14
+    assert (env.home / "secrets/kh_local_session_key").read_text() == "secret-token\n"
     assert not (env.home / "secrets/kh_oidc_client_secret").read_text()
     assert (env.home / "secrets/pg_kh_app").read_text() == "keepme\n"
     assert (env.home / "secrets/kh_cursor_key").read_text() == "secret-token\n"
@@ -117,6 +118,20 @@ def test_lost_secret_with_data_refused(env: Env) -> None:
         in r.stderr
     )
     assert not any("gen-secret" in c for c in env.calls())
+
+
+def test_lost_local_session_key_does_not_block_setup(env: Env) -> None:
+    env.configured()
+    assert env.run("setup").returncode == 0
+    (env.home / "secrets/kh_local_session_key").unlink()
+    env.log.write_text("")
+    r = env.run("setup", FAKE_DOCKER_VOLUMES="knowledge-hub_pgdata knowledge-hub_garage-meta")
+    assert r.returncode == 0, r.stderr
+    assert (env.home / "secrets/kh_local_session_key").read_text() == "secret-token\n"
+    # a lost session key only signs users out; every other generated secret still blocks
+    (env.home / "secrets/kh_cursor_key").unlink()
+    r = env.run("setup", FAKE_DOCKER_VOLUMES="knowledge-hub_pgdata")
+    assert r.returncode == 2 and "secret kh_cursor_key is missing" in r.stderr
 
 
 def test_missing_external_secret_named(env: Env) -> None:
@@ -754,3 +769,41 @@ def test_one_install_check_matches_the_path_literally(env: Env, tmp_path: Path) 
     r = env.run("setup", KHCTL_HOME=str(tmp_path / "h.me"), FAKE_PS_WORKDIRS=str(env.home))
     assert r.returncode == 2
     assert f"another install of project knowledge-hub runs from {env.home};" in r.stderr
+
+
+def test_local_service_starts_only_when_enabled(env: Env) -> None:
+    # scenario: Local service starts only when enabled. The profile comes from the rendered compose.env.
+    for profiles, local in (("local", True), ("panel", False)):
+        env.log.write_text("")
+        env.configured()
+        assert env.run("setup", FAKE_COMPOSE_PROFILES=profiles).returncode == 0
+        assert (env.home / "generated/local.env").is_file()
+        assert (env.home / "secrets/kh_local_session_key").is_file()  # generated either way
+        assert any("up -d --wait --remove-orphans" in c for c in env.calls())
+        env.log.write_text("")
+        assert env.run("backup", FAKE_COMPOSE_PROFILES=profiles).returncode == 0
+        stops = [c for c in env.calls() if " stop knowledge-hub " in c]
+        restarts = [c for c in env.calls() if "up -d --no-recreate knowledge-hub " in c]
+        assert stops and restarts
+        assert all("knowledge-hub-local" in c for c in stops)  # stop names every service, running or not
+        assert all(("knowledge-hub-local" in c) is local for c in restarts), profiles
+
+
+def test_setup_passes_declassify_through(env: Env) -> None:
+    env.configured()
+    assert env.run("setup", "--declassify", "hr", "--declassify", "board").returncode == 0
+    steps = [c for c in env.calls() if "distribution setup" in c]
+    assert len(steps) == 2
+    assert all(c.endswith("--declassify hr --declassify board") for c in steps), steps
+    env.log.write_text("")
+    assert env.run("setup").returncode == 0
+    assert all("--declassify" not in c for c in env.calls())
+
+
+def test_setup_refuses_a_bad_declassify_argument(env: Env) -> None:
+    env.configured()
+    for args in (("--declassify",), ("--declassify", "a b"), ("--declassify", "x;y"), ("--bogus",)):
+        r = env.run("setup", *args)
+        assert r.returncode == 2, args
+        assert ("usage: khctl setup" in r.stderr or "not a group name" in r.stderr)
+    assert not any("gen-secret" in c for c in env.calls())
