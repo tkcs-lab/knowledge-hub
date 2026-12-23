@@ -172,7 +172,7 @@ The system SHALL pin the converter image of a release by its registry digest in 
 
 #### Scenario: Enabling needs only configuration
 - **WHEN** the deployment configuration enables the converter and the release pins a converter digest
-- **THEN** setup pulls that image by its digest and starts it on internal networks only, the convert network and, with picture descriptions enabled, the model gate network
+- **THEN** setup pulls that image by its digest and starts it on internal networks only, the convert network and the model gate network `vlm`, and mounts the gate token, which stays unused while picture descriptions are off
 
 #### Scenario: Release without a published converter
 - **WHEN** the converter is enabled and the product was built without release metadata, so it pins no converter digest
