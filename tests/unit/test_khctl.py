@@ -798,6 +798,21 @@ def test_local_service_starts_only_when_enabled(env: Env) -> None:
         assert all(("knowledge-hub-local" in c) is local for c in restarts), profiles
 
 
+@pytest.mark.parametrize("command", ["setup", "up", "restart", "down"])
+def test_a_disabled_local_service_is_removed_where_it_runs(env: Env, command: str) -> None:
+    # local.enabled: false turns the profile off, and neither --remove-orphans nor down stops its service
+    _ready(env, "panel")
+    assert env.run(command, FAKE_COMPOSE_PROFILES="panel").returncode == 0
+    assert any("--profile local rm -sf knowledge-hub-local" in c for c in env.calls()), command
+
+
+@pytest.mark.parametrize("command", ["setup", "up", "restart", "down"])
+def test_an_enabled_local_service_is_not_removed(env: Env, command: str) -> None:
+    _ready(env, "panel,local")
+    assert env.run(command, FAKE_COMPOSE_PROFILES="panel,local").returncode == 0
+    assert all("rm -sf knowledge-hub-local" not in c for c in env.calls()), command
+
+
 def test_setup_passes_declassify_through(env: Env) -> None:
     env.configured()
     assert env.run("setup", "--declassify", "hr", "--declassify", "board").returncode == 0
