@@ -91,6 +91,10 @@ A hub key is for a workflow (n8n): bound to one active group and a list of tools
 - **Revoke.** `kh key revoke ID`. It takes effect on the next request, and the key's pending revisions are retired.
 - **Rotate.** Create a second key with the same group, tools and policy, switch the workflow's credential, check one run, then revoke the first.
 
+## Registered clients of the local instance
+
+People reach a local-only group through a client an administrator registered: `kh client create`, `list`, `rotate` and `revoke`, with the secret written once to a 0600 file and stored only as a hash. A person who holds only local-only groups cannot sign in on the public instance, and a hub key of such a group is refused there. Register `<local.public_url>/oauth/callback`, `/auth/callback` and `/read/callback` at the identity provider. See [local confidential](local-confidential.md).
+
 ## Moving from PrivacyFence
 
 The release that brings this runbook removes the PrivacyFence path: the claim header, the `list_audiences` tool, `KH_PF_ISSUER`, `KH_PF_AUDIENCE` and `KH_PF_JWKS_URL`. Do the steps in this order, and expect steps 3 and 4 to follow step 1 at once, because tokens and connectors that went through PrivacyFence stop working at step 1.

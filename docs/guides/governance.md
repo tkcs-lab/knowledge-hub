@@ -170,6 +170,10 @@ When a policy requires approval, the revision waits as `pending`. Approvers revi
 - Every request re-checks the person's approver membership. Removing an approver takes effect at the next request; a signed session cookie is not revoked before it expires (`KH_SESSION_MINUTES`, default 480), but without approver membership it opens no review.
 - Every decision needs the application's own origin and a CSRF token bound to the session; a failure answers 403 and changes nothing. The application's pages run under a strict content security policy.
 
+## Local-only groups
+
+`groups.<g>.local_only: true` in `kh.yaml`, applied by `khctl setup`, makes a group readable only on the local hub instance, by its members, through administrator-registered clients. Everything else about the group (authority, policies, labels, members) is unchanged, and items that need different handling go into different groups. A policy for a public group may not name a local-only approver group. Approvers of a local-only group review on the local instance: the public review queue shows no proposal of it. Removing the mark needs `khctl setup --declassify <group>`, and `kh move` out of the group needs `--declassify`. Details: [local confidential](local-confidential.md).
+
 ## Audit and corrections
 
 Every decision is a row in an append-only log: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`, `rendition_held`, `rendition_failed`, `rendition_activated`. A row names the actor (a key or a person), the target, the policy and a `detail` object that never holds content.
@@ -201,7 +205,7 @@ groups:
 - The host is stored on the token when it is issued (migration 0025) and kept through refresh. **A token issued before the change, or one without a host, reads no limited group** (fail closed): the person signs in again through the approved client. Setting `clients` takes effect with the restart that every `kh.yaml` change causes.
 - Entries are lower-case host names, never `localhost`, `127.0.0.1`, `::1` or `*.localhost`; `kh.yaml` is refused otherwise. The host is the one an administrator allowlisted in `KH_OAUTH_REDIRECT_ALLOWLIST`, never the client's self-chosen name.
 - **Not limited:** the read page (`/read/<id>`), the browser application, hub keys and the development identity. The limit constrains AI clients that act for a person, not the person reading in the hub's own pages, and a hub key already holds one group and a tool allowlist.
-- **What it does not do.** A signed-in person who deliberately registers their own client with an allowlisted redirect and redeems their own authorization code gets a token that carries the listed host, and so reads the group. The owner accepted this. Admin-registered confidential clients (a client secret, registered on the hub side) are planned as a follow-up.
+- **What it does not do.** A signed-in person who deliberately registers their own client with an allowlisted redirect and redeems their own authorization code gets a token that carries the listed host, and so reads the group. The owner accepted this. A group that needs more is marked `local_only`: only registered confidential clients on the local instance read it.
 - It does not stop an approved frontend from sending text to its model provider or keeping it in chat history. See [AI consumption](../architecture/ai-consumption.md) and the [Open WebUI guide](open-webui.md).
 
 ## What the model does not do

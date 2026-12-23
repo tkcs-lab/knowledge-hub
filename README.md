@@ -22,7 +22,7 @@ People who do not use Claude read the same knowledge in a browser at the hub's p
 
 ## Groups
 
-A group is a name such as `all` or `mgmt`. Each group has a list of members and approvers (static or from the directory). A person reads the groups that `kh.yaml` lists for their verified email plus those of the directory (Google or Keycloak groups), so a joiner or leaver is one change in one place. Every document and record belongs to one group, and a hub key holds one group. Documents and records may also carry labels, defined in `kh.yaml`.
+A group is a name such as `all` or `mgmt`. Each group has a list of members and approvers (static or from the directory). A person reads the groups that `kh.yaml` lists for their verified email plus those of the directory (Google or Keycloak groups), so a joiner or leaver is one change in one place. Every document and record belongs to one group, and a hub key holds one group. Documents and records may also carry labels, defined in `kh.yaml`. A group marked `local_only: true` is served only by a second hub instance on a private address, to registered clients: see [local confidential knowledge](docs/guides/local-confidential.md).
 
 ## Tools
 
@@ -94,6 +94,7 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 - [Configuration](docs/reference/configuration.md): every `KH_*` variable, every `kh.yaml` key, `kh setup`.
 - [Open WebUI guide](docs/guides/open-webui.md): connect Open WebUI to the hub, citations, permissions, limits and troubleshooting.
 - [AI consumption architecture](docs/architecture/ai-consumption.md): current state, tool contracts, sequence diagrams, security and governance of AI consumers.
+- [Local confidential knowledge](docs/guides/local-confidential.md): mark groups `local_only`, run the private local instance and the isolated Open WebUI profile.
 - [Runbook](docs/guides/runbook.md): routine tasks, alerts, moves, restore, rotation and releasing.
 - [Admin panel](docs/guides/runbook.md#admin-panel): first start, the admin application on its own host name, how a change reaches the hub and what to do when something fails.
 - [Document processing](docs/guides/document-processing.md): PDFs, Office files, HTML and images: formats, pipeline, quality rules, citations, reprocessing and limits.
