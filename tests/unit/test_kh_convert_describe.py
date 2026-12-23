@@ -436,6 +436,38 @@ def test_gate_client_total_deadline():
         s.close()
 
 
+def test_gate_client_deadline_holds_while_the_body_drips():
+    import socket
+    import threading
+    import time as _time
+
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+
+    def drip():
+        c, _ = s.accept()
+        c.recv(65536)
+        c.sendall(b"HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n")
+        try:
+            for _ in range(60):
+                c.sendall(b" ")
+                _time.sleep(0.1)
+        except OSError:
+            pass
+        c.close()
+
+    threading.Thread(target=drip, daemon=True).start()
+    started = _time.monotonic()
+    try:
+        with pytest.raises(GateError) as exc:
+            gate_client(_settings(url=f"http://127.0.0.1:{s.getsockname()[1]}"))(b"p", 0.5)
+        assert exc.value.category == "timeout"
+        assert _time.monotonic() - started < 2.5
+    finally:
+        s.close()
+
+
 # --- settings ---
 
 

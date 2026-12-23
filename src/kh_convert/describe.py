@@ -123,17 +123,27 @@ def gate_client(settings: DescribeSettings) -> Gate:
                 raise GateError("timeout")
             return remaining
 
-        cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-        conn = cls(parts.hostname, parts.port, timeout=left())
+        base = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+
+        class Held(base):  # type: ignore[valid-type, misc]
+            hold = True
+
+            def close(self) -> None:
+                # getresponse() closes the connection of a "Connection: close" answer before its body is
+                # read; keep the socket open until the exchange is done so its timeout can still be set.
+                if not self.hold:
+                    super().close()
+
+        conn = Held(parts.hostname, parts.port, timeout=left())
         try:
             conn.request("POST", path, body=png, headers=headers)
-            conn.sock.settimeout(left())  # type: ignore[union-attr]
+            kept = conn.sock  # our own reference: getresponse() sets conn.sock to None
+            kept.settimeout(left())  # type: ignore[union-attr]
             response = conn.getresponse()
             body = bytearray()
             while len(body) <= MAX_RESPONSE_BYTES:
-                if conn.sock is not None:
-                    conn.sock.settimeout(left())
-                chunk = response.read(65536)
+                kept.settimeout(left())  # type: ignore[union-attr]
+                chunk = response.read1(65536)
                 if not chunk:
                     break
                 body += chunk
@@ -145,6 +155,7 @@ def gate_client(settings: DescribeSettings) -> Gate:
         except (OSError, http.client.HTTPException) as exc:
             raise GateError("unreachable") from exc
         finally:
+            conn.hold = False
             conn.close()
         if len(body) > MAX_RESPONSE_BYTES:
             raise GateError("bad_response")
