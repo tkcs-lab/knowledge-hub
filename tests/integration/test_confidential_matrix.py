@@ -1112,7 +1112,7 @@ async def test_listings_and_counts_hold_nothing_of_the_vault(world):
         listed = await actor.tool("list_datasets")
         assert payload(listed) == {"datasets": [], "saved_queries": []}
         groups = payload(await actor.tool("list_groups"))["groups"]
-        assert [g["name"] for g in groups] == ["all", "hr", "mgmt"] or "vault" not in str(groups)
+        assert "vault" not in {g["name"] for g in groups}
         usage = (await actor.tool("usage", {"view": "queries"})).data
         assert T_USAGE not in str(usage)
     # the person who holds a public group too gets the same lists on both apps as the non-member does
