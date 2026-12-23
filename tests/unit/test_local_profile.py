@@ -217,3 +217,31 @@ def test_the_secret_key_exception_is_documented():
     guide = (ROOT.parents[1] / "docs" / "guides" / "local-confidential.md").read_text()
     assert "WEBUI_SECRET_KEY" in guide and "docker inspect" in guide
     assert "docker inspect" in (ROOT / "env.example").read_text()
+
+
+def test_check_fails_when_the_docker_host_answers(tmp_path):
+    """An internal network can still reach services on the host's bridge address (port 22 here)."""
+    done = run_check(tmp_path, [*GOOD, "22"])
+    assert done.returncode == 1
+    assert "FAIL" in done.stdout and "reaches the Docker host on 22" in done.stdout
+    for port in ("22", "80", "443"):
+        assert port in (tmp_path / "log").read_text().splitlines()
+
+
+def test_check_fails_when_a_lan_host_answers(tmp_path):
+    done = run_check(tmp_path, [*GOOD, "192.168.1.1 443"])
+    assert done.returncode == 1
+    assert "FAIL  reaches 192.168.1.1 443" in done.stdout
+
+
+def test_check_needs_a_lan_probe_host(tmp_path):
+    lines = (ROOT / "env.example").read_text().splitlines()
+    text = "".join(line + "\n" for line in lines if "LAN_PROBE_HOST" not in line)
+    done = run_check(tmp_path, GOOD, text)
+    assert done.returncode != 0 and "LAN_PROBE_HOST is not set" in done.stderr
+
+
+def test_the_guide_documents_the_host_firewall_rule():
+    guide = (ROOT.parents[1] / "docs" / "guides" / "local-confidential.md").read_text()
+    assert "LAN_PROBE_HOST" in guide and "iptables" in guide and "INPUT" in guide
+    assert "LAN_PROBE_HOST" in (ROOT / "env.example").read_text()
