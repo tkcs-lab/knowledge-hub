@@ -206,6 +206,8 @@ def to_png(image: Any, max_side: int = MAX_IMAGE_SIDE) -> bytes:
     if longest > max_side:
         factor = max_side / longest
         image = image.resize((max(1, round(width * factor)), max(1, round(height * factor))))
+    if getattr(image, "mode", "RGB") not in ("1", "L", "LA", "P", "RGB", "RGBA", "I", "I;16"):
+        image = image.convert("RGB")  # CMYK and the like cannot be saved as PNG
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()

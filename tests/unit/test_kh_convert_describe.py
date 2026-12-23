@@ -636,3 +636,10 @@ def test_no_picture_is_rendered_once_stopped_or_out_of_time():
     gate = FakeGate(clock=clock, cost=100.0)
     _run([Counted(i, tag=f"t{i}") for i in range(5)], gate, _settings(max_seconds=150), clock=clock)
     assert len(renders) == 2  # one asked, one rendered when the time was nearly out, then none
+
+
+@pytest.mark.parametrize("mode", ["CMYK", "RGB", "RGBA", "L", "P", "YCbCr"])
+def test_to_png_saves_every_common_image_mode(mode):
+    PIL = pytest.importorskip("PIL.Image")
+    png = describe.to_png(PIL.new(mode, (40, 20)))
+    assert png.startswith(b"\x89PNG")
