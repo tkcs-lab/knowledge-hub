@@ -72,6 +72,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - worker: merge-main: without a loadable kh.yaml the public panel masks every dataset title, description and column label (fail closed; plan 128 does not cover the case).
 - review: merge-main, open: a public-panel admin can still pick a local-only group as a dataset audience; group names are company-wide and the plan says no more.
 - review: merge-main, open: an n8n stack on an external hub network cannot reach knowledge-hub-local, which joins no external network.
+- final: A dataset audience change could move a local-only dataset to a public group with no declassify step (blocking; fix-1).
+- final: The spec scenario "Proposal of an unserved group is not listed" had no test (blocking; fix-2).
 
 ## Finishing
 
