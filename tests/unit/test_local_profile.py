@@ -182,3 +182,32 @@ def test_check_fails_when_an_outside_name_resolves(tmp_path):
     assert done.returncode == 1
     assert "FAIL" in done.stdout and "resolves api.openai.com" in done.stdout
     assert "api.openai.com" in (tmp_path / "log").read_text().splitlines()
+
+
+def test_check_reads_the_env_file_as_data_not_as_shell(tmp_path):
+    marker = tmp_path / "ran"
+    text = (ROOT / "env.example").read_text().replace(
+        "HUB_PUBLIC_HOST=kh.example.com", f"HUB_PUBLIC_HOST=$(touch {marker})"
+    )
+    done = run_check(tmp_path, GOOD, text)
+    assert not marker.exists()
+    assert done.returncode == 0, done.stdout + done.stderr
+    # the value is one argument: host and port are two, never split by the shell
+    assert f"$(touch {marker}) 443" in (tmp_path / "log").read_text().splitlines()
+    assert done.stdout.count("blocked $(touch") == 1
+
+
+def test_check_refuses_an_env_file_without_a_required_name(tmp_path):
+    text = "".join(
+        line + "\n" for line in (ROOT / "env.example").read_text().splitlines() if "HUB_UPSTREAM" not in line
+    )
+    done = run_check(tmp_path, GOOD, text)
+    assert done.returncode != 0 and "HUB_UPSTREAM is not set" in done.stderr
+    assert (tmp_path / "log").read_text() == ""
+
+
+def test_check_script_is_strict():
+    text = (ROOT / "check.sh").read_text()
+    assert "set -euo pipefail" in text
+    assert not re.search(r"^\s*(\.|source)\s", text, re.M)
+    assert 'probe "$1" "$2"' in text and "probe $" not in text

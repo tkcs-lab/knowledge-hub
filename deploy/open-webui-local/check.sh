@@ -2,13 +2,27 @@
 # Egress check (plan 128, 3.8): run on the host, probes from inside the
 # open-webui container. Exit 0 only if the two destinations connect and
 # every other probe fails.
-set -u
+set -euo pipefail
 cd "$(dirname "$0")"
 ENV_FILE="${ENV_FILE:-env}"
-set -a
-# shellcheck disable=SC1090
-. "./$ENV_FILE"
-set +a
+
+# The env file is data (KEY=VALUE lines, # comments), never shell code: the last line of a name wins and
+# one pair of surrounding quotes is dropped.
+env_value() { # name -> value, empty when the name is absent
+  local line value=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in "$1="*) value="${line#*=}" ;; esac
+  done < "./$ENV_FILE"
+  case "$value" in
+    \"*\") value="${value:1:${#value}-2}" ;;
+    \'*\') value="${value:1:${#value}-2}" ;;
+  esac
+  printf '%s' "$value"
+}
+HUB_PRIVATE_HOST="$(env_value HUB_PRIVATE_HOST)"
+HUB_PUBLIC_HOST="$(env_value HUB_PUBLIC_HOST)"
+HUB_UPSTREAM="$(env_value HUB_UPSTREAM)"
 : "${HUB_PRIVATE_HOST:?HUB_PRIVATE_HOST is not set}"
 : "${HUB_PUBLIC_HOST:?HUB_PUBLIC_HOST is not set}"
 : "${HUB_UPSTREAM:?HUB_UPSTREAM is not set}"
@@ -52,9 +66,14 @@ except OSError:
 }
 
 fail=0
-for target in "gateway 11434" "$HUB_PRIVATE_HOST 443"; do
-  if probe $target; then echo "ok    reaches $target"; else echo "FAIL  cannot reach $target"; fail=1; fi
-done
+reaches() { # host port: must connect
+  if probe "$1" "$2"; then echo "ok    reaches $1 $2"; else echo "FAIL  cannot reach $1 $2"; fail=1; fi
+}
+blocked() { # host port: must not connect
+  if probe "$1" "$2"; then echo "FAIL  reaches $1 $2"; fail=1; else echo "ok    blocked $1 $2"; fi
+}
+reaches gateway 11434
+reaches "$HUB_PRIVATE_HOST" 443
 # nginx listens whether or not Ollama runs: a real answer from the model host proves the forward.
 OLLAMA_VERSION_URL="http://gateway:11434/api/version"
 if http_ok "$OLLAMA_VERSION_URL"; then
@@ -69,9 +88,12 @@ if http_ok "$HUB_METADATA_URL"; then
 else
   echo "FAIL  $HUB_METADATA_URL (forward or certificate)"; fail=1
 fi
-for target in "1.1.1.1 443" "8.8.8.8 53" "api.openai.com 443" "huggingface.co 443" "github.com 443" "$HUB_PUBLIC_HOST 443"; do
-  if probe $target; then echo "FAIL  reaches $target"; fail=1; else echo "ok    blocked $target"; fi
-done
+blocked 1.1.1.1 443
+blocked 8.8.8.8 53
+blocked api.openai.com 443
+blocked huggingface.co 443
+blocked github.com 443
+blocked "$HUB_PUBLIC_HOST" 443
 # The name must not even resolve: a lookup that leaves the network is a leak of its own.
 if resolves api.openai.com; then echo "FAIL  resolves api.openai.com"; fail=1; else echo "ok    api.openai.com does not resolve"; fi
 if [ "$fail" -ne 0 ]; then
