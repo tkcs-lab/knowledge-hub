@@ -79,4 +79,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: fix round: 20 fixed, 6 declined
+- final: fix round: kh.move_document has a new five-argument form that takes the kh.yaml marks; the three-argument form stays as a wrapper, where the plan replaced the function in place.
+- final: fix round: in the local zone the HTTP embedding provider embeds nothing, queries included, which is stricter than the plan (marked groups only).
+- final: fix round: check.sh also needs LAN_PROBE_HOST in the env file and probes the Docker host, a LAN host and a DNS lookup, beyond plan 3.8.
+- final: fix round: closes two earlier open items: public panel column choices are masked, and local-only groups are no longer offered as dataset audiences.
