@@ -1,5 +1,6 @@
 import hashlib
 import io
+import os
 import re
 import tarfile
 
@@ -378,6 +379,23 @@ LOCAL_ON = (
 def kh_local(**extra):
     group = {"local_only": True, "members": ["alice"], "approvers": ["alice"]}
     return parse_config({"people": {"alice": "alice@example.com"}, "groups": {"secret": group}, **extra})
+
+
+def test_rendered_local_env_passes_settings_validation(monkeypatch, tmp_path):
+    from knowledge_hub.settings import Settings
+
+    local = env(render(dep(LOCAL_ON), kh_local()), "local.env")
+    for name in [k for k in os.environ if k.startswith("KH_")]:
+        monkeypatch.delenv(name)
+    for key, value in local.items():
+        if value.startswith("/run/secrets/"):  # a dummy secret file in place of the mounted one
+            secret = tmp_path / value.rsplit("/", 1)[1]
+            secret.write_bytes(b"k" * 48)
+            value = str(secret)
+        monkeypatch.setenv(key, value)
+    settings = Settings()
+    assert settings.trust_zone == "local" and settings.oauth_enabled
+    assert settings.oauth_scopes_tuple == ("kh:read",)
 
 
 def test_local_off_renders_defaults_and_empty_local_env():
