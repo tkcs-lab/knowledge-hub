@@ -35,6 +35,8 @@ for (const theme of ["light", "dark"] as Theme[]) {
         await expect(page.getByRole("heading", { level: 1 }).first(), name).toBeVisible();
         await page.waitForLoadState("networkidle");
         if (name === "Document, PDF") await expect(page.getByLabel("Original, page 2")).toBeVisible();
+        // The drawer of the selected document fades in; axe would measure its text half transparent.
+        if (name === "Library") await expect(page.getByRole("dialog")).toHaveCSS("opacity", "1");
         if (name === "Search") await expect(page.getByRole("article").first()).toBeVisible();
         if (name === "Review") await expect(page.getByRole("table", { name: "Metadata changes" })).toBeVisible();
         for (const v of await axeViolations(page)) found.push(`${name}: ${v}`);

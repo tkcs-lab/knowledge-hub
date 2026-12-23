@@ -164,7 +164,9 @@ def _setup(args: argparse.Namespace) -> int:
             _env_file("KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE"),
             dbname="postgres",
         )
-        builders = build_steps(settings, config, create_bucket=False, admin_dsn=dsn)
+        builders = build_steps(
+            settings, config, create_bucket=False, admin_dsn=dsn, declassify=args.declassify
+        )
         external = os.environ.get("KH_DISTRIBUTION_EMBEDDING") == "external"
         if external and args.only == "ollama":
             raise _NotSet("the ollama step is not run with embedding.mode external; use khctl status")
@@ -317,6 +319,13 @@ def main(argv: list[str]) -> int:
     sub.add_parser("bootstrap", help="create the Garage layout, key and bucket").set_defaults(func=_bootstrap)
     p = sub.add_parser("setup", help="run the kh setup steps as the PostgreSQL superuser")
     p.add_argument("--only", choices=("postgres", "labels", "governance", "ollama", "s3"))
+    p.add_argument(
+        "--declassify",
+        action="append",
+        default=[],
+        metavar="GROUP",
+        help="let a group stop being local-only in the database (repeatable)",
+    )
     p.set_defaults(func=_setup)
     p = sub.add_parser("status", help="check the whole stack; `compose ps --format json` on stdin")
     p.add_argument("--json", action="store_true", help="print JSON")

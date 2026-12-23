@@ -6,7 +6,13 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- Confidential knowledge is served only inside a local trust zone (plan 128, issue #128). `kh.yaml` `groups.<g>.local_only: true`, applied by `khctl setup`, makes a group readable only on a second hub instance on a private address (`KH_TRUST_ZONE=local`, `KH_WORKERS=false`), by its members, through clients an administrator registered; the public instance treats the group as one nobody holds and answers a hub key of it with the 401 of an unknown key. Postgres enforces the zone too (migration 0026: `kh.zone_audiences`, `kh.zone_allows`, the review definers, `kh.bi_group()`). Nothing changes until a group is marked. See [local confidential](docs/guides/local-confidential.md).
+- `kh client create|list|rotate|revoke` and migration 0027: confidential OAuth clients of the local instance (`client_secret_post`, PKCE S256, the exact redirect URI), a secret written once to a 0600 file and stored as a SHA-256, valid in their zone only and read-only (`kh:read`).
+- `deployment.yaml` `local` block (`enabled`, `bind_address`, `port`, `public_url`, `allowed_hosts`, `embedding_is_local`), the compose service `knowledge-hub-local`, the secret `kh_local_session_key`, `khctl setup --declassify GROUP` and `kh move --declassify`. Marking is applied by setup; unmarking, and a move out of a local-only group, need `--declassify`; a move into one leaves a tombstone that stops the old feed.
+- `deploy/open-webui-local/`: an isolated Open WebUI whose only way out is a gateway to the model host and the private hub (`HUB_UPSTREAM`), with `check.sh` for the egress.
+- The admin panel shows `Local only` and `Not applied yet` per group and masks titles, dataset texts, column labels, converter diagnostics, picture fingerprints and job errors of local-only groups (it masks every dataset text when `kh.yaml` cannot be loaded). Every tool audit line names `zone` and `withheld`.
 - Optional local picture descriptions (issue 130, off by default): `deployment.yaml` `converter.picture_description` (endpoint, model, groups, limits) starts the gate `kh-vlm-gate` (`kh distribution vlm-gate`) on the internal network `vlm`, the only way from the converter to a local vision model; the key is the file `secrets/kh_vlm_api_key` and `khctl status` expects the gate. For the listed groups (`KH_CONVERTER_DESCRIBE_GROUPS`), diagrams and charts in PDF, PowerPoint and image files get a description chunk marked `[AI-generated picture description, unverified]`; native chunks and quality are unchanged. A file with no text of its own is held for review (`ai_only`). No database migration. See [picture descriptions](docs/guides/picture-descriptions.md). Upgrade the hub and the converter of one release together: an older hub refuses the new `deployment.yaml` key, and `khctl rollback` restores the earlier file.
+- Picture descriptions and local-only groups: a local-only group is never described. Rendering refuses one in `converter.picture_description.groups`, and the hub and `kh reprocess` leave out the description request and its hash part for a document whose group is local-only in `kh.yaml` or in the database, so marking a described group (or a move into one) converts it again without descriptions.
 - `kh reprocess --retry-incomplete` queues again the documents whose picture descriptions failed; it cannot be combined with `--retry-failed`. A reprocess after the feature is turned off restores the earlier text without descriptions (a `superseded` rendition can become active again). Metrics `kh_enrichment_total`, `kh_enrichment_pictures_total`, `kh_enrichment_tokens_total` and `kh_enrichment_seconds`.
 - Search hits carry `ai_generated` and `get_doc` of a processed document carries `ai_generated_content`; the server instructions say that such text is an unverified model observation. The web application shows the badge `AI-generated, unverified` on search hits, the document page and the review page, and explains the reasons `ai_descriptions`, `ai_only` and `enrichment_incomplete`.
 - `deployment.yaml` `hub.networks` (plan 131, issue #129): up to 8 operator-owned internal Docker networks the hub joins under stable aliases, so an attachment survives restarts and upgrades. `khctl` checks the networks before anything stops, never creates or deletes them, and the hub then uses private names for its own services. Upgrade first, then add the key. See the deployment guide, "External networks for the hub".
@@ -14,6 +20,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Changed
 
+- The HTTP embedding provider never embeds a group marked `local_only`. A pending proposal whose document group is archived or missing from the configuration no longer appears in the review queue.
 - The hub requires SCRAM authentication when it connects to PostgreSQL over the network with a password, so a stand-in server cannot ask for the password in another form. A role whose password is stored as `md5` must be set again.
 
 ### Fixed
@@ -260,67 +267,6 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 - `kh repo list|add|set|remove`: edit the technical repos (`tech_repos`) of `kh.yaml` and apply the change; `remove` deletes the repo's indexed documents.
 - `tech_repos.<r>.dirs`: the directories whose `.md` files are indexed (default `[docs]`); the root `CLAUDE.md` is always indexed.
 
-## [0.5.1] - 2026-11-18
+## Older versions
 
-### Added
-
-- `search` takes a similarity floor, `KH_SEARCH_MIN_SIMILARITY` (0 to 1, default 0 = off): vector candidates less similar to the query are dropped, so a query with no real match returns no hits and `min_tier=T0` answers the normative text instead of an unrelated document. Every hit carries `similarity` (cosine similarity of its chunk to the query) to calibrate it; see the runbook.
-- `kh label add|rename|archive|unarchive|remove|list`: edit the labels of `kh.yaml` (comments kept) and apply the change.
-- `kh group add|remove|archive|unarchive|member|approver|list`: edit the groups of `kh.yaml` and apply the change to the database and Forgejo. A group cannot be renamed.
-- `kh person add|remove|list`: edit `people`; `remove --from-groups` also removes the login from every group.
-
-### Changed
-
-- `deploy/compose.example.yaml` mounts `./config:/etc/kh:ro` instead of the file `./kh.yaml`: move `kh.yaml` into `./config/` and recreate the stack.
-- `kh setup` removes members that `kh.yaml` no longer lists from the teams of an archived group (it adds none).
-- `kh group remove` also deletes the group's record moves.
-
-## [0.5.0] - 2026-11-18
-
-### Added
-
-- The tool `list_audiences`: PrivacyFence's audiences source (PrivacyFence ADR 0325). It answers only PrivacyFence's service claim with the members' emails of each active group. The declaration example sets `audiences_tool: list_audiences`: upgrade PrivacyFence first, then restart `kh serve` and PrivacyFence. The `upstream_mcp.kh.groups` map and any membership file kept for the hub can go; existing n8n tokens stay valid.
-- The tool `move_item` (`kh_move_item`, gate `popup`, Claude clients only).
-- Migration `0005_move_record.sql`: run `kh migrate`, then restart `kh serve` and PrivacyFence and allow the tool.
-- `ForgejoBot.delete_file`.
-- `ingest_record` refuses a `source_ref` that was moved out of the group (`a record with this source and source_ref was moved out of this audience`).
-- `move_item` moves a document (`doc:`) between two groups you hold with two pull requests: one adds the file to the target group's repo, one removes it from the source group's repo (merge the add first). Calling it again returns the open pulls or opens the missing removal; the moved document gets a new id once the target repo is indexed. `ForgejoBot.delete_file` backs the removal.
-- Tech repos are kept current: a push to a tech repo's default branch queues an index job, the worker re-syncs every tech repo hourly (`KH_TECH_POLL_MINUTES`, default 60, 0 switches it off), and `kh rebuild` and `kh check` cover tech repos and check each document's tier.
-- `get_doc` returns the document's real `tier` and links a T0a document under `tech_org`; its description warns that T0a text is unreviewed data. `usage` counts only T0 documents for `outranked_t0` and `related_docs`.
-- `tech_org` and `tech_repos` in `kh.yaml` name the Forgejo org and repositories whose technical docs the hub will index (audience `all`); a tech repo may list `labels`.
-- Tier T0a (technical documents indexed without review): migration `0004_tech_tier.sql`, the `search` tool's `min_tier` accepts `T0a`, and `KH_TIER_WEIGHTS` takes an optional `T0a` weight (default `T0:1.0,T0a:0.7,T3:0.4`; a missing T0a is the midpoint of T0 and T3). Run `kh migrate`, and restart PrivacyFence if it caches the `search` schema.
-- `kh setup` checks the tech org (missing, unmanaged and collaborator lines for each tech repo, an indexer read grant, a `tech webhook`), queues a `git_push` job for each tech repo after a new label, and has a `tech` step that reports T0a documents of a repo no longer in `tech_repos`; `kh setup apply --prune` deletes the documents of a withdrawn tech repo.
-- `sync_repo` indexes a tech repo from its default branch (`CLAUDE.md` and `docs/**/*.md`, tier T0a, audience `all`, labels from `kh.yaml`) without a rewrite alert; `ForgejoReader.default_branch` reads the branch.
-- `groups.<g>.slack_channel` in `kh.yaml` and the setup file `KH_SETUP_SLACK_WEBHOOKS_FILE`: `kh setup` keeps one Forgejo Slack hook per group repo that posts pull request events to the group's approver channel.
-
-### Changed
-
-- `kh.yaml` is refused with more than 200 active groups, more than 20000 group members in all, or an audience table over 1000000 characters.
-- The embed worker re-checks a record's group under a lock.
-- `mark_record_outdated` takes row locks.
-- `search` takes `min_tier` `T0a` (T0 and T0a only); `min_tier=T0` fails with `only T0a documents or T3 records match` when only T0a items match.
-- `KH_TIER_WEIGHTS` accepts a T0a weight and must satisfy `T0 >= T0a >= T3`.
-- `similar` in `ingest_record` and `propose_doc` may list T0a items of group `all`.
-
-## [0.4.0] - 2026-11-18
-
-### Added
-
-- `archived: true` on a group and `archived_labels` in `kh.yaml` hide a group or label as if removed, without deleting any data; `kh setup` archives the group's Forgejo repo. Unarchiving needs a `kh serve` restart and `kh rebuild --repo <repo>`.
-- The table `kh.usage_events` and migration `0002_usage_events.sql`: people's searches and opens, stored for 180 days, the searcher as a keyed hash.
-- The tool `usage` (`kh_usage`) with the views `records` and `queries`.
-- Settings `KH_USAGE_LOG` and `KH_USAGE_RETENTION_DAYS`.
-- The metric `kh_usage_events_dropped_total`.
-- Frontmatter key `supersedes` (list of document ids, at most 20, same repo): once the document is merged, `search` stops returning the documents it replaces; `get_doc` shows `supersedes`, `superseded_by` and `outdated`. Alerts `supersedes unknown id`, `superseded by <n> documents` and `supersedes cycle`. `propose_doc` takes `supersedes`.
-- The tool `mark_record_outdated` (`kh_mark_record_outdated`, gate `popup`): hides a raw record, optionally with `replaced_by` and `note`; `outdated=false` brings it back.
-- `search` argument `include_outdated`, and the fields `outdated` and `replaced_by` on every hit; `get_doc` of a record shows `outdated`, `outdated_at`, `replaced_by` and `note`. Included outdated hits are weighted by `KH_STALE_WEIGHT`.
-- `ingest_record` and `propose_doc` return `similar` (up to three items of the same group) and the settings `KH_SIMILAR_LIMIT` and `KH_SIMILAR_MIN_SCORE`.
-- Migration `0003_supersede.sql`: run `kh migrate`, then `kh rebuild`; restart PrivacyFence and create the n8n tokens again for the new tool. Every document is read once again, so `commit_sha`, `indexed_at` and `source_link` change once.
-
-### Changed
-
-- `kh daily` also deletes usage events past the retention and prints their count.
-- The search statement returns `t0_fts_hits` and `t3_fts_hits` (internal).
-- `list_stale` no longer lists superseded documents. Cursors issued before this release answer `cursor does not belong to this query` once.
-
-Releases 0.3.1 and older: [changelog 0.1 to 0.3](docs/archive/changelog-0.1-to-0.3.md).
+Versions 0.5.1 and older are in [the changelog archive](docs/reference/changelog-archive.md).

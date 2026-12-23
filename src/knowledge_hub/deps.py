@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import httpx
@@ -11,7 +12,7 @@ from knowledge_hub.blobs.s3 import S3BlobStore
 from knowledge_hub.config import KhConfig
 from knowledge_hub.db.pool import make_app_pool, make_indexer_pool, make_review_pool
 from knowledge_hub.directory.store import MembershipCache
-from knowledge_hub.embed.factory import make_embedder
+from knowledge_hub.embed.factory import make_embedder, read_applied_local_groups
 from knowledge_hub.indexer.worker import Worker
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.oauth.flow import AuthorizationFlow
@@ -74,7 +75,12 @@ async def build_deps(
     settings: Settings, config: KhConfig, *, upstream_http: httpx.AsyncClient | None = None
 ) -> Deps:
     """Create every dependency; the pools (and the review pool, when the page is on) are open on return."""
-    embedder = make_embedder(settings)
+    applied_local = (
+        await asyncio.to_thread(read_applied_local_groups, settings)
+        if settings.embed_provider == "http"
+        else frozenset()
+    )
+    embedder = make_embedder(settings, config, applied_local)
     blobs = make_blob_store(settings)
     app_pool = make_app_pool(settings)
     indexer_pool = make_indexer_pool(settings)
@@ -91,18 +97,20 @@ async def build_deps(
         if review_pool is not None:
             await review_pool.close()
         raise
-    # The worker runs whenever the database is configured.
-    worker = Worker(
-        indexer_pool,
-        None,
-        embedder,
-        config,
-        blobs,
-        chunker_version=settings.chunker_version,
-        exclude=("process_revision",),
-    )
+    # The workers run whenever the database is configured, unless KH_WORKERS is false.
+    worker = None
+    if settings.workers:
+        worker = Worker(
+            indexer_pool,
+            None,
+            embedder,
+            config,
+            blobs,
+            chunker_version=settings.chunker_version,
+            exclude=("process_revision",),
+        )
     processing_worker = None
-    if converter is not None:
+    if converter is not None and settings.workers:
         processing_worker = Worker(
             indexer_pool,
             None,
@@ -168,7 +176,8 @@ async def build_deps(
                 )
     resource_url = settings.resource_url if provider is not None else None
     bearer = BearerResolver(
-        app_pool, config, provider, membership, resource_url, settings.oauth_scopes_tuple
+        app_pool, config, provider, membership, resource_url, settings.oauth_scopes_tuple,
+        settings.trust_zone,
     )
     log.info(
         "auth paths: oauth=%s review=%s keys=on dev_identity=%s",

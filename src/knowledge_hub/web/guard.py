@@ -93,6 +93,8 @@ def rest_guard(web: Any, deps: Any, route: str, handler: Handler) -> Callable[[R
             token_id=None,
             tools=None,
             policy=None,
+            zone=user.zone,
+            withheld=user.withheld,
         )
         events: list[UsageEvent] = []
         try:

@@ -31,6 +31,7 @@ KH_SERVICES = (
     "knowledge-hub-panel",
     "knowledge-hub-directory",
     "knowledge-hub-jobs",
+    "knowledge-hub-local",
     "kh-vlm-gate",
 )
 
@@ -74,6 +75,8 @@ def expected_services(config: KhConfig, env: Mapping[str, str]) -> list[str]:
         names.insert(2, "ollama")
     if env.get("KH_DISTRIBUTION_PANEL") == "true":
         names.append("knowledge-hub-panel")
+    if env.get("KH_DISTRIBUTION_LOCAL") == "true":
+        names.append("knowledge-hub-local")
     if config.directory.provider != "none":
         names.append("knowledge-hub-directory")
     if env.get("KH_DISTRIBUTION_CONVERTER") == "true":

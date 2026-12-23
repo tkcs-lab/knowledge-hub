@@ -130,6 +130,7 @@ class GroupConfig(BaseModel):
     directory: dict[str, GroupDirectoryConfig] = {}
     archived: bool = False
     clients: list[str] = []
+    local_only: bool = False
 
     @field_validator("directory")
     @classmethod
@@ -445,6 +446,9 @@ class KhConfig(BaseModel):
             if not group.approvers and not any(d.approvers for d in group.directory.values()):
                 raise ValueError(f"{where} approvers {approvers!r} has no approver")
 
+            if group.local_only and not self.groups[policy.group].local_only:
+                raise ValueError(f"{where}: a local-only group cannot approve for a public group")
+
             policy.authority = authority
             policy.max_authority = max_authority
             policy.approvers = approvers
@@ -470,6 +474,21 @@ class KhConfig(BaseModel):
     def is_active(self, name: str) -> bool:
         return name in self.groups and not self.groups[name].archived
 
+    def is_served(self, name: str, zone: str) -> bool:
+        """The group is active and, if local-only, the zone is ``local``."""
+        return self.is_active(name) and (not self.groups[name].local_only or zone == "local")
+
+    def split_served(self, names: Iterable[str], zone: str) -> tuple[frozenset[str], frozenset[str]]:
+        """``(served, withheld)``: withheld are the active local-only names the zone removed."""
+        served: set[str] = set()
+        withheld: set[str] = set()
+        for name in names:
+            if self.is_served(name, zone):
+                served.add(name)
+            elif self.is_active(name):
+                withheld.add(name)
+        return frozenset(served), frozenset(withheld)
+
     @property
     def archived_label_set(self) -> frozenset[str]:
         return frozenset(self.archived_labels)
@@ -487,7 +506,7 @@ class KhConfig(BaseModel):
                 kept.add(name)
         return frozenset(kept)
 
-    def audiences_for_email(self, email: str | None) -> frozenset[str]:
+    def audiences_for_email(self, email: str | None, zone: str = "public") -> frozenset[str]:
         if not email:
             return frozenset()
         low = email.lower()
@@ -497,7 +516,7 @@ class KhConfig(BaseModel):
         return frozenset(
             name
             for name, group in self.groups.items()
-            if not group.archived and logins & {m.casefold() for m in group.members}
+            if self.is_served(name, zone) and logins & {m.casefold() for m in group.members}
         )
 
 

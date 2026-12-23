@@ -251,6 +251,13 @@ async def test_embedding_models_runs_in_external_mode():
     assert ids.index("embedding-models") == ids.index("embedding-external") + 1
 
 
+def test_local_service_expected_only_when_enabled():
+    assert "knowledge-hub-local" in status.KH_SERVICES
+    assert "knowledge-hub-local" not in status.expected_services(KhConfig(), ENV)
+    on = {**ENV, "KH_DISTRIBUTION_LOCAL": "true"}
+    assert "knowledge-hub-local" in status.expected_services(KhConfig(), on)
+
+
 def test_gate_is_expected_only_when_enabled():
     assert "kh-vlm-gate" not in status.expected_services(KhConfig(), ENV)
     on = {**ENV, "KH_DISTRIBUTION_VLM_GATE": "true"}

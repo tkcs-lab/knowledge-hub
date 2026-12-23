@@ -87,6 +87,7 @@ A BI tool (Metabase and the like) can read one group's rows with a read-only Pos
 - **Rotate.** `kh dataset bi-role rotate kh_bi_<...> --by ...` sets a new password and ends the role's sessions.
 - **Drop.** `kh dataset bi-role drop kh_bi_<...> --by ... --yes`.
 - **List.** `kh dataset bi-role list [--json]`.
+- **Local-only groups.** The login of a local-only group reads nothing (`kh.bi_group()` is NULL for it).
 - **Leavers.** When a person who knew a BI password leaves, rotate that role. A group's logins stop working when the role is dropped.
 - `kh setup plan` prints `i bi role <name> for <group>` per mapped role. A cluster role matching `kh_bi_<10 characters>` without a mapping prints `! bi role <name> has no mapping`, and `kh setup apply` then exits 2; drop that role or restore its mapping.
 - Residuals are listed in [design](../architecture/design.md), "Datasets".
@@ -207,6 +208,9 @@ Refusals and what to do:
 - `the target group already has an item with this source and source_ref, path or id`: rename or remove the item in the target group first.
 - `the document was withdrawn and cannot be moved`.
 
+- `move: <group> is local-only; add --declassify`: the source group is local-only (in `kh.yaml` or in the database). Confirm the item may leave the local zone, then add `--declassify`; the audit row records it.
+- A document moved *into* a local-only group cannot be re-created by the old feed (refused as withdrawn); see [local confidential](local-confidential.md).
+
 A move is not a purge: past usage queries and backups keep the old copy.
 
 ## Backup and restore
@@ -231,6 +235,8 @@ Rehearse the whole cycle on a staging host once; the CI job `distribution` does 
 **Not in the backup and not rebuildable:** `deployment.yaml` of a host you lost (the archive holds a reference copy) and the secrets. Keep both off the host.
 
 ## Upgrade
+
+The release with local-only groups adds migrations 0026 and 0027 and the secret `kh_local_session_key`, which an upgrade generates; nothing changes until a group is marked. A group that is still local-only in the database after its mark left `kh.yaml` makes setup print `!` and exit 2, so `khctl upgrade` stops until `khctl setup --declassify <group>` is run. `khctl rollback` restores the pre-upgrade backup, which has no local-only handling: see [local confidential](local-confidential.md), "Upgrade, migration and rollback".
 
 `sudo khctl upgrade X.Y.Z` (a version; there is no `latest`):
 

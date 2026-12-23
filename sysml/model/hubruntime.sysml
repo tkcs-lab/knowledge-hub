@@ -9,7 +9,10 @@ package HubRuntime {
         doc /* The MCP server and its guarded tool implementations: search, documents, source sync, records, datasets and usage reporting. */
     }
     part def AuthOAuth {
-        doc /* Verifies caller credentials and runs the built-in OAuth authorization server, including rate limits and the upstream login flow. */
+        doc /* Verifies caller credentials and runs the built-in OAuth authorization server, with administrator-registered confidential clients in the local zone, including rate limits and the upstream login flow. */
+    }
+    part def TrustZone {
+        doc /* The trust zone of a process, public or local, fixed at start: which local-only groups a caller may hold, set on every transaction and checked again by the database. */
     }
     part def Governance {
         doc /* Authority categories, ingestion policies and their database copy, the immutable revision store with publication and withdrawal, and the audit trail. */
@@ -63,6 +66,11 @@ package HubRuntime {
     dependency from McpTools to Adapters::Persistence;
     dependency from McpTools to Adapters::EmbedBlobs;
     dependency from McpTools to Adapters::Observability;
+    dependency from AuthOAuth to TrustZone;
+    dependency from WebSession to TrustZone;
+    dependency from ReviewPage to TrustZone;
+    dependency from McpTools to TrustZone;
+    dependency from TrustZone to Adapters::Persistence;
     dependency from AuthOAuth to Ingestion::DirectorySync;
     dependency from AuthOAuth to Adapters::Observability;
     dependency from Governance to Adapters::Persistence;

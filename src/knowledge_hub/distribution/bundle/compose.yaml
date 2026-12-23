@@ -106,6 +106,41 @@ services:
       retries: 3
       start_period: 20s
 
+  # The local instance (plan 128): same image, loopback or private bind, no migrator password and its own
+  # session key. Starts only with deployment.yaml local.enabled (profile local).
+  knowledge-hub-local:
+    <<: *hardened
+    image: ${KH_IMAGE}
+    profiles: [local]
+    mem_limit: ${KH_HUB_MEMORY}
+    networks: [db, s3, kh, convert, egress]
+    ports:
+      - "${KH_LOCAL_BIND_ADDRESS}:${KH_LOCAL_PORT}:8080"
+    env_file: ./generated/local.env
+    secrets:
+      - pg_kh_app
+      - pg_kh_indexer
+      - pg_kh_review
+      - kh_s3_access_key
+      - kh_s3_secret_key
+      - kh_cursor_key
+      - kh_local_session_key
+      - kh_metrics_token
+      - kh_oidc_client_secret
+      - kh_convert_token
+    volumes:
+      - ./config:/etc/kh:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+      garage: {condition: service_started}
+      ollama: {condition: service_healthy, required: false}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).read().strip()==b'ok' else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
   knowledge-hub-panel:
     <<: *hardened
     image: ${KH_IMAGE}
@@ -239,6 +274,7 @@ services:
       - kh_s3_secret_key
       - kh_cursor_key
       - kh_session_key
+      - kh_local_session_key
       - kh_panel_session_key
       - kh_metrics_token
       - kh_convert_token
@@ -299,6 +335,7 @@ secrets:
   kh_s3_secret_key: {file: ./secrets/kh_s3_secret_key}
   kh_cursor_key: {file: ./secrets/kh_cursor_key}
   kh_session_key: {file: ./secrets/kh_session_key}
+  kh_local_session_key: {file: ./secrets/kh_local_session_key}
   kh_panel_session_key: {file: ./secrets/kh_panel_session_key}
   kh_metrics_token: {file: ./secrets/kh_metrics_token}
   kh_convert_token: {file: ./secrets/kh_convert_token}

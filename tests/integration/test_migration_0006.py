@@ -43,6 +43,8 @@ FUNCTIONS = {
     },
     "oauth_token_get(bytea, text)": {APP, MIG},
     "oauth_token_get_v2(bytea, text)": {APP, MIG},
+    "oauth_token_get_v3(bytea, text, text)": {APP, MIG},
+    "oauth_client_get_v2(text, text)": {APP, MIG},
     "oauth_refresh_use(bytea, integer)": {APP, MIG},
     "oauth_token_revoke(bytea)": {APP, MIG},
     "oauth_family_revoke(uuid)": {APP, MIG},

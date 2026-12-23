@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from pathlib import Path
 
 import psycopg
@@ -10,6 +11,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from knowledge_hub.config import KhConfig
+from knowledge_hub.datasets.ddl import ZONE_PROBLEMS_SQL
 from knowledge_hub.db.migrate import migrate, pending
 from knowledge_hub.settings import Settings
 from knowledge_hub.setup.steps import Change
@@ -22,8 +24,15 @@ BI_ROLE = "kh_bi"
 class PostgresStep:
     name = "postgres"
 
-    def __init__(self, config: KhConfig, settings: Settings, admin_dsn: str | None) -> None:
+    def __init__(
+        self,
+        config: KhConfig,
+        settings: Settings,
+        admin_dsn: str | None,
+        declassify: Iterable[str] = (),
+    ) -> None:
         self._config = config
+        self._declassify = frozenset(declassify)
         self._settings = settings
         self._admin = admin_dsn
 
@@ -157,29 +166,90 @@ class PostgresStep:
             conn = await self._connect(dsn)
         except psycopg.OperationalError:
             conn = None
-        existing: set[str] = set()
-        if conn is not None:
-            async with conn:
-                cur = await conn.execute("SELECT to_regclass('kh.groups') IS NOT NULL")
-                row = await cur.fetchone()
-                if row and row[0]:
-                    cur = await conn.execute("SELECT name FROM kh.groups")
-                    existing = {n for (n,) in await cur.fetchall()}
-                for name in self._config.groups:
-                    if name not in existing:
-                        out.append(Change("+", f"group {name}"))
-                        if prune is not None:
-                            await conn.execute("INSERT INTO kh.groups (name) VALUES (%s)", (name,))
-                for name in existing:
-                    if name in self._config.groups:
-                        continue
-                    if prune:
-                        out.append(await self._remove_group(conn, name))
-                    else:
-                        out.append(Change("?", f"unmanaged group {name}"))
-        else:
-            out += [Change("+", f"group {name}") for name in self._config.groups]
+        if conn is None:
+            return self._new_groups()
+        async with conn:
+            cur = await conn.execute("SELECT to_regclass('kh.groups') IS NOT NULL")
+            row = await cur.fetchone()
+            existing: dict[str, bool] = {}
+            has_flag = False
+            if not (row and row[0]):  # before migration 0001: plan only
+                return self._new_groups()
+            cur = await conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.columns"
+                " WHERE table_schema = 'kh' AND table_name = 'groups' AND column_name = 'local_only')"
+            )
+            row = await cur.fetchone()
+            has_flag = bool(row and row[0])
+            flag_sql = "local_only" if has_flag else "false"
+            query = sql.SQL("SELECT name, {} FROM kh.groups").format(sql.SQL(flag_sql))
+            cur = await conn.execute(query)
+            existing = {n: bool(flag) for n, flag in await cur.fetchall()}
+            out += await self._sync_flags(conn, existing, has_flag, write=prune is not None)
+            for name in existing:
+                if name in self._config.groups:
+                    continue
+                if prune:
+                    out.append(await self._remove_group(conn, name))
+                else:
+                    out.append(Change("?", f"unmanaged group {name}"))
         return out
+
+    def _new_groups(self) -> list[Change]:
+        return [
+            Change("+", f"group {n}" + (" (local-only)" if g.local_only else ""))
+            for n, g in self._config.groups.items()
+        ]
+
+    async def _sync_flags(
+        self, conn: psycopg.AsyncConnection, existing: dict[str, bool], has_flag: bool, *, write: bool
+    ) -> list[Change]:
+        """Add groups and write ``local_only`` in one transaction (plan 3.4).
+
+        Marking that would leave a mixed dataset or a ref from a non-local to a local-only dataset
+        rolls everything back and reports ``!``. A flag true in the database and false in the
+        configuration stays true until the group is named in ``--declassify``. Without a write
+        (plan) the same statements run and roll back, so the plan shows what apply would refuse.
+        """
+        out: list[Change] = []
+        stays: list[Change] = []
+        async with conn.transaction(force_rollback=not write):
+            for name, group in self._config.groups.items():
+                wanted = group.local_only
+                suffix = " (local-only)" if wanted else ""
+                if name not in existing:
+                    out.append(Change("+", f"group {name}{suffix}"))
+                    if has_flag:
+                        await conn.execute(
+                            "INSERT INTO kh.groups (name, local_only) VALUES (%s, %s)", (name, wanted)
+                        )
+                    else:
+                        await conn.execute("INSERT INTO kh.groups (name) VALUES (%s)", (name,))
+                    continue
+                current = existing[name]
+                if wanted and not current:
+                    out.append(Change("~", f"group {name}: local-only"))
+                elif current and not wanted and name in self._declassify:
+                    out.append(Change("~", f"group {name}: no longer local-only"))
+                elif current and not wanted:
+                    stays.append(
+                        Change("!", f"group {name} stays local-only: run khctl setup --declassify {name}")
+                    )
+                    continue
+                else:
+                    continue
+                if has_flag:
+                    await conn.execute(
+                        "UPDATE kh.groups SET local_only = %s WHERE name = %s", (wanted, name)
+                    )
+            if has_flag:
+                cur = await conn.execute(ZONE_PROBLEMS_SQL)
+                problems = [Change("!", f"group zone: {text}") for _d, _o, text in await cur.fetchall()]
+                if problems:
+                    out = []  # nothing of this transaction is applied
+                    stays = [*problems, *stays]
+                    raise psycopg.Rollback()
+        return out + stays
 
     async def sync_groups(self, *, write: bool) -> list[Change]:
         """Add the configured groups only: no roles, database or migrations."""
@@ -247,6 +317,7 @@ class PostgresStep:
             await conn.execute("DELETE FROM kh.documents WHERE audience = %s", (name,))
             if moves:  # only ``kh group remove``; ``setup apply --prune`` leaves them alone
                 await conn.execute("DELETE FROM kh.record_moves WHERE audience = %s", (name,))
+                await conn.execute("DELETE FROM kh.document_moves WHERE audience = %s", (name,))
             await conn.execute("DELETE FROM kh.groups WHERE name = %s", (name,))
         return Change("-", f"group {name}")
 

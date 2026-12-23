@@ -489,6 +489,53 @@ def test_retrieval_limit_defaults_and_read_page_needs_the_session_key():
     assert s.read_page is True and s.read_enabled is False
 
 
+def test_zone_defaults():
+    s = Settings()
+    assert s.trust_zone == "public" and s.workers is True
+
+
+def test_zone_values_are_bounded(monkeypatch):
+    monkeypatch.setenv("KH_TRUST_ZONE", "private")
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_local_zone_refuses_dcr_in_every_env(monkeypatch):
+    for env in ("dev", "test", "prod"):
+        _oauth(monkeypatch, KH_TRUST_ZONE="local", KH_ENV=env, KH_OAUTH_DCR="true")
+        with pytest.raises(ValidationError, match="KH_TRUST_ZONE=local needs KH_OAUTH_DCR=false"):
+            Settings()
+
+
+def test_local_zone_needs_oauth_outside_dev_and_test(monkeypatch):
+    monkeypatch.setenv("KH_TRUST_ZONE", "local")
+    monkeypatch.setenv("KH_OAUTH_DCR", "false")
+    monkeypatch.setenv("KH_ENV", "prod")
+    with pytest.raises(ValidationError, match="KH_TRUST_ZONE=local needs OAuth"):
+        Settings()
+    for env in ("dev", "test"):
+        monkeypatch.setenv("KH_ENV", env)
+        assert Settings().trust_zone == "local"
+
+
+def test_local_zone_starts_with_oauth_and_no_dcr(monkeypatch):
+    _oauth(monkeypatch, KH_TRUST_ZONE="local", KH_OAUTH_DCR="false", KH_OAUTH_SCOPES="kh:read")
+    s = Settings()
+    assert s.trust_zone == "local" and s.oauth_enabled and s.oauth_dcr is False
+
+
+@pytest.mark.parametrize("scopes", ["kh:read,kh:write", "kh:write", "kh:write,kh:read"])
+def test_local_zone_refuses_any_scopes_but_read(monkeypatch, scopes):
+    _oauth(monkeypatch, KH_TRUST_ZONE="local", KH_OAUTH_DCR="false", KH_OAUTH_SCOPES=scopes)
+    with pytest.raises(ValidationError, match="KH_TRUST_ZONE=local needs KH_OAUTH_SCOPES=kh:read"):
+        Settings()
+
+
+def test_workers_can_be_turned_off(monkeypatch):
+    monkeypatch.setenv("KH_WORKERS", "false")
+    assert Settings().workers is False
+
+
 def test_converter_describe_groups(monkeypatch):
     assert load_settings().converter_describe_groups_set == frozenset()
     monkeypatch.setenv("KH_CONVERTER_DESCRIBE_GROUPS", " hr, Finance ,,hr")

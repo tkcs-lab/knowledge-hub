@@ -65,9 +65,15 @@ class AuthorizationFlow:
     def _at(self, seconds: int) -> datetime:
         return datetime.fromtimestamp(self._now(), UTC) + timedelta(seconds=seconds)
 
-    def _allowed(self, request: dict[str, Any]) -> bool:
+    async def _allowed(self, request: dict[str, Any], client_id: str) -> bool:
+        """The redirect allowlist; a registered client is exempt (the SDK matched its exact URI)."""
         uri = request.get("redirect_uri")
-        return isinstance(uri, str) and redirect_allowed(uri, self._settings.redirect_allowlist_tuple)
+        if not isinstance(uri, str):
+            return False
+        row = await self._store.client_get(client_id, self._settings.trust_zone)
+        if row is not None and row.registered:
+            return True
+        return redirect_allowed(uri, self._settings.redirect_allowlist_tuple)
 
     @staticmethod
     def _denied(request: dict[str, Any]) -> str:
@@ -76,7 +82,9 @@ class AuthorizationFlow:
         )
 
     def _has_group(self, email: str) -> bool:
-        return bool(self._membership.current().audiences_for_email(email, self._config.is_active))
+        zone = self._settings.trust_zone
+        current = self._membership.current()
+        return bool(current.audiences_for_email(email, lambda group: self._config.is_served(group, zone)))
 
     # --- upstream callback --------------------------------------------------------------------------------
 
@@ -89,7 +97,7 @@ class AuthorizationFlow:
         if row is None:
             raise FlowError("unknown state")
         request = row.params
-        if not self._allowed(request):
+        if not await self._allowed(request, row.client_id):
             raise FlowError("redirect uri no longer allowed")
         if error or not code:
             return CallbackOutcome(redirect_url=self._denied(request))
@@ -129,7 +137,8 @@ class AuthorizationFlow:
             raise FlowError("unknown ticket")
         request = row.params["request"]
         parts = urlsplit(request["redirect_uri"])
-        info = await self._store.client_get(row.client_id) or {}
+        client = await self._store.client_get(row.client_id, self._settings.trust_zone)
+        info = client.info if client is not None else {}
         name = str(info.get("client_name") or row.client_id)[:CLIENT_NAME_MAX]
         return ConsentContext(
             client_name=name,
@@ -151,7 +160,7 @@ class AuthorizationFlow:
         if await self._store.pending_take(digest, "consent") is None:
             raise FlowError("ticket already used")
         request, email = row.params["request"], row.params["email"]
-        if not self._allowed(request):
+        if not await self._allowed(request, row.client_id):
             raise FlowError("redirect uri no longer allowed")
         if not allow or not self._has_group(email):
             return self._denied(request)

@@ -296,6 +296,76 @@ def test_oauth_scopes_default_and_rules():
     )
 
 
+LOCAL_HUB = f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n"
+
+
+def local(body: str, extra: str = LOCAL_HUB) -> str:
+    return f"version: 1\n{extra}local: {{{body}}}\n"
+
+
+GOOD_LOCAL = "enabled: true, public_url: 'https://kb-local.example.internal'"
+
+
+def test_local_defaults_off():
+    cfg = load_deployment("version: 1\n")
+    assert cfg.local.model_dump() == {
+        "enabled": False,
+        "bind_address": "127.0.0.1",
+        "port": 8082,
+        "public_url": None,
+        "allowed_hosts": [],
+        "embedding_is_local": False,
+    }
+
+
+def test_local_enabled_valid_with_private_bind():
+    cfg = load_deployment(local(GOOD_LOCAL + ", bind_address: 10.1.2.3"))
+    assert cfg.local.enabled and cfg.local.bind_address == "10.1.2.3"
+
+
+def test_local_unknown_key_refused():
+    assert err(local("colour: red")) == ["deployment.yaml: local.colour: Extra inputs are not permitted"]
+
+
+def test_local_needs_hub_oidc():
+    lines = err(local(GOOD_LOCAL, extra=""))
+    assert "deployment.yaml: local.enabled needs hub.oidc" in lines
+
+
+@pytest.mark.parametrize("address", ["0.0.0.0", "::", "8.8.8.8", "kb.internal"])
+def test_local_bind_refused(address):
+    lines = err(local(f"{GOOD_LOCAL}, bind_address: '{address}'"))
+    assert any(line.startswith("deployment.yaml: local.bind_address") for line in lines)
+
+
+def test_local_public_bind_does_not_relax_bind():
+    text = "public_bind: true\n" + LOCAL_HUB
+    lines = err(local(f"{GOOD_LOCAL}, bind_address: 0.0.0.0", text))
+    assert any("local.bind_address" in line for line in lines)
+
+
+def test_local_port_differs_from_hub_and_panel():
+    hub = err(local(f"{GOOD_LOCAL}, port: 8080"))
+    assert "deployment.yaml: local.port must differ from hub.port" in hub
+    panel = err(local(f"{GOOD_LOCAL}, port: 8081"))
+    assert "deployment.yaml: local.port must differ from panel.port" in panel
+
+
+def test_local_public_url_rules():
+    assert any(
+        line.startswith("deployment.yaml: local.public_url")
+        for line in err(local("enabled: true, public_url: 'http://kb.example.internal'"))
+    )
+    assert "deployment.yaml: local.public_url is required with local.enabled" in err(local("enabled: true"))
+    same = "enabled: true, public_url: 'https://KH.example.com'"
+    assert "deployment.yaml: local.public_url host must differ from hub.public_url" in err(local(same))
+    panel_cfg = f"enabled: true, public_url: 'https://kb-local.example.internal', oidc: {OIDC}"
+    panel = LOCAL_HUB + f"panel: {{{panel_cfg}}}\n"
+    assert "deployment.yaml: local.public_url host must differ from panel.public_url" in err(
+        local(GOOD_LOCAL, extra=panel)
+    )
+
+
 def pd(body):
     return f"converter: {{enabled: true, picture_description: {body}}}\n"
 
@@ -448,3 +518,10 @@ def test_networks_at_most_eight():
     assert len(load_deployment("version: 1\n" + _nets(*ok)).hub.networks) == 8
     with pytest.raises(DeploymentError):
         load_deployment("version: 1\n" + _nets(*ok, "{name: n8, aliases: [a8]}"))
+
+
+def test_networks_local_service_name_is_reserved():
+    # the hub must not answer as knowledge-hub-local: local-only feeds address that name (plan 128, 3.6)
+    with pytest.raises(DeploymentError) as exc:
+        load_deployment("version: 1\n" + _nets("{name: n, aliases: [knowledge-hub-local]}"))
+    assert "hub.networks[0].aliases: knowledge-hub-local is reserved" in str(exc.value)

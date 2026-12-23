@@ -8,9 +8,15 @@ package Operations {
         doc /* Command line tools that edit the configuration file, provision the database, the governance tables, the blob store and the embedding service, and administer authority, keys, reindexing and the audit trail. */
     }
     part def Distribution {
-        doc /* The product distribution: the compose bundle and the khctl host command shipped in the hub image, the deployment configuration and its rendering, generated internal secrets, the object store bootstrap, full backup and restore, upgrade and the consolidated status. */
+        doc /* The product distribution: the compose bundle and the khctl host command shipped in the hub image, the deployment configuration and its rendering, generated internal secrets, the object store bootstrap, full backup and restore, upgrade, the consolidated status and the optional second hub service of the local zone. */
     }
 
+    part def LocalConsumer {
+        doc /* The isolated Open WebUI deployment profile: a pinned chat frontend on a network whose only way out is a gateway to the model host and the private hub, with an egress check. */
+    }
+
+    dependency from LocalConsumer to HubRuntime::AuthOAuth;
+    dependency from LocalConsumer to HubRuntime::McpTools;
     dependency from AdminPanel to Ingestion::Indexer;
     dependency from AdminPanel to Ingestion::DirectorySync;
     dependency from AdminPanel to HubRuntime::Datasets;

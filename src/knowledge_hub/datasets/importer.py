@@ -86,6 +86,7 @@ async def import_csv(
         audiences=frozenset({audience}),
         token_id=None,
         tools=None,
+        zone="local",
     )
     async with caller_tx(deps.app_pool, caller) as conn:
         ds = await load_dataset(conn, dataset)

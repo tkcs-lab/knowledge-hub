@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from knowledge_hub.oauth.flow import AuthorizationFlow, CallbackOutcome, ConsentContext, FlowError
-from knowledge_hub.oauth.store import PendingRow
+from knowledge_hub.oauth.store import ClientRow, PendingRow
 from knowledge_hub.oauth.tokens import new_secret, token_hash
 from knowledge_hub.oauth.upstream import UpstreamClient, UpstreamConfig
 from tests.support.fake_idp import FIXED_CODE, make_fake_idp
@@ -63,8 +63,9 @@ class FakeStore:
     async def client_authorize(self, client_id):
         self.authorized.append(client_id)
 
-    async def client_get(self, client_id):
-        return self.clients.get(client_id)
+    async def client_get(self, client_id, zone):
+        info = self.clients.get(client_id)
+        return None if info is None else ClientRow(info, False, None)
 
 
 @dataclass
@@ -119,8 +120,10 @@ async def env():
                 audiences_for_email=lambda email, active: frozenset(g for g in holder["groups"] if active(g))
             )
         )
-        config = SimpleNamespace(is_active=lambda g: True)
-        settings = SimpleNamespace(redirect_allowlist_tuple=(REDIRECT, "http://localhost"))
+        config = SimpleNamespace(is_active=lambda g: True, is_served=lambda g, zone: True)
+        settings = SimpleNamespace(
+            redirect_allowlist_tuple=(REDIRECT, "http://localhost"), trust_zone="public"
+        )
         flow = AuthorizationFlow(store, upstream, settings, config, membership, now=lambda: clock[0])
         e = Env(flow, store, app.state.idp, upstream, clock)
         holder["groups"] = e.groups

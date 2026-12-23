@@ -42,6 +42,19 @@ describe("Groups", () => {
     expect(screen.getByRole("button", { name: "Unarchive" })).toBeTruthy();
   });
 
+  it("shows the classification and whether the database has it", async () => {
+    show(<Groups />);
+    const board = await screen.findByRole("region", { name: "Group board" });
+    expect(within(board).getByText("Local only")).toBeTruthy();
+    expect(within(board).getByText("Not applied yet")).toBeTruthy();
+    const finance = screen.getByRole("region", { name: "Group finance" });
+    expect(within(finance).getByText("Local only")).toBeTruthy();
+    expect(within(finance).queryByText("Not applied yet")).toBeNull();
+    const sales = screen.getByRole("region", { name: "Group sales" });
+    expect(within(sales).queryByText("Local only")).toBeNull();
+    expect(within(sales).queryByText("Not applied yet")).toBeNull();
+  });
+
   it("shows the empty state", async () => {
     server.use(http.get("*/api/groups", () => HttpResponse.json({ config_sha256: null, groups: [], people: [] })));
     show(<Groups />);

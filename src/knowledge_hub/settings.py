@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="KH_", extra="ignore")
 
     env: Literal["dev", "test", "prod"] = "prod"
+    trust_zone: Literal["public", "local"] = "public"
+    workers: bool = True
     dev_identity: DevIdentity | None = None
     allowed_hosts: str = ""
     max_body_bytes: int = 1048576
@@ -170,6 +172,13 @@ class Settings(BaseSettings):
                 raise ValueError("KH_OIDC_HOSTED_DOMAINS is required for a Google issuer")
             if self.dev_identity is not None:
                 raise ValueError("KH_DEV_IDENTITY must not be set while OAuth is on")
+        if self.trust_zone == "local":
+            if self.oauth_dcr:
+                raise ValueError("KH_TRUST_ZONE=local needs KH_OAUTH_DCR=false")
+            if not self.oauth_enabled and self.env not in ("dev", "test"):
+                raise ValueError("KH_TRUST_ZONE=local needs OAuth")
+            if self.oauth_enabled and self.oauth_scopes_tuple != ("kh:read",):
+                raise ValueError("KH_TRUST_ZONE=local needs KH_OAUTH_SCOPES=kh:read")
         scopes = self.oauth_scopes_tuple
         if not set(scopes) <= {"kh:read", "kh:write"} or "kh:read" not in scopes:
             raise ValueError("KH_OAUTH_SCOPES must be a subset of kh:read,kh:write that includes kh:read")

@@ -63,3 +63,37 @@ def test_group_entry_shape_and_approvers():
         {"provider": "google", "group": "a@x.com"},
         {"provider": "keycloak", "group": "z-leads"},
     ]
+
+
+LOCAL = parse_config(
+    {
+        "people": {"alice": "alice@example.com", "bob": "bob@example.com"},
+        "groups": {
+            "all": {"members": ["alice", "bob"], "approvers": ["alice"]},
+            "hr": {"members": ["alice"], "approvers": ["alice"], "local_only": True},
+        },
+    }
+)
+LOCAL_MEMBERSHIP = Membership.from_config(LOCAL)
+
+
+def _caller(*audiences):
+    from knowledge_hub.auth.claims import Caller
+
+    return Caller(sub="u:x", principal_type="user", email=None, audiences=frozenset(audiences), token_id=None)
+
+
+def _names(**kw):
+    return [g["name"] for g in build_groups(LOCAL, LOCAL_MEMBERSHIP, **kw)["groups"]]
+
+
+def test_local_only_group_is_never_listed_in_the_public_zone():
+    assert _names() == ["all"]
+    assert _names(caller=_caller("all", "hr"), zone="public") == ["all"]
+    assert _names(caller=_caller("all", "hr"), zone="nonsense") == ["all"]
+
+
+def test_local_only_group_is_listed_in_the_local_zone_only_to_its_holders():
+    assert _names(caller=_caller("all", "hr"), zone="local") == ["all", "hr"]
+    assert _names(caller=_caller("all"), zone="local") == ["all"]
+    assert _names(caller=None, zone="local") == ["all"]

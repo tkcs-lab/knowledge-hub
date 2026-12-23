@@ -181,3 +181,65 @@ def test_factory_wires_ollama_allowed_audiences():
     assert make_embedder(Settings(**base)).allowed_audiences is None
     e = make_embedder(Settings(**base, embed_allowed_audiences="eng, ops"))
     assert e.allowed_audiences == {"eng", "ops"} and e.may_embed("hr") is False
+
+
+def test_http_provider_refuses_a_local_only_audience(tmp_path):
+    """Remote embedding never receives local-only text (plan 128, 3.3)."""
+    from knowledge_hub.config import parse_config
+
+    config = parse_config(
+        {
+            "people": {"a": "a@example.com"},
+            "groups": {
+                "eng": {"members": ["a"], "approvers": ["a"]},
+                "hr": {"members": ["a"], "approvers": ["a"], "local_only": True},
+            },
+        }
+    )
+    tok = tmp_path / "tok"
+    tok.write_text("secret-for-test\n")
+    base = dict(env="test", embed_provider="http", embed_http_url="http://e", embed_http_token_file=tok)
+    e = make_embedder(Settings(**base, embed_http_allowed_audiences="eng, hr"), config)
+    assert e.allowed_audiences == {"eng"}
+    assert e.may_embed("eng") is True and e.may_embed("hr") is False
+    # without a config the list is the operator's own
+    assert make_embedder(Settings(**base, embed_http_allowed_audiences="eng, hr")).allowed_audiences == {
+        "eng", "hr"}
+    # the other providers are unchanged
+    assert make_embedder(Settings(env="test", embed_provider="fake"), config).may_embed("hr") is True
+
+
+def test_http_provider_also_refuses_a_group_marked_in_the_database(tmp_path):
+    """A mark applied to ``kh.groups`` holds even when kh.yaml no longer carries it (before --declassify)."""
+    from knowledge_hub.config import parse_config
+
+    config = parse_config(
+        {
+            "people": {"a": "a@example.com"},
+            "groups": {g: {"members": ["a"], "approvers": ["a"]} for g in ("eng", "hr")},
+        }
+    )
+    tok = tmp_path / "tok"
+    tok.write_text("secret-for-test\n")
+    base = dict(env="test", embed_provider="http", embed_http_url="http://e", embed_http_token_file=tok)
+    settings = Settings(**base, embed_http_allowed_audiences="eng, hr")
+    e = make_embedder(settings, config, applied_local=frozenset({"hr"}))
+    assert e.allowed_audiences == {"eng"}
+    assert make_embedder(settings, config).allowed_audiences == {"eng", "hr"}
+
+
+def test_http_provider_embeds_nothing_in_the_local_zone(tmp_path):
+    """Query text of a local chat can carry confidential content: search and similar items never send it."""
+    tok = tmp_path / "tok"
+    tok.write_text("secret-for-test\n")
+    base = dict(env="test", embed_provider="http", embed_http_url="http://e", embed_http_token_file=tok)
+    allowed = "eng, ops"
+    public = make_embedder(Settings(**base, embed_http_allowed_audiences=allowed))
+    assert public.may_embed("eng") is True
+    zone = dict(trust_zone="local", oauth_dcr=False)
+    local = make_embedder(Settings(**base, **zone, embed_http_allowed_audiences=allowed))
+    # a public group asked for with ``audience=``, a caller without a marked group: no group may be embedded
+    assert not any(local.may_embed(g) for g in ("eng", "ops", "all", "hr"))
+    # the private providers are unchanged
+    ollama = Settings(env="test", embed_provider="ollama", ollama_url="http://o", **zone)
+    assert make_embedder(ollama).may_embed("eng") is True

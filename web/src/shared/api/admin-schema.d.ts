@@ -488,6 +488,10 @@ export interface components {
             directory: {
                 [key: string]: components["schemas"]["DirectoryRef"];
             };
+            /** Local Only */
+            local_only: boolean;
+            /** Local Only Applied */
+            local_only_applied: boolean;
             /** Members */
             members: string[];
             /** Name */

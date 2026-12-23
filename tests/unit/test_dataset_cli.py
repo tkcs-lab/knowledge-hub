@@ -5,7 +5,7 @@ from __future__ import annotations
 import psycopg
 import pytest
 
-from knowledge_hub.config import KhConfig
+from knowledge_hub.config import GroupConfig, KhConfig
 from knowledge_hub.datasets import cli, ddl
 
 pytestmark = pytest.mark.unit
@@ -59,3 +59,22 @@ def test_database_error(admin, monkeypatch, capsys):
     monkeypatch.setattr(ddl, "drop_column", boom)
     assert cli.main(["drop-column", "deals", "amount", "--yes", "--by", "A@x.test", *admin]) == 1
     assert capsys.readouterr().out.strip() == "dataset: database error: connection refused"
+
+
+def test_set_passes_declassify_and_attribution(admin, monkeypatch):
+    seen = {}
+    marked = KhConfig(
+        admins=["a@x.test"],
+        people={"ann": "ann@x.test"},
+        groups={
+            "secret": GroupConfig(members=["ann"], approvers=["ann"], local_only=True),
+            "open": GroupConfig(members=["ann"], approvers=["ann"]),
+        },
+    )
+    monkeypatch.setattr(cli, "load_config", lambda path: marked)
+    monkeypatch.setattr(ddl, "set_dataset", lambda dsn, name, **kw: seen.update(kw))
+    argv = ["set", "deals", "--title", "T", "--by", "A@x.test", *admin]
+    assert cli.main(argv) == 0 and seen["declassify"] is False
+    assert cli.main([*argv, "--declassify"]) == 0
+    assert seen["declassify"] is True and seen["by"] == "a@x.test"
+    assert seen["local_groups"] == {"secret"}  # the groups kh.yaml marks, applied or not

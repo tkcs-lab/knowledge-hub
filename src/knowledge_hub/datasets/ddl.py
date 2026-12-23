@@ -6,7 +6,7 @@ Every function takes the migrator DSN first, uses one connection and one transac
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 
 import psycopg
@@ -99,6 +99,32 @@ def _check_audiences(conn: psycopg.Connection, audiences: Sequence[str]) -> tupl
     return result
 
 
+_LOCAL = (
+    "(cardinality({a}) > 0 AND NOT EXISTS"
+    " (SELECT 1 FROM kh.groups g WHERE g.name = ANY ({a}) AND NOT g.local_only))"
+)
+# (dataset, other dataset or NULL, message) for every zone rule the catalog breaks at this moment.
+ZONE_PROBLEMS_SQL = (
+    "SELECT d.name, NULL::text, 'dataset ' || d.name || ' would mix local-only and other groups'"
+    " FROM kh.datasets d"
+    " WHERE EXISTS (SELECT 1 FROM kh.groups g WHERE g.name = ANY (d.audiences) AND g.local_only)"
+    " AND EXISTS (SELECT 1 FROM kh.groups g WHERE g.name = ANY (d.audiences) AND NOT g.local_only)"
+    " UNION ALL "
+    "SELECT c.dataset, c.ref_dataset, 'dataset ' || c.dataset || ' column ' || c.name"
+    " || ' refers to local-only dataset ' || c.ref_dataset"
+    " FROM kh.columns c JOIN kh.datasets s ON s.name = c.dataset JOIN kh.datasets t ON t.name = c.ref_dataset"
+    " WHERE NOT " + _LOCAL.format(a="s.audiences") + " AND " + _LOCAL.format(a="t.audiences")
+)
+
+
+def _check_zone(conn: psycopg.Connection, dataset: str) -> None:
+    """Refuse a change that leaves ``dataset`` mixing local-only and other groups, or a ref column
+    pointing from a non-local to a local-only dataset (plan 3.3); the transaction then rolls back."""
+    for name, other, text in conn.execute(ZONE_PROBLEMS_SQL):
+        if dataset in (name, other):
+            raise DatasetError(text)
+
+
 def create_dataset(
     dsn: str, name: str, title: str, audiences: Sequence[str], description: str = ""
 ) -> Dataset:
@@ -119,6 +145,7 @@ def create_dataset(
             "INSERT INTO kh.datasets (name, title, description, audiences) VALUES (%s, %s, %s, %s)",
             (name, title, description, list(auds)),
         )
+        _check_zone(conn, name)
         ds = _load(conn, name)
         assert ds is not None
         _rebuild_mirror_trigger(conn, ds)
@@ -251,6 +278,7 @@ def add_column(dsn: str, dataset: str, col: Column) -> Dataset:
                 col.indexed,
             ),
         )
+        _check_zone(conn, dataset)
         ds = _load(conn, dataset)
         assert ds is not None
         _rebuild_mirror_trigger(conn, ds)
@@ -544,6 +572,11 @@ def set_choices(dsn: str, dataset: str, name: str, choices: Sequence[str]) -> Da
     return ds
 
 
+def _all_local(conn: psycopg.Connection, audiences: Sequence[str], config_local: Collection[str]) -> bool:
+    marked = {r[0] for r in conn.execute("SELECT name FROM kh.groups WHERE local_only")} | set(config_local)
+    return bool(audiences) and all(a in marked for a in audiences)
+
+
 def set_dataset(
     dsn: str,
     dataset: str,
@@ -554,7 +587,13 @@ def set_dataset(
     audiences: Sequence[str] | None = None,
     max_outdated_percent: int | None = None,
     history: bool | None = None,
+    declassify: bool = False,
+    by: str = "",
+    local_groups: Collection[str] = (),
 ) -> Dataset:
+    """Change a dataset. Moving a local-only dataset to audiences that are not all local-only needs
+    ``declassify`` (the command line only, never a panel argument; audited as ``dataset_declassified``);
+    ``local_groups`` names groups that kh.yaml marks local-only before setup has applied the mark."""
     with _connect(dsn) as conn:
         _begin(conn)
         ds = _require(conn, dataset)
@@ -567,6 +606,9 @@ def set_dataset(
             if col is None or col.type not in ("text", "choice", "ref") or col.sensitive:
                 raise DatasetError("title_column must be a text, choice or ref column that is not sensitive")
         auds = _check_audiences(conn, audiences) if audiences is not None else ds.audiences
+        declassifies = tuple(auds) != ds.audiences and _all_local(conn, ds.audiences, local_groups) and not (
+            _all_local(conn, auds, local_groups)
+        )
         if max_outdated_percent is not None and not 0 <= max_outdated_percent <= 100:
             raise DatasetError("max_outdated_percent must be between 0 and 100")
         new_title = ds.title if title is None else title
@@ -583,6 +625,18 @@ def set_dataset(
                 dataset,
             ),
         )
+        _check_zone(conn, dataset)  # a mixed result is refused first, declassify or not
+        if declassifies and not declassify:
+            raise DatasetError(
+                f"dataset {dataset} is local-only; changing its audiences to ones that are not"
+                " needs --declassify"
+            )
+        if declassifies:
+            conn.execute(
+                "SELECT kh.audit_put('dataset_declassified', %s, NULL,"
+                " jsonb_build_object('by', %s::text, 'from', %s::text[], 'audiences', %s::text[]))",
+                (f"dataset:{dataset}", by, list(ds.audiences), list(auds)),
+            )
         ds2 = _require(conn, dataset)
         if (new_title, new_tc, tuple(auds)) != (ds.title, ds.title_column, ds.audiences):
             _rebuild_mirror_trigger(conn, ds2)

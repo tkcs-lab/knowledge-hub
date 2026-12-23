@@ -70,7 +70,7 @@ def access(
 
 @pytest.fixture
 def parts(monkeypatch):
-    async def fake_verify(pool, config, text):
+    async def fake_verify(pool, config, text, zone="public"):
         return KEY_CALLER if text == "khk_good" else None
 
     monkeypatch.setattr(bearer_mod, "verify_key", fake_verify)
@@ -384,3 +384,26 @@ async def test_configured_read_only_limits_a_token_that_carries_both_scopes(part
     bearer = BearerResolver(None, CONFIG, provider, membership, RESOURCE, ("kh:read",))
     caller, _ = await bearer.resolve("kha_s")
     assert caller.tools == READ_TOOLS
+
+
+LOCAL_CONFIG = KhConfig(
+    people={"alice": "alice@example.test"},
+    groups={
+        "all": GroupConfig(members=["alice"], approvers=["alice"]),
+        "ops": GroupConfig(members=["alice"], approvers=["alice"], local_only=True),
+    },
+)
+
+
+@pytest.mark.parametrize(
+    ("zone", "served", "withheld"),
+    [("public", {"all"}, {"ops"}), ("local", {"all", "ops"}, set())],
+)
+async def test_oauth_caller_carries_the_zone(zone, served, withheld):
+    provider, membership = FakeProvider(), FakeMembership({"all", "ops"})
+    provider.tokens["kha_ok"] = access()
+    caller, code = await BearerResolver(
+        None, LOCAL_CONFIG, provider, membership, RESOURCE, zone=zone
+    ).resolve("kha_ok")
+    assert code == "" and caller is not None
+    assert caller.audiences == served and caller.withheld == withheld and caller.zone == zone

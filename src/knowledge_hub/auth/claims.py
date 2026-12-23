@@ -25,6 +25,8 @@ class Caller:
     tools: frozenset[str] | None = None
     policy: str | None = None  # the ingestion policy of a hub key (plan 109, 3.6); None for people
     client_id: str | None = None
+    zone: str = "public"
+    withheld: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)

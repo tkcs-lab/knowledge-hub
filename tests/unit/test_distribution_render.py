@@ -1,5 +1,6 @@
 import hashlib
 import io
+import os
 import re
 import tarfile
 
@@ -17,7 +18,7 @@ pytestmark = pytest.mark.unit
 OIDC = "{issuer: 'https://sso.example.com', client_id: cid, allowed_domains: [example.com]}"
 FILES = {
     "compose.env", "hub.env", "panel.env", "directory.env", "jobs.env", "init.env", "embed.env",
-    "convert.env", "vlm-gate.env", "garage.toml", "required-secrets.txt",
+    "convert.env", "local.env", "vlm-gate.env", "garage.toml", "required-secrets.txt",
 }  # fmt: skip
 
 
@@ -368,6 +369,94 @@ def test_oauth_scopes_rendered_only_when_changed_and_oidc_set():
     assert "KH_OAUTH_SCOPES" not in env(render(dep("hub: {oauth_scopes: [kh:read]}\n"), kh()), "hub.env")
 
 
+LOCAL_ON = (
+    f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, web_app: true}}\n"
+    "local: {enabled: true, public_url: 'https://kb-local.example.internal',\n"
+    "  allowed_hosts: [kb2.internal:8082]}\n"
+)
+
+
+def kh_local(**extra):
+    group = {"local_only": True, "members": ["alice"], "approvers": ["alice"]}
+    return parse_config({"people": {"alice": "alice@example.com"}, "groups": {"secret": group}, **extra})
+
+
+def test_rendered_local_env_passes_settings_validation(monkeypatch, tmp_path):
+    from knowledge_hub.settings import Settings
+
+    local = env(render(dep(LOCAL_ON), kh_local()), "local.env")
+    for name in [k for k in os.environ if k.startswith("KH_")]:
+        monkeypatch.delenv(name)
+    for key, value in local.items():
+        if value.startswith("/run/secrets/"):  # a dummy secret file in place of the mounted one
+            secret = tmp_path / value.rsplit("/", 1)[1]
+            secret.write_bytes(b"k" * 48)
+            value = str(secret)
+        monkeypatch.setenv(key, value)
+    settings = Settings()
+    assert settings.trust_zone == "local" and settings.oauth_enabled
+    assert settings.oauth_scopes_tuple == ("kh:read",)
+
+
+def test_local_off_renders_defaults_and_empty_local_env():
+    files = render(dep(), kh())
+    assert "local.env" in files
+    assert env(files, "local.env") == {}
+    compose = env(files, "compose.env")
+    assert (compose["KH_LOCAL_BIND_ADDRESS"], compose["KH_LOCAL_PORT"]) == ("127.0.0.1", "8082")
+    assert "local" not in compose["COMPOSE_PROFILES"].split(",")
+    assert "KH_DISTRIBUTION_LOCAL" not in env(files, "init.env")
+    assert "kh_local_session_key" not in files["required-secrets.txt"]
+
+
+def test_local_on_changes_only_local_parts():
+    off = render(dep(LOCAL_ON.replace("enabled: true", "enabled: false")), kh())
+    on = render(dep(LOCAL_ON), kh())
+    same = ("hub.env", "panel.env", "directory.env", "jobs.env", "embed.env", "convert.env", "garage.toml")
+    for name in same:
+        assert on[name] == off[name]
+    assert "local" in env(on, "compose.env")["COMPOSE_PROFILES"].split(",")
+    assert env(on, "init.env")["KH_DISTRIBUTION_LOCAL"] == "true"
+    assert "kh_local_session_key local.enabled" in on["required-secrets.txt"].splitlines()
+
+
+def test_local_env_content():
+    local = env(render(dep(LOCAL_ON), kh()), "local.env")
+    assert local["KH_TRUST_ZONE"] == "local"
+    assert local["KH_WORKERS"] == "false"
+    assert local["KH_OAUTH_DCR"] == "false"
+    assert local["KH_OAUTH_SCOPES"] == "kh:read"
+    assert local["KH_PUBLIC_URL"] == "https://kb-local.example.internal"
+    assert local["KH_SESSION_KEY_FILE"] == "/run/secrets/kh_local_session_key"
+    assert local["KH_DB_APP_PASSWORD_FILE"] == "/run/secrets/pg_kh_app"
+    assert local["KH_DB_INDEXER_PASSWORD_FILE"] == "/run/secrets/pg_kh_indexer"
+    assert local["KH_DB_REVIEW_PASSWORD_FILE"] == "/run/secrets/pg_kh_review"
+    assert "KH_DB_MIGRATOR_PASSWORD_FILE" not in local
+    assert local["KH_CONFIG_FILE"] == "/etc/kh/kh.yaml"
+    assert local["KH_CURSOR_KEY_FILE"] == "/run/secrets/kh_cursor_key"
+    assert local["KH_S3_ENDPOINT"] == "http://garage:3900"
+    assert local["KH_OIDC_CLIENT_SECRET_FILE"] == "/run/secrets/kh_oidc_client_secret"
+    assert local["KH_OIDC_ISSUER"] == "https://sso.example.com"
+    hosts = local["KH_ALLOWED_HOSTS"].split(",")
+    assert "knowledge-hub-local:8080" in hosts
+    assert "kb-local.example.internal" in hosts and "kb2.internal:8082" in hosts
+    assert "127.0.0.1:8082" in hosts
+
+
+def test_local_env_carries_converter():
+    local = env(render(dep(LOCAL_ON + "converter: {image: 'example/conv:1'}\n"), kh()), "local.env")
+    assert local["KH_CONVERTER_URL"] == "http://kh-convert:8090"
+
+
+def test_local_only_group_with_external_embedding_refused():
+    text = "embedding: {mode: external, url: 'http://emb.example.com:11434'}\n"
+    for extra in ("", LOCAL_ON):
+        with pytest.raises(DeploymentError, match="local.embedding_is_local"):
+            render(dep(text + extra), kh_local())
+    ok = text + "local: {embedding_is_local: true}\n"
+    render(dep(ok), kh_local())
+    render(dep(text), kh())
+    render(dep("embedding: {mode: managed}\n"), kh_local())
 PD_ON = (
     "converter: {image: 'kh-convert:1.0.0', picture_description: {enabled: true, "
     "url: 'https://gw.lan/v1/chat/completions', model: m, groups: [eng, ops]}}\n"
@@ -531,6 +620,28 @@ def test_networks_other_services_keep_plain_names():
         assert env(files, name)["KH_DB_HOST"] == "postgres"
 
 
+def test_local_env_uses_the_private_names_with_networks():
+    conv = "converter: {image: 'kh-convert:1'}\n"
+    hub_nets = (
+        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, web_app: true,\n"
+        "  networks: [{name: shared, aliases: [kh-x]}]}\n"
+    )
+    files = render(dep(hub_nets + LOCAL_ON.split("\n", 1)[1] + conv), kh())
+    hub, local = env(files, "hub.env"), env(files, "local.env")
+    for key in PRIVATE_KEYS:
+        assert local[key] == hub[key], key
+    assert local["KH_DB_HOST"] == "kh-private-postgres"
+    assert local["KH_CONVERTER_URL"] == "http://kh-private-convert:8090"
+    # only the public hub joins the external networks; the local instance stays on the stack's own
+    assert set(yaml.safe_load(files["compose.networks.yaml"])["services"]) == {"knowledge-hub"}
+
+
+def test_local_env_uses_the_plain_names_without_networks():
+    local = env(render(dep(LOCAL_ON + "converter: {image: 'kh-convert:1'}\n"), kh()), "local.env")
+    assert local["KH_DB_HOST"] == "postgres"
+    assert local["KH_S3_ENDPOINT"] == "http://garage:3900"
+    assert local["KH_OLLAMA_URL"] == "http://ollama:11434"
+    assert local["KH_CONVERTER_URL"] == "http://kh-convert:8090"
 def test_picture_description_group_must_be_defined_in_kh_yaml():
     with pytest.raises(DeploymentError, match=r"groups names a group that kh.yaml does not define: ops"):
         render(dep(PD_ON), kh_groups("eng"))
@@ -538,3 +649,31 @@ def test_picture_description_group_must_be_defined_in_kh_yaml():
     # off: the list is not looked at
     off = PD_ON.replace("enabled: true", "enabled: false")
     assert render(dep(off), kh())
+
+
+def test_picture_description_refuses_a_local_only_group():
+    """No picture of a local-only group goes to the model endpoint, whatever its address (merge-main-2)."""
+    groups = {n: {"members": ["ann"], "approvers": ["ann"]} for n in ("eng", "ops")}
+    groups["ops"]["local_only"] = True
+    marked = parse_config({"people": {"ann": "ann@example.com"}, "groups": groups})
+    for url in ("https://gw.lan/v1/chat/completions", "http://127.0.0.1:4000/v1/chat/completions"):
+        text = PD_ON.replace("https://gw.lan/v1/chat/completions", url)
+        refused = r"picture_description\.groups names a local_only group: ops"
+        with pytest.raises(DeploymentError, match=refused):
+            render(dep(text), marked)
+        with pytest.raises(DeploymentError, match="local_only"):
+            render(dep(text + "local: {embedding_is_local: true}\n"), marked)
+    # off: the list is not looked at; a local-only group outside the list is fine
+    assert render(dep(PD_ON.replace("enabled: true", "enabled: false")), marked)
+    assert render(dep(PD_ON.replace("groups: [eng, ops]", "groups: [eng]")), marked)
+
+
+def test_local_env_has_no_describe_groups_and_nothing_of_the_gate():
+    """The local instance has the public hub's converter address, but no picture groups, gate key or URL."""
+    files = render(dep(LOCAL_ON + PD_ON), PD_KH)
+    hub, local = env(files, "hub.env"), env(files, "local.env")
+    assert hub["KH_CONVERTER_DESCRIBE_GROUPS"] == "eng,ops"
+    assert "KH_CONVERTER_DESCRIBE_GROUPS" not in local
+    assert local["KH_CONVERTER_URL"] == "http://kh-convert:8090"
+    assert local["KH_WORKERS"] == "false"  # it converts nothing, so it never asks for a description
+    assert "vlm" not in files["local.env"].lower() and "KHG_" not in files["local.env"]

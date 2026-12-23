@@ -102,6 +102,13 @@ def _picture_description(
         raise DeploymentError(
             f"deployment.yaml: {p}.groups names a group that kh.yaml does not define: " + ", ".join(unknown)
         )
+    # the endpoint is not proven local, so no picture of a local-only group goes to it (plan 128, fail closed)
+    marked = [g for g in pd.groups if kh.groups[g].local_only]
+    if marked:
+        raise DeploymentError(
+            f"deployment.yaml: {p}.groups names a local_only group: " + ", ".join(marked)
+            + "; pictures of local-only groups are never sent to the model"
+        )
     url = _safe(f"{p}.url", pd.url)
     model = _safe(f"{p}.model", pd.model)
     prompt = _safe(f"{p}.prompt", pd.prompt)
@@ -151,7 +158,16 @@ def render(
     deployment: DeploymentConfig, kh: KhConfig, *, image_override: str | None = None
 ) -> dict[str, str]:
     _check_directory(deployment, kh)
-    hub, panel = deployment.hub, deployment.panel
+    hub, panel, local = deployment.hub, deployment.panel, deployment.local
+    if (
+        any(g.local_only for g in kh.groups.values())
+        and deployment.embedding.mode == "external"
+        and not local.embedding_is_local
+    ):
+        raise DeploymentError(
+            "deployment.yaml: local.embedding_is_local must be true: a group in kh.yaml is local_only "
+            "and embedding.mode is external"
+        )
     image = image_override or versions.HUB_IMAGE
     provider = kh.directory.provider
     converter = deployment.converter.image or (
@@ -169,6 +185,8 @@ def render(
     profiles = []
     if panel.enabled:
         profiles.append("panel")
+    if local.enabled:
+        profiles.append("local")
     if provider != "none":
         profiles.append("directory")
     if converter:
@@ -203,6 +221,8 @@ def render(
         "KH_BIND_ADDRESS": _host_address(_safe("hub.bind_address", hub.bind_address)),
         "KH_HUB_PORT": str(hub.port),
         "KH_PANEL_PORT": str(panel.port),
+        "KH_LOCAL_BIND_ADDRESS": _host_address(_safe("local.bind_address", local.bind_address)),
+        "KH_LOCAL_PORT": str(local.port),
         "KH_OLLAMA_MEMORY": _safe("resources.ollama_memory", deployment.resources.ollama_memory),
         "KH_CONVERTER_MEMORY": _safe("resources.converter_memory", deployment.resources.converter_memory),
         "KH_HUB_MEMORY": _safe("resources.hub_memory", deployment.resources.hub_memory),
@@ -302,6 +322,39 @@ def render(
         panel_env["KH_PANEL_HUB_URL"] = "http://knowledge-hub:8080"
         external.append(("kh_panel_oidc_client_secret", "panel.oidc"))
 
+    local_env: dict[str, str] = {}
+    if local.enabled and local.public_url and hub.oidc:
+        local_hosts = [
+            "knowledge-hub-local:8080",
+            _host_port(local.bind_address, local.port),
+            f"localhost:{local.port}",
+            urlsplit(local.public_url).netloc,
+            *(_safe("local.allowed_hosts", h) for h in local.allowed_hosts),
+        ]
+        local_env = {
+            **{k: v for k, v in db_core.items() if k != "KH_DB_MIGRATOR_PASSWORD_FILE"},
+            "KH_DB_REVIEW_PASSWORD_FILE": _secret("pg_kh_review"),
+            **services,
+            # the picture groups are the public hub's setting; the local instance describes nothing
+            **{
+                k: v
+                for k, v in optional.items()
+                if k.startswith("KH_CONVERTER") and k != "KH_CONVERTER_DESCRIBE_GROUPS"
+            },
+            **embed_optional,
+            **_oidc("KH_OIDC", "hub.oidc", hub.oidc, "kh_oidc_client_secret"),
+            "KH_TRUST_ZONE": "local",
+            "KH_WORKERS": "false",
+            "KH_OAUTH_DCR": "false",
+            "KH_OAUTH_SCOPES": "kh:read",
+            "KH_PUBLIC_URL": _safe("local.public_url", local.public_url),
+            "KH_ALLOWED_HOSTS": ",".join(dict.fromkeys(local_hosts)),
+            "KH_SESSION_KEY_FILE": _secret("kh_local_session_key"),
+            # the public hub's backend names (plan 131 3.3): the aliases are on the stack's own networks
+            **private,
+        }
+        external.append(("kh_local_session_key", "local.enabled"))
+
     d = deployment.directory
     directory_env = {"KH_ENV": "prod", "KH_DB_HOST": "postgres", "KH_DB_NAME": "kh"}
     directory_env["KH_DB_INDEXER_PASSWORD_FILE"] = _secret("pg_kh_indexer")
@@ -337,6 +390,7 @@ def render(
         "KH_DISTRIBUTION_EMBEDDING": embedding.mode,
         "KH_DISTRIBUTION_PUBLIC_BIND": _bool(deployment.public_bind),
         "KH_DISTRIBUTION_IMAGE": compose["KH_IMAGE"],
+        **({"KH_DISTRIBUTION_LOCAL": "true"} if local.enabled else {}),
     }
 
     embed_env = {
@@ -380,6 +434,7 @@ def render(
         "init.env": _env(init_env),
         "embed.env": _env(embed_env),
         "convert.env": _env(convert_env),
+        "local.env": _env(local_env),
         "vlm-gate.env": _env(gate_env),
         "garage.toml": GARAGE_TOML,
         "required-secrets.txt": required,

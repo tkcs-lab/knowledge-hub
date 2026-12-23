@@ -49,7 +49,9 @@ class BearerResolver:
         membership: Any,
         resource_url: str | None,
         oauth_scopes: tuple[str, ...] = ("kh:read", "kh:write"),
+        zone: str = "public",
     ) -> None:
+        self._zone = zone
         self._pool = pool
         self._config = config
         self._provider = provider
@@ -59,7 +61,7 @@ class BearerResolver:
 
     async def resolve(self, token: str) -> tuple[Caller | None, str]:
         if token.startswith("khk_"):
-            caller = await verify_key(self._pool, self._config, token)
+            caller = await verify_key(self._pool, self._config, token, self._zone)
             return (caller, "") if caller is not None else (None, UNKNOWN)
         if token.startswith("kha_") and self._provider is not None:
             return await self._resolve_oauth(token)
@@ -80,8 +82,9 @@ class BearerResolver:
             tools |= READ_TOOLS
         if "kh:write" in scopes:
             tools |= WRITE_TOOLS
-        audiences = self._membership.current().audiences_for_email(email, self._config.is_active)
-        audiences = self._config.audiences_for_client(audiences, getattr(access, "client_host", None))
+        member_of = self._membership.current().audiences_for_email(email, self._config.is_active)
+        served, withheld = self._config.split_served(member_of, self._zone)
+        audiences = self._config.audiences_for_client(served, getattr(access, "client_host", None))
         return (
             Caller(
                 sub=f"u:{email}",
@@ -91,6 +94,8 @@ class BearerResolver:
                 token_id=None,
                 tools=frozenset(tools),
                 client_id=access.client_id,
+                zone=self._zone,
+                withheld=withheld,
             ),
             "",
         )

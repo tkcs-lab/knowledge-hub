@@ -49,6 +49,7 @@ This document records the decisions as built, the alternatives that were rejecte
 - **Credentials.** Two credential types reach `/mcp`: a hub key (`khk_`, for n8n and other workflows) and an OAuth access token (`kha_`, for people through Claude). In development `KH_DEV_IDENTITY` stands in when no `Authorization` header is sent. The verified email of the hub's own sign-in is the identity of a person; PrivacyFence plays no part (see "Sign-in, OAuth and keys").
 - **Resolution.** `CallerMiddleware` resolves the caller's groups at every request. A `claude_client` holds the groups of the effective membership in which a member's email equals the token's, in lower case. The effective membership is the static `people` and group lists of `kh.yaml` plus the directory snapshot, so a joiner or leaver in Google or Keycloak takes effect without a restart. An `n8n_workflow` holds the one group of its key, if that group is active.
 - **The rule.** `kh.can_read(a)` is `a = ANY(kh.caller_audiences())`. A document, record or chunk is visible when its audience is held; inserting a record needs the audience too.
+- **Trust zone.** A group may be `local_only`. A process serves it only in the local zone (`KH_TRUST_ZONE=local`, a second `kh serve` over the same database); the public one treats it as a group nobody holds. `kh.zone_audiences` and `kh.zone_allows` repeat the rule in Postgres. See [AI consumption](ai-consumption.md), "Two trust zones".
 - **One list for people.** `kh.yaml` and the directory together decide both what the hub lets a person read and who may approve (`kh.approvers`), so a joiner or leaver changes one place. A person whose sign-in email differs from their `people` email reads nothing.
 
 ### Accepted residuals
@@ -62,7 +63,8 @@ This document records the decisions as built, the alternatives that were rejecte
 - The verified email is the identity: a Workspace email that is reassigned gives its new holder the old person's groups until `people` is edited. Remove a leaver from `people` first.
 - A person who is suspended in Google keeps a token until the next sync, and a person who is moved out of a directory group loses it within about six minutes.
 - Registered OAuth clients are anonymous public clients; the consent page is the only phishing guard.
-- The `clients` limit of a group guards against unapproved frontends, not against a signed-in person who registers a client with an allowlisted redirect (the Open WebUI one), runs `/authorize` with their own PKCE and redeems their own code at `/token`: the token carries the listed host and the group. Admin-registered confidential clients (client secret, hub-side registration) are a follow-up plan.
+- The `clients` limit of a group guards against unapproved frontends, not against a signed-in person who registers a client with an allowlisted redirect (the Open WebUI one), runs `/authorize` with their own PKCE and redeems their own code at `/token`: the token carries the listed host and the group. A local-only group is served only to administrator-registered confidential clients on the local instance.
+- Compromise of the public process still exposes local-only content: one database serves both zones and the public process indexes it. The panel shows counts, ids and settings of local-only groups and masks their texts.
 - A person who signs in with a different upstream `sub` but the same verified email is the same person: the email is the identity.
 - Domain-wide delegation lets the Google service-account key impersonate any user of the domain; the two read-only scopes, not the reader account's role, are the limit.
 - `kh serve` holds the `kh_indexer` password, so a compromised hub could write the directory snapshot (a separate `kh_directory` role is a follow-up), and `kh_app` can mint codes and tokens through its definer functions.
@@ -225,7 +227,7 @@ Twenty tools, all with flat arguments: `search`, `get_doc`, `list_stale`, `list_
 
 Decisions of [plan 116](../plans/116/plan.md); the contracts, diagrams and the risk table are in [AI consumption](ai-consumption.md).
 
-- **In process.** The MCP service stays inside `kh serve`. A second process would need its own database role and OAuth validation for no gain. Rejected: a separate MCP gateway. Tool names are unchanged (`search`, `get_doc`, `list_authority`); renaming or alias tools would break connectors and n8n.
+- **In process.** The MCP service stays inside `kh serve`. Rejected: a separate MCP gateway with its own code. The local zone is the same image started a second time, not a second implementation. Tool names are unchanged (`search`, `get_doc`, `list_authority`); renaming or alias tools would break connectors and n8n.
 - **No conflict model.** Hits carry facts the hub already stores (`authority_rank`, `lifecycle`, `replaced_by`, `supersedes`, `derived_from`) and the server instructions tell the model to prefer the higher rank. Rejected: `conflicts_with` (a heuristic is a second, gameable authority model), `content_trust` per item (repeats `authority`) and wrapping returned text (breaks citation fidelity).
 - **Client limit on the token.** The redirect host is stored on the token at issue. Rejected: looking it up from the client row (a client can register several redirect URIs, idle clients are purged while a refresh family lives 30 days, and it costs a query per call), and a second read policy engine (groups plus the client limit are the one read rule; `policy/engine.py` stays the write engine).
 - **Open WebUI uses the hub's own OAuth server.** It speaks OAuth 2.1 with dynamic registration, PKCE and the `resource` parameter, which the hub already serves, so no token path was added; the hub never mentions Open WebUI in code. Rejected: accepting identity-provider JWTs (a second identity path, revocation by expiry only), token exchange, and a shared service account.
@@ -251,6 +253,7 @@ A dataset is a typed table that the hub owns, defined by an administrator (`kh d
 
 - **Tombstone.** `kh.record_moves` stores `(audience, source, source_ref)` of every record moved out of a group. After its dedupe lookup finds nothing, `ingest_record` (a workflow) asks `kh.record_moved`; a true answer refuses with `a record with this source and source_ref was moved out of this audience`, so a workflow that re-sends by design cannot put the moved information back. Only a caller who holds the group learns of a tombstone. Moving a record back deletes that group's tombstone.
 - **Worker lock and re-embed policy.** The embed worker takes `pg_advisory_xact_lock` on `rec:<id>` at the start of its write transaction and re-reads the audience; if it differs from the one used for `may_embed`, the job fails and retries. The move queues its own job, which embeds under the target group's policy: a move into a group that may embed sends the body to the embedder for the first time; a move into a group that may not drops the vectors, so the item is then found by full-text search only.
+- **Moves and local-only groups.** `kh.move_document` leaves a tombstone in `kh.document_moves` when the target is local-only, so the old policy's next sync is refused (`P0K12`, reported as withdrawn) and the document's pending revisions are retired; a move out of a local-only group needs `--declassify` and is audited with it.
 - **A move is not a purge.** Past usage queries and backups keep the old copy.
 
 ## Admin panel
@@ -282,6 +285,8 @@ A dataset is a typed table that the hub owns, defined by an administrator (`kh d
 
 | Alternative | Why not |
 |---|---|
+| Redirect hosts or a client id as proof of a local client | A public client can register itself or copy either; the local zone takes registered confidential clients only. |
+| Zone by path, hostname or a second listener of one process | Request data decides it, and one misroute spans both zones. |
 | SQLAlchemy and Alembic | Raw policies, triggers and the fusion query dominate; `psycopg` 3 with a small migration runner is lighter. |
 | One table for records and documents (a merged `kh.items`) | About ten definer functions and the dataset mirror are written against `kh.records`; merging rewrites them for no visible gain. Both tables get the same governance columns and chunks already serve both. A merge stays an option. |
 | A view over two tables | It adds a layer without removing either table's definer functions. |

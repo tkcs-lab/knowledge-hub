@@ -52,6 +52,8 @@ def box(fresh_db, app_pool):
     holder.view = SimpleNamespace(current=lambda: holder.membership)
     store = OAuthStore(app_pool)
     holder.store = store
+    with migrator(fresh_db) as conn:  # token lookup needs the client rows
+        conn.execute("INSERT INTO kh.oauth_clients (client_id, info) VALUES ('a', '{}'), ('b', '{}')")
     holder.provider = HubAuthProvider(
         store,
         NoUpstream(),
@@ -131,13 +133,13 @@ async def test_client_host_is_stored_and_survives_a_refresh(box, fresh_db):
     assert hosts == {"owui.test.example"}
     access = await box.provider.load_access_token(t.access_token)
     assert isinstance(access, HubAccessToken) and access.client_host == "owui.test.example"
-    row = await box.store.token_get(token_hash(t.refresh_token), "refresh")
+    row = await box.store.token_get(token_hash(t.refresh_token), "refresh", "public")
     assert row.client_host == "owui.test.example"
     r1 = await box.provider.load_refresh_token(c, t.refresh_token)
     t2 = await box.provider.exchange_refresh_token(c, r1, r1.scopes)
     again = await box.provider.load_access_token(t2.access_token)
     assert again.client_host == "owui.test.example"
-    row2 = await box.store.token_get(token_hash(t2.refresh_token), "refresh")
+    row2 = await box.store.token_get(token_hash(t2.refresh_token), "refresh", "public")
     assert row2.client_host == "owui.test.example"
 
 

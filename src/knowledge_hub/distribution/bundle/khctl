@@ -25,7 +25,9 @@ HUB_UID=10001
 GENERATED_SECRETS="pg_superuser_password:password pg_kh_migrator:password pg_kh_app:password
 pg_kh_indexer:password pg_kh_review:password garage_rpc_secret:hex32 garage_admin_token:token
 kh_s3_access_key:garage-key-id kh_s3_secret_key:garage-secret kh_cursor_key:token kh_session_key:token
-kh_panel_session_key:token kh_metrics_token:token kh_convert_token:token"
+kh_panel_session_key:token kh_metrics_token:token kh_convert_token:token kh_local_session_key:token"
+# a lost kh_local_session_key only signs users out: it is generated, but never blocks (check_lost_secrets)
+NONBLOCKING_SECRETS="kh_local_session_key"
 # not in GENERATED_SECRETS: check_lost_secrets would refuse every upgrade of an install that lacks it
 RECREATABLE_SECRETS="kh_vlm_gate_token:token"
 EXTERNAL_SECRETS="kh_oidc_client_secret kh_panel_oidc_client_secret kh_directory_google_key kh_directory_keycloak_secret kh_vlm_api_key"
@@ -104,7 +106,7 @@ usage() {
   cat <<'USAGE'
 usage: khctl <command>
 
-  setup                 render, create secrets, pull, bootstrap, migrate and start; ends with the status
+  setup [--declassify G] render, create secrets, pull, bootstrap, migrate and start; ends with the status
   up | down | restart   start, stop (volumes stay) or restart the services
   status [--json]       check every component
   logs [service]        the last 200 log lines
@@ -202,6 +204,7 @@ check_lost_secrets() {
   for entry in $GENERATED_SECRETS; do
     name="${entry%%:*}"
     [ -e "$H/secrets/$name" ] && continue
+    case " $NONBLOCKING_SECRETS " in *" $name "*) continue ;; esac
     for volume in knowledge-hub_pgdata knowledge-hub_garage-meta; do
       if volume_exists "$volume"; then
         die 2 "khctl: secret $name is missing but volume $volume holds data; restore secrets/ from your copy, or run khctl reset --yes and restore a backup"
@@ -240,6 +243,9 @@ profile_on() {
 }
 
 embedding_managed() { profile_on managed-ollama; }
+
+# a service whose profile is off is not stopped by --remove-orphans or down; it would keep serving with its old environment
+remove_off_services() { profile_on vlm || compose --profile vlm rm -sf kh-vlm-gate; profile_on local || compose --profile local rm -sf knowledge-hub-local; }
 
 embed_check() { compose run --rm -T kh-embed-check distribution embed-check "$@" </dev/null; }
 
@@ -289,21 +295,36 @@ write_example() {
   return 0
 }
 
+DECLASSIFY=""
 # setup_tail: steps 9 to 12 of setup (bootstrap, migrations and governance, start, status).
 setup_tail() {
   init_run bootstrap </dev/null
-  init_run setup --only postgres </dev/null
+  # shellcheck disable=SC2086
+  init_run setup --only postgres $DECLASSIFY </dev/null
   if profile_on directory; then
     compose run --rm knowledge-hub-directory directory sync --once </dev/null
   fi
-  init_run setup </dev/null
+  # shellcheck disable=SC2086
+  init_run setup $DECLASSIFY </dev/null
   compose up -d --wait --remove-orphans
   if ! run_status; then
     die 1 "khctl: setup finished but the status is not ok; see the lines above"
   fi
 }
 
+# parse_setup_args: --declassify GROUP (repeatable) becomes DECLASSIFY for `distribution setup`.
+parse_setup_args() {
+  DECLASSIFY=""
+  while [ $# -gt 0 ]; do
+    [ "$1" = --declassify ] && [ $# -ge 2 ] || die 2 "usage: khctl setup [--declassify GROUP]..."
+    case "$2" in "" | -* | *[!A-Za-z0-9._-]*) die 2 "khctl: $2 is not a group name" ;; esac
+    DECLASSIFY="$DECLASSIFY --declassify $2"
+    shift 2
+  done
+}
+
 cmd_setup() {
+  parse_setup_args "$@"
   lock
   mkdir -p "$H"
   other="$(docker ps -a --filter label=com.docker.compose.project=knowledge-hub \
@@ -337,15 +358,14 @@ cmd_setup() {
     embed_check $pullarg || die 1 "khctl: the external embedding service is not ready; see the line above"
     compose up -d --wait postgres garage
   fi
-  # a service whose profile is off is not stopped by --remove-orphans
-  profile_on vlm || compose --profile vlm rm -sf kh-vlm-gate
+  remove_off_services
   setup_tail
 }
 
-cmd_up() { check_networks; render; compose up -d --wait --remove-orphans; }
+cmd_up() { check_networks; render; remove_off_services; compose up -d --wait --remove-orphans; }
 
 # cmd_restart: preflight first, then down with the old generated/ (it still names the attached networks), then up.
-cmd_restart() { check_networks; cmd_down; render; compose up -d --wait --remove-orphans; }
+cmd_restart() { check_networks; cmd_down; render; remove_off_services; compose up -d --wait --remove-orphans; }
 
 cmd_down() { [ -f "$H/generated/compose.env" ] || render; compose down --remove-orphans; }
 
@@ -372,10 +392,11 @@ writers() {
   w="knowledge-hub"
   ! profile_on panel || w="$w knowledge-hub-panel"
   ! profile_on directory || w="$w knowledge-hub-directory"
+  ! profile_on local || w="$w knowledge-hub-local"
   echo "$w knowledge-hub-jobs"
 }
 
-stop_writers() { compose stop knowledge-hub knowledge-hub-panel knowledge-hub-directory knowledge-hub-jobs; }
+stop_writers() { compose stop knowledge-hub knowledge-hub-local knowledge-hub-panel knowledge-hub-directory knowledge-hub-jobs; }
 
 # make_work <stamp>: the work directory backups/.work-<stamp>, owned by the hub user.
 make_work() {
@@ -599,9 +620,9 @@ main() {
   fi
   preconditions
   case "$command" in
-    setup) cmd_setup ;;
+    setup) cmd_setup "$@" ;;
     up) lock; cmd_up ;;
-    down) lock; cmd_down ;;
+    down) lock; cmd_down; remove_off_services ;;
     restart) lock; cmd_restart ;;
     status) cmd_status "$@" ;;
     logs) cmd_logs "$@" ;;

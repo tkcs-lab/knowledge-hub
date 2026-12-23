@@ -6,7 +6,7 @@ from typing import Any
 import psycopg
 
 from knowledge_hub.mcp import errors
-from knowledge_hub.mcp.errors import ToolCall, kh_error
+from knowledge_hub.mcp.errors import KhError, ToolCall, kh_error
 from knowledge_hub.tools.docs import parse_id
 
 log = logging.getLogger("knowledge_hub.tools")
@@ -20,7 +20,9 @@ REMOVED_SQLSTATE = "P0K12"
 MOVE_WITHDRAWN = "the document was withdrawn and cannot be moved"
 
 
-async def _move_record(call: ToolCall, key: str, from_group: str, to_group: str) -> dict[str, Any]:
+async def _move_record(
+    call: ToolCall, key: str, from_group: str, to_group: str, declassify: bool = False
+) -> dict[str, Any]:
     try:
         async with call.conn.transaction():  # a savepoint: the function's refusal must not abort the call
             async with call.conn.cursor() as cur:
@@ -29,8 +31,9 @@ async def _move_record(call: ToolCall, key: str, from_group: str, to_group: str)
                 if row is not None and row[0] is not None:
                     await cur.execute(
                         "SELECT kh.audit_put('moved', %s, NULL,"
-                        " jsonb_build_object('from', %s::text, 'to', %s::text))",
-                        (f"rec:{key}", from_group, to_group),
+                        " jsonb_build_object('from', %s::text, 'to', %s::text)"
+                        " || CASE WHEN %s THEN jsonb_build_object('declassify', true) ELSE '{}'::jsonb END)",
+                        (f"rec:{key}", from_group, to_group, declassify),
                     )
                     await cur.execute("SELECT authority FROM kh.records WHERE id = %s", (key,))
                     authority = (await cur.fetchone())[0]
@@ -64,8 +67,14 @@ async def _move_record(call: ToolCall, key: str, from_group: str, to_group: str)
 
 
 async def _move_document(call: ToolCall, key: str, from_group: str, to_group: str) -> dict[str, Any]:
-    """Move a document through ``kh.move_document``, which runs for ``kh_migrator`` (plan 109, 3.6)."""
+    """Move a document through ``kh.move_document``, which runs for ``kh_migrator`` (plan 109, 3.6).
+
+    The marks of ``kh.yaml`` and of ``kh.groups`` both count (plan 128, 3.4): the function gets the result,
+    because a mark that is not applied yet is not in the database.
+    """
     caller = call.caller
+    to_local = await _is_local_only(call, to_group)
+    from_local = await _is_local_only(call, from_group)
     dsn = call.deps.settings.dsn("migrator")
     try:
         async with await psycopg.AsyncConnection.connect(dsn) as conn, conn.transaction():
@@ -73,7 +82,10 @@ async def _move_document(call: ToolCall, key: str, from_group: str, to_group: st
                 "SELECT set_config('kh.sub', %s, true), set_config('kh.principal_type', %s, true)",
                 (caller.sub, caller.principal_type),
             )
-            cur = await conn.execute("SELECT kh.move_document(%s, %s, %s)", (key, from_group, to_group))
+            cur = await conn.execute(
+                "SELECT kh.move_document(%s, %s, %s, %s, %s)",
+                (key, from_group, to_group, to_local, from_local and not to_local),
+            )
             row = await cur.fetchone()
             if row is None or row[0] is None:
                 raise kh_error("not_found", errors.NOT_FOUND)
@@ -106,7 +118,20 @@ def _log(sub: str, item: str, from_group: str, to_group: str) -> None:
     log.info("move_item sub=%s id=%s from=%s to=%s", sub, item, from_group, to_group)
 
 
-async def move_item(call: ToolCall, id: str, from_group: str, to_group: str) -> dict[str, Any]:
+async def _is_local_only(call: ToolCall, group: str) -> bool:
+    """The group is local-only in ``kh.yaml`` or in ``kh.groups`` (plan 128, 3.4)."""
+    group_config = call.deps.config.groups.get(group)
+    if group_config is not None and group_config.local_only:
+        return True
+    async with call.conn.cursor() as cur:
+        await cur.execute("SELECT local_only FROM kh.groups WHERE name = %s", (group,))
+        row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
+async def move_item(
+    call: ToolCall, id: str, from_group: str, to_group: str, declassify: bool = False
+) -> dict[str, Any]:
     caller, deps = call.caller, call.deps
     if from_group == to_group:
         raise kh_error("bad_arg", errors.BAD_ARG, name="to_group")
@@ -116,7 +141,9 @@ async def move_item(call: ToolCall, id: str, from_group: str, to_group: str) -> 
     parsed = parse_id(id)
     if parsed is None:
         raise kh_error("bad_id", errors.BAD_ID)
+    if not declassify and await _is_local_only(call, from_group) and not await _is_local_only(call, to_group):
+        raise KhError("declassify_needed", f"{from_group} is local-only; add --declassify")
     if parsed[0] == "rec":
-        return await _move_record(call, str(parsed[1]), from_group, to_group)
+        return await _move_record(call, str(parsed[1]), from_group, to_group, declassify)
     return await _move_document(call, str(parsed[1]), from_group, to_group)
 

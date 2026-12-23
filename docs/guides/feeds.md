@@ -133,6 +133,10 @@ The hub holds no Git code. A workflow does the reading; one per repository.
 
 A policy for this: `kind: document`, `sources: [git:<repo>]`, `publish: approval`, `on_update: approval`. See the governance guide for the three publication modes.
 
+## Feeding a local-only group
+
+A hub key of a `local_only` group is refused (401) at the public `/mcp`. Point the n8n workflow at the local instance, `http://knowledge-hub-local:8080/mcp` from the hub's own Docker network (or the private name), with the same key. A workflow on an external Docker network cannot reach `knowledge-hub-local`, which joins none: run it on the hub's network or through the private name. A document moved into a local-only group cannot be fed again by the old key's policy; the sync is refused as withdrawn. See [local confidential](local-confidential.md).
+
 ## Feeding records with `ingest_record`
 
 `ingest_record(source, source_ref, title, body, audience, occurred_at, labels=[], source_url="", content_type="text/plain", authority="")` stores a raw record. The key's policy (kind `record`) must list the `source` and `content_type` and the key's group must equal `audience`. `authority` is optional: empty means the policy's default, and a record policy never allows the top category. The answer still lists up to three `similar` items of the group. Records are published at once; a record has no revisions.

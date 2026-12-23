@@ -238,3 +238,130 @@ async def test_usage_window(seeded, client):
     assert len(wide) == 2  # the 100 day old search is inside the widest window
     assert (await client.get("/api/usage?days=0")).status_code == 400
     assert (await client.get("/api/usage?days=181")).status_code == 400
+
+
+# ---- local-only masking (plan 128, 3.3) ----
+
+CANARY = "CANARY-LOCAL-7f3a"
+
+
+@pytest.fixture
+def local_seeded(seeded, fresh_db):
+    """A group marked in kh.yaml, one marked only in the database, and rows of both carrying a canary."""
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        conn.execute("INSERT INTO kh.groups (name, local_only) VALUES ('secret', true), ('dbonly', true)")
+        sha = None
+        for group in ("secret", "dbonly"):
+            doc = add_doc(conn, title=f"{CANARY} title {group}", audience=group, body=f"{CANARY} body")
+            sha = conn.execute(
+                "SELECT sha256 FROM kh.document_revisions WHERE document_id = %s", (doc,)
+            ).fetchone()[0]
+            rid = str(uuid.uuid4())
+            conn.execute(
+                "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, versions,"
+                " quality, diagnostics, artifacts, created_at, finished_at)"
+                " VALUES (%s, %s, %s, %s, 'docling', 'failed', '{}'::jsonb, %s::jsonb, %s::jsonb,"
+                " '{}'::jsonb, %s, %s)",
+                (rid, doc, sha, f"h-{rid}", json.dumps(ENRICHED),
+                 json.dumps({"errors": [{"category": "ocr", "message": f"{CANARY} diagnostic"}]}), T0, T0),
+            )
+            for who in ("a" * 32, "b" * 32):
+                add_usage(conn, kind="open", who=who, query=None, min_authority=None,
+                          owner_keys=[f"doc:{doc}"], at=datetime.now(UTC))
+            conn.execute(
+                "SELECT kh.audit_put('withdrawn', %s, 'p', %s::jsonb)",
+                (f"doc:{doc}", json.dumps({"source": "drive", "source_ref": f"{CANARY}/{group}.md"})),
+            )
+            conn.execute(
+                "INSERT INTO kh.datasets (name, title, description, audiences)"
+                " VALUES (%s, %s, %s, %s)",
+                (f"ds_{group}", f"{CANARY} dataset", f"{CANARY} description", [group]),
+            )
+            conn.execute(
+                "INSERT INTO kh.columns (dataset, name, ordinal, type, label, choices, source_name)"
+                " VALUES (%s, 'stage', 1, 'choice', %s, %s, %s)",
+                (f"ds_{group}", f"{CANARY} label", [f"{CANARY} choice"], f"{CANARY} source"),
+            )
+        conn.execute("INSERT INTO kh.datasets (name, title, description, audiences)"
+                     " VALUES ('open_ds', 'Open dataset', 'visible', '{all}')")
+        open_doc = conn.execute("SELECT id FROM kh.documents WHERE audience = 'all' LIMIT 1").fetchone()[0]
+        conn.execute(
+            "SELECT kh.audit_put('withdrawn', %s, 'p', %s::jsonb)",
+            (f"doc:{open_doc}", json.dumps({"source": "drive", "source_ref": "open/path.md"})),
+        )
+        conn.execute(
+            "INSERT INTO kh.index_jobs (kind, state, attempts, last_error, payload)"
+            " VALUES ('index_document', 'failed', 1, %s, '{}'::jsonb)", (f"{CANARY} error",),
+        )
+        conn.commit()
+    return seeded
+
+
+def _local_config() -> KhConfig:
+    return KhConfig(
+        people={"alice": "alice@example.test"},
+        groups={
+            "all": GroupConfig(members=["alice"], approvers=["alice"]),
+            "secret": GroupConfig(members=["alice"], approvers=["alice"], local_only=True),
+        },
+    )
+
+
+ENRICHED = {"metrics": {"enrichment": {"status": "complete", "described": 1, "skipped": 0, "failed": 0},
+                        "described_images": ["c" * 64]}}
+
+
+async def test_panel_masks_local_only_content(local_seeded, indexer_pool, tmp_path):
+    ctx = _ctx(indexer_pool, tmp_path)
+    ctx.load_config = _local_config
+    async with _client(ctx) as c:
+        for path in ("/api/renditions", "/api/usage", "/api/datasets", "/api/pipeline", "/api/groups",
+                     "/api/audit"):
+            r = await c.get(path)
+            assert r.status_code == 200, path
+            assert CANARY not in r.text, path
+        renditions = (await c.get("/api/renditions")).json()["items"]
+        masked = [i for i in renditions if i["group"] in ("secret", "dbonly")]
+        assert len(masked) == 2
+        for item in masked:
+            assert item["title"] == "(local only)"
+            assert item["diagnostics_errors"] == [{"category": "ocr", "message": "(local only)"}]
+            # picture fingerprints are content facts (merge-main-2); the counts stay
+            assert "described_images" not in item["metrics"] and "c" * 64 not in json.dumps(item)
+            assert item["metrics"]["enrichment"]["described"] == 1
+            one = (await c.get(f"/api/renditions/{item['id']}")).json()
+            assert CANARY not in json.dumps(one) and one["title"] == "(local only)"
+        answer = (await c.get("/api/datasets")).json()
+        # a group marked in kh.yaml or in the database is not offered as an audience
+        assert answer["audience_options"] == ["all"]
+        datasets = {d["name"]: d for d in answer["datasets"]}
+        for name in ("ds_secret", "ds_dbonly"):
+            d = datasets[name]
+            assert (d["title"], d["description"]) == ("(local only)", "(local only)")
+            assert d["columns"][0]["label"] == "(local only)" and d["columns"][0]["name"] == "stage"
+            assert d["columns"][0]["choices"] == ["(local only)"]
+            assert d["columns"][0]["source_name"] == "(local only)"
+        assert datasets["open_ds"]["title"] == "Open dataset"
+        tops = (await c.get("/api/usage")).json()["top_documents"]
+        assert {t["title"] for t in tops} >= {"(local only)", "Annual report"}
+        assert all(t["opens"] for t in tops)
+        failed = (await c.get("/api/pipeline")).json()["failed"]
+        assert failed and all(j["last_error"] == "(local only)" for j in failed)
+        withdrawn = (await c.get("/api/audit?action=withdrawn")).json()["items"]
+        refs = sorted(i["detail"]["source_ref"] for i in withdrawn)
+        assert refs == ["(local only)", "(local only)", "open/path.md"]
+        assert all(i["detail"]["source"] == "drive" for i in withdrawn)
+
+
+async def test_groups_report_the_flag_in_both_places(local_seeded, indexer_pool, tmp_path):
+    ctx = _ctx(indexer_pool, tmp_path)
+    ctx.load_config = _local_config
+    async with _client(ctx) as c:
+        by_name = {g["name"]: g for g in (await c.get("/api/groups")).json()["groups"]}
+    assert (by_name["secret"]["local_only"], by_name["secret"]["local_only_applied"]) == (True, True)
+    assert (by_name["all"]["local_only"], by_name["all"]["local_only_applied"]) == (False, False)
+
+
+async def test_nothing_is_masked_without_a_marked_group(seeded, client):
+    r = await client.get("/api/renditions")
+    assert {i["title"] for i in r.json()["items"]} == {"Annual report"}

@@ -98,10 +98,14 @@ A token issued through an OAuth client whose redirect host is in the list reads 
 - A group without `clients` is open to every client. A token without a recorded host, issued before migration 0025, holds no limited group: the person signs in again once to get one.
 - Entries are lower-case host names, no scheme or port; `localhost`, `127.0.0.1`, `::1` and `*.localhost` are refused when `kh.yaml` loads, because any local process can use a loopback redirect.
 - Hub keys, the development identity and the read page are not limited: the limit applies to AI clients that act for a person.
-- The limit keeps a group out of frontends that are not approved. It does not stop a signed-in person who deliberately registers their own client with the Open WebUI redirect and redeems their own code: that token carries the listed host. Admin-registered confidential clients are a planned follow-up.
+- The limit keeps a group out of frontends that are not approved. It does not stop a signed-in person who deliberately registers their own client with the Open WebUI redirect and redeems their own code: that token carries the listed host. For a group that must not be read this way at all, mark it `local_only` (see [local confidential](local-confidential.md)).
 - A change of `clients` restarts the hub like any change of `kh.yaml` and applies to existing tokens at their next call. The setting is in [governance](governance.md) and [configuration](../reference/configuration.md).
 
 This limits which frontends may ask. It does not control what an approved frontend sends to its model provider.
+
+## Confidential groups
+
+A group marked `local_only` is never served through the connection on this page. To let people read it with a local model, run the isolated profile of [local confidential](local-confidential.md): a separate Open WebUI that reaches only the private hub address and a local Ollama, signing in with a client an administrator registers (`kh client create`).
 
 ## Optional Filter
 
