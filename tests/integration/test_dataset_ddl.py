@@ -204,6 +204,32 @@ def test_ref_from_non_local_to_local_only_dataset_refused(fresh_db, seeded_db):
     assert ddl.get_dataset(dsn, "open").audiences == ("all",)
 
 
+def test_declassify_counts_a_group_marked_only_in_kh_yaml(fresh_db, seeded_db):
+    """Scenario: The panel cannot declassify; the mark is in kh.yaml only (``local_groups``)."""
+    with psycopg.connect(fresh_db.admin_dsn("kh_fresh")) as conn:
+        conn.execute(
+            "INSERT INTO kh.groups (name, local_only) VALUES ('vault', false) ON CONFLICT DO NOTHING"
+        )
+        assert conn.execute("SELECT local_only FROM kh.groups WHERE name = 'vault'").fetchone() == (False,)
+        conn.commit()
+    dsn = migrator_dsn(fresh_db)
+    ddl.create_dataset(dsn, "safe", "Safe", ("vault",))
+    refused = "^dataset safe is local-only; changing its audiences to ones that are not needs --declassify$"
+    with pytest.raises(DatasetError, match=refused):
+        ddl.set_dataset(dsn, "safe", audiences=("all",), local_groups={"vault"})
+    assert ddl.get_dataset(dsn, "safe").audiences == ("vault",)
+    ds = ddl.set_dataset(
+        dsn, "safe", audiences=("all",), declassify=True, by="a@x.org", local_groups={"vault"}
+    )
+    assert ds.audiences == ("all",)
+    with psycopg.connect(dsn) as conn:
+        row = conn.execute(
+            "SELECT detail FROM kh.audit_events"
+            " WHERE action = 'dataset_declassified' AND target = 'dataset:safe'"
+        ).fetchone()
+    assert row is not None and row[0]["audiences"] == ["all"]
+
+
 def test_local_only_dataset_cannot_be_declassified_by_audience_change(fresh_db, seeded_db):
     """Scenario: The panel cannot declassify (a dataset's audiences)."""
     _local_group(fresh_db, "vault", "vault2")
