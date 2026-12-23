@@ -114,6 +114,10 @@ Chunks and their vectors are in the database dump, so no command re-embeds anyth
 | `khctl rollback --yes` | Switches back and restores the pre-upgrade archive | Same; a managed rollback after a switch to external still finds its model, because the volume is never deleted |
 | `khctl down` / `up` | Stops and starts every enabled service, `ollama` included | Never starts or stops an Ollama |
 
+## Local-only groups
+
+The HTTP provider never embeds a group marked `local_only` in `kh.yaml`; such groups are found by full text there. The bundle uses Ollama, which is trusted: with `embedding.mode: external`, `khctl` refuses a local-only group unless `local.embedding_is_local: true` states the Ollama host is private. See [local confidential](local-confidential.md).
+
 ## Plain HTTP on the LAN
 
 `embedding.url` can be `https`, for an Ollama behind a proxy with a certificate. A plain `http` URL sends every chunk of the allowed groups, and every search query that uses vectors, over the network in clear and without authentication, and anyone on that network who can reach the port can use or replace the models on that Ollama. That is acceptable only on a trusted segment. `embedding.model_digest` detects a replaced model; `embedding.groups` keeps the text of other groups from leaving the host at all.

@@ -232,6 +232,10 @@ After the first setup:
 
 The search similarity floor is calibrated once after the first setup: see [runbook](runbook.md), "Calibrating the search similarity floor".
 
+## The local instance
+
+With `local.enabled: true` in `deployment.yaml`, `khctl setup` also starts `knowledge-hub-local`, a second hub in the local trust zone on a private address that serves groups marked `local_only` in `kh.yaml`. It needs `hub.oidc`, its own private name and port, and your own TLS proxy in front. The keys, the checks, the secret `kh_local_session_key` and the rules are in [local confidential](local-confidential.md) and the [distribution reference](../reference/distribution.md).
+
 ## Upgrade
 
 `khctl upgrade X.Y.Z` backs up, switches to the new release and runs setup; `khctl rollback --yes` returns. The steps, the checks and the notes of earlier releases are in the [runbook](runbook.md), "Upgrade". There is no `latest` tag.

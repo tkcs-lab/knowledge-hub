@@ -20,12 +20,14 @@ One row per doc. Open the rows that match your task, nothing else. Plans under `
 - [Knowledge hub runbook](guides/runbook.md) - routine tasks, alerts, moves, backup, restore and upgrade with khctl, rotation, releasing, the admin application on its own host name, branding and the cut-over to the unified model; read when you operate the hub.
 - [Identity runbook](guides/runbook-identity.md) - browser and connector sign-in, the directory, hub keys and the move to them; read when you work on sign-in or keys.
 - [Document processing](guides/document-processing.md) - formats, the processing pipeline and states, quality, citations, reprocessing and the benchmark; read when you feed originals, review extracted text or upgrade the converter.
+- [Local confidential knowledge](guides/local-confidential.md) - local-only groups, the private local instance, registered clients, the isolated Open WebUI profile, declassifying, moves, upgrade and rollback; read when you mark a group local-only or run the local instance.
 - [Open WebUI guide](guides/open-webui.md) - registering the hub in Open WebUI, citations, permissions, limits and troubleshooting; read when you connect Open WebUI or another MCP frontend.
 
 ## Reference
 
-- [Knowledge hub configuration](reference/configuration.md) - every `KH_*` variable, every `kh.yaml` key including `ui`, the `kh` commands including `kh api openapi`, and `kh setup`; read when you add or look up a setting.
-- [Distribution reference](reference/distribution.md) - the deployment.yaml keys (including `hub.web_app` and `hub.networks`), the kh distribution commands, kh daily --every and the khctl commands; read when you configure or operate the self-contained distribution.
+- [Knowledge hub configuration](reference/configuration.md) - every `KH_*` variable (including `KH_TRUST_ZONE`), every `kh.yaml` key including `ui` and `local_only`, the `kh` commands including `kh api openapi`, and `kh setup`; read when you add or look up a setting.
+- [Changelog archive](reference/changelog-archive.md) - release notes of 0.5.1 and older, moved out of CHANGELOG.md; read when you need the history of an early version.
+- [Distribution reference](reference/distribution.md) - the deployment.yaml keys (including `hub.web_app`, `hub.networks` and `local`), the kh distribution commands, kh daily --every and the khctl commands; read when you configure or operate the self-contained distribution.
 
 ## Plan hand-offs
 
