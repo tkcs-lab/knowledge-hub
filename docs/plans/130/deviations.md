@@ -52,3 +52,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## Finishing
 
 - final: main moved during the final review (PR 132, plan 131); merged as fix-3. The converter now reaches the gate as kh-private-vlm-gate and both gate names are reserved hub.networks aliases, which the plan did not have.
+- final: Scope: fix-2 changed docs/architecture/ai-consumption.md and docs/guides/open-webui.md, outside the retirement phase list; accepted.
+- final: Fix round added behaviour the plan did not have: kh distribution render now refuses a picture description group that kh.yaml does not define.
+- final: Fix round: once the describe step has stopped or run out of time no picture is rendered, so a repeat of an already described picture is no longer given that description.
+- final: Fix round: square brackets in a model answer become round brackets, so no look-alike of a marker survives.
+- final: fix round: 15 fixed, 7 declined
