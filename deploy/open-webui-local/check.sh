@@ -11,6 +11,11 @@ set -a
 set +a
 : "${HUB_PRIVATE_HOST:?HUB_PRIVATE_HOST is not set}"
 : "${HUB_PUBLIC_HOST:?HUB_PUBLIC_HOST is not set}"
+: "${HUB_UPSTREAM:?HUB_UPSTREAM is not set}"
+if [ "$HUB_UPSTREAM" = "$HUB_PRIVATE_HOST" ]; then
+  echo "check: HUB_UPSTREAM must differ from HUB_PRIVATE_HOST (the alias resolves to the gateway itself)"
+  exit 1
+fi
 COMPOSE=(docker compose --env-file "$ENV_FILE" --env-file secrets.env)
 
 probe() { # host port -> 0 when the TCP connection opens
@@ -29,6 +34,16 @@ fail=0
 for target in "gateway 11434" "$HUB_PRIVATE_HOST 443"; do
   if probe $target; then echo "ok    reaches $target"; else echo "FAIL  cannot reach $target"; fail=1; fi
 done
+# A real, verified HTTPS request through the gateway to the hub.
+if "${COMPOSE[@]}" exec -T open-webui python3 -c '
+import sys, urllib.request
+r = urllib.request.urlopen("https://" + sys.argv[1] + "/.well-known/oauth-authorization-server", timeout=10)
+sys.exit(0 if r.status == 200 else 1)
+' "$HUB_PRIVATE_HOST" >/dev/null 2>&1; then
+  echo "ok    https://$HUB_PRIVATE_HOST/.well-known/oauth-authorization-server verified"
+else
+  echo "FAIL  https://$HUB_PRIVATE_HOST/.well-known/oauth-authorization-server (forward or certificate)"; fail=1
+fi
 for target in "1.1.1.1 443" "8.8.8.8 53" "api.openai.com 443" "huggingface.co 443" "github.com 443" "$HUB_PUBLIC_HOST 443"; do
   if probe $target; then echo "FAIL  reaches $target"; fail=1; else echo "ok    blocked $target"; fi
 done

@@ -76,7 +76,7 @@ def test_gateway_forwards_to_exactly_two_destinations():
     text = (ROOT / "gateway.conf.template").read_text()
     proxied = re.findall(r"^\s*proxy_pass\s+(\S+);", text, re.M)
     streams = [p for p in proxied if "open-webui" not in p]
-    assert sorted(streams) == sorted(["${OLLAMA_HOST}:${OLLAMA_PORT}", "${HUB_PRIVATE_HOST}:443"])
+    assert sorted(streams) == sorted(["${OLLAMA_HOST}:${OLLAMA_PORT}", "${HUB_UPSTREAM}:443"])
     # the only other forward is the web UI to the application itself
     assert [p for p in proxied if "open-webui" in p] == ["http://open-webui:8080"]
     assert "stream {" in text
@@ -92,6 +92,17 @@ def test_env_values_of_the_profile():
     assert "WEBUI_SECRET_KEY" not in env
 
 
+def test_upstream_is_not_the_alias(compose):
+    """The alias resolves to the gateway itself, so forwarding to it would loop."""
+    env = env_file()
+    assert env["HUB_UPSTREAM"] and env["HUB_UPSTREAM"] != env["HUB_PRIVATE_HOST"]
+    gw = compose["services"]["gateway"]
+    assert gw["networks"]["inside"]["aliases"] == ["${HUB_PRIVATE_HOST}"]
+    assert gw["environment"]["HUB_UPSTREAM"] == "${HUB_UPSTREAM}"
+    assert "HUB_PRIVATE_HOST" not in gw["environment"]
+    assert "$$HUB_UPSTREAM" in " ".join(gw["command"])
+
+
 def test_check_script_syntax_and_probes():
     script = ROOT / "check.sh"
     subprocess.run(["bash", "-n", str(script)], check=True)
@@ -105,4 +116,6 @@ def test_check_script_syntax_and_probes():
     ):
         assert probe in text
     assert "HUB_PUBLIC_HOST" in text and "HUB_PRIVATE_HOST" in text
+    assert '"$HUB_UPSTREAM" = "$HUB_PRIVATE_HOST"' in text
+    assert "https://" in text and ".well-known/oauth-authorization-server" in text
     assert "exit 1" in text

@@ -9,10 +9,11 @@ stream {
         listen 11434;
         proxy_pass ${OLLAMA_HOST}:${OLLAMA_PORT};
     }
-    # The private hub name; TLS runs end to end, so the certificate verifies.
+    # The private hub listener (HUB_UPSTREAM, never the alias HUB_PRIVATE_HOST:
+    # that name resolves to this gateway inside). TLS runs end to end.
     server {
         listen 443;
-        proxy_pass ${HUB_PRIVATE_HOST}:443;
+        proxy_pass ${HUB_UPSTREAM}:443;
     }
 }
 

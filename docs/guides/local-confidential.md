@@ -7,7 +7,9 @@ How to run an isolated Open WebUI that reads local-only knowledge from the priva
 `deploy/open-webui-local/` holds two services:
 
 - `open-webui` (`ghcr.io/open-webui/open-webui:v0.14.3`) sits only on the compose network `inside`, which is `internal: true`: it has no route to the internet or to your LAN. It has its own volume `open-webui-local-data`, so chats and uploads are not shared with a cloud-connected installation.
-- `gateway` (`nginx:1.28-alpine`) sits on `inside` and `outside`. It publishes the web UI on `127.0.0.1:${WEBUI_PORT}` (your private TLS proxy serves that at `WEBUI_URL`) and forwards with `stream` to exactly two destinations: `${OLLAMA_HOST}:${OLLAMA_PORT}` and `${HUB_PRIVATE_HOST}:443`. The private hub name is a network alias of the gateway on `inside`, so the hub's certificate verifies.
+- `gateway` (`nginx:1.28-alpine`) sits on `inside` and `outside`. It publishes the web UI on `127.0.0.1:${WEBUI_PORT}` (your private TLS proxy serves that at `WEBUI_URL`) and forwards with `stream` to exactly two destinations: `${OLLAMA_HOST}:${OLLAMA_PORT}` and `${HUB_UPSTREAM}:443`. `HUB_PRIVATE_HOST`, the private hub name, is a network alias of the gateway on `inside`, so the application connects to the gateway under the hub's name and TLS (and its certificate) runs end to end.
+
+**`HUB_UPSTREAM` must not be `HUB_PRIVATE_HOST`.** Docker resolves the alias to the gateway itself inside the container, so forwarding to it would loop. Set `HUB_UPSTREAM` to the address of the private hub listener (an IP, or a DNS name that is another name than the alias and that resolves when the gateway starts). `check.sh` refuses to run if they are equal. Deviation from plan 3.8, which forwarded to `${HUB_PRIVATE_HOST}:443`.
 
 The hub has no Open WebUI specific code. A local model that fails is an error: there is no fallback to another model.
 
@@ -16,7 +18,7 @@ The hub has no Open WebUI specific code. A local model that fails is an error: t
 1. **Register the client.** On the hub host, with the callback URL Open WebUI will show for the server (see step 5; it is built from `WEBUI_URL`):
    `kh client create --name "Open WebUI local" --redirect-uri <callback> --out secret-file`
    The file holds two lines, `client_id: …` and `client_secret: …`. It is shown once; keep it as a file with mode 0600.
-2. **Configure.** Copy `env.example` to `env` and set `WEBUI_URL`, `OLLAMA_HOST`, `OLLAMA_PORT`, `HUB_PRIVATE_HOST` and `HUB_PUBLIC_HOST`. Put `WEBUI_SECRET_KEY=<random>` in a separate `secrets.env` (mode 0600, never committed). Do not put the client secret in either file or in a variable; you paste it into Open WebUI in step 5.
+2. **Configure.** Copy `env.example` to `env` and set `WEBUI_URL`, `OLLAMA_HOST`, `OLLAMA_PORT`, `HUB_PRIVATE_HOST`, `HUB_UPSTREAM` and `HUB_PUBLIC_HOST`. If the certificate of `HUB_PRIVATE_HOST` comes from a private CA, set `HUB_CA_FILE` to the CA file on the host and add `SSL_CERT_FILE=/certs/hub-ca.pem` to `env`; otherwise it must be publicly trusted. Put `WEBUI_SECRET_KEY=<random>` in a separate `secrets.env` (mode 0600, never committed). Do not put the client secret in either file or in a variable; you paste it into Open WebUI in step 5.
 3. **Start.** `docker compose --env-file env --env-file secrets.env up -d`. Point your private proxy at `127.0.0.1:${WEBUI_PORT}`.
 4. **Check the egress.** `bash check.sh` (see below). Do not continue until it prints `check: ok`.
 5. **Add the MCP server.** In Admin Settings, Integrations, add an MCP (Streamable HTTP) server with URL `https://<HUB_PRIVATE_HOST>/mcp` and authentication "OAuth 2.1 (static)": the `client_id` and `client_secret` of the file. Copy the callback URL Open WebUI shows and, if it differs from the one you registered, create a new client with it and revoke the first. In the same place turn off Direct Connections and user tool servers: direct connections are made by the person's **browser**, outside this network, so the environment setting alone is not enough.
@@ -31,7 +33,7 @@ The hub has no Open WebUI specific code. A local model that fails is an error: t
 
 ## check.sh
 
-Run on the host. It executes inside the `open-webui` container and requires that the gateway (Ollama) and `HUB_PRIVATE_HOST:443` connect, and that `1.1.1.1:443`, `8.8.8.8:53`, `api.openai.com:443`, `huggingface.co:443`, `github.com:443` and `HUB_PUBLIC_HOST:443` do not. Any other result exits 1.
+Run on the host. It executes inside the `open-webui` container and requires that the gateway (Ollama) and `HUB_PRIVATE_HOST:443` connect, that a verified HTTPS request to `https://<HUB_PRIVATE_HOST>/.well-known/oauth-authorization-server` succeeds (this proves the forward reaches the hub and the certificate is trusted), and that `1.1.1.1:443`, `8.8.8.8:53`, `api.openai.com:443`, `huggingface.co:443`, `github.com:443` and `HUB_PUBLIC_HOST:443` do not. Any other result exits 1.
 
 ## What this does not protect against
 
