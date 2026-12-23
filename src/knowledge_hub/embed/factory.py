@@ -52,6 +52,10 @@ def make_embedder(
         if config is not None:
             audiences = {a for a in audiences if not (a in config.groups and config.groups[a].local_only)}
         audiences -= set(applied_local)
+        if settings.trust_zone == "local":
+            # the local instance serves chats that can carry confidential text, and it has no workers: its
+            # queries and similar-item lookups must not leave for a remote endpoint (plan 128, 3.3)
+            audiences = set()
         return HttpEmbedder(
             settings.embed_http_url, token, settings.embed_model, settings.embed_dim, audiences
         )
