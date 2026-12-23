@@ -95,6 +95,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-outdated-percent", type=int)
     p.add_argument("--history", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--yes", action="store_true")
+    p.add_argument(
+        "--declassify",
+        action="store_true",
+        help="allow a local-only dataset to change to audiences that are not local-only",
+    )
 
     p = mutating("import", "import a CSV file")
     p.add_argument("dataset")
@@ -202,6 +207,9 @@ def _mutate(args: argparse.Namespace, config: KhConfig, dsn: str) -> str:
         audiences=args.audiences,
         max_outdated_percent=args.max_outdated_percent,
         history=args.history,
+        declassify=args.declassify,
+        by=args.by.lower(),
+        local_groups={n for n, g in config.groups.items() if g.local_only},
     )
     return f"updated {args.dataset}"
 

@@ -202,3 +202,29 @@ def test_ref_from_non_local_to_local_only_dataset_refused(fresh_db, seeded_db):
     with pytest.raises(DatasetError, match="^dataset pub column owner refers to local-only dataset open$"):
         ddl.set_dataset(dsn, "open", audiences=("vault",))
     assert ddl.get_dataset(dsn, "open").audiences == ("all",)
+
+
+def test_local_only_dataset_cannot_be_declassified_by_audience_change(fresh_db, seeded_db):
+    """Scenario: The panel cannot declassify (a dataset's audiences)."""
+    _local_group(fresh_db, "vault", "vault2")
+    dsn = migrator_dsn(fresh_db)
+    ddl.create_dataset(dsn, "safe", "Safe", ("vault",))
+    refused = "^dataset safe is local-only; changing its audiences to ones that are not needs --declassify$"
+    with pytest.raises(DatasetError, match=refused):
+        ddl.set_dataset(dsn, "safe", audiences=("all",))
+    assert ddl.get_dataset(dsn, "safe").audiences == ("vault",)
+    # local to local, and other fields, are fine
+    assert ddl.set_dataset(dsn, "safe", audiences=("vault2",), title="Safer").audiences == ("vault2",)
+    # an explicit declassify goes through, and is audited
+    ds = ddl.set_dataset(dsn, "safe", audiences=("all",), declassify=True, by="a@x.org")
+    assert ds.audiences == ("all",)
+    with psycopg.connect(dsn) as conn:
+        row = conn.execute(
+            "SELECT detail FROM kh.audit_events"
+            " WHERE action = 'dataset_declassified' AND target = 'dataset:safe'"
+        ).fetchone()
+    assert row is not None and row[0]["by"] == "a@x.org" and row[0]["audiences"] == ["all"]
+    # declassify never loosens the mixed rule
+    ddl.create_dataset(dsn, "safe2", "Safe2", ("vault",))
+    with pytest.raises(DatasetError, match="would mix local-only and other groups"):
+        ddl.set_dataset(dsn, "safe2", audiences=("vault", "all"), declassify=True)

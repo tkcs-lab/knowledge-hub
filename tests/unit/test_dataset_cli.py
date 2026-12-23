@@ -59,3 +59,12 @@ def test_database_error(admin, monkeypatch, capsys):
     monkeypatch.setattr(ddl, "drop_column", boom)
     assert cli.main(["drop-column", "deals", "amount", "--yes", "--by", "A@x.test", *admin]) == 1
     assert capsys.readouterr().out.strip() == "dataset: database error: connection refused"
+
+
+def test_set_passes_declassify_and_attribution(admin, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(ddl, "set_dataset", lambda dsn, name, **kw: seen.update(kw))
+    argv = ["set", "deals", "--title", "T", "--by", "A@x.test", *admin]
+    assert cli.main(argv) == 0 and seen["declassify"] is False
+    assert cli.main([*argv, "--declassify"]) == 0
+    assert seen["declassify"] is True and seen["by"] == "a@x.test"

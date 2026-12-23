@@ -243,6 +243,7 @@ DATASET_REFUSALS = [
     ("dataset.drop_column", {"dataset": "deals", "column": "a", "confirm": "yes"}),
     ("dataset.set_flags", {"dataset": "deals", "column": "a", "embed": 1}),
     ("dataset.set_choices", {"dataset": "deals", "column": "a", "choices": "a,b"}),
+    ("dataset.set", {"dataset": "deals", "declassify": True}),  # the panel cannot declassify
     ("dataset.set", {"dataset": "deals", "max_outdated_percent": 101}),
     ("dataset.set", {"dataset": "deals", "max_outdated_percent": True}),
     ("dataset.set", {"dataset": "deals", "max_outdated_percent": -1}),
