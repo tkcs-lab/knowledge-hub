@@ -53,7 +53,7 @@ When the model was down, `kh reprocess --all --retry-incomplete` (add `--dry-run
 
 ## Turn it off
 
-Set `converter.picture_description.enabled: false` (or remove the block), run `sudo khctl setup`, then `kh reprocess --all`. A document whose native text passes the quality checks gets its rendition without descriptions back (the earlier `superseded` rendition becomes active again). What it cannot undo:
+Set `converter.picture_description.enabled: false` (or remove the block), run `sudo khctl setup`, then `kh reprocess --all`. Setup stops and removes `kh-vlm-gate`, so the model key and the egress route are gone. A document whose native text passes the quality checks gets its rendition without descriptions back (the earlier `superseded` rendition becomes active again). What it cannot undo:
 
 - A document whose text is `degraded` (little text, pages without text, AI-only), including one an approver accepted, neither gains nor loses descriptions by reprocessing; a new revision changes it. A text-free file keeps its accepted description.
 - After a **successful retry**, turning the feature off and on again and reprocessing restores the version without descriptions, and `--retry-incomplete` does not select that document.

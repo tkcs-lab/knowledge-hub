@@ -126,6 +126,15 @@ def test_missing_external_secret_named(env: Env) -> None:
     assert "khctl: secrets/kh_oidc_client_secret is missing or empty (needed by hub.oidc)" in r.stderr
 
 
+def test_setup_removes_the_gate_when_picture_descriptions_are_off(env: Env) -> None:
+    env.configured()
+    assert env.run("setup").returncode == 0
+    assert any("--profile vlm rm -sf kh-vlm-gate" in c for c in env.calls())
+    env.log.write_text("")
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="vlm").returncode == 0
+    assert all("rm -sf kh-vlm-gate" not in c for c in env.calls())
+
+
 def test_setup_pull_policy(env: Env) -> None:
     env.configured()
     assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama").returncode == 0

@@ -337,6 +337,8 @@ cmd_setup() {
     embed_check $pullarg || die 1 "khctl: the external embedding service is not ready; see the line above"
     compose up -d --wait postgres garage
   fi
+  # a service whose profile is off is not stopped by --remove-orphans
+  profile_on vlm || compose --profile vlm rm -sf kh-vlm-gate
   setup_tail
 }
 
