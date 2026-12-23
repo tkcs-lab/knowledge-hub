@@ -234,3 +234,12 @@ async def test_proposal_of_an_unserved_group_is_not_listed(review_rig, fresh_db,
     with pytest.raises(service.NotFound):
         await service.decide(ctx, SAM, gone, reject)
     assert rig.revision(gone)[0] == "pending"
+
+
+def test_applied_local_groups_are_read_for_the_embedder(db_settings, fresh_db, seeded_db):
+    from knowledge_hub.embed.factory import read_applied_local_groups
+
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        conn.execute("UPDATE kh.groups SET local_only = true WHERE name = 'hr'")
+        conn.commit()
+    assert read_applied_local_groups(db_settings) == {"hr"}

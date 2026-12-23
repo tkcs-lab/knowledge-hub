@@ -207,3 +207,22 @@ def test_http_provider_refuses_a_local_only_audience(tmp_path):
         "eng", "hr"}
     # the other providers are unchanged
     assert make_embedder(Settings(env="test", embed_provider="fake"), config).may_embed("hr") is True
+
+
+def test_http_provider_also_refuses_a_group_marked_in_the_database(tmp_path):
+    """A mark applied to ``kh.groups`` holds even when kh.yaml no longer carries it (before --declassify)."""
+    from knowledge_hub.config import parse_config
+
+    config = parse_config(
+        {
+            "people": {"a": "a@example.com"},
+            "groups": {g: {"members": ["a"], "approvers": ["a"]} for g in ("eng", "hr")},
+        }
+    )
+    tok = tmp_path / "tok"
+    tok.write_text("secret-for-test\n")
+    base = dict(env="test", embed_provider="http", embed_http_url="http://e", embed_http_token_file=tok)
+    settings = Settings(**base, embed_http_allowed_audiences="eng, hr")
+    e = make_embedder(settings, config, applied_local=frozenset({"hr"}))
+    assert e.allowed_audiences == {"eng"}
+    assert make_embedder(settings, config).allowed_audiences == {"eng", "hr"}

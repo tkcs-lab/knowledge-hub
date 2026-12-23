@@ -24,7 +24,7 @@ class FakeWorker:
 
 @pytest.fixture
 def patched(monkeypatch):
-    monkeypatch.setattr(deps_mod, "make_embedder", lambda s, c: object())
+    monkeypatch.setattr(deps_mod, "make_embedder", lambda s, c, local=(): object())
     monkeypatch.setattr(deps_mod, "make_blob_store", lambda s: None)
     monkeypatch.setattr(deps_mod, "make_app_pool", lambda s: FakePool())
     monkeypatch.setattr(deps_mod, "make_indexer_pool", lambda s: FakePool())

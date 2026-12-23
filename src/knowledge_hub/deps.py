@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import httpx
@@ -11,7 +12,7 @@ from knowledge_hub.blobs.s3 import S3BlobStore
 from knowledge_hub.config import KhConfig
 from knowledge_hub.db.pool import make_app_pool, make_indexer_pool, make_review_pool
 from knowledge_hub.directory.store import MembershipCache
-from knowledge_hub.embed.factory import make_embedder
+from knowledge_hub.embed.factory import make_embedder, read_applied_local_groups
 from knowledge_hub.indexer.worker import Worker
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.oauth.flow import AuthorizationFlow
@@ -74,7 +75,12 @@ async def build_deps(
     settings: Settings, config: KhConfig, *, upstream_http: httpx.AsyncClient | None = None
 ) -> Deps:
     """Create every dependency; the pools (and the review pool, when the page is on) are open on return."""
-    embedder = make_embedder(settings, config)
+    applied_local = (
+        await asyncio.to_thread(read_applied_local_groups, settings)
+        if settings.embed_provider == "http"
+        else frozenset()
+    )
+    embedder = make_embedder(settings, config, applied_local)
     blobs = make_blob_store(settings)
     app_pool = make_app_pool(settings)
     indexer_pool = make_indexer_pool(settings)
