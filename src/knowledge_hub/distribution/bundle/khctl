@@ -244,6 +244,9 @@ profile_on() {
 
 embedding_managed() { profile_on managed-ollama; }
 
+# a service whose profile is off is not stopped by --remove-orphans or down; it would keep serving with its old environment
+remove_off_services() { profile_on vlm || compose --profile vlm rm -sf kh-vlm-gate; profile_on local || compose --profile local rm -sf knowledge-hub-local; }
+
 embed_check() { compose run --rm -T kh-embed-check distribution embed-check "$@" </dev/null; }
 
 # run_status [--json]: the status of every component (step 12 of setup); returns its exit code.
@@ -355,15 +358,14 @@ cmd_setup() {
     embed_check $pullarg || die 1 "khctl: the external embedding service is not ready; see the line above"
     compose up -d --wait postgres garage
   fi
-  # a service whose profile is off is not stopped by --remove-orphans
-  profile_on vlm || compose --profile vlm rm -sf kh-vlm-gate
+  remove_off_services
   setup_tail
 }
 
-cmd_up() { check_networks; render; compose up -d --wait --remove-orphans; }
+cmd_up() { check_networks; render; remove_off_services; compose up -d --wait --remove-orphans; }
 
 # cmd_restart: preflight first, then down with the old generated/ (it still names the attached networks), then up.
-cmd_restart() { check_networks; cmd_down; render; compose up -d --wait --remove-orphans; }
+cmd_restart() { check_networks; cmd_down; render; remove_off_services; compose up -d --wait --remove-orphans; }
 
 cmd_down() { [ -f "$H/generated/compose.env" ] || render; compose down --remove-orphans; }
 
@@ -620,7 +622,7 @@ main() {
   case "$command" in
     setup) cmd_setup "$@" ;;
     up) lock; cmd_up ;;
-    down) lock; cmd_down ;;
+    down) lock; cmd_down; remove_off_services ;;
     restart) lock; cmd_restart ;;
     status) cmd_status "$@" ;;
     logs) cmd_logs "$@" ;;

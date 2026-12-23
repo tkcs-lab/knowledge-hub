@@ -1112,7 +1112,7 @@ async def test_listings_and_counts_hold_nothing_of_the_vault(world):
         listed = await actor.tool("list_datasets")
         assert payload(listed) == {"datasets": [], "saved_queries": []}
         groups = payload(await actor.tool("list_groups"))["groups"]
-        assert [g["name"] for g in groups] == ["all", "hr", "mgmt"] or "vault" not in str(groups)
+        assert "vault" not in {g["name"] for g in groups}
         usage = (await actor.tool("usage", {"view": "queries"})).data
         assert T_USAGE not in str(usage)
     # the person who holds a public group too gets the same lists on both apps as the non-member does
@@ -1174,7 +1174,8 @@ async def test_members_see_every_kind_of_canary_locally(world):
         old = await actor.get(f"/api/v1/documents/{v['document']}/content?revision=1")
         assert old.status_code == 200 and T_OLD in old.text
         revisions = await actor.get(f"/api/v1/documents/{v['document']}/revisions")
-        assert revisions.status_code == 200 and v["old_revision"] in revisions.text or "1" in revisions.text
+        assert revisions.status_code == 200
+        assert sorted(i["number"] for i in revisions.json()["items"]) == [1, 2]
         original = await actor.get(f"/api/v1/documents/{v['upload_document']}/original")
         assert original.status_code == 200 and original.content.startswith(b"%PDF")
         scan = await actor.get(f"/api/v1/documents/{v['upload_document']}/content")

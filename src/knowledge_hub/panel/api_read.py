@@ -189,8 +189,32 @@ async def get_rendition(
     return None if row is None else _rendition(row, local)
 
 
+async def _local_documents(pool: Any, targets: list[str], local: frozenset[str]) -> set[str]:
+    """The ``doc:`` targets whose document is local-only, or gone (its group is then unknown)."""
+    ids: dict[str, str] = {}
+    for target in targets:
+        try:
+            ids[str(uuid.UUID(target.removeprefix("doc:")))] = target
+        except ValueError:
+            continue
+    if not ids:
+        return set()
+    async with stats._read(pool) as conn:
+        cur = await conn.execute(
+            "SELECT id::text, audience FROM kh.documents WHERE id = ANY(%s::uuid[])", (list(ids),)
+        )
+        found = dict(await cur.fetchall())
+    return {t for i, t in ids.items() if i not in found or found[i] in local}
+
+
 async def list_audit(
-    pool: Any, since: date | None, action: str | None, target: str | None, before: int | None, limit: int
+    pool: Any,
+    since: date | None,
+    action: str | None,
+    target: str | None,
+    before: int | None,
+    limit: int,
+    local: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     where, params = [], []
     for clause, value in (
@@ -214,6 +238,14 @@ async def list_audit(
         }
         for r in rows[:limit]
     ]
+    # a ``withdrawn`` event carries the source_ref of its document, which can be a revealing path
+    masked = await _local_documents(
+        pool, [i["target"] for i in items if i["target"].startswith("doc:") and "source_ref" in i["detail"]],
+        local,
+    )
+    for item in items:
+        if item["target"] in masked:
+            item["detail"] = {**item["detail"], "source_ref": masking.MASKED}
     return {"items": items, "next": str(items[-1]["id"]) if len(rows) > limit else None}
 
 
@@ -296,10 +328,17 @@ def _mask_dataset(dataset: dict[str, Any], local: frozenset[str]) -> dict[str, A
     for key in ("title", "description"):
         if key in out:
             out[key] = masking.mask(out[key], audiences, local)
-    out["columns"] = [
-        {**c, "label": masking.mask(c["label"], audiences, local)} if "label" in c else c
-        for c in dataset.get("columns", [])
-    ]
+    out["columns"] = [_mask_column(c, audiences, local) for c in dataset.get("columns", [])]
+    return out
+
+
+def _mask_column(column: dict[str, Any], audiences: list[str], local: frozenset[str]) -> dict[str, Any]:
+    out = dict(column)
+    for key in ("label", "source_name"):
+        if key in out:
+            out[key] = masking.mask(out[key], audiences, local)
+    if "choices" in out:
+        out["choices"] = [masking.mask(v, audiences, local) for v in out["choices"] or []]
     return out
 
 
@@ -396,9 +435,10 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
     async def datasets(request: Request) -> Response:
         config = _load(ctx)
         loaded = not isinstance(config, JSONResponse)
-        # group names are company-wide (plan 128, 3.3); only content of local-only groups is masked
-        options = [g for g in config.groups if config.is_active(g)] if loaded else []
+        # group names are company-wide (plan 128, 3.3); only content of local-only groups is masked,
+        # and a local-only group is not offered as an audience of a public dataset
         local = await masking.local_groups(ctx.pool, config) if loaded else None
+        options = [g for g in config.groups if config.is_active(g) and g not in local] if loaded else []
         rules = {
             "name_pattern": DATASET_NAME_PATTERN,
             "name_max": DATASET_NAME_MAX,
@@ -490,7 +530,11 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
         action, target = q.get("action") or None, q.get("target") or None
         if any(v is not None and len(v) > FILTER_CHARS for v in (action, target)):
             raise BadQuery("filter is too long")
-        return JSONResponse(await list_audit(ctx.pool, since, action, target, before, _limit(request)))
+        config = _load(ctx)
+        if isinstance(config, JSONResponse):
+            return config
+        local = await masking.local_groups(ctx.pool, config)
+        return JSONResponse(await list_audit(ctx.pool, since, action, target, before, _limit(request), local))
 
     async def usage_counts(request: Request) -> Response:
         raw = request.query_params.get("days")

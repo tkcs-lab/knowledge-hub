@@ -519,9 +519,16 @@ def test_local_zone_needs_oauth_outside_dev_and_test(monkeypatch):
 
 
 def test_local_zone_starts_with_oauth_and_no_dcr(monkeypatch):
-    _oauth(monkeypatch, KH_TRUST_ZONE="local", KH_OAUTH_DCR="false")
+    _oauth(monkeypatch, KH_TRUST_ZONE="local", KH_OAUTH_DCR="false", KH_OAUTH_SCOPES="kh:read")
     s = Settings()
     assert s.trust_zone == "local" and s.oauth_enabled and s.oauth_dcr is False
+
+
+@pytest.mark.parametrize("scopes", ["kh:read,kh:write", "kh:write", "kh:write,kh:read"])
+def test_local_zone_refuses_any_scopes_but_read(monkeypatch, scopes):
+    _oauth(monkeypatch, KH_TRUST_ZONE="local", KH_OAUTH_DCR="false", KH_OAUTH_SCOPES=scopes)
+    with pytest.raises(ValidationError, match="KH_TRUST_ZONE=local needs KH_OAUTH_SCOPES=kh:read"):
+        Settings()
 
 
 def test_workers_can_be_turned_off(monkeypatch):

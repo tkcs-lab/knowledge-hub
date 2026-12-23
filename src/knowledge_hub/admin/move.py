@@ -67,8 +67,14 @@ async def _move_record(
 
 
 async def _move_document(call: ToolCall, key: str, from_group: str, to_group: str) -> dict[str, Any]:
-    """Move a document through ``kh.move_document``, which runs for ``kh_migrator`` (plan 109, 3.6)."""
+    """Move a document through ``kh.move_document``, which runs for ``kh_migrator`` (plan 109, 3.6).
+
+    The marks of ``kh.yaml`` and of ``kh.groups`` both count (plan 128, 3.4): the function gets the result,
+    because a mark that is not applied yet is not in the database.
+    """
     caller = call.caller
+    to_local = await _is_local_only(call, to_group)
+    from_local = await _is_local_only(call, from_group)
     dsn = call.deps.settings.dsn("migrator")
     try:
         async with await psycopg.AsyncConnection.connect(dsn) as conn, conn.transaction():
@@ -76,7 +82,10 @@ async def _move_document(call: ToolCall, key: str, from_group: str, to_group: st
                 "SELECT set_config('kh.sub', %s, true), set_config('kh.principal_type', %s, true)",
                 (caller.sub, caller.principal_type),
             )
-            cur = await conn.execute("SELECT kh.move_document(%s, %s, %s)", (key, from_group, to_group))
+            cur = await conn.execute(
+                "SELECT kh.move_document(%s, %s, %s, %s, %s)",
+                (key, from_group, to_group, to_local, from_local and not to_local),
+            )
             row = await cur.fetchone()
             if row is None or row[0] is None:
                 raise kh_error("not_found", errors.NOT_FOUND)

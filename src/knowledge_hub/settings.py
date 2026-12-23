@@ -177,6 +177,8 @@ class Settings(BaseSettings):
                 raise ValueError("KH_TRUST_ZONE=local needs KH_OAUTH_DCR=false")
             if not self.oauth_enabled and self.env not in ("dev", "test"):
                 raise ValueError("KH_TRUST_ZONE=local needs OAuth")
+            if self.oauth_enabled and self.oauth_scopes_tuple != ("kh:read",):
+                raise ValueError("KH_TRUST_ZONE=local needs KH_OAUTH_SCOPES=kh:read")
         scopes = self.oauth_scopes_tuple
         if not set(scopes) <= {"kh:read", "kh:write"} or "kh:read" not in scopes:
             raise ValueError("KH_OAUTH_SCOPES must be a subset of kh:read,kh:write that includes kh:read")

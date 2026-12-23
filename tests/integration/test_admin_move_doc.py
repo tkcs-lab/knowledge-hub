@@ -177,10 +177,23 @@ async def test_move_out_of_a_local_only_group_needs_declassify(deps, db, where):
     assert db.execute("SELECT audience FROM kh.documents WHERE id = %s", (doc,)).fetchone() == ("hr",)
     db.commit()
     assert (await move(deps, f"doc:{doc}", "hr", "all", declassify=True))["moved"] is True
-    if where == "database":  # kh.move_document reads the flag from kh.groups
-        assert db.execute("SELECT detail FROM kh.audit_events WHERE action = 'moved'").fetchall() == [
-            ({"from": "hr", "to": "all", "declassify": True},)
-        ]
+    # the flag is audited whichever place marks the group
+    assert db.execute("SELECT detail FROM kh.audit_events WHERE action = 'moved'").fetchall() == [
+        ({"from": "hr", "to": "all", "declassify": True},)
+    ]
+    db.commit()
+
+
+async def test_move_into_a_group_marked_only_in_kh_yaml_leaves_a_tombstone(deps, db):
+    doc, _ = make_doc(db)
+    deps.config = deps.config.model_copy(deep=True)
+    deps.config.groups["hr"].local_only = True  # marked in kh.yaml, not applied to kh.groups yet
+    assert db.execute("SELECT local_only FROM kh.groups WHERE name = 'hr'").fetchone() == (False,)
+    db.commit()
+    await move(deps, f"doc:{doc}", "all", "hr")
+    assert db.execute("SELECT audience, source, source_ref FROM kh.document_moves").fetchall() == [
+        ("all", "drive", "guide")
+    ]
     db.commit()
 
 

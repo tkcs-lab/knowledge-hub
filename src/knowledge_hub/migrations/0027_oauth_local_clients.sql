@@ -6,9 +6,13 @@
 -- the idle purge. The client getter and the token getter take the zone of the calling instance, because
 -- both instances share the tables. The old functions stay for the previous release, as 0025 did.
 
-ALTER TABLE kh.oauth_clients ADD COLUMN zone text NOT NULL DEFAULT 'public';
+ALTER TABLE kh.oauth_clients ADD COLUMN zone text NOT NULL DEFAULT 'public'
+    CONSTRAINT oauth_clients_zone_check CHECK (zone IN ('public', 'local'));
 ALTER TABLE kh.oauth_clients ADD COLUMN registered_by text;
 ALTER TABLE kh.oauth_clients ADD COLUMN secret_sha256 text;
+-- a registered client proves itself with its secret, so it cannot exist without the digest
+ALTER TABLE kh.oauth_clients ADD CONSTRAINT oauth_clients_registered_secret_check
+    CHECK (registered_by IS NULL OR secret_sha256 IS NOT NULL);
 
 CREATE FUNCTION kh.oauth_client_get_v2(p_id text, p_zone text) RETURNS TABLE(info jsonb, registered boolean, secret_sha256 text)
     LANGUAGE sql VOLATILE SECURITY DEFINER

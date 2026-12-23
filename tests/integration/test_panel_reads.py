@@ -269,17 +269,26 @@ def local_seeded(seeded, fresh_db):
                 add_usage(conn, kind="open", who=who, query=None, min_authority=None,
                           owner_keys=[f"doc:{doc}"], at=datetime.now(UTC))
             conn.execute(
+                "SELECT kh.audit_put('withdrawn', %s, 'p', %s::jsonb)",
+                (f"doc:{doc}", json.dumps({"source": "drive", "source_ref": f"{CANARY}/{group}.md"})),
+            )
+            conn.execute(
                 "INSERT INTO kh.datasets (name, title, description, audiences)"
                 " VALUES (%s, %s, %s, %s)",
                 (f"ds_{group}", f"{CANARY} dataset", f"{CANARY} description", [group]),
             )
             conn.execute(
-                "INSERT INTO kh.columns (dataset, name, ordinal, type, label)"
-                " VALUES (%s, 'stage', 1, 'text', %s)",
-                (f"ds_{group}", f"{CANARY} label"),
+                "INSERT INTO kh.columns (dataset, name, ordinal, type, label, choices, source_name)"
+                " VALUES (%s, 'stage', 1, 'choice', %s, %s, %s)",
+                (f"ds_{group}", f"{CANARY} label", [f"{CANARY} choice"], f"{CANARY} source"),
             )
         conn.execute("INSERT INTO kh.datasets (name, title, description, audiences)"
                      " VALUES ('open_ds', 'Open dataset', 'visible', '{all}')")
+        open_doc = conn.execute("SELECT id FROM kh.documents WHERE audience = 'all' LIMIT 1").fetchone()[0]
+        conn.execute(
+            "SELECT kh.audit_put('withdrawn', %s, 'p', %s::jsonb)",
+            (f"doc:{open_doc}", json.dumps({"source": "drive", "source_ref": "open/path.md"})),
+        )
         conn.execute(
             "INSERT INTO kh.index_jobs (kind, state, attempts, last_error, payload)"
             " VALUES ('index_document', 'failed', 1, %s, '{}'::jsonb)", (f"{CANARY} error",),
@@ -306,7 +315,8 @@ async def test_panel_masks_local_only_content(local_seeded, indexer_pool, tmp_pa
     ctx = _ctx(indexer_pool, tmp_path)
     ctx.load_config = _local_config
     async with _client(ctx) as c:
-        for path in ("/api/renditions", "/api/usage", "/api/datasets", "/api/pipeline", "/api/groups"):
+        for path in ("/api/renditions", "/api/usage", "/api/datasets", "/api/pipeline", "/api/groups",
+                     "/api/audit"):
             r = await c.get(path)
             assert r.status_code == 200, path
             assert CANARY not in r.text, path
@@ -321,17 +331,26 @@ async def test_panel_masks_local_only_content(local_seeded, indexer_pool, tmp_pa
             assert item["metrics"]["enrichment"]["described"] == 1
             one = (await c.get(f"/api/renditions/{item['id']}")).json()
             assert CANARY not in json.dumps(one) and one["title"] == "(local only)"
-        datasets = {d["name"]: d for d in (await c.get("/api/datasets")).json()["datasets"]}
+        answer = (await c.get("/api/datasets")).json()
+        # a group marked in kh.yaml or in the database is not offered as an audience
+        assert answer["audience_options"] == ["all"]
+        datasets = {d["name"]: d for d in answer["datasets"]}
         for name in ("ds_secret", "ds_dbonly"):
             d = datasets[name]
             assert (d["title"], d["description"]) == ("(local only)", "(local only)")
             assert d["columns"][0]["label"] == "(local only)" and d["columns"][0]["name"] == "stage"
+            assert d["columns"][0]["choices"] == ["(local only)"]
+            assert d["columns"][0]["source_name"] == "(local only)"
         assert datasets["open_ds"]["title"] == "Open dataset"
         tops = (await c.get("/api/usage")).json()["top_documents"]
         assert {t["title"] for t in tops} >= {"(local only)", "Annual report"}
         assert all(t["opens"] for t in tops)
         failed = (await c.get("/api/pipeline")).json()["failed"]
         assert failed and all(j["last_error"] == "(local only)" for j in failed)
+        withdrawn = (await c.get("/api/audit?action=withdrawn")).json()["items"]
+        refs = sorted(i["detail"]["source_ref"] for i in withdrawn)
+        assert refs == ["(local only)", "(local only)", "open/path.md"]
+        assert all(i["detail"]["source"] == "drive" for i in withdrawn)
 
 
 async def test_groups_report_the_flag_in_both_places(local_seeded, indexer_pool, tmp_path):

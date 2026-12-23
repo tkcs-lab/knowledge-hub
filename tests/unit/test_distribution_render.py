@@ -1,5 +1,6 @@
 import hashlib
 import io
+import os
 import re
 import tarfile
 
@@ -380,6 +381,23 @@ def kh_local(**extra):
     return parse_config({"people": {"alice": "alice@example.com"}, "groups": {"secret": group}, **extra})
 
 
+def test_rendered_local_env_passes_settings_validation(monkeypatch, tmp_path):
+    from knowledge_hub.settings import Settings
+
+    local = env(render(dep(LOCAL_ON), kh_local()), "local.env")
+    for name in [k for k in os.environ if k.startswith("KH_")]:
+        monkeypatch.delenv(name)
+    for key, value in local.items():
+        if value.startswith("/run/secrets/"):  # a dummy secret file in place of the mounted one
+            secret = tmp_path / value.rsplit("/", 1)[1]
+            secret.write_bytes(b"k" * 48)
+            value = str(secret)
+        monkeypatch.setenv(key, value)
+    settings = Settings()
+    assert settings.trust_zone == "local" and settings.oauth_enabled
+    assert settings.oauth_scopes_tuple == ("kh:read",)
+
+
 def test_local_off_renders_defaults_and_empty_local_env():
     files = render(dep(), kh())
     assert "local.env" in files
@@ -650,10 +668,12 @@ def test_picture_description_refuses_a_local_only_group():
     assert render(dep(PD_ON.replace("groups: [eng, ops]", "groups: [eng]")), marked)
 
 
-def test_local_env_carries_the_describe_groups_and_nothing_of_the_gate():
-    """merge-main-2: the local instance has the public hub's converter settings, but no gate key or URL."""
+def test_local_env_has_no_describe_groups_and_nothing_of_the_gate():
+    """The local instance has the public hub's converter address, but no picture groups, gate key or URL."""
     files = render(dep(LOCAL_ON + PD_ON), PD_KH)
     hub, local = env(files, "hub.env"), env(files, "local.env")
-    assert local["KH_CONVERTER_DESCRIBE_GROUPS"] == hub["KH_CONVERTER_DESCRIBE_GROUPS"] == "eng,ops"
+    assert hub["KH_CONVERTER_DESCRIBE_GROUPS"] == "eng,ops"
+    assert "KH_CONVERTER_DESCRIBE_GROUPS" not in local
+    assert local["KH_CONVERTER_URL"] == "http://kh-convert:8090"
     assert local["KH_WORKERS"] == "false"  # it converts nothing, so it never asks for a description
     assert "vlm" not in files["local.env"].lower() and "KHG_" not in files["local.env"]

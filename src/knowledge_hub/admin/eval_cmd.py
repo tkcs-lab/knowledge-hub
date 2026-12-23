@@ -25,7 +25,7 @@ from knowledge_hub.config import load_config
 from knowledge_hub.db.caller_tx import caller_tx
 from knowledge_hub.db.pool import make_app_pool
 from knowledge_hub.embed.base import EmbeddingProvider
-from knowledge_hub.embed.factory import make_embedder
+from knowledge_hub.embed.factory import make_embedder, read_applied_local_groups
 from knowledge_hub.search.sql import SearchFilters, build_search_query
 from knowledge_hub.settings import Settings, load_settings
 
@@ -165,7 +165,10 @@ async def _run(args: argparse.Namespace) -> int:
         settings = load_settings()
         queries = load_queries(args.queries)
         config = load_config(settings.config_file) if settings.config_file is not None else None
-        embedder = make_embedder(settings, config)
+        applied_local = (
+            read_applied_local_groups(settings) if settings.embed_provider == "http" else frozenset()
+        )
+        embedder = make_embedder(settings, config, applied_local)
     except ValueError as exc:  # QueriesError, ConfigError and pydantic's ValidationError
         print(f"eval-search: {exc}")
         return 2

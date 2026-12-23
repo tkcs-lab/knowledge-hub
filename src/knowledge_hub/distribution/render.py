@@ -335,7 +335,12 @@ def render(
             **{k: v for k, v in db_core.items() if k != "KH_DB_MIGRATOR_PASSWORD_FILE"},
             "KH_DB_REVIEW_PASSWORD_FILE": _secret("pg_kh_review"),
             **services,
-            **{k: v for k, v in optional.items() if k.startswith("KH_CONVERTER")},
+            # the picture groups are the public hub's setting; the local instance describes nothing
+            **{
+                k: v
+                for k, v in optional.items()
+                if k.startswith("KH_CONVERTER") and k != "KH_CONVERTER_DESCRIBE_GROUPS"
+            },
             **embed_optional,
             **_oidc("KH_OIDC", "hub.oidc", hub.oidc, "kh_oidc_client_secret"),
             "KH_TRUST_ZONE": "local",
