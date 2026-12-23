@@ -54,7 +54,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p12-canary-matrix
 
-- pending
+- worker: Tests were written with the fixtures, not as failing tests first: the product code already enforced the zone.
+- retry: The worker stopped on the account usage limit and was resumed after the reset.
 
 ## p13-consumer-profile
 
