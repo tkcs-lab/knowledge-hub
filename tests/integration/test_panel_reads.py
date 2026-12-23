@@ -321,7 +321,10 @@ async def test_panel_masks_local_only_content(local_seeded, indexer_pool, tmp_pa
             assert item["metrics"]["enrichment"]["described"] == 1
             one = (await c.get(f"/api/renditions/{item['id']}")).json()
             assert CANARY not in json.dumps(one) and one["title"] == "(local only)"
-        datasets = {d["name"]: d for d in (await c.get("/api/datasets")).json()["datasets"]}
+        answer = (await c.get("/api/datasets")).json()
+        # a group marked in kh.yaml or in the database is not offered as an audience
+        assert answer["audience_options"] == ["all"]
+        datasets = {d["name"]: d for d in answer["datasets"]}
         for name in ("ds_secret", "ds_dbonly"):
             d = datasets[name]
             assert (d["title"], d["description"]) == ("(local only)", "(local only)")

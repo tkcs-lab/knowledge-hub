@@ -294,8 +294,8 @@ def test_datasets_mask_a_group_marked_only_in_kh_yaml(setup, monkeypatch):
     a, b = body["datasets"]
     assert (a["title"], a["description"], a["columns"][0]["label"]) == ("(local only)",) * 3
     assert (b["title"], b["description"], b["columns"][0]["label"]) == ("T", "D", "L")
-    # group names are company-wide (plan 128, 3.3): a local-only group stays an audience option
-    assert body["audience_options"] == ["all", "ops"]
+    # a local-only group is not offered as an audience of a public dataset
+    assert body["audience_options"] == ["all"]
 
 
 def test_rendition_keeps_picture_fingerprints_outside_local_only_groups():

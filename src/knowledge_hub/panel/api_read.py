@@ -403,9 +403,10 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
     async def datasets(request: Request) -> Response:
         config = _load(ctx)
         loaded = not isinstance(config, JSONResponse)
-        # group names are company-wide (plan 128, 3.3); only content of local-only groups is masked
-        options = [g for g in config.groups if config.is_active(g)] if loaded else []
+        # group names are company-wide (plan 128, 3.3); only content of local-only groups is masked,
+        # and a local-only group is not offered as an audience of a public dataset
         local = await masking.local_groups(ctx.pool, config) if loaded else None
+        options = [g for g in config.groups if config.is_active(g) and g not in local] if loaded else []
         rules = {
             "name_pattern": DATASET_NAME_PATTERN,
             "name_max": DATASET_NAME_MAX,
