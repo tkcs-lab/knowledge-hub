@@ -66,7 +66,7 @@ def _membership(ctx: ReviewContext) -> Any:
 
 def approver_groups(ctx: ReviewContext, email: str) -> frozenset[str]:
     """The groups served in this zone whose effective approvers include a login of ``email``."""
-    return _approver_groups(_membership(ctx), ctx.config, email, getattr(ctx, "zone", "public"))
+    return _approver_groups(_membership(ctx), ctx.config, email, ctx.zone)
 
 
 def resolve(ctx: ReviewContext, email: str, iat: int) -> Reviewer:

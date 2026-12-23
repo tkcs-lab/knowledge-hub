@@ -30,6 +30,7 @@ def test_review_wrapper_agrees():
     class Ctx:
         config = web.config
         membership = web.membership
+        zone = "public"
 
     assert review_approver_groups(Ctx(), "ann@example.test") == {"eng"}
 
