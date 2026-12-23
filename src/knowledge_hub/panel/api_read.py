@@ -296,10 +296,17 @@ def _mask_dataset(dataset: dict[str, Any], local: frozenset[str]) -> dict[str, A
     for key in ("title", "description"):
         if key in out:
             out[key] = masking.mask(out[key], audiences, local)
-    out["columns"] = [
-        {**c, "label": masking.mask(c["label"], audiences, local)} if "label" in c else c
-        for c in dataset.get("columns", [])
-    ]
+    out["columns"] = [_mask_column(c, audiences, local) for c in dataset.get("columns", [])]
+    return out
+
+
+def _mask_column(column: dict[str, Any], audiences: list[str], local: frozenset[str]) -> dict[str, Any]:
+    out = dict(column)
+    for key in ("label", "source_name"):
+        if key in out:
+            out[key] = masking.mask(out[key], audiences, local)
+    if "choices" in out:
+        out["choices"] = [masking.mask(v, audiences, local) for v in out["choices"] or []]
     return out
 
 

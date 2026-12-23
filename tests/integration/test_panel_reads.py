@@ -274,9 +274,9 @@ def local_seeded(seeded, fresh_db):
                 (f"ds_{group}", f"{CANARY} dataset", f"{CANARY} description", [group]),
             )
             conn.execute(
-                "INSERT INTO kh.columns (dataset, name, ordinal, type, label)"
-                " VALUES (%s, 'stage', 1, 'text', %s)",
-                (f"ds_{group}", f"{CANARY} label"),
+                "INSERT INTO kh.columns (dataset, name, ordinal, type, label, choices, source_name)"
+                " VALUES (%s, 'stage', 1, 'choice', %s, %s, %s)",
+                (f"ds_{group}", f"{CANARY} label", [f"{CANARY} choice"], f"{CANARY} source"),
             )
         conn.execute("INSERT INTO kh.datasets (name, title, description, audiences)"
                      " VALUES ('open_ds', 'Open dataset', 'visible', '{all}')")
@@ -326,6 +326,8 @@ async def test_panel_masks_local_only_content(local_seeded, indexer_pool, tmp_pa
             d = datasets[name]
             assert (d["title"], d["description"]) == ("(local only)", "(local only)")
             assert d["columns"][0]["label"] == "(local only)" and d["columns"][0]["name"] == "stage"
+            assert d["columns"][0]["choices"] == ["(local only)"]
+            assert d["columns"][0]["source_name"] == "(local only)"
         assert datasets["open_ds"]["title"] == "Open dataset"
         tops = (await c.get("/api/usage")).json()["top_documents"]
         assert {t["title"] for t in tops} >= {"(local only)", "Annual report"}
