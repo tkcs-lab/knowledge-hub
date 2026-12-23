@@ -266,6 +266,28 @@ def test_slow_resolution_ends_as_timeout(tmp_path: Path, stub: Stub) -> None:
         g.server_close()
 
 
+@pytest.mark.parametrize("key", ["abc\ndef", "abc\rdef", "abc def", "k\u00e9y", "a\x00b"])
+def test_key_with_unprintable_characters_is_refused(tmp_path: Path, key: str) -> None:
+    env = _env(tmp_path)
+    (tmp_path / "key").write_bytes(key.encode() + b"\n")
+    with pytest.raises(SettingsError) as exc:
+        from_env(env)
+    assert key not in str(exc.value)
+
+
+def test_header_value_error_is_a_fixed_category(tmp_path: Path, stub: Stub) -> None:
+    import dataclasses
+
+    g, url = _start(tmp_path)
+    g.settings = dataclasses.replace(g.settings, api_key="bad\nkey-value")
+    try:
+        assert _post(url) == (502, {"error": "unreachable"})
+        assert stub.requests == []
+    finally:
+        g.shutdown()
+        g.server_close()
+
+
 def test_unreachable(tmp_path: Path) -> None:
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))

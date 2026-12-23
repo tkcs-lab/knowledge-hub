@@ -192,6 +192,9 @@ def describe(settings: Settings, png: bytes, resolver: Resolver = resolve) -> di
             raise
         except TimeoutError as exc:
             raise UpstreamError("timeout") from exc
+        except ValueError:
+            # a header value the HTTP library refuses; its message holds the value, so it is dropped
+            raise UpstreamError("unreachable") from None
         except (OSError, http.client.HTTPException) as exc:
             raise UpstreamError("unreachable") from exc
         if not 200 <= resp.status < 300:
