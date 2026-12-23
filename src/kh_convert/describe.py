@@ -219,7 +219,7 @@ class Picture:
     ref: str
     page: int | None
     box: tuple[float, float, float, float] | None
-    heading: str | None
+    headings: list[str]  # the heading trail the native chunks around the picture carry
     fraction: float | None  # share of the page area, None when unknown
 
 
@@ -229,14 +229,18 @@ def _label(item: Any) -> str:
 
 
 def collect_pictures(document: Any) -> list[Picture]:
-    """Pictures in document order with their nearest preceding heading, page, box and share of the page."""
+    """Pictures in document order with heading trail, page, box and share of the page."""
     pictures: list[Picture] = []
-    heading: str | None = None
+    by_level: dict[int, str] = {}  # as the native chunker: a title is level 0, a header its own level
     for item, _level in document.iterate_items():
         label = _label(item)
         if label in ("title", "section_header"):
             text = str(getattr(item, "text", "") or "").strip()
-            heading = text or heading
+            if text:
+                level = 0 if label == "title" else int(getattr(item, "level", 1) or 1)
+                by_level[level] = text
+                for deeper in [k for k in by_level if k > level]:
+                    del by_level[deeper]
         elif label == "picture":
             page: int | None = None
             box = None
@@ -249,7 +253,8 @@ def collect_pictures(document: Any) -> list[Picture]:
                 size = getattr(document.pages.get(page), "size", None) if hasattr(document, "pages") else None
                 if size is not None and size.width > 0 and size.height > 0:
                     fraction = abs((box[2] - box[0]) * (box[1] - box[3])) / (size.width * size.height)
-            pictures.append(Picture(item, str(getattr(item, "self_ref", "")), page, box, heading, fraction))
+            trail = [by_level[k] for k in sorted(by_level)]
+            pictures.append(Picture(item, str(getattr(item, "self_ref", "")), page, box, trail, fraction))
     return pictures
 
 
@@ -292,7 +297,7 @@ def _set_description(item: Any, text: str) -> None:
 
 def _ai_chunk(pic: Picture, text: str) -> dict[str, Any]:
     marked = f"{MARKER} {text}"
-    headings = [pic.heading] if pic.heading else []
+    headings = list(pic.headings)
     boxes = [[pic.page, *pic.box]] if pic.page is not None and pic.box is not None else []
     return {
         "text": marked,

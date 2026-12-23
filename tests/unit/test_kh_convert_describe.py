@@ -76,8 +76,8 @@ class Pic:
 
 
 class Head:
-    def __init__(self, text: str, label="section_header") -> None:
-        self.label, self.text = label, text
+    def __init__(self, text: str, label="section_header", level: int = 1) -> None:
+        self.label, self.text, self.level = label, text, level
 
 
 class Doc:
@@ -643,3 +643,21 @@ def test_to_png_saves_every_common_image_mode(mode):
     PIL = pytest.importorskip("PIL.Image")
     png = describe.to_png(PIL.new(mode, (40, 20)))
     assert png.startswith(b"\x89PNG")
+
+
+def test_ai_chunk_carries_the_heading_trail_of_the_native_chunks():
+    items = [
+        Head("Doc", label="title"),
+        Head("Part", level=1),
+        Head("Old", level=2),
+        Head("Chapter", level=1),
+        Head("Section", level=2),
+        Pic(0, tag="a"),
+        Head("Next chapter", level=1),
+        Pic(1, tag="b"),
+    ]
+    _doc, r = _run(items, FakeGate(_ok("One."), _ok("Two.")))
+    ai = [c for c in r.chunks if c.get("ai")]
+    assert ai[0]["headings"] == ["Doc", "Chapter", "Section"]
+    assert ai[1]["headings"] == ["Doc", "Next chapter"]
+    assert ai[0]["embed_text"].startswith("Doc\nChapter\nSection\n")
