@@ -38,6 +38,10 @@ The system SHALL remove local-only groups from a transaction's audiences unless 
 - **WHEN** every MCP tool and REST route is called on the public instance
 - **THEN** no content, id, title or count of a local-only group appears
 
+#### Scenario: Proposal of an unserved group is not listed
+- **WHEN** a pending proposal's document group is archived or absent from the configuration
+- **THEN** it is not listed, shown or decidable by any approver
+
 #### Scenario: Hidden id looks unknown
 - **WHEN** a hidden id is requested
 - **THEN** the answer equals the answer for an unknown id
@@ -88,6 +92,10 @@ The system SHALL show each group's mark in kh.yaml and in the database on the ad
 #### Scenario: Panel masks local-only content
 - **WHEN** an administrator reads any admin list
 - **THEN** no title or description of a local-only item appears
+
+#### Scenario: Panel masks fail closed
+- **WHEN** the panel cannot load kh.yaml
+- **THEN** every dataset title, description and column label is masked
 
 ### Requirement: Local consumer profile
 The product SHALL ship a deployment profile for Open WebUI whose only network destinations are the model host and the private hub, with cloud features off.
