@@ -165,7 +165,10 @@ CREATE POLICY kh_migrator_all ON kh.document_moves FOR ALL TO kh_migrator USING 
 -- kh.move_document, from 0016: the tombstone, the retired pending revisions and the declassify audit flag.
 -- ---------------------------------------------------------------------------
 
-CREATE OR REPLACE FUNCTION kh.move_document(p_doc uuid, p_from text, p_to text) RETURNS text
+-- The caller (kh move) reads kh.yaml as well as kh.groups, so it says whether the target is local-only
+-- (p_to_local) and whether the move declassifies (p_declassify); the function adds what kh.groups says.
+CREATE FUNCTION kh.move_document(p_doc uuid, p_from text, p_to text, p_to_local boolean, p_declassify boolean)
+    RETURNS text
     LANGUAGE plpgsql VOLATILE SECURITY DEFINER
     SET search_path = kh, pg_temp
     AS $$
@@ -194,7 +197,7 @@ BEGIN
         INSERT INTO kh.index_jobs (kind, payload)
         VALUES ('index_document', jsonb_build_object('revision_id', d.published_revision));
     END IF;
-    IF EXISTS (SELECT 1 FROM kh.groups WHERE name = p_to AND local_only) THEN
+    IF p_to_local OR EXISTS (SELECT 1 FROM kh.groups WHERE name = p_to AND local_only) THEN
         INSERT INTO kh.document_moves (audience, source, source_ref) VALUES (p_from, d.source, d.source_ref)
         ON CONFLICT (audience, source, source_ref) DO UPDATE SET moved_at = now();
         UPDATE kh.document_revisions SET state = 'retired' WHERE document_id = p_doc AND state = 'pending';
@@ -203,10 +206,20 @@ BEGIN
     END IF;
     PERFORM kh.audit_put('moved', 'doc:' || p_doc, d.policy,
                          jsonb_build_object('from', p_from, 'to', p_to)
-                         || CASE WHEN EXISTS (SELECT 1 FROM kh.groups WHERE name = p_from AND local_only)
+                         || CASE WHEN p_declassify
+                                      OR EXISTS (SELECT 1 FROM kh.groups WHERE name = p_from AND local_only)
                                  THEN jsonb_build_object('declassify', true) ELSE '{}'::jsonb END);
     RETURN p_from;
 END $$;
+
+REVOKE EXECUTE ON FUNCTION kh.move_document(uuid, text, text, boolean, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION kh.move_document(uuid, text, text, boolean, boolean) TO kh_migrator;
+
+-- The three-argument form of 0016 stays for the previous release and reads kh.groups only.
+CREATE OR REPLACE FUNCTION kh.move_document(p_doc uuid, p_from text, p_to text) RETURNS text
+    LANGUAGE sql VOLATILE SECURITY DEFINER
+    SET search_path = kh, pg_temp
+    AS $$ SELECT kh.move_document(p_doc, p_from, p_to, false, false) $$;
 
 
 -- ---------------------------------------------------------------------------
