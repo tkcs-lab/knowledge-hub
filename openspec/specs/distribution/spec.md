@@ -99,7 +99,7 @@ The system SHALL run the daily maintenance on a fixed interval as a product serv
 - **THEN** it runs, sleeps for the interval and runs again until it is stopped
 
 ### Requirement: Full backup and restore
-The system SHALL back up, with the writers stopped, the whole knowledge database, every stored object and the governance configuration into one archive that records the product version, the migration head and a checksum of every member and holds no secret; it SHALL restart the writers on every path; and it SHALL restore such an archive into the product without re-feeding, refusing archives of a newer release, foreign archives and corrupted members.
+The system SHALL back up, with the writers stopped, the whole knowledge database, every stored object and the governance configuration into one archive that records the product version, the migration head and a checksum of every member and holds no secret; it SHALL accept an empty object reference only on a dataset row's search record; it SHALL restart the writers on every path; and it SHALL restore such an archive without re-feeding, refusing newer, foreign and corrupted ones.
 
 #### Scenario: Backup archive contents
 - **WHEN** a backup completes
@@ -108,6 +108,14 @@ The system SHALL back up, with the writers stopped, the whole knowledge database
 #### Scenario: Missing object fails the backup
 - **WHEN** a record, revision, open upload or rendition artifact references an object the store does not hold
 - **THEN** the backup fails and names the object and the table
+
+#### Scenario: Dataset rows do not fail the backup
+- **WHEN** a backup runs while datasets hold rows and every referenced object is stored
+- **THEN** it completes, and restoring the archive brings back the same row values and the same search records
+
+#### Scenario: Unexpected empty reference fails the backup
+- **WHEN** a record that does not belong to a dataset row, a revision or an open upload has an empty object reference
+- **THEN** the backup fails, names the table and writes no manifest
 
 #### Scenario: Writers restarted after a failure
 - **WHEN** a backup fails after it stopped the writers
@@ -126,7 +134,7 @@ The system SHALL back up, with the writers stopped, the whole knowledge database
 - **THEN** they are recreated without login and the administrator is told to recreate the logins
 
 ### Requirement: One upgrade procedure
-The system SHALL upgrade to a named newer product version by fetching its bundle, checking the configuration with the new release, taking a backup, switching releases atomically and running setup, and SHALL offer a rollback to the previous release with that backup; it SHALL refuse downgrades and a change of the database major version.
+The system SHALL upgrade to a named newer version by fetching its bundle, checking the configuration with it, taking a backup, switching releases atomically and running setup, and SHALL offer a rollback with that backup; the new release's host command SHALL upgrade 0.11.0 and 0.12.0, whose own backup refuses dataset rows, with a pre-upgrade backup it writes that names the installed release; it SHALL refuse downgrades and a change of the database major version.
 
 #### Scenario: Downgrade refused
 - **WHEN** the requested version is older than the installed one
@@ -139,6 +147,14 @@ The system SHALL upgrade to a named newer product version by fetching its bundle
 #### Scenario: Backup before the switch
 - **WHEN** an upgrade proceeds
 - **THEN** a pre-upgrade backup is complete before the release in use changes
+
+#### Scenario: Upgrade of a release whose backup refuses dataset rows
+- **WHEN** the host command of the new release upgrades an installation of 0.11.0 or 0.12.0 that holds dataset rows
+- **THEN** the pre-upgrade archive is complete and names the installed release before the release in use changes, and a rollback restores it with that release
+
+#### Scenario: The new release's host command refuses other installations
+- **WHEN** the host command of a release that is not in use is asked to upgrade an installation other than a published 0.11.0 or 0.12.0
+- **THEN** it stops before any change
 
 ### Requirement: Managed and external embedding
 The system SHALL support two embedding deployment modes chosen in the deployment configuration. In managed mode the product runs its own pinned Ollama with the pinned model. In external mode it SHALL use the configured Ollama URL and model, SHALL NOT start, pull, stop, restart or remove anything on that service, SHALL NOT require a local Ollama image, container or model volume, and SHALL pull a model onto it only when the configuration allows it. The embedding size SHALL stay 1024 in both modes.

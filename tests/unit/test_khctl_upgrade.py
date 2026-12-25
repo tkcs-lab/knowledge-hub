@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -280,7 +282,7 @@ def test_upgrade_of_an_install_with_volumes_creates_the_gate_token(installed: En
 
 
 def test_khctl_stays_short() -> None:
-    assert len(KHCTL.read_text().splitlines()) <= 640
+    assert len(KHCTL.read_text().splitlines()) <= 670
 
 
 def test_rollback_keeps_the_file_when_the_render_fails_for_another_reason(installed: Env) -> None:
@@ -375,3 +377,133 @@ def test_rollback_to_a_release_that_refuses_the_key_says_the_hub_is_detached(ins
     )
     assert (installed.home / "deployment.yaml").read_text() == "x: 1\n"
     assert not (installed.home / "generated/networks.txt").exists()
+
+
+# --- the bridge from 0.11.0 and 0.12.0 (issue 136) ---
+
+AFFECTED = ["0.11.0", "0.12.0"]
+FIXED = "0.12.1"
+REPO = "ghcr.io/tkcs-lab/knowledge-hub"
+
+
+def install_release(installed: Env, version: str, image: str | None = None) -> Env:
+    """Make ``installed`` an install of ``version`` and point ``installed.release`` at the khctl of FIXED."""
+    old = installed.home / "releases" / version
+    installed.release.rename(old)
+    (installed.home / "current").unlink()
+    (installed.home / "current").symlink_to(f"releases/{version}")
+    (old / "VERSIONS.json").write_text(
+        f'{{\n "hub_image": "{image or f"{REPO}:{version}"}",\n'
+        f' "postgres_major": 16,\n "product": "{version}"\n}}\n'
+    )
+    local = "" if version == "0.11.0" else "  knowledge-hub-local:\n    image: x\n"
+    (old / "compose.yaml").write_text(f"services:\n  knowledge-hub:\n    image: x\n{local}")
+    new = installed.home / "releases" / FIXED
+    new.mkdir()
+    shutil.copy(KHCTL, new / "khctl")
+    installed.release = new
+    installed.extra["FAKE_EXPORT_VERSION"] = FIXED
+    return installed
+
+
+@pytest.fixture(params=AFFECTED)
+def affected(installed: Env, request: pytest.FixtureRequest) -> tuple[Env, str]:
+    return install_release(installed, request.param), request.param
+
+
+@pytest.mark.parametrize("override", ["", "localhost/kh:ci"])
+def test_target_khctl_upgrades_an_affected_release(affected: tuple[Env, str], override: str) -> None:
+    env, cur = affected
+    versions_file = (env.home / "releases" / cur / "VERSIONS.json").read_text()
+    r = env.run("upgrade", FIXED, **({"KHCTL_IMAGE": override} if override else {}))
+    assert r.returncode == 0, r.stderr
+    target = override or f"{REPO}:{FIXED}"
+    assert f"upgrade: the pre-upgrade backup of {cur} is written by {target}" in r.stdout
+    calls = env.calls()
+    renders = [c for c in calls if "distribution render" in c]
+    assert f" {REPO}:{cur} distribution render" in renders[1]
+    assert "--image" not in renders[1]
+    [stop] = [c for c in calls if " stop knowledge-hub " in c]
+    assert ("knowledge-hub-local" in stop) == (cur == "0.12.0")
+    [call] = [c for c in calls if "distribution backup --dir" in c]
+    stamp = call.split("--dir /work/")[1].split()[0]
+    assert call.endswith(f"--source-versions /work/{stamp}/source-versions.json")
+    version, archive = (env.home / ".previous").read_text().splitlines()
+    assert version == cur
+    assert Path(archive).name.startswith(f"kh-{cur}-")
+    assert archive.endswith("-pre-upgrade.tar.gz")
+    with tarfile.open(archive) as tar:
+        member = tar.extractfile("./source-versions.json")
+        assert member is not None
+        assert member.read().decode() == versions_file
+    assert os.readlink(env.home / "current") == f"releases/{FIXED}"
+
+
+def _logged(env: Env, name: str) -> list[str]:
+    return [c.removeprefix(name).strip() for c in env.calls() if c.startswith(name)]
+
+
+def test_only_the_backup_step_runs_in_the_target_image(affected: tuple[Env, str]) -> None:
+    env, _ = affected
+    assert env.run("upgrade", FIXED).returncode == 0
+    assert _logged(env, "kh-image-at-backup") == [f"{REPO}:{FIXED}"]
+    assert _logged(env, "kh-image-at-dump") == [""]
+
+
+def test_a_normal_upgrade_backs_up_with_the_installed_image(installed: Env) -> None:
+    assert installed.run("upgrade", NEW).returncode == 0
+    assert _logged(installed, "kh-image-at-backup") == [""]
+    assert _logged(installed, "kh-image-at-dump") == [""]
+    assert not any("--source-versions" in c for c in installed.calls())
+
+
+def test_failed_bridge_backup_keeps_the_installed_release(affected: tuple[Env, str]) -> None:
+    env, cur = affected
+    r = env.run("upgrade", FIXED, FAKE_FAIL_MATCH="distribution backup", FAKE_LOG_RESTART="1")
+    assert r.returncode == 1
+    assert os.readlink(env.home / "current") == f"releases/{cur}"
+    assert not (env.home / ".previous").exists()
+    compose_calls = [c for c in env.calls() if c.startswith("compose ")]
+    assert compose_calls[-1].endswith("up -d --no-recreate knowledge-hub knowledge-hub-jobs")
+    assert _logged(env, "kh-image-at-restart") == [""]
+    assert not list((env.home / "backups").glob(".partial-*"))
+    assert not list((env.home / "backups").glob(".work-*"))
+    assert not (env.home / ".khctl.lock").exists()
+
+
+@pytest.mark.parametrize(
+    ("version", "image", "message"),
+    [
+        ("0.10.1", None, "the khctl of {new} upgrades only 0.11.0 and 0.12.0, and only to {new}"),
+        ("0.11.0", "localhost/kh:other", "does not describe the published release 0.11.0"),
+    ],
+)
+def test_target_khctl_refuses_other_installations(
+    installed: Env, version: str, image: str | None, message: str
+) -> None:
+    env = install_release(installed, version, image)
+    r = env.run("upgrade", FIXED)
+    assert r.returncode == 2, r.stderr
+    assert message.format(new=FIXED) in r.stderr
+    assert not any(c.startswith("pull") for c in env.calls())
+    assert os.readlink(env.home / "current") == f"releases/{version}"
+
+
+def test_rollback_after_the_bridge(affected: tuple[Env, str]) -> None:
+    env, cur = affected
+    assert env.run("upgrade", FIXED).returncode == 0
+    env.log.write_text("")
+    r = env.run("rollback", "--yes")
+    assert r.returncode == 0, r.stderr
+    assert os.readlink(env.home / "current") == f"releases/{cur}"
+    assert any("pg_restore" in c for c in env.calls())
+
+
+@pytest.mark.parametrize("version", ["0.10.1", "0.11.0"])
+def test_target_khctl_refuses_a_third_version(installed: Env, version: str) -> None:
+    env = install_release(installed, version)
+    r = env.run("upgrade", "0.13.0", FAKE_EXPORT_VERSION="0.13.0")
+    assert r.returncode == 2, r.stderr
+    assert f"upgrade: run {env.home}/khctl upgrade 0.13.0" in r.stderr
+    assert not any(c.startswith("pull") or "distribution render" in c for c in env.calls())
+    assert os.readlink(env.home / "current") == f"releases/{version}"

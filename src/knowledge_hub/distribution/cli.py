@@ -264,7 +264,8 @@ def _backup(args: argparse.Namespace) -> int:
         store = _store(settings)
     except (_NotSet, ValidationError, ValueError, OSError) as exc:
         return _init_failure(exc)
-    return backup.backup(Path(args.dir), settings, dsn, store)
+    source = Path(args.source_versions) if args.source_versions else None
+    return backup.backup(Path(args.dir), settings, dsn, store, source_versions=source)
 
 
 def _verify(args: argparse.Namespace) -> int:
@@ -343,6 +344,12 @@ def main(argv: list[str]) -> int:
     ):
         p = sub.add_parser(name, help=text)
         p.add_argument("--dir", required=True, help="the work directory (/work/<stamp>)")
+        if name == "backup":
+            p.add_argument(
+                "--source-versions",
+                metavar="FILE",
+                help="VERSIONS.json (inside --dir) of the installed release, when another release runs this",
+            )
         p.set_defaults(func=func)
     sub.add_parser("version", help="print the component versions as JSON").set_defaults(func=_version)
     try:
