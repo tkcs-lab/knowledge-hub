@@ -180,9 +180,16 @@ def test_invalid_source_versions_refused(work, capsys, content) -> None:
     assert not (directory / "manifest.json").exists()
 
 
-def test_source_versions_outside_the_work_directory_refused(work, tmp_path, capsys) -> None:
-    source = tmp_path / "source-versions.json"
-    source.write_text('{"product": "0.11.0"}')
+@pytest.mark.parametrize("how", ["elsewhere", "dot-dot", "symlink"])
+def test_source_versions_outside_the_work_directory_refused(work, tmp_path, capsys, how) -> None:
+    outside = tmp_path / "source-versions.json"
+    outside.write_text('{"product": "0.11.0"}')
+    source = outside
+    if how == "dot-dot":
+        source = work[0] / ".." / outside.name
+    elif how == "symlink":
+        source = work[0] / outside.name
+        source.symlink_to(outside)
     directory, rc = make_backup(work, source_versions=source)
     assert rc == 1
     assert "backup: --source-versions must name a file inside --dir" in capsys.readouterr().err

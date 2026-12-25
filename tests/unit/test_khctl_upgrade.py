@@ -474,7 +474,7 @@ def test_failed_bridge_backup_keeps_the_installed_release(affected: tuple[Env, s
 @pytest.mark.parametrize(
     ("version", "image", "message"),
     [
-        ("0.10.1", None, "the khctl of {new} upgrades only 0.11.0 and 0.12.0 itself"),
+        ("0.10.1", None, "the khctl of {new} upgrades only 0.11.0 and 0.12.0, and only to {new}"),
         ("0.11.0", "localhost/kh:other", "does not describe the published release 0.11.0"),
     ],
 )
@@ -497,3 +497,13 @@ def test_rollback_after_the_bridge(affected: tuple[Env, str]) -> None:
     assert r.returncode == 0, r.stderr
     assert os.readlink(env.home / "current") == f"releases/{cur}"
     assert any("pg_restore" in c for c in env.calls())
+
+
+@pytest.mark.parametrize("version", ["0.10.1", "0.11.0"])
+def test_target_khctl_refuses_a_third_version(installed: Env, version: str) -> None:
+    env = install_release(installed, version)
+    r = env.run("upgrade", "0.13.0", FAKE_EXPORT_VERSION="0.13.0")
+    assert r.returncode == 2, r.stderr
+    assert f"upgrade: run {env.home}/khctl upgrade 0.13.0" in r.stderr
+    assert not any(c.startswith("pull") or "distribution render" in c for c in env.calls())
+    assert os.readlink(env.home / "current") == f"releases/{version}"

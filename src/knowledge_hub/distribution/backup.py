@@ -23,6 +23,7 @@ CHUNK = 1 << 20
 
 # (table for the message, query); the queries are those of plan 3.9 step 4.
 # A dataset mirror record (dataset_row <> '') keeps its text in excerpt; its blob key is empty (0007).
+# The upgrade bridge of khctl runs these against the 0.11.0 and 0.12.0 schema (issue 136).
 REFERENCE_QUERIES = (
     ("kh.records", "SELECT blob_key FROM kh.records WHERE NOT (blob_key = '' AND dataset_row <> '')"),
     ("kh.document_revisions", "SELECT blob_key FROM kh.document_revisions"),
@@ -155,7 +156,7 @@ def backup(
     """
     components = versions.as_dict()
     if source_versions is not None:
-        if not source_versions.is_relative_to(dir):
+        if source_versions.is_symlink() or not source_versions.resolve().is_relative_to(dir.resolve()):
             print("backup: --source-versions must name a file inside --dir", file=sys.stderr)
             return 1
         try:
@@ -183,7 +184,7 @@ def backup(
         return 1
     members = ["db.dump", "objects.json", "config/kh.yaml", *(e["file"] for e in entries)]
     if source_versions is not None:
-        members.append(str(source_versions.relative_to(dir)))
+        members.append(str(source_versions.resolve().relative_to(dir.resolve())))
     manifest = {
         "kind": KIND,
         "format": FORMAT,

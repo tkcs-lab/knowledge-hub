@@ -522,9 +522,8 @@ cmd_restore() {
   setup_tail
 }
 
-# backup_with_target <installed> <target image>: the pre-upgrade backup of 0.11.0 and 0.12.0, whose own backup refuses
-# dataset mirror records (issue 136). Only the step `distribution backup` runs in the target image; the render, the
-# dump, the service definitions and the restarted services stay those of the installed release.
+# backup_with_target <installed> <image>: the pre-upgrade backup of 0.11.0 and 0.12.0 (issue 136). Only the step
+# `distribution backup` runs in the target image; render, dump, services and restarts stay those of the installed release.
 backup_with_target() {
   echo "upgrade: the pre-upgrade backup of $1 is written by $2"
   override="${KHCTL_IMAGE:-}"
@@ -543,8 +542,9 @@ cmd_upgrade() {
     die 2 "upgrade: $target is older than the installed $cur; downgrades go through khctl rollback"
   [ "$target" != "$cur" ] || { echo "upgrade: $target is already installed"; exit 0; }
   bridge=0
-  if [ "$(basename "$SELF_DIR")" = "$target" ]; then
-    case "$cur" in 0.11.0 | 0.12.0) bridge=1 ;; *) die 2 "upgrade: run $H/khctl upgrade $target; the khctl of $target upgrades only 0.11.0 and 0.12.0 itself" ;; esac
+  if [ "$SELF_DIR" != "$(cd -P "$H/current" && pwd)" ]; then # a khctl of a release that is not in use
+    self="$(basename "$SELF_DIR")"
+    case "$self/$cur" in "$target/0.11.0" | "$target/0.12.0") bridge=1 ;; *) die 2 "upgrade: run $H/khctl upgrade $target; the khctl of $self upgrades only 0.11.0 and 0.12.0, and only to $self" ;; esac
     [ "$(version_key "$H/current/VERSIONS.json" hub_image)" = "ghcr.io/tkcs-lab/knowledge-hub:$cur" ] ||
       die 2 "upgrade: $H/current/VERSIONS.json does not describe the published release $cur"
   fi
