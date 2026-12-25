@@ -4,6 +4,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-25
+
 ### Fixed
 
 - `khctl backup` works on an installation whose datasets hold rows (issue #136): it took the search record of a row, which has no stored object, for a missing object. Any other empty reference now fails with its own message. 0.11.0 and 0.12.0 cannot back themselves up in that state, so upgrade them with the host command of the new release: see the runbook, "Upgrade". The backup manifest gains `written_by`.
