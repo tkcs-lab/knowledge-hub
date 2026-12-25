@@ -22,8 +22,9 @@ FORMAT = 1
 CHUNK = 1 << 20
 
 # (table for the message, query); the queries are those of plan 3.9 step 4.
+# A dataset mirror record (dataset_row <> '') keeps its text in excerpt; its blob key is empty (0007).
 REFERENCE_QUERIES = (
-    ("kh.records", "SELECT blob_key FROM kh.records"),
+    ("kh.records", "SELECT blob_key FROM kh.records WHERE NOT (blob_key = '' AND dataset_row <> '')"),
     ("kh.document_revisions", "SELECT blob_key FROM kh.document_revisions"),
     (
         "kh.uploads",
@@ -119,9 +120,22 @@ def _copy_objects(store: ObjectStore, root: Path) -> list[dict[str, Any]]:
 def _missing_reference(conn: Any, keys: set[str]) -> str | None:
     for table, query in REFERENCE_QUERIES:
         for (key,) in conn.execute(query).fetchall():
+            if key == "":
+                return f"backup: {table} holds a row with an empty object key"
             if key is not None and key not in keys:
                 return f"backup: object {key} referenced by {table} is missing"
     return None
+
+
+def _source_release(path: Path) -> dict[str, Any]:
+    """The VERSIONS.json of the release that is backed up; ``ValueError`` when it is not one."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict) or not re.fullmatch(r"\d+\.\d+\.\d+", str(data.get("product", ""))):
+        raise ValueError(f"backup: {path.name} is not a release description")
+    return data
 
 
 def backup(
@@ -130,9 +144,25 @@ def backup(
     superuser_dsn: str,
     store: ObjectStore,
     *,
+    source_versions: Path | None = None,
     connect: Callable[..., Any] = psycopg.connect,
 ) -> int:
-    """Complete the work directory ``dir`` (which holds ``db.dump``) and write ``manifest.json``."""
+    """Complete the work directory ``dir`` (which holds ``db.dump``) and write ``manifest.json``.
+
+    ``source_versions`` is the VERSIONS.json (inside ``dir``) of the installed release when another
+    release runs this step (issue 136): the manifest then names the installed release and, as ``written_by``,
+    this one.
+    """
+    components = versions.as_dict()
+    if source_versions is not None:
+        if not source_versions.is_relative_to(dir):
+            print("backup: --source-versions must name a file inside --dir", file=sys.stderr)
+            return 1
+        try:
+            components = _source_release(source_versions)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 1
     dump = dir / "db.dump"
     if not dump.is_file():
         print("backup: db.dump is missing from the work directory", file=sys.stderr)
@@ -152,12 +182,15 @@ def backup(
         print("backup: kh.schema_migrations is empty", file=sys.stderr)
         return 1
     members = ["db.dump", "objects.json", "config/kh.yaml", *(e["file"] for e in entries)]
+    if source_versions is not None:
+        members.append(str(source_versions.relative_to(dir)))
     manifest = {
         "kind": KIND,
         "format": FORMAT,
-        "product_version": versions.PRODUCT,
+        "product_version": components["product"],
         "migration_head": migration_name(str(head[0][0])),
-        "components": versions.as_dict(),
+        "components": components,
+        "written_by": versions.PRODUCT,
         "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "bi_roles": bi_roles,
         "objects": len(entries),

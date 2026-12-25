@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Full backup and restore
-The system SHALL back up, with the writers stopped, the whole knowledge database, every stored object and the governance configuration into one archive that records the product version, the migration head and a checksum of every member and holds no secret; it SHALL accept an empty object reference only on the search record of a dataset row, which has no stored object; it SHALL restart the writers on every path; and it SHALL restore such an archive into the product without re-feeding, refusing archives of a newer release, foreign archives and corrupted members.
+The system SHALL back up, with the writers stopped, the whole knowledge database, every stored object and the governance configuration into one archive that records the product version, the migration head and a checksum of every member and holds no secret; it SHALL accept an empty object reference only on a dataset row's search record; it SHALL restart the writers on every path; and it SHALL restore such an archive without re-feeding, refusing newer, foreign and corrupted ones.
 
 #### Scenario: Backup archive contents
 - **WHEN** a backup completes
@@ -36,7 +36,7 @@ The system SHALL back up, with the writers stopped, the whole knowledge database
 - **THEN** they are recreated without login and the administrator is told to recreate the logins
 
 ### Requirement: One upgrade procedure
-The system SHALL upgrade to a named newer product version by fetching its bundle, checking the configuration with the new release, taking a backup, switching releases atomically and running setup, and SHALL offer a rollback to the previous release with that backup; it SHALL let the host command of the new release upgrade an installation of 0.11.0 or 0.12.0, whose own backup refuses dataset rows, with a pre-upgrade backup that the new release writes and that names the installed release; it SHALL refuse downgrades and a change of the database major version.
+The system SHALL upgrade to a named newer version by fetching its bundle, checking the configuration with it, taking a backup, switching releases atomically and running setup, and SHALL offer a rollback with that backup; the new release's host command SHALL upgrade 0.11.0 and 0.12.0, whose own backup refuses dataset rows, with a pre-upgrade backup it writes that names the installed release; it SHALL refuse downgrades and a change of the database major version.
 
 #### Scenario: Downgrade refused
 - **WHEN** the requested version is older than the installed one

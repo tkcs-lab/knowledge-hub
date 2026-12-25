@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from knowledge_hub.distribution import backup as backup_mod
-from knowledge_hub.distribution import restore
+from knowledge_hub.distribution import restore, versions
 from knowledge_hub.settings import Settings
 
 pytestmark = pytest.mark.unit
@@ -73,12 +73,19 @@ def work(tmp_path: Path) -> tuple[Path, Settings]:
     return directory, Settings(config_file=config)
 
 
-def make_backup(work: tuple[Path, Settings], **conn: object) -> tuple[Path, int]:
+TABLES = [table for table, _ in backup_mod.REFERENCE_QUERIES]
+
+
+def make_backup(
+    work: tuple[Path, Settings], source_versions: Path | None = None, **conn: object
+) -> tuple[Path, int]:
     directory, settings = work
     store = StubStore({"docs/a/rev1/x": (b"alpha", "text/markdown"), "records/b": (b"beta", "text/plain")})
     refs = {"kh.document_revisions": ["docs/a/rev1/x"], "kh.records": ["records/b"]}
     fake = FakeConn(refs, ["kh_bi_abcdefghij"], **conn)  # type: ignore[arg-type]
-    rc = backup_mod.backup(directory, settings, "dsn", store, connect=lambda *a, **k: fake)
+    rc = backup_mod.backup(
+        directory, settings, "dsn", store, source_versions=source_versions, connect=lambda *a, **k: fake
+    )
     return directory, rc
 
 
@@ -111,15 +118,74 @@ def test_manifest_lists_every_member(work) -> None:
     assert restore.verify(directory) == 0
 
 
-def test_missing_object_fails_backup(work, capsys) -> None:
+def test_records_query_exempts_only_dataset_mirrors() -> None:
+    queries = dict(backup_mod.REFERENCE_QUERIES)
+    assert queries["kh.records"] == (
+        "SELECT blob_key FROM kh.records WHERE NOT (blob_key = '' AND dataset_row <> '')"
+    )
+    assert not any("dataset_row" in q for t, q in queries.items() if t != "kh.records")
+
+
+def _backup_with_ref(work: tuple[Path, Settings], table: str, key: str) -> int:
     directory, settings = work
     store = StubStore({"records/b": (b"beta", "text/plain")})
-    fake = FakeConn({"kh.document_revisions": ["docs/gone"]}, [])
-    rc = backup_mod.backup(directory, settings, "dsn", store, connect=lambda *a, **k: fake)
+    fake = FakeConn({table: [key]}, [])
+    return backup_mod.backup(directory, settings, "dsn", store, connect=lambda *a, **k: fake)
+
+
+@pytest.mark.parametrize("table", TABLES)
+def test_empty_reference_fails_backup(work, capsys, table) -> None:
+    assert _backup_with_ref(work, table, "") == 1
+    assert f"backup: {table} holds a row with an empty object key" in capsys.readouterr().err
+    assert not (work[0] / "manifest.json").exists()
+
+
+@pytest.mark.parametrize("table", TABLES)
+def test_missing_object_fails_backup(work, capsys, table) -> None:
+    assert _backup_with_ref(work, table, "docs/gone") == 1
+    assert f"backup: object docs/gone referenced by {table} is missing" in capsys.readouterr().err
+    assert not (work[0] / "manifest.json").exists()
+
+
+def test_manifest_names_the_source_release(work) -> None:
+    source = work[0] / "source-versions.json"
+    image = "ghcr.io/tkcs-lab/knowledge-hub:0.11.0"
+    release = {"hub_image": image, "postgres_major": 16, "product": "0.11.0"}
+    source.write_text(json.dumps(release))
+    directory, rc = make_backup(work, source_versions=source)
+    assert rc == 0
+    manifest = json.loads((directory / "manifest.json").read_text())
+    assert manifest["product_version"] == "0.11.0"
+    assert manifest["components"] == release
+    assert manifest["written_by"] == versions.PRODUCT
+    assert "source-versions.json" in manifest["members"]
+    assert restore.verify(directory) == 0
+
+
+def test_manifest_without_a_source_release_names_this_one(work) -> None:
+    directory, rc = make_backup(work)
+    assert rc == 0
+    manifest = json.loads((directory / "manifest.json").read_text())
+    assert manifest["product_version"] == manifest["written_by"] == versions.PRODUCT
+
+
+@pytest.mark.parametrize("content", [None, "[]", "{}", '{"product": "x"}'])
+def test_invalid_source_versions_refused(work, capsys, content) -> None:
+    source = work[0] / "source-versions.json"
+    if content is not None:
+        source.write_text(content)
+    directory, rc = make_backup(work, source_versions=source)
     assert rc == 1
-    assert (
-        "backup: object docs/gone referenced by kh.document_revisions is missing" in capsys.readouterr().err
-    )
+    assert "backup: source-versions.json is not a release description" in capsys.readouterr().err
+    assert not (directory / "manifest.json").exists()
+
+
+def test_source_versions_outside_the_work_directory_refused(work, tmp_path, capsys) -> None:
+    source = tmp_path / "source-versions.json"
+    source.write_text('{"product": "0.11.0"}')
+    directory, rc = make_backup(work, source_versions=source)
+    assert rc == 1
+    assert "backup: --source-versions must name a file inside --dir" in capsys.readouterr().err
     assert not (directory / "manifest.json").exists()
 
 

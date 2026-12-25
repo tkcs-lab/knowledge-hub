@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import subprocess
@@ -14,8 +15,12 @@ import pytest
 from knowledge_hub.config import GroupConfig, KhConfig
 from knowledge_hub.distribution import backup as backup_mod
 from knowledge_hub.distribution import restore
+from knowledge_hub.embed.base import FakeEmbedder
+from knowledge_hub.indexer.worker import Worker
 from knowledge_hub.settings import Settings
+from tests.support.datasets import make_dataset, migrator_dsn
 from tests.support.pg import FRESH_DB, PG_BIN
+from tests.support.principals import KH_CONFIG
 from tests.support.seed import add_doc
 
 BI = ("kh_bi_abcdefabcd", "kh_bi_cdefcdefcd")
@@ -179,3 +184,128 @@ def test_restore_round_trip(seeded_db, fresh_db, settings, tmp_path) -> None:
         assert conn.execute(
             "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'kh.documents'::regclass"
         ).fetchone() == ("kh_migrator",)
+
+
+class MemoryStore:
+    def __init__(self, objects: dict[str, tuple[bytes, str]] | None = None) -> None:
+        self.objects = dict(objects or {})
+
+    def list_keys(self) -> list[str]:
+        return sorted(self.objects)
+
+    def get(self, key: str) -> tuple[bytes, str]:
+        return self.objects[key]
+
+    def put(self, key: str, data: bytes, content_type: str) -> None:
+        self.objects[key] = (data, content_type)
+
+
+SNAPSHOTS = {
+    "rows": "SELECT to_jsonb(t) FROM kh_data.deals t ORDER BY _key",
+    "mirrors": "SELECT id, title, excerpt, blob_key, source, source_ref, audience, outdated, dataset_row"
+    " FROM kh.records WHERE dataset_row <> '' ORDER BY id",
+    "chunks": "SELECT id, record_id FROM kh.chunks WHERE record_id IS NOT NULL ORDER BY id",
+    "records": "SELECT id, title, blob_key FROM kh.records WHERE dataset_row = '' ORDER BY id",
+    "revisions": "SELECT id, document_id, number, blob_key, sha256 FROM kh.document_revisions ORDER BY id",
+}
+
+
+def snapshot(dsn: str) -> dict[str, list[tuple]]:
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        return {name: conn.execute(query).fetchall() for name, query in SNAPSHOTS.items()}
+
+
+@pytest.fixture
+def mirrored(seeded_db, fresh_db, indexer_pool) -> tuple[str, MemoryStore]:
+    """Seeded data plus two indexed dataset rows and a rendition; a store holding every referenced object."""
+    make_dataset(fresh_db)
+    with psycopg.connect(migrator_dsn(fresh_db), autocommit=True) as conn:
+        # the seeded jobs of documents need a blob store, so only the jobs of the rows may run
+        conn.execute("DELETE FROM kh.index_jobs")
+        for key, name in (("k1", "Acme deal"), ("k2", "Other deal")):
+            conn.execute(
+                "INSERT INTO kh_data.deals (_key, _audience, _source_updated_at, name, stage, amount)"
+                " VALUES (%s, 'all', now(), %s, 'open', 10)",
+                (key, name),
+            )
+
+    async def index() -> None:
+        worker = Worker(
+            indexer_pool, None, FakeEmbedder(1024), KH_CONFIG, None, chunker_version=1, poll_seconds=0.05
+        )
+        while await worker.run_once():
+            pass
+
+    asyncio.run(index())
+    dsn = fresh_db.admin_dsn(FRESH_DB)
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        doc = conn.execute("SELECT id FROM kh.documents LIMIT 1").fetchone()[0]
+        conn.execute(
+            "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, artifacts)"
+            " VALUES (%s, %s, 'f', 'c', 'docling', %s)",
+            (
+                uuid.uuid4(),
+                doc,
+                json.dumps({"markdown": {"key": "docs/r/md"}, "images": [{"key": "docs/r/img"}]}),
+            ),
+        )
+        keys = {k for _t, q in backup_mod.REFERENCE_QUERIES for (k,) in conn.execute(q).fetchall()}
+    keys.discard(None)
+    assert "" not in keys
+    store = MemoryStore(
+        {k: (f"content of {k}".encode(), "text/markdown" if n % 2 else "text/plain")
+         for n, k in enumerate(sorted(keys))}
+    )
+    return dsn, store
+
+
+def test_dataset_mirrors_survive_backup_and_restore(mirrored, fresh_db, settings, tmp_path) -> None:
+    pg_dump, pg_restore = _tool("pg_dump"), _tool("pg_restore")
+    if not (pg_dump and pg_restore):
+        pytest.skip("pg tools missing")
+    dsn, store = mirrored
+    before = snapshot(dsn)
+    assert len(before["rows"]) == 2 and len(before["mirrors"]) == 2 and before["chunks"]
+    assert before["records"] and before["revisions"]
+    work = tmp_path / "work"
+    work.mkdir()
+    host = ["-h", str(fresh_db.sock), "-U", "postgres"]
+    subprocess.run([pg_dump, "-Fc", *host, "-d", FRESH_DB, "-f", str(work / "db.dump")], check=True)
+    assert backup_mod.backup(work, settings, dsn, store) == 0
+    assert restore.verify(work) == 0
+    assert restore.prepare(work, settings, CONFIG, fresh_db.admin_dsn()) == 0
+    subprocess.run(
+        [pg_restore, "--exit-on-error", "--single-transaction", *host, "-d", FRESH_DB, str(work / "db.dump")],
+        check=True,
+    )
+    restored = MemoryStore()
+    assert restore.restore_objects(work, restored) == 0
+    assert snapshot(dsn) == before
+    assert restored.objects == store.objects
+
+
+def test_missing_object_next_to_mirrors_fails(mirrored, settings, tmp_path, capsys) -> None:
+    dsn, store = mirrored
+    gone = next(k for k in store.list_keys() if k.startswith("records/"))
+    del store.objects[gone]
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "db.dump").write_bytes(b"d")
+    assert backup_mod.backup(work, settings, dsn, store) == 1
+    assert f"backup: object {gone} referenced by kh.records is missing" in capsys.readouterr().err
+    assert not (work / "manifest.json").exists()
+
+
+def test_empty_key_outside_mirrors_fails(mirrored, settings, tmp_path, capsys) -> None:
+    dsn, store = mirrored
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(
+            "UPDATE kh.records SET blob_key = ''"
+            " WHERE id = (SELECT id FROM kh.records WHERE dataset_row = '' LIMIT 1)"
+        )
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "db.dump").write_bytes(b"d")
+    assert backup_mod.backup(work, settings, dsn, store) == 1
+    assert "backup: kh.records holds a row with an empty object key" in capsys.readouterr().err
+    assert not (work / "manifest.json").exists()

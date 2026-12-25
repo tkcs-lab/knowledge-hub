@@ -1,7 +1,8 @@
 """Talks to the hub of the CI distribution job over MCP (streamable HTTP, bearer key from a file).
 
-usage: ci_distribution_check.py (ingest|search) KEYFILE [URL]
-`search` exits 1 unless a hit is the record `ingest` wrote (matched by title; hits carry no source_ref).
+usage: ci_distribution_check.py (ingest|rows|document|search|search-row|search-document) KEYFILE [URL]
+`ingest`, `rows` and `document` write a record, two rows of the dataset `deals` and a document. A search mode
+exits 1 unless a hit is what the matching write mode wrote (matched by title; hits carry no source_ref).
 """
 from __future__ import annotations
 
@@ -16,6 +17,32 @@ from mcp.client.streamable_http import streamable_http_client
 
 TITLE = "ci-1 distribution check"
 BODY = "The distribution pipeline marker zanzibar survives backup and restore."
+ROW_TITLE = "Quagga deal"
+DOC_TITLE = "Distribution upgrade note"
+SEARCHES = {
+    "search": ("zanzibar", TITLE),
+    "search-row": ("quagga", ROW_TITLE),
+    "search-document": ("okapi", DOC_TITLE),
+}
+WRITES: dict[str, tuple[str, dict[str, Any]]] = {
+    "ingest": ("ingest_record", {
+        "source": "ci", "source_ref": "ci-1", "title": TITLE, "body": BODY,
+        "audience": "all", "occurred_at": "2026-01-01T00:00:00+00:00",
+    }),
+    "rows": ("upsert_rows", {
+        "dataset": "deals", "audience": "all",
+        "rows": json.dumps([
+            {"key": "k1", "source_updated_at": "2026-01-01T00:00:00+00:00",
+             "fields": {"name": ROW_TITLE, "amount": 12.5}},
+            {"key": "k2", "source_updated_at": "2026-01-02T00:00:00+00:00",
+             "fields": {"name": "Second deal", "amount": None}},
+        ]),
+    }),
+    "document": ("sync_document", {
+        "source": "ci-docs", "source_ref": "note.md", "title": DOC_TITLE,
+        "body": "# Note\n\nThe okapi paragraph survives the upgrade and the rollback.\n",
+    }),
+}
 
 
 def _payload(result: Any) -> dict[str, Any]:
@@ -32,29 +59,27 @@ async def run(mode: str, key: str, url: str) -> int:
         async with streamable_http_client(url, http_client=http) as (read, write, *_):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                if mode == "ingest":
-                    args = {
-                        "source": "ci", "source_ref": "ci-1", "title": TITLE, "body": BODY,
-                        "audience": "all", "occurred_at": "2026-01-01T00:00:00+00:00",
-                    }
-                    out = _payload(await session.call_tool("ingest_record", args))
-                    print("ingest:", out.get("id"), "existed" if out.get("existed") else "new")
+                if mode in WRITES:
+                    tool, args = WRITES[mode]
+                    out = _payload(await session.call_tool(tool, args))
+                    print(f"{mode}:", out.get("id") or json.dumps(out))
                     return 0
+                query, title = SEARCHES[mode]
                 hits: list[dict[str, Any]] = []
                 for _ in range(24):  # the hub's worker embeds a new record asynchronously
-                    found = await session.call_tool("search", {"query": "zanzibar", "audience": "all"})
+                    found = await session.call_tool("search", {"query": query, "audience": "all"})
                     out = _payload(found)
                     hits = out.get("hits", [])
-                    if any(h.get("title") == TITLE for h in hits):
-                        print(f"search: ok ({len(hits)} hits)")
+                    if any(h.get("title") == title for h in hits):
+                        print(f"{mode}: ok ({len(hits)} hits)")
                         return 0
                     await asyncio.sleep(5)
-                print(f"search: no hit titled {TITLE!r} among {len(hits)} hits", file=sys.stderr)
+                print(f"{mode}: no hit titled {title!r} among {len(hits)} hits", file=sys.stderr)
                 return 1
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) not in (3, 4) or argv[1] not in ("ingest", "search"):
+    if len(argv) not in (3, 4) or argv[1] not in (*WRITES, *SEARCHES):
         print(__doc__, file=sys.stderr)
         return 2
     with open(argv[2], encoding="utf-8") as fh:

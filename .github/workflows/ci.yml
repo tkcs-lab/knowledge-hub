@@ -194,6 +194,41 @@ jobs:
           set -euo pipefail
           bash scripts/ci_distribution.sh
 
+  distribution-upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: |
+          set -euo pipefail
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e ".[dev]"
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upgrade the published 0.11.0 with dataset rows to this tree and roll back
+        run: |
+          set -euo pipefail
+          bash scripts/ci_distribution_upgrade.sh
+
   distribution-external:
     runs-on: ubuntu-24.04
     timeout-minutes: 60

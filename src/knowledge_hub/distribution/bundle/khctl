@@ -296,6 +296,7 @@ write_example() {
 }
 
 DECLASSIFY=""
+BACKUP_IMAGE="" # set by backup_with_target only, never taken from the caller's environment
 # setup_tail: steps 9 to 12 of setup (bootstrap, migrations and governance, start, status).
 setup_tail() {
   init_run bootstrap </dev/null
@@ -396,7 +397,13 @@ writers() {
   echo "$w knowledge-hub-jobs"
 }
 
-stop_writers() { compose stop knowledge-hub knowledge-hub-local knowledge-hub-panel knowledge-hub-directory knowledge-hub-jobs; }
+# stop_writers: the compose file in use can be of a release without the local instance (backup_with_target, below).
+stop_writers() {
+  l=""
+  ! grep -q '^  knowledge-hub-local:' "$H/current/compose.yaml" || l="knowledge-hub-local"
+  # shellcheck disable=SC2086
+  compose stop knowledge-hub $l knowledge-hub-panel knowledge-hub-directory knowledge-hub-jobs
+}
 
 # make_work <stamp>: the work directory backups/.work-<stamp>, owned by the hub user.
 make_work() {
@@ -408,8 +415,8 @@ make_work() {
 
 # work_run <stamp> <command> [args]: kh-init distribution <command> --dir /work/<stamp> with the work directory mounted.
 work_run() {
-  stamp="$1"; shift
-  compose run --rm -T -v "$WORK:/work/$stamp" kh-init distribution "$1" --dir "/work/$stamp" </dev/null
+  stamp="$1"; c="$2"; shift 2
+  compose run --rm -T -v "$WORK:/work/$stamp" kh-init distribution "$c" --dir "/work/$stamp" "$@" </dev/null
 }
 
 # prune_backups: keeps the KH_BACKUP_KEEP newest regular archives; pre-upgrade archives stay.
@@ -438,7 +445,14 @@ do_backup() {
   make_work "$stamp"
   compose exec -T postgres pg_dump -Fc -U postgres -d kh >"$WORK/db.dump" </dev/null
   $CHOWN "$HUB_UID:$HUB_UID" "$WORK/db.dump"
-  work_run "$stamp" backup
+  if [ -n "${BACKUP_IMAGE:-}" ]; then
+    cat "$H/current/VERSIONS.json" >"$WORK/source-versions.json"
+    $CHOWN "$HUB_UID:$HUB_UID" "$WORK/source-versions.json"
+    # a subshell: in dash a prefix assignment on a function call would still be exported in the EXIT trap
+    (export KH_IMAGE="$BACKUP_IMAGE"; work_run "$stamp" backup --source-versions "/work/$stamp/source-versions.json")
+  else
+    work_run "$stamp" backup
+  fi
   mkdir "$WORK/reference"
   cp "$H/deployment.yaml" "$WORK/reference/deployment.yaml"
   PARTIAL="$H/backups/.partial-$name.tar.gz"
@@ -508,6 +522,17 @@ cmd_restore() {
   setup_tail
 }
 
+# backup_with_target <installed> <target image>: the pre-upgrade backup of 0.11.0 and 0.12.0, whose own backup refuses
+# dataset mirror records (issue 136). Only the step `distribution backup` runs in the target image; the render, the
+# dump, the service definitions and the restarted services stay those of the installed release.
+backup_with_target() {
+  echo "upgrade: the pre-upgrade backup of $1 is written by $2"
+  override="${KHCTL_IMAGE:-}"
+  KHCTL_IMAGE="" UPGRADE_IMAGE="ghcr.io/tkcs-lab/knowledge-hub:$1" BACKUP_IMAGE="$2"
+  do_backup -pre-upgrade
+  KHCTL_IMAGE="$override" UPGRADE_IMAGE="" BACKUP_IMAGE=""
+}
+
 cmd_upgrade() {
   target="${1:-}"
   printf '%s\n' "$target" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die 2 "khctl: $target is not a version"
@@ -517,6 +542,12 @@ cmd_upgrade() {
   [ "$(printf '%s\n%s\n' "$cur" "$target" | sort -t. -k1,1n -k2,2n -k3,3n | sed -n 1p)" = "$cur" ] ||
     die 2 "upgrade: $target is older than the installed $cur; downgrades go through khctl rollback"
   [ "$target" != "$cur" ] || { echo "upgrade: $target is already installed"; exit 0; }
+  bridge=0
+  if [ "$(basename "$SELF_DIR")" = "$target" ]; then
+    case "$cur" in 0.11.0 | 0.12.0) bridge=1 ;; *) die 2 "upgrade: run $H/khctl upgrade $target; the khctl of $target upgrades only 0.11.0 and 0.12.0 itself" ;; esac
+    [ "$(version_key "$H/current/VERSIONS.json" hub_image)" = "ghcr.io/tkcs-lab/knowledge-hub:$cur" ] ||
+      die 2 "upgrade: $H/current/VERSIONS.json does not describe the published release $cur"
+  fi
   UPGRADE_IMAGE="${KHCTL_IMAGE:-ghcr.io/tkcs-lab/knowledge-hub:$target}"
   NEW_REL="$H/releases/.new-$target"
   rm -rf "$NEW_REL"
@@ -540,8 +571,9 @@ cmd_upgrade() {
   embedding_managed || KH_IMAGE="$UPGRADE_IMAGE" embed_check ||
     die 1 "upgrade: the external embedding service is not ready for $target; see the line above"
   rm -rf "$H/releases/$target"; mv "$NEW_REL/releases/$target" "$H/releases/$target"; mv "$NEW_REL/khctl" "$H/khctl"
-  rm -rf "$NEW_REL" "$H/generated.check"; UPGRADE_IMAGE=""
-  do_backup -pre-upgrade
+  rm -rf "$NEW_REL" "$H/generated.check"
+  img="$UPGRADE_IMAGE"; UPGRADE_IMAGE=""
+  if [ "$bridge" = 1 ]; then backup_with_target "$cur" "$img"; else do_backup -pre-upgrade; fi
   printf '%s\n%s\n' "$cur" "$H/backups/$name.tar.gz" >"$H/.previous"
   ln -s "releases/$target" "$H/current.new"; mv -T "$H/current.new" "$H/current"
   unlock; export KHCTL_HOME="$H"

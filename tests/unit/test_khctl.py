@@ -31,6 +31,7 @@ class Env:
         for name in ("deployment.example.yaml", "kh.example.yaml"):
             (self.release / name).write_text("x: 1\n")
         (self.release / "VERSIONS.json").write_text('{\n "postgres_major": 16,\n "product": "1.2.3"\n}\n')
+        (self.release / "compose.yaml").write_text("services:\n  knowledge-hub-local:\n    image: x\n")
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
         shutil.copy(FAKE_DOCKER, self.bin / "docker")

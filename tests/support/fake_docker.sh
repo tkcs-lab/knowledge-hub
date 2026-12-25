@@ -5,6 +5,7 @@
 # FAKE_PG_DUMP_EXIT (exit code of pg_dump, default 0), FAKE_RENDER_EXIT (exit code of distribution render, default 0),
 # FAKE_OLLAMA_PULL (KH_OLLAMA_PULL in the rendered embed.env, default false), FAKE_EXPORT_VERSION, FAKE_PG_MAJOR (default 16), FAKE_CONVERTER_FINGERPRINT (adds converter_fingerprint to the exported VERSIONS.json) and FAKE_KHCTL_SRC (the khctl copied into the export) for
 # `distribution export`; pg_dump and pull log the target of $KHCTL_HOME/current.
+# FAKE_LOG_RESTART (log the KH_IMAGE of `up -d --no-recreate`; off so that it stays the last logged line).
 # FAKE_NETWORKS (`name:internal[:project]` words that `docker network inspect` knows; internal is true or false) and
 # FAKE_HUB_NETWORKS (network names, space separated; the render then writes compose.networks.yaml and networks.txt).
 # FAKE_NETWORK_REPORT_NAME (the .Name `docker network inspect` prints instead of the asked one, as an ID prefix match does).
@@ -96,6 +97,7 @@ case "$1" in
       " compose version --short ") echo "2.29.0" ;;
       *" exec -T postgres pg_dump "*)
         echo "current-at-dump $(readlink "$KHCTL_HOME/current")" >>"$FAKE_DOCKER_LOG"
+        echo "kh-image-at-dump ${KH_IMAGE:-}" >>"$FAKE_DOCKER_LOG"
         [ "${FAKE_PG_DUMP_EXIT:-0}" = 0 ] || exit "$FAKE_PG_DUMP_EXIT"
         echo dump
         ;;
@@ -103,10 +105,13 @@ case "$1" in
         echo "current-at-compose-pull $(readlink "$KHCTL_HOME/current")" >>"$FAKE_DOCKER_LOG"
         ;;
       *" distribution backup --dir "*)
-        for last; do :; done
+        echo "kh-image-at-backup ${KH_IMAGE:-}" >>"$FAKE_DOCKER_LOG"
         for w in "$@"; do case "$w" in /*:/work/*) work="${w%%:*}" ;; esac; done
         mkdir -p "$work/config"
         echo "x: 1" >"$work/config/kh.yaml"
+        ;;
+      *" up -d --no-recreate "*)
+        [ -z "${FAKE_LOG_RESTART:-}" ] || echo "kh-image-at-restart ${KH_IMAGE:-}" >>"$FAKE_DOCKER_LOG"
         ;;
       *" exec -T postgres pg_restore "*)
         cat >/dev/null

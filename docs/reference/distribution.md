@@ -66,7 +66,7 @@ The internal commands of the product, dispatched like `kh setup`; `khctl` runs t
 | `kh distribution bootstrap` | `kh-init` | Creates the Garage layout, the key and the bucket `kh-blobs`; repeatable. |
 | `kh distribution setup [--only postgres] [--declassify GROUP]` | `kh-init` | The `kh setup apply` steps as the PostgreSQL superuser. |
 | `kh distribution status [--json]` | `kh-init`, `docker compose ps --all --format json` on stdin | One line per check (`embedding-external` takes its result from `KH_EMBED_CHECK_RESULT`), `ok\|warn\|fail <check>: <detail>`; exit 1 when any is `fail`. |
-| `kh distribution backup --dir D`, `verify --dir D`, `restore-prepare --dir D`, `restore-objects --dir D` | `kh-init` | The steps of `khctl backup` and `khctl restore` that need the database and the object store. |
+| `kh distribution backup --dir D [--source-versions FILE]`, `verify --dir D`, `restore-prepare --dir D`, `restore-objects --dir D` | `kh-init` | The steps of `khctl backup` and `khctl restore` that need the database and the object store. With `--source-versions` (the `VERSIONS.json` of the installed release, inside D) the manifest names that release; `written_by` is the release that ran the step. |
 
 ## khctl
 
@@ -82,7 +82,7 @@ The host command, POSIX `sh`, root only (`khctl: run as root (sudo)`). Its home 
 | `khctl backup [--pre-upgrade]` | A full archive into `backups/`; stops the writers meanwhile. |
 | `khctl restore <archive> --yes` | Replace the database, the objects and `config/kh.yaml` with the archive. Without `--yes`: exit 2. |
 | `khctl reset --yes` | `down -v`: remove every volume; `secrets/`, `config/`, `deployment.yaml` and `backups/` stay. |
-| `khctl upgrade <X.Y.Z>` | Pull, check, take a pre-upgrade backup, switch `current`, run setup. |
+| `khctl upgrade <X.Y.Z>` | Pull, check, take a pre-upgrade backup, switch `current`, run setup. Run as `releases/<X.Y.Z>/khctl` it upgrades 0.11.0 and 0.12.0 with a backup written by the new release (see the [runbook](../guides/runbook.md), "Upgrade"). |
 | `khctl rollback --yes` | Switch back to the previous release and restore its pre-upgrade backup. |
 | `khctl version` / `help` | The installed release and its component versions (the keys of `kh distribution version`, with `converter_fingerprint` and `source_commit`) / the usage. |
 
