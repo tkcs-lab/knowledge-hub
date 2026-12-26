@@ -350,3 +350,24 @@ def test_the_last_two_code_points_of_a_plane_are_not_unreadable_signs():
     # U+10FFFE and U+10FFFF are noncharacters, outside the private-use range of the design (ends at U+10FFFD)
     assert measure("a\U0010fffe\U0010ffffb " * 100, []).metrics["private_use_chars"] == 0
     assert measure("a\U0010fffdb " * 100, []).metrics["private_use_chars"] > 0
+
+
+def _ai_description(text: str) -> str:
+    return f"[AI-generated picture description, unverified] {text} [end of AI description]"
+
+
+def test_unreadable_signs_in_an_ai_description_in_the_markdown_only_hold():
+    # the description is all damage: a native block this bad would fail the document
+    markdown = CLEAN + "\n\n" + _ai_description(line(400, 0)) + "\n\n" + CLEAN
+    got = measure(markdown, [])
+    assert got.verdict == "held"
+    assert got.metrics["replacement_chars"] == 0  # the AI text is not counted as the document's own
+
+
+def test_a_clean_ai_description_in_the_markdown_is_ok():
+    assert measure(CLEAN + "\n\n" + _ai_description("a chart of sales"), []).verdict == "ok"
+
+
+def test_damage_next_to_an_ai_description_still_fails_the_document():
+    markdown = CLEAN + "\n\n" + line(400, 0) + "\n\n" + _ai_description("a chart of sales")
+    assert measure(markdown, []).verdict == "failed"
