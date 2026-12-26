@@ -303,3 +303,33 @@ def test_the_metrics_hold_no_text():
         "gate", "replacement_chars", "private_use_chars", "share",
         "affected_chunks", "affected_page_count", "affected_pages",
     }
+
+
+def _bullets(prefix: int, *, later_line: bool) -> int:
+    """Private-use characters counted in 60 lines whose bullet sits ``prefix`` blanks into its line."""
+    row = " " * prefix + "\uf0b7 item"
+    head = "intro line\n" if later_line else ""
+    return measure(head + "\n".join([row] * 60), []).metrics["private_use_chars"]
+
+
+@pytest.mark.parametrize("later_line", [False, True])
+def test_bullet_prefix_limit_at_and_beyond_200(later_line):
+    assert _bullets(199, later_line=later_line) == 0
+    assert _bullets(200, later_line=later_line) == 0
+    assert _bullets(201, later_line=later_line) == 60
+    assert _bullets(1000, later_line=later_line) == 60
+
+
+def test_a_bullet_on_the_first_line_stays_a_bullet():
+    got = measure("\uf0b7 first", [])
+    assert got.metrics["private_use_chars"] == 0
+
+
+def test_one_very_long_line_is_measured_in_linear_time():
+    import time
+
+    text = "\ufffd " * 200_000
+    began = time.perf_counter()
+    got = measure(text, [chunk(text, page=1)])
+    assert time.perf_counter() - began < 1.0
+    assert got.verdict == "failed"

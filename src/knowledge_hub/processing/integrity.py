@@ -66,9 +66,14 @@ def _bullet(text: str, i: int) -> bool:
     for c in (prev, nxt):
         if not (c.isspace() or c == "|"):
             return False
-    start = text.rfind("\n", 0, i) + 1
-    if i - start > _BULLET_PREFIX:
-        return False
+    # look back only as far as a bullet's prefix can reach: linear on a text of one long line
+    newline = text.rfind("\n", max(0, i - _BULLET_PREFIX - 1), i)
+    if newline < 0:
+        if i > _BULLET_PREFIX:  # no line start within reach
+            return False
+        start = 0  # the window reached the start of the text: this is the first line
+    else:
+        start = newline + 1
     return all(c.isspace() or c in _BULLET_OK for c in text[start:i])
 
 
