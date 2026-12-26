@@ -700,6 +700,13 @@ export interface components {
         };
         /** ExtractionState */
         ExtractionState: {
+            /**
+             * Figures
+             * @default null
+             */
+            figures: {
+                [key: string]: unknown;
+            } | null;
             /** Reasons */
             reasons: string[];
             /** Rendition */

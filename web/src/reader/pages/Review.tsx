@@ -14,6 +14,7 @@ import { DecisionForm } from "../components/DecisionForm";
 import { DiffView } from "../components/DiffView";
 import { MarkdownView } from "../components/MarkdownView";
 import { reasonText } from "../components/reasons";
+import { TextFigures } from "../components/TextFigures";
 
 export default function Review() {
   const { rev = "" } = useParams();
@@ -114,6 +115,7 @@ export default function Review() {
               {reasonText(reason)}
             </Text>
           ))}
+          <TextFigures metrics={r.extraction.figures} />
         </Stack>
       ) : null}
 

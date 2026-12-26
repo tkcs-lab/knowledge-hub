@@ -66,7 +66,7 @@ export function reviewDetail(rev: string): ReviewDetail | undefined {
       ],
     },
     extraction: degraded
-      ? { rendition: "55555555-5555-4555-8555-555555555555", state: "degraded", reasons: ["table lost"] }
+      ? { rendition: "55555555-5555-4555-8555-555555555555", state: "degraded", reasons: ["table lost"], figures: null }
       : null,
   };
 }

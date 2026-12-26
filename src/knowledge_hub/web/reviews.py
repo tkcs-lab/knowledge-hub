@@ -54,6 +54,13 @@ def _extraction(e: service.Extraction | None) -> dict[str, Any] | None:
     return None if e is None else {"rendition": e.rendition, "state": e.state, "reasons": list(e.reasons)}
 
 
+def _detail_extraction(e: service.Extraction | None) -> dict[str, Any] | None:
+    out = _extraction(e)
+    if out is not None and e is not None:
+        out["figures"] = e.figures
+    return out
+
+
 def _row(item: service.ReviewItem) -> dict[str, Any]:
     return {
         "revision": item.revision,
@@ -104,7 +111,7 @@ def _detail(p: service.ReviewProposal) -> dict[str, Any]:
             "lines": [{"kind": ln.kind, "text": ln.text} for ln in p.diff.lines],
             "truncated": p.diff.truncated,
         },
-        "extraction": _extraction(p.extraction),
+        "extraction": _detail_extraction(p.extraction),
         "decisions": list(p.decisions),
         "authorities": list(p.authorities),
         "digest": p.digest,

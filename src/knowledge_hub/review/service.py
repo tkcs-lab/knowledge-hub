@@ -93,11 +93,15 @@ class ExtractionUnusable(ReviewError):
 # --- data --------------------------------------------------------------------------------------------
 
 
+_FIGURE_KEYS = ("text_integrity", "text_repair", "converter_document_chars")
+
+
 @dataclass(frozen=True)
 class Extraction:
     rendition: str
     state: str
     reasons: tuple[str, ...]
+    figures: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -392,7 +396,11 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
         reason_list = tuple(str(r) for r in reasons) if isinstance(reasons, (list, tuple)) else ()
         if unchecked and "not_checked" not in reason_list:
             reason_list += ("not_checked",)
-        extraction = Extraction(str(p.get("rendition") or ""), state or "queued", reason_list)
+        metrics = (p.get("quality") or {}).get("metrics") or {}
+        found = {k: metrics[k] for k in _FIGURE_KEYS if isinstance(metrics, dict) and k in metrics}
+        extraction = Extraction(
+            str(p.get("rendition") or ""), state or "queued", reason_list, figures=found or None
+        )
     # A pending proposal whose extraction still runs cannot be decided; a decided one has nothing to decide.
     running = state in ("queued", "running")
     pending = view.get("state") == "pending" and not running

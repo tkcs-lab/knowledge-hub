@@ -74,7 +74,8 @@ class Rig:
                                 (json.dumps(doc), json.dumps(rev))).fetchone()[0]
 
     async def submit_pdf(
-        self, data: bytes, markdown: str, state: str, checked: bool = True
+        self, data: bytes, markdown: str, state: str, checked: bool = True,
+        metrics: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """A pending PDF revision of ``hr`` with a finished rendition; adds ``rendition`` to the answer."""
         with self.admin() as conn:
@@ -104,7 +105,7 @@ class Rig:
                 " artifacts) VALUES (%s, %s, %s, %s, 'docling', %s, %s, %s)",
                 (rid, doc_id, sha(data), uuid.uuid4().hex, state,
                  json.dumps({"reasons": ["little_text"] if state == "degraded" else [],
-                             "metrics": {"text_integrity": {"gate": 1}} if checked else {}}),
+                             "metrics": (metrics or {"text_integrity": {"gate": 1}}) if checked else {}}),
                  json.dumps(art)))
         return {**pending, "rendition": rid}
 
@@ -401,6 +402,20 @@ async def test_reject_and_changes_store_audit(rig):
     assert (await client.get("/api/v1/reviews")).json() == {"items": []}
 
 
+async def test_detail_carries_only_the_three_figure_keys(rig):
+    figures = {
+        "text_integrity": {"by_text": {"markdown": {"replacement_chars": 2, "private_use_chars": 0}},
+                           "unreadable_pages": [3]},
+        "text_repair": {"symbols": 1, "hyphens": 0, "soft_hyphens": 0},
+    }
+    metrics = {**figures, "converter_document_chars": {"replacement_chars": 0, "private_use_chars": 4},
+               "other_metric": {"x": 1}}
+    pending = await rig.submit_pdf(b"%PDF-1.7 figs", "Figures", "degraded", metrics=metrics)
+    d = await detail(rig.client(), pending["revision_id"])
+    assert d["extraction"]["figures"] == {
+        **figures, "converter_document_chars": {"replacement_chars": 0, "private_use_chars": 4}}
+
+
 async def test_accept_degraded_publishes_with_rendition(rig):
     data = b"%PDF-1.7 thin"
     pending = await rig.submit_pdf(data, "Thin text", "degraded")
@@ -408,7 +423,8 @@ async def test_accept_degraded_publishes_with_rendition(rig):
     client = rig.client()
     d = await detail(client, rev)
     assert d["decisions"] == ["accept_degraded", "reject", "changes"]
-    assert d["extraction"] == {"rendition": rendition, "state": "degraded", "reasons": ["little_text"]}
+    assert d["extraction"] == {"rendition": rendition, "state": "degraded", "reasons": ["little_text"],
+                               "figures": {"text_integrity": {"gate": 1}}}
     body = {"decision": "accept_degraded", "digest": d["digest"], "rendition": rendition,
             "authority": None, "note": ""}
     refused = await decide(client, rev, {**body, "decision": "approve"})
