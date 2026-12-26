@@ -30,6 +30,13 @@ HEADING_HELD = 3  # a heading never fails
 PAGE_LIST_LIMIT = 20
 
 _UNREADABLE = re.compile("[\ufffd\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
+# The markers around an AI picture description in the Markdown (kh_convert/describe.py MARKER, END_MARKER).
+_AI_SPAN = re.compile(
+    re.escape("[AI-generated picture description, unverified]")
+    + r".*?"
+    + re.escape("[end of AI description]"),
+    re.DOTALL,
+)
 _BLANK_LINE = re.compile(r"\n[ \t\r\f\v]*\n")
 _BULLET_PREFIX = 200  # a bullet or icon sits at the start of its line, not far into it
 _BULLET_OK = frozenset("|-*#")
@@ -171,11 +178,16 @@ def measure(markdown: str, chunks: list[dict[str, Any]]) -> Integrity:
             "gate": GATE, "replacement_chars": 0, "private_use_chars": 0, "share": 0.0,
             "affected_chunks": 0, "affected_page_count": 0, "affected_pages": [],
         })
-    md = _count(markdown)
+    # AI text is no statement of the document: it is judged on its own and can only hold
+    native_markdown = _AI_SPAN.sub(" ", markdown)
+    md = _count(native_markdown)
     verdict = _verdict(md, DOCUMENT_FAILED, DOCUMENT_HELD, DOCUMENT_HELD_INSIDE)
     if md.total:
-        for block in _BLANK_LINE.split(markdown):
+        for block in _BLANK_LINE.split(native_markdown):
             verdict = _worst(verdict, _verdict(_count(block), BLOCK_FAILED, BLOCK_HELD))
+    for span in _AI_SPAN.findall(markdown):
+        if _verdict(_count(span), BLOCK_FAILED, BLOCK_HELD) != "ok":
+            verdict = _worst(verdict, "held")
 
     native_counts: list[_Count] = []
     pages: dict[int, list[_Count]] = {}
