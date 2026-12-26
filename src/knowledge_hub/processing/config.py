@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from knowledge_hub.processing.formats import PPTX
+from knowledge_hub.processing.integrity import GATE
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,6 @@ def effective_info(
 
 
 def config_hash(cfg: ProcessingConfig, info: dict) -> str:
-    payload = {"config": asdict(cfg), "converter": info}
+    payload = {"config": asdict(cfg), "converter": info, "quality_gate": GATE}
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()

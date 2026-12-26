@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 from pydantic import ValidationError
 
@@ -17,8 +19,31 @@ class ConverterRejected(Exception):
     """HTTP 3xx or 4xx (not 429), or an invalid or oversize answer: the rendition fails."""
 
 
+class ConverterBadEncoding(ConverterRejected):
+    """The answer is not valid UTF-8 or its text cannot be encoded: the rendition fails with
+    ``invalid_encoding``. The message never holds a part of the body."""
+
+
 class ConverterTimeout(Exception):
     """The conversion did not answer in time: the rendition fails with ``timeout_total``."""
+
+
+def _bad_encoding(body: bytes) -> bool:
+    """True when the body is not valid UTF-8, or is JSON whose text cannot be encoded as UTF-8 (a lone
+    surrogate)."""
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return False
+    try:
+        json.dumps(parsed, ensure_ascii=False).encode("utf-8")
+    except (UnicodeEncodeError, RecursionError):
+        return True
+    return False
 
 
 class ConverterClient:
@@ -60,6 +85,8 @@ class ConverterClient:
         try:
             return ConvertResponse.model_validate_json(body)
         except ValidationError as exc:
+            if _bad_encoding(body):
+                raise ConverterBadEncoding("invalid text encoding in convert answer") from exc
             raise ConverterRejected("invalid convert answer") from exc
 
     async def _request(

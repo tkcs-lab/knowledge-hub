@@ -2,12 +2,19 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from knowledge_hub.processing.quality import assess, enrichment_incomplete
+from knowledge_hub.processing.integrity import Integrity
+from knowledge_hub.processing.quality import assess as _assess
+from knowledge_hub.processing.quality import enrichment_incomplete
 
 pytestmark = pytest.mark.unit
 
+OK = Integrity("ok", {"gate": 1})
 PDF = "application/pdf"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def assess(resp, content_type, integrity=OK):
+    return _assess(resp, content_type, integrity=integrity)
 
 
 @dataclass
@@ -177,3 +184,49 @@ def test_enrichment_incomplete_is_not_raised_when_nothing_was_lost_or_not_failed
     assert enrichment_incomplete(q, None, ["a" * 64]) is q
     degraded = assess(Resp(stats=Stats(chars=10)), PDF)
     assert enrichment_incomplete(degraded, failed, ["a" * 64]) is degraded
+
+
+# --- text integrity (plan 142) ---
+
+
+def test_failed_integrity_fails_the_rendition_with_unreadable_text():
+    verdict = Integrity("failed", {"gate": 1, "share": 0.6084})
+    q = assess(Resp(), PDF, integrity=verdict)
+    assert (q.state, q.reasons) == ("failed", ["unreadable_text"])
+    assert q.metrics["text_integrity"] == {"gate": 1, "share": 0.6084}
+
+
+def test_held_integrity_degrades_with_some_unreadable_text():
+    q = assess(Resp(), PDF, integrity=Integrity("held", {"gate": 1}))
+    assert (q.state, q.reasons) == ("degraded", ["some_unreadable_text"])
+
+
+def test_text_integrity_is_always_in_the_metrics():
+    assert assess(Resp(), PDF).metrics["text_integrity"] == {"gate": 1}
+    assert assess(Resp(status="failure"), PDF).metrics["text_integrity"] == {"gate": 1}
+    assert assess(Resp(), PDF).state == "passed"
+
+
+def test_failed_conversion_and_no_pages_come_before_the_text_check():
+    failed = Integrity("failed", {"gate": 1})
+    assert assess(Resp(status="failure"), PDF, integrity=failed).reasons == ["converter_error"]
+    assert assess(Resp(pages=Pages(count=0)), PDF, integrity=failed).reasons == ["no_pages"]
+
+
+def test_held_integrity_adds_to_other_degraded_reasons():
+    held = Integrity("held", {"gate": 1})
+    q = assess(Resp(stats=Stats(table_errors=1)), DOCX, integrity=held)
+    assert q.reasons == ["table_errors", "some_unreadable_text"]
+
+
+def test_assess_needs_the_integrity_argument():
+    with pytest.raises(TypeError):
+        _assess(Resp(), PDF)  # type: ignore[call-arg]
+
+
+def test_measured_text_decides_through_assess():
+    from knowledge_hub.processing.integrity import measure
+
+    bad = "\ufffd" * 60 + " ab" * 20
+    assert _assess(Resp(), PDF, integrity=measure(bad, [])).reasons == ["unreadable_text"]
+    assert _assess(Resp(), PDF, integrity=measure("fine text", [])).state == "passed"
