@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
@@ -70,6 +70,19 @@ class ConvertStats(_Strict):
     table_errors: int = Field(ge=0)
     seconds: float = Field(ge=0)
     peak_rss_bytes: int = Field(ge=0)
+    document_replacement_chars: int | None = Field(default=None, ge=0)
+    document_private_use_chars: int | None = Field(default=None, ge=0)
+
+
+class TextRepair(_Strict):
+    """The characters the converter repaired in the text layer (plan 144); counts and page numbers only."""
+
+    symbols: int = Field(default=0, ge=0)
+    hyphens: int = Field(default=0, ge=0)
+    soft_hyphens: int = Field(default=0, ge=0)
+    skipped: int = Field(default=0, ge=0)
+    failures: int = Field(default=0, ge=0)
+    pages: list[Annotated[int, Field(ge=1, le=MAX_PAGE)]] = Field(default=[], max_length=MAX_REPLACED_PAGES)
 
 
 class ConvertChunk(_Strict):
@@ -115,3 +128,4 @@ class ConvertResponse(_Strict):
     document_gz_b64: str = Field(max_length=MAX_DOCUMENT_B64)
     chunks: list[ConvertChunk] = Field(max_length=MAX_CHUNKS)
     enrichment: Enrichment | None = None
+    text_repair: TextRepair | None = None

@@ -105,6 +105,7 @@ async def _processed(
     quality = assess(resp, content_type, integrity=measure(markdown, chunks))
     m = quality.metrics
     ocr = len(resp.pages.ocr)
+    figures = {k: m[k] for k in ("text_integrity", "text_repair", "converter_document_chars") if k in m}
     return {
         "pages": m["pages"],
         "chars": m["chars"],
@@ -116,6 +117,7 @@ async def _processed(
         "peak_rss_bytes": m["peak_rss_bytes"],
         "state": quality.state,
         "reasons": quality.reasons,
+        **figures,
     }
 
 

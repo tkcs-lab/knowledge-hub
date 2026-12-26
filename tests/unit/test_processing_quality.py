@@ -38,6 +38,8 @@ class Stats:
     table_errors: int = 0
     seconds: float = 1.0
     peak_rss_bytes: int = 1
+    document_replacement_chars: int | None = None
+    document_private_use_chars: int | None = None
 
 
 @dataclass
@@ -47,6 +49,7 @@ class Resp:
     pages: Pages = field(default_factory=Pages)
     stats: Stats = field(default_factory=Stats)
     enrichment: object = None
+    text_repair: object = None
 
 
 def test_passed_with_metrics():
@@ -291,3 +294,71 @@ def test_the_record_lists_at_most_twenty_pages():
     q = assess(Resp(pages=_replaced(*[(n, 100, 0) for n in range(1, 31)])), PDF)
     recovery = q.metrics["text_recovery"]
     assert recovery["page_count"] == 30 and len(recovery["pages"]) == 20 == len(recovery["incomplete_pages"])
+
+
+# --- repaired text and the converter's own figures (plan 144, 3.7) ---
+
+
+@dataclass
+class Repair:
+    symbols: int = 0
+    hyphens: int = 0
+    soft_hyphens: int = 0
+    skipped: int = 0
+    failures: int = 0
+    pages: list = field(default_factory=list)
+
+
+def test_text_repaired_leaves_passed_as_passed():
+    q = assess(Resp(text_repair=Repair(symbols=3, pages=[1])), PDF)
+    assert (q.state, q.reasons) == ("passed", ["text_repaired"])
+    assert q.metrics["text_repair"] == {
+        "symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0,
+        "pages": [1], "page_count": 1,
+    }
+
+
+def test_text_repaired_leaves_degraded_as_degraded():
+    q = assess(Resp(stats=Stats(table_errors=1), text_repair=Repair(hyphens=2)), PDF)
+    assert (q.state, q.reasons) == ("degraded", ["table_errors", "text_repaired"])
+
+
+def test_text_repaired_comes_after_text_recovered_and_before_ai_descriptions():
+    resp = Resp(
+        pages=_replaced((1, 100, 98)), enrichment=Enr(described=1), text_repair=Repair(soft_hyphens=1)
+    )
+    assert assess(resp, PDF).reasons == ["text_recovered", "text_repaired", "ai_descriptions"]
+
+
+def test_skipped_or_failures_alone_give_no_reason():
+    q = assess(Resp(text_repair=Repair(skipped=4, failures=2)), PDF)
+    assert (q.state, q.reasons) == ("passed", [])
+    assert q.metrics["text_repair"]["skipped"] == 4 and q.metrics["text_repair"]["failures"] == 2
+
+
+def test_text_repair_lists_at_most_twenty_pages():
+    q = assess(Resp(text_repair=Repair(symbols=1, pages=list(range(1, 31)))), PDF)
+    got = q.metrics["text_repair"]
+    assert got["pages"] == list(range(1, 21)) and got["page_count"] == 30
+
+
+def test_text_repaired_is_not_added_to_a_failed_or_ai_only_rendition():
+    repair = Repair(symbols=3)
+    assert assess(Resp(status="failure", text_repair=repair), PDF).reasons == ["converter_error"]
+    failed = Integrity("failed", {"gate": 1})
+    assert assess(Resp(text_repair=repair), PDF, integrity=failed).reasons == ["unreadable_text"]
+    ai_only = assess(Resp(stats=Stats(chars=0), enrichment=Enr(described=1), text_repair=repair), PDF)
+    assert ai_only.reasons == ["ai_only", "ai_descriptions"]
+
+
+def test_no_text_repair_leaves_no_figure():
+    q = assess(Resp(), PDF)
+    assert "text_repair" not in q.metrics and "converter_document_chars" not in q.metrics
+
+
+def test_converter_document_chars_never_changes_the_state():
+    q = assess(Resp(stats=Stats(document_replacement_chars=900, document_private_use_chars=7)), PDF)
+    assert (q.state, q.reasons) == ("passed", [])
+    assert q.metrics["converter_document_chars"] == {"replacement_chars": 900, "private_use_chars": 7}
+    one = assess(Resp(stats=Stats(document_private_use_chars=4)), PDF)
+    assert one.metrics["converter_document_chars"] == {"replacement_chars": 0, "private_use_chars": 4}

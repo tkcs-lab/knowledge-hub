@@ -112,3 +112,28 @@ def test_replaced_pages_are_bounded():
     rows = [ReplacedPage(page=1, chars_before=1, chars_after=1)] * (MAX_REPLACED_PAGES + 1)
     with pytest.raises(ValidationError):
         ConvertPages(count=1, without_text=[], ocr=[], ocr_replaced=rows)
+
+
+def test_text_repair_is_optional_and_strict():
+    data = _load()
+    assert "text_repair" not in data and "document_replacement_chars" not in data["stats"]
+    resp = ConvertResponse.model_validate(data)
+    assert resp.text_repair is None
+    assert resp.stats.document_replacement_chars is None and resp.stats.document_private_use_chars is None
+    data["text_repair"] = {"symbols": 3, "pages": [1]}
+    data["stats"]["document_replacement_chars"] = 2
+    data["stats"]["document_private_use_chars"] = 0
+    resp = ConvertResponse.model_validate(data)
+    assert resp.text_repair.symbols == 3 and resp.text_repair.hyphens == 0 and resp.text_repair.pages == [1]
+    assert resp.stats.document_replacement_chars == 2
+    data["text_repair"] = {"symbols": 1, "surprise": 1}
+    with pytest.raises(ValidationError):
+        ConvertResponse.model_validate(data)
+    for bad in ({"symbols": -1}, {"failures": -1}, {"pages": [0]}):
+        data["text_repair"] = bad
+        with pytest.raises(ValidationError):
+            ConvertResponse.model_validate(data)
+    data["text_repair"] = {}
+    data["stats"]["document_private_use_chars"] = -1
+    with pytest.raises(ValidationError):
+        ConvertResponse.model_validate(data)
