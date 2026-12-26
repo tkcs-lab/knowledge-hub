@@ -60,9 +60,14 @@ def test_facts_pairs():
     ],
 )
 def test_allowed_decisions(state, allowed):
-    assert service.allowed_decisions(state) == allowed
+    assert service.allowed_decisions(state, checked=True) == allowed
 
 
 def test_degraded_extraction_cannot_be_approved_plainly():
-    assert "approve" not in service.allowed_decisions("degraded")
-    assert "accept_degraded" in service.allowed_decisions("degraded")
+    assert "approve" not in service.allowed_decisions("degraded", checked=True)
+    assert "accept_degraded" in service.allowed_decisions("degraded", checked=True)
+
+
+@pytest.mark.parametrize("state", [None, "passed", "degraded", "failed"])
+def test_unchecked_extraction_offers_only_reject_and_changes(state):
+    assert service.allowed_decisions(state, checked=False) == ("reject", "changes")

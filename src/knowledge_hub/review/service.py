@@ -267,9 +267,12 @@ def is_processed(rev: Mapping[str, Any]) -> bool:
     return bool(content_type) and content_type not in NATIVE_TYPES
 
 
-def allowed_decisions(state: str | None) -> tuple[str, ...]:
+def allowed_decisions(state: str | None, *, checked: bool) -> tuple[str, ...]:
     """The decisions offered: a native or passed text approves; a degraded one is accepted on purpose;
-    a failed extraction can only be rejected or sent back. ``state`` is the rendition's (None: native)."""
+    a failed extraction, or one that the check for unreadable text never saw (``checked`` False), can only
+    be rejected or sent back. ``state`` is the rendition's (None: native)."""
+    if not checked:
+        return ("reject", "changes")
     if state is None or state == "passed":
         return ("approve", "reject", "changes")
     if state == "degraded":
@@ -378,15 +381,22 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
     p = (view.get("processing") or {}) if processed else None
     state = str((p or {}).get("state") or "queued") if processed else None
     extraction = None
+    # An extraction older than the text check has no figures; the database refuses to publish it.
+    unchecked = (
+        view.get("state") == "pending"
+        and state in _READABLE
+        and not (((p or {}).get("quality") or {}).get("metrics") or {}).get("text_integrity")
+    )
     if p is not None:
         reasons = p.get("reasons") or []
-        extraction = Extraction(
-            str(p.get("rendition") or ""), state or "queued",
-            tuple(str(r) for r in reasons) if isinstance(reasons, (list, tuple)) else (),
-        )
+        reason_list = tuple(str(r) for r in reasons) if isinstance(reasons, (list, tuple)) else ()
+        if unchecked and "not_checked" not in reason_list:
+            reason_list += ("not_checked",)
+        extraction = Extraction(str(p.get("rendition") or ""), state or "queued", reason_list)
     # A pending proposal whose extraction still runs cannot be decided; a decided one has nothing to decide.
     running = state in ("queued", "running")
-    decisions = allowed_decisions(state) if view.get("state") == "pending" and not running else ()
+    pending = view.get("state") == "pending" and not running
+    decisions = allowed_decisions(state, checked=not unchecked) if pending else ()
     shown = state not in ("queued", "running", "failed", "superseded")
     diff = marked_diff(old_text, new_text) if shown else Diff((), False)
     return ReviewProposal(

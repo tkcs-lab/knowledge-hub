@@ -445,3 +445,166 @@ async def test_marking_a_described_group_local_only_reprocesses_it_without_descr
     for extra in ([], ["--retry-incomplete"]):
         assert await kh("reprocess", "--all", *extra) == 0
         assert capsys.readouterr().out == "queued 0\n", extra
+
+
+# --- pending updates and the text check (plan 142, 3.2) ---
+
+
+async def lanes(admin, blobs, indexer_pool, fake) -> None:
+    await drain(lane_for(indexer_pool, blobs, fake))
+    await drain(main_lane(indexer_pool, blobs))
+
+
+async def with_update(admin, fresh_db, blobs, indexer_pool, fake, *datas: bytes, **kw) -> dict:
+    """A published document and one pending update per content in ``datas``, all converted.
+
+    The updates convert to a degraded rendition, which the policy holds for an approver.
+    """
+    got = await converted(admin, fresh_db, blobs, indexer_pool, fake)
+    updates = [submit_pdf(admin, fresh_db, d, **kw) for d in datas]
+    assert {u["document_id"] for u in updates} == {got["document_id"]}
+    fake.mode = "partial"
+    await lanes(admin, blobs, indexer_pool, fake)
+    fake.mode = "success"
+    assert {s for (s,) in admin.execute("SELECT state FROM kh.document_revisions WHERE id = ANY(%s::uuid[])",
+                                        ([u["revision_id"] for u in updates],)).fetchall()} == {"pending"}
+    return {**got, "updates": [u["revision_id"] for u in updates]}
+
+
+async def test_reprocess_covers_a_pending_update_of_other_content(
+    admin, fresh_db, policies, blobs, converter, indexer_pool, capsys
+):
+    got = await with_update(admin, fresh_db, blobs, indexer_pool, converter, b"%PDF-1.7 update")
+    capsys.readouterr()
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 0\n"  # both have a rendition with the current hash
+    converter.info = {**converter.info, "kh_convert": "9.9.9"}
+    assert await kh("reprocess", "--all", "--dry-run") == 0
+    assert capsys.readouterr().out == "would queue 2\n"
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 2\n"
+    assert queued_jobs(admin) == [got["revision_id"], got["updates"][0]]  # by creation time
+    assert await kh("reprocess", "--all") == 0  # queued jobs are not queued twice
+    assert capsys.readouterr().out == "queued 0\n"
+
+
+async def test_reprocess_queues_one_conversion_when_only_the_title_differs(
+    admin, fresh_db, policies, blobs, converter, indexer_pool, capsys
+):
+    got = await converted(admin, fresh_db, blobs, indexer_pool, converter)
+    again = submit_pdf(admin, fresh_db, b"%PDF-1.7 rp", title="Another title")  # not converted: pending
+    assert again["document_id"] == got["document_id"] and again["revision_id"] != got["revision_id"]
+    capsys.readouterr()
+    converter.info = {**converter.info, "kh_convert": "9.9.9"}
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    # the title revision's own job was queued by its submission; reprocess added only the published one
+    assert queued_jobs(admin) == [again["revision_id"], got["revision_id"]]
+
+
+async def test_reprocess_queues_one_conversion_per_content_of_the_pending_updates(
+    admin, fresh_db, policies, blobs, converter, indexer_pool, capsys
+):
+    got = await with_update(admin, fresh_db, blobs, indexer_pool, converter,
+                            b"%PDF-1.7 update one", b"%PDF-1.7 update two", b"%PDF-1.7 update two")
+    capsys.readouterr()
+    converter.info = {**converter.info, "kh_convert": "9.9.9"}
+    assert await kh("reprocess", "--all", "--dry-run") == 0
+    assert capsys.readouterr().out == "would queue 3\n"  # the published content, and two other contents
+    assert await kh("reprocess", "--all", "--limit", "1") == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    assert queued_jobs(admin) == [got["revision_id"]]
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 2\n"
+    assert len(queued_jobs(admin)) == 3
+
+
+@pytest.mark.parametrize("update_first", [False, True])
+async def test_a_failing_pending_update_leaves_the_new_rendition_of_the_published_content_active(
+    admin, fresh_db, policies, blobs, converter, indexer_pool, capsys, update_first
+):
+    got = await converted(admin, fresh_db, blobs, indexer_pool, converter)
+    doc, rev = got["document_id"], got["revision_id"]
+    converter.mode = "failure"
+    update = submit_pdf(admin, fresh_db, b"%PDF-1.7 broken update", policy="auto")  # would publish by itself
+    assert update["document_id"] == doc
+    await lanes(admin, blobs, indexer_pool, converter)
+    converter.mode = "success"
+    converter.info = {**converter.info, "kh_convert": "9.9.9"}
+    capsys.readouterr()
+    assert await kh("reprocess", "--all", "--retry-failed") == 0
+    assert capsys.readouterr().out == "queued 2\n"
+    order = [update["revision_id"], rev] if update_first else [rev, update["revision_id"]]
+    admin.execute("DELETE FROM kh.index_jobs WHERE kind = 'process_revision' AND state = 'queued'")
+    for r in order:
+        admin.execute("INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
+                      (json.dumps({"revision_id": r}),))
+    runner = lane_for(indexer_pool, blobs, converter)
+    for r in order:
+        converter.mode = "failure" if r == update["revision_id"] else "success"
+        assert await runner.run_once()
+    await drain(main_lane(indexer_pool, blobs))
+    assert admin.execute("SELECT published_revision FROM kh.documents WHERE id = %s",
+                         (doc,)).fetchone() == (uuid.UUID(rev),)
+    newest = admin.execute("SELECT id FROM kh.renditions WHERE document_id = %s AND state = 'passed'"
+                           " ORDER BY created_at DESC", (doc,)).fetchall()
+    assert len(newest) == 1
+    assert admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s",
+                         (doc,)).fetchone() == newest[0]
+    assert {r[5] for r in chunk_rows(admin, doc)} == {newest[0][0]}
+    assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s",
+                         (update["revision_id"],)).fetchone() == ("pending",)
+
+
+async def test_a_reprocess_that_ends_unreadable_keeps_the_active_rendition_and_the_chunks(
+    admin, fresh_db, policies, blobs, converter, indexer_pool, capsys
+):
+    got = await converted(admin, fresh_db, blobs, indexer_pool, converter)
+    doc = got["document_id"]
+    active_before = admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s",
+                                  (doc,)).fetchone()
+    chunks_before = chunk_rows(admin, doc)
+    converter.mode = "unreadable"
+    converter.info = {**converter.info, "kh_convert": "9.9.9"}
+    capsys.readouterr()
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    await lanes(admin, blobs, indexer_pool, converter)
+    assert [s for s, _q, _j in renditions(admin, doc)] == ["passed", "failed"]
+    assert admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s",
+                         (doc,)).fetchone() == active_before
+    assert chunk_rows(admin, doc) == chunks_before
+
+
+async def test_a_pending_document_with_an_old_passed_extraction_cannot_be_approved_after_an_unreadable_one(
+    admin, fresh_db, policies, blobs, converter, indexer_pool, capsys
+):
+    from tests.integration.test_publish_definers import UNUSABLE, error_of, publish5
+
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 pending only", policy="manual")
+    doc, rev = got["document_id"], got["revision_id"]
+    await lanes(admin, blobs, indexer_pool, converter)
+    (old,) = [r[0] for r in admin.execute("SELECT id FROM kh.renditions WHERE document_id = %s",
+                                          (doc,)).fetchall()]
+    # an extraction made before the check: passed, without its figures
+    admin.execute("UPDATE kh.renditions SET quality = quality #- '{metrics,text_integrity}' WHERE id = %s",
+                  (old,))
+    converter.mode = "unreadable"
+    converter.info = {**converter.info, "kh_convert": "9.9.9"}
+    capsys.readouterr()
+    assert await kh("reprocess", "--all") == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    await lanes(admin, blobs, indexer_pool, converter)
+    states = admin.execute("SELECT id, state FROM kh.renditions WHERE document_id = %s ORDER BY created_at",
+                           (doc,)).fetchall()
+    assert [s for _i, s in states][-1] == "failed"
+    new = states[-1][0]
+    assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone() == (
+        "pending",)
+    with review_conn(fresh_db) as review:
+        for rendition in (str(new), str(old)):
+            assert error_of(lambda r=rendition: publish5(review, rev, digest(admin, rev), r)) == UNUSABLE
+            assert error_of(lambda r=rendition: publish5(review, rev, digest(admin, rev), r, accept=True)
+                            ) == UNUSABLE
+    assert admin.execute("SELECT published_revision FROM kh.documents WHERE id = %s", (doc,)).fetchone() == (
+        None,)

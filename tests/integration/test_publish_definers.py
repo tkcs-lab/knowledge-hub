@@ -405,11 +405,13 @@ def sha_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def add_rendition(admin, doc: str, data: bytes, state: str) -> str:
+def add_rendition(admin, doc: str, data: bytes, state: str, checked: bool = True) -> str:
     rid = str(uuid.uuid4())
+    quality = {"metrics": {"text_integrity": {"gate": 1}}} if checked else {}
     admin.execute(
-        "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, finished_at)"
-        " VALUES (%s, %s, %s, %s, 'docling', %s, now())", (rid, doc, sha_bytes(data), rid, state))
+        "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, quality,"
+        " finished_at) VALUES (%s, %s, %s, %s, 'docling', %s, %s, now())",
+        (rid, doc, sha_bytes(data), rid, state, json.dumps(quality)))
     return rid
 
 
@@ -485,3 +487,34 @@ def test_three_argument_publish_refuses_processed_revision(admin, fresh_db):
         dig = digest(admin, got["revision_id"])
         assert error_of(lambda: publish(review, got["revision_id"], dig)) == UNUSABLE
     assert snapshot(admin) == before
+
+
+def test_unchecked_extraction_is_refused_also_when_a_newer_checked_one_exists(admin, fresh_db):
+    """0028: a rendition without the figures of the text check cannot publish (P0K15), checked or not."""
+    data = b"%PDF-1.7 unchecked"
+    got = pdf_revision(admin, fresh_db, data=data)
+    rev, doc = got["revision_id"], got["document_id"]
+    dig = digest(admin, rev)
+    old_passed = add_rendition(admin, doc, data, "passed", checked=False)
+    old_degraded = add_rendition(admin, doc, data, "degraded", checked=False)
+    before = snapshot(admin)
+    with review_conn(fresh_db) as review:
+        assert error_of(lambda: publish5(review, rev, dig, old_passed)) == UNUSABLE
+        assert error_of(lambda: publish5(review, rev, dig, old_degraded, accept=True)) == UNUSABLE
+        assert snapshot(admin) == before
+        newer = add_rendition(admin, doc, data, "passed")
+        # a page left open with the older id still refuses; the newer checked one publishes
+        assert error_of(lambda: publish5(review, rev, dig, old_passed)) == UNUSABLE
+        assert error_of(lambda: publish5(review, rev, dig, old_degraded, accept=True)) == UNUSABLE
+        assert publish5(review, rev, dig, newer)["state"] == "published"
+    assert admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone() == (
+        uuid.UUID(newer),)
+
+
+def test_checked_degraded_rendition_is_accepted_on_purpose(admin, fresh_db):
+    data = b"%PDF-1.7 checked degraded"
+    got = pdf_revision(admin, fresh_db, data=data)
+    rev, doc = got["revision_id"], got["document_id"]
+    degraded = add_rendition(admin, doc, data, "degraded")
+    with review_conn(fresh_db) as review:
+        assert publish5(review, rev, digest(admin, rev), degraded, accept=True)["state"] == "published"
