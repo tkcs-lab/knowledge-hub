@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from knowledge_hub import app, cli
 from knowledge_hub.distribution import versions
 from knowledge_hub.distribution.cli import WRAPPER, export_tar
 
@@ -50,6 +51,16 @@ def test_no_secret_values():
                 assert key.endswith("_FILE"), (name, key)
                 assert str(value).startswith("/run/secrets/"), (name, key)
     assert not re.search(r"(?i)(password|token|secret)\s*[:=]\s*[\"']?[A-Za-z0-9+/]{16,}", text)
+
+
+def test_hub_stop_grace_is_above_the_exit_deadline():
+    # request grace, one drain for all workers and three pools of 5 s each fit into the exit deadline
+    assert cli.REQUEST_GRACE_SECONDS + app.DRAIN_SECONDS + 15 < cli.EXIT_DEADLINE_SECONDS
+    services = _compose()["services"]
+    for name in ("knowledge-hub", "knowledge-hub-local"):
+        grace = services[name]["stop_grace_period"]
+        assert re.fullmatch(r"\d+s", grace), (name, grace)
+        assert int(grace[:-1]) > cli.EXIT_DEADLINE_SECONDS, (name, grace)
 
 
 def test_compose_has_no_version_literal():

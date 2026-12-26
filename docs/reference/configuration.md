@@ -208,7 +208,7 @@ Uploads and the converter ([document processing](../guides/document-processing.m
 
 | Command | Use |
 |---|---|
-| `kh serve [--port 8080]` | Run the HTTP app and the job worker. Exits with code 75 after finishing running requests and jobs (up to 60 s) when `kh.yaml` changes validly and `KH_CONFIG_WATCH_SECONDS` is above 0; the restart policy of the container starts it again. `/healthz` answers `ok` with the header `X-KH-Config-Digest`. |
+| `kh serve [--port 8080]` | Run the HTTP app and the job worker. Exits with code 75 when `kh.yaml` changes validly and `KH_CONFIG_WATCH_SECONDS` is above 0: open requests get 10 s to finish and are then cut off, running jobs get up to 60 s, and after 90 s the process leaves in any case; the restart policy of the container starts it again. `/healthz` answers `ok` with the header `X-KH-Config-Digest`. |
 | `kh panel serve [--port 8081]` | Run the admin panel: sign-in, the admin application and the write path through the admin commands. One process; see "Admin panel" in the runbook. Exit 2 on a settings error. |
 | `kh api openapi --which hub\|admin --out PATH` | Write the OpenAPI 3.1 document of the hub's REST API (`hub`) or of the panel's admin API (`admin`) from the contract models and route lists in `knowledge_hub.api`; the hub's file is committed as `web/openapi.json` and a test fails when it drifts. |
 | `kh migrate` | Apply the pending migrations as `kh_migrator`. Refuses a database that predates the baseline. |

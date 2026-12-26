@@ -76,6 +76,7 @@ services:
     <<: *hardened
     image: ${KH_IMAGE}
     mem_limit: ${KH_HUB_MEMORY}
+    stop_grace_period: 100s  # above EXIT_DEADLINE_SECONDS of kh serve (90 s)
     # egress carries the published port and the sign-in; convert reaches kh-convert only
     networks: [db, s3, kh, convert, egress]
     ports:
@@ -113,6 +114,7 @@ services:
     image: ${KH_IMAGE}
     profiles: [local]
     mem_limit: ${KH_HUB_MEMORY}
+    stop_grace_period: 100s
     networks: [db, s3, kh, convert, egress]
     ports:
       - "${KH_LOCAL_BIND_ADDRESS}:${KH_LOCAL_PORT}:8080"

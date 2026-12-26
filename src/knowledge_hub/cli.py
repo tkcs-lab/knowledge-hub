@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import os
 import signal
 import sys
+import threading
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import ValidationError
@@ -19,8 +22,35 @@ from knowledge_hub.setup.steps import _message
 COMMANDS = ("serve", "migrate")
 JOB_COMMANDS = ("daily", "requeue-embeddings")
 
+# The shutdown budget (issue #139): open requests get REQUEST_GRACE_SECONDS, then the workers get
+# app.DRAIN_SECONDS (60) and the three pools 5 s each. EXIT_DEADLINE_SECONDS is above that sum and below the
+# stop_grace_period of the hub services in the compose bundle (100 s).
+REQUEST_GRACE_SECONDS = 10
+EXIT_DEADLINE_SECONDS = 90
 
-async def _serve(settings: Settings, config: KhConfig, port: int) -> int:
+
+def _leave_now() -> None:
+    try:
+        print(
+            f"kh serve: still running {EXIT_DEADLINE_SECONDS} s after the restart request; "
+            f"leaving with code {EXIT_RESTART}",
+            file=sys.stderr,
+            flush=True,
+        )
+    finally:
+        os._exit(EXIT_RESTART)
+
+
+def _exit_deadline() -> threading.Timer:
+    """A timer, not started, that ends the process even when a thread or a task never finishes."""
+    timer = threading.Timer(EXIT_DEADLINE_SECONDS, _leave_now)
+    timer.daemon = True
+    return timer
+
+
+async def _serve(
+    settings: Settings, config: KhConfig, port: int, on_restart: Callable[[], None] = lambda: None
+) -> int:
     import uvicorn
 
     from knowledge_hub.app import build_app
@@ -31,12 +61,21 @@ async def _serve(settings: Settings, config: KhConfig, port: int) -> int:
     try:
         app = build_app(settings, deps)
         configure_audit_logger()
-        server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=port, log_level="info"))
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host="0.0.0.0",
+                port=port,
+                log_level="info",
+                timeout_graceful_shutdown=REQUEST_GRACE_SECONDS,
+            )
+        )
         changed: list[bool] = []
 
         def on_change() -> None:
             server.should_exit = True
             changed.append(True)
+            on_restart()
 
         watcher = None
         if settings.config_file is not None and settings.config_watch_seconds > 0:
@@ -292,13 +331,16 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(exc, file=sys.stderr)
             return 2
+    deadline = _exit_deadline()
     try:
-        return asyncio.run(_serve(settings, config, args.port))
+        return asyncio.run(_serve(settings, config, args.port, deadline.start))
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 0
+    finally:
+        deadline.cancel()
 
 
 if __name__ == "__main__":

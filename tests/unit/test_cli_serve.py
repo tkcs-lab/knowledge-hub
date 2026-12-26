@@ -48,15 +48,34 @@ def patched(monkeypatch, tmp_path):
     monkeypatch.setattr(knowledge_hub.app, "build_app", lambda settings, deps: object())
 
 
-def test_change_exits_75(patched, monkeypatch):
+class FakeDeadline:
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def start(self):
+        self.calls.append("start")
+
+    def cancel(self):
+        self.calls.append("cancel")
+
+
+@pytest.fixture
+def deadline(monkeypatch):
+    fake = FakeDeadline()
+    monkeypatch.setattr(cli, "_exit_deadline", lambda: fake)
+    return fake
+
+
+def test_change_exits_75(patched, deadline, monkeypatch):
     async def fake_watch(path, loaded, interval, on_change, **kw):
         on_change()
 
     monkeypatch.setattr(cli, "watch", fake_watch)
     assert cli.main(["serve"]) == 75
+    assert deadline.calls == ["start", "cancel"]
 
 
-def test_watch_off_never_starts_and_returns_0(patched, monkeypatch):
+def test_watch_off_never_starts_and_returns_0(patched, deadline, monkeypatch):
     monkeypatch.setenv("KH_CONFIG_WATCH_SECONDS", "0")
     started: list[int] = []
 
@@ -74,3 +93,4 @@ def test_watch_off_never_starts_and_returns_0(patched, monkeypatch):
     monkeypatch.setattr(FakeServer, "serve", serve)
     assert cli.main(["serve"]) == 0
     assert started == []
+    assert deadline.calls == ["cancel"]
