@@ -145,3 +145,50 @@ async def test_describe_parameter_only_when_asked() -> None:
     await client.convert(b"%PDF", "application/pdf", CFG, describe=True)
     assert "describe" not in urls[0]
     assert urls[1].endswith("&describe=1")
+
+
+# --- an answer with bad text (plan 142) ---
+
+from knowledge_hub.processing.client import ConverterBadEncoding  # noqa: E402
+
+
+async def test_body_with_byte_ff_is_bad_encoding() -> None:
+    body = b'{"contract": 1, "markdown": "SECRETTEXT \xff"}'
+    with pytest.raises(ConverterBadEncoding) as info:
+        await _convert(lambda r: httpx.Response(200, content=body))
+    assert isinstance(info.value, ConverterRejected)
+    assert "SECRETTEXT" not in str(info.value)
+
+
+async def test_body_with_lone_surrogate_is_bad_encoding() -> None:
+    body = FIXTURE.read_text().replace("Jelentés", "Jelent\\ud800s", 1).encode("utf-8")
+    assert b"\\ud800" in body
+    with pytest.raises(ConverterBadEncoding) as info:
+        await _convert(lambda r: httpx.Response(200, content=body))
+    assert "ud800" not in str(info.value)
+
+
+async def test_body_with_valid_replacement_character_is_accepted() -> None:
+    body = FIXTURE.read_text().replace("Jelentés", "Jelent\ufffds", 1).encode("utf-8")
+    resp = await _convert(lambda r: httpx.Response(200, content=body))
+    assert "\ufffd" in resp.markdown
+
+
+async def test_invalid_json_is_rejected_but_not_bad_encoding() -> None:
+    with pytest.raises(ConverterRejected) as info:
+        await _convert(lambda r: httpx.Response(200, content=b"not json at all"))
+    assert not isinstance(info.value, ConverterBadEncoding)
+    assert "not json" not in str(info.value)
+
+
+async def test_valid_utf8_json_with_wrong_shape_is_rejected_but_not_bad_encoding() -> None:
+    with pytest.raises(ConverterRejected) as info:
+        await _convert(lambda r: httpx.Response(200, content=b'{"contract": 2}'))
+    assert not isinstance(info.value, ConverterBadEncoding)
+
+
+async def test_deeply_nested_answer_is_rejected_not_retried() -> None:
+    body = b"[" * 100000 + b"]" * 100000
+    with pytest.raises(ConverterRejected) as info:
+        await _convert(lambda r: httpx.Response(200, content=body))
+    assert not isinstance(info.value, ConverterBadEncoding)

@@ -4,6 +4,24 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-26
+
+### Fixed
+
+- Unreadable text no longer passes (plan 142, issue #142): a PDF whose font map is damaged returned replacement characters, and 60.84% of its text still got a passed extraction that could be approved, published and searched. The hub now checks the extracted text and every chunk, page, table and heading; most-unreadable text fails with `unreadable_text`, a little damage is held as `some_unreadable_text`, and isolated characters pass.
+- The page numbers of the OCR pages in the converter's answer were one too high.
+
+### Added
+
+- OCR recovery: a PDF page whose text layer is broken is drawn by a second renderer and read by OCR in the same conversion; the other pages keep their text. The rendition records the pages, the method and the outcome (`text_recovery`).
+- The reasons `unreadable_text`, `some_unreadable_text`, `recovery_incomplete`, `text_recovered`, `invalid_encoding` and `not_checked`, and the metric `kh_text_recovery_total{outcome}`. Migration 0028.
+
+### Changed
+
+- Every document is converted again after the upgrade (the configuration hash covers the check). Deploy the hub before the converter, then run `kh reprocess --all` as the runbook says.
+- An extraction made before this release cannot be approved, published or activated until it is reprocessed.
+- `kh reprocess` also covers a pending update of a published document, so a held update can publish by itself once it passes.
+
 ## [0.12.2] - 2026-12-26
 
 ### Changed

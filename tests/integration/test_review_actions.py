@@ -186,3 +186,18 @@ async def test_accept_degraded_is_for_processed_originals_only(rig):  # noqa: F8
     bad = await decide(client, native["revision_id"], body)
     assert bad.status_code == 400
     assert state_of(rig, native["revision_id"])["state"] == "pending"
+
+
+async def test_unchecked_extraction_offers_only_reject_and_changes(rig):  # noqa: F811
+    for state in ("passed", "degraded"):
+        pending = await rig.submit_pdf(f"%PDF-1.7 old {state}".encode(), "Old text", state, checked=False)
+        rev, rendition = pending["revision_id"], pending["rendition"]
+        client = rig.client()
+        d = await detail(client, rev)
+        assert d["decisions"] == ["reject", "changes"]
+        assert "not_checked" in d["extraction"]["reasons"]
+        for choice in ("approve", "accept_degraded"):
+            body = {**approve_body(d, rendition=rendition, authority=None), "decision": choice}
+            resp = await decide(client, rev, body)
+            assert resp.status_code == 400, resp.text
+        assert state_of(rig, rev)["state"] == "pending"

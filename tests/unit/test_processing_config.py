@@ -46,7 +46,7 @@ def test_hash_pinned_for_converter_info_dump():
     )
     dumped = info.model_dump()
     assert "picture_description" not in dumped
-    assert config_hash(CFG, dumped) == "a0588feb370890a99d3e37a9536df1ff5ea73303ae88fe715024646c02804bd6"
+    assert config_hash(CFG, dumped) == "9772505b586d6490257f24077a3190c65a392a4d482dc4b4a49cf29269c11e7e"
     with_pd = ConverterInfo(**{**dumped, "picture_description": {"version": 1}})
     assert with_pd.model_dump()["picture_description"] == {"version": 1}
 
@@ -88,3 +88,11 @@ def test_listed_audience_gets_its_own_hash():
     kept, _ = effective_info(DESCRIBING, audience="hr", content_type="application/pdf", groups=LISTED)
     other, _ = effective_info(DESCRIBING, audience="all", content_type="application/pdf", groups=LISTED)
     assert config_hash(CFG, kept) != config_hash(CFG, other)
+
+
+def test_hash_covers_the_quality_gate(monkeypatch):
+    from knowledge_hub.processing import config as mod
+
+    base = config_hash(CFG, INFO)
+    monkeypatch.setattr(mod, "GATE", mod.GATE + 1)
+    assert config_hash(CFG, INFO) != base

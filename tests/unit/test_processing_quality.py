@@ -2,12 +2,19 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from knowledge_hub.processing.quality import assess, enrichment_incomplete
+from knowledge_hub.processing.integrity import Integrity
+from knowledge_hub.processing.quality import assess as _assess
+from knowledge_hub.processing.quality import enrichment_incomplete
 
 pytestmark = pytest.mark.unit
 
+OK = Integrity("ok", {"gate": 1})
 PDF = "application/pdf"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def assess(resp, content_type, integrity=OK):
+    return _assess(resp, content_type, integrity=integrity)
 
 
 @dataclass
@@ -20,6 +27,7 @@ class Pages:
     count: int = 10
     without_text: list = field(default_factory=list)
     ocr: list = field(default_factory=list)
+    ocr_replaced: list = field(default_factory=list)
 
 
 @dataclass
@@ -177,3 +185,109 @@ def test_enrichment_incomplete_is_not_raised_when_nothing_was_lost_or_not_failed
     assert enrichment_incomplete(q, None, ["a" * 64]) is q
     degraded = assess(Resp(stats=Stats(chars=10)), PDF)
     assert enrichment_incomplete(degraded, failed, ["a" * 64]) is degraded
+
+
+# --- text integrity (plan 142) ---
+
+
+def test_failed_integrity_fails_the_rendition_with_unreadable_text():
+    verdict = Integrity("failed", {"gate": 1, "share": 0.6084})
+    q = assess(Resp(), PDF, integrity=verdict)
+    assert (q.state, q.reasons) == ("failed", ["unreadable_text"])
+    assert q.metrics["text_integrity"] == {"gate": 1, "share": 0.6084}
+
+
+def test_held_integrity_degrades_with_some_unreadable_text():
+    q = assess(Resp(), PDF, integrity=Integrity("held", {"gate": 1}))
+    assert (q.state, q.reasons) == ("degraded", ["some_unreadable_text"])
+
+
+def test_text_integrity_is_always_in_the_metrics():
+    assert assess(Resp(), PDF).metrics["text_integrity"] == {"gate": 1}
+    assert assess(Resp(status="failure"), PDF).metrics["text_integrity"] == {"gate": 1}
+    assert assess(Resp(), PDF).state == "passed"
+
+
+def test_failed_conversion_and_no_pages_come_before_the_text_check():
+    failed = Integrity("failed", {"gate": 1})
+    assert assess(Resp(status="failure"), PDF, integrity=failed).reasons == ["converter_error"]
+    assert assess(Resp(pages=Pages(count=0)), PDF, integrity=failed).reasons == ["no_pages"]
+
+
+def test_held_integrity_adds_to_other_degraded_reasons():
+    held = Integrity("held", {"gate": 1})
+    q = assess(Resp(stats=Stats(table_errors=1)), DOCX, integrity=held)
+    assert q.reasons == ["table_errors", "some_unreadable_text"]
+
+
+def test_assess_needs_the_integrity_argument():
+    with pytest.raises(TypeError):
+        _assess(Resp(), PDF)  # type: ignore[call-arg]
+
+
+def test_measured_text_decides_through_assess():
+    from knowledge_hub.processing.integrity import measure
+
+    bad = "\ufffd" * 60 + " ab" * 20
+    assert _assess(Resp(), PDF, integrity=measure(bad, [])).reasons == ["unreadable_text"]
+    assert _assess(Resp(), PDF, integrity=measure("fine text", [])).state == "passed"
+
+
+# --- recovery of broken text layers (plan 142, 3.3) ---
+
+
+def _replaced(*entries):
+    return Pages(ocr_replaced=[{"page": p, "chars_before": b, "chars_after": a} for p, b, a in entries])
+
+
+def test_no_replaced_page_leaves_no_record():
+    q = assess(Resp(), PDF)
+    assert "text_recovery" not in q.metrics and q.reasons == []
+
+
+def test_a_recovered_page_passes_with_the_mark():
+    q = assess(Resp(pages=_replaced((3, 100, 98))), PDF)
+    assert (q.state, q.reasons) == ("passed", ["text_recovered"])
+    assert q.metrics["text_recovery"] == {
+        "method": "page_ocr", "pages": [3], "page_count": 1, "incomplete_pages": [], "outcome": "recovered"}
+
+
+def test_seventy_of_a_hundred_characters_is_complete():
+    q = assess(Resp(pages=_replaced((1, 100, 70))), PDF)
+    assert q.reasons == ["text_recovered"] and q.metrics["text_recovery"]["incomplete_pages"] == []
+
+
+def test_sixty_nine_of_a_hundred_characters_is_incomplete():
+    q = assess(Resp(pages=_replaced((1, 100, 69))), PDF)
+    assert (q.state, q.reasons) == ("degraded", ["recovery_incomplete"])
+    recovery = q.metrics["text_recovery"]
+    assert recovery["incomplete_pages"] == [1] and recovery["outcome"] == "not_recovered"
+
+
+def test_a_page_with_no_recovered_text_is_incomplete():
+    q = assess(Resp(pages=_replaced((1, 100, 0), (2, 0, 0))), PDF)
+    assert q.reasons == ["recovery_incomplete"] and q.metrics["text_recovery"]["incomplete_pages"] == [1, 2]
+
+
+def test_a_page_with_an_unknown_count_before_is_incomplete_even_with_text_after():
+    q = assess(Resp(pages=_replaced((1, 0, 500))), PDF)
+    assert (q.state, q.reasons) == ("degraded", ["recovery_incomplete"])
+    recovery = q.metrics["text_recovery"]
+    assert recovery["incomplete_pages"] == [1] and recovery["outcome"] == "not_recovered"
+
+
+def test_held_text_after_recovery_is_not_recovered():
+    q = assess(Resp(pages=_replaced((1, 100, 100))), PDF, integrity=Integrity("held", {"gate": 1}))
+    assert q.reasons == ["some_unreadable_text"] and q.metrics["text_recovery"]["outcome"] == "not_recovered"
+
+
+def test_failed_text_keeps_only_its_reason_and_the_record():
+    q = assess(Resp(pages=_replaced((1, 100, 100))), PDF, integrity=Integrity("failed", {"gate": 1}))
+    assert (q.state, q.reasons) == ("failed", ["unreadable_text"])
+    assert q.metrics["text_recovery"]["outcome"] == "not_recovered"
+
+
+def test_the_record_lists_at_most_twenty_pages():
+    q = assess(Resp(pages=_replaced(*[(n, 100, 0) for n in range(1, 31)])), PDF)
+    recovery = q.metrics["text_recovery"]
+    assert recovery["page_count"] == 30 and len(recovery["pages"]) == 20 == len(recovery["incomplete_pages"])

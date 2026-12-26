@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
+from knowledge_hub.processing.integrity import Integrity
+
 PAGED_TYPES = ("application/pdf", "image/png", "image/jpeg", "image/tiff")
 FAILURE_CATEGORIES = (
     "password_protected",
@@ -68,7 +70,29 @@ def enrichment_incomplete(q: Quality, enrichment: Any, earlier_images: list[str]
     return Quality("degraded", [*q.reasons, "enrichment_incomplete"], q.metrics)
 
 
-def assess(resp: ConvertResult, content_type: str) -> Quality:
+def _text_recovery(pages: Any, verdict: str) -> dict[str, Any] | None:
+    """The record of the OCR recovery of broken pages (plan 142, 3.3); None when no page was replaced."""
+    replaced = _get(pages, "ocr_replaced", []) or []
+    if not replaced:
+        return None
+    # OCR drops the whole old layer, so what it misses leaves no unreadable character behind
+    incomplete = [
+        _get(r, "page")
+        for r in replaced
+        if _get(r, "chars_before") == 0  # the count before is lost or unknown: nothing shows it was recovered
+        or _get(r, "chars_after") == 0
+        or _get(r, "chars_after") * 10 < _get(r, "chars_before") * 7
+    ]
+    return {
+        "method": "page_ocr",
+        "pages": [_get(r, "page") for r in replaced[:20]],
+        "page_count": len(replaced),
+        "incomplete_pages": incomplete[:20],
+        "outcome": "recovered" if not incomplete and verdict == "ok" else "not_recovered",
+    }
+
+
+def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Quality:
     pages, stats = resp.pages, resp.stats
     count = _get(pages, "count")
     without = len(_get(pages, "without_text", []) or [])
@@ -83,7 +107,11 @@ def assess(resp: ConvertResult, content_type: str) -> Quality:
         "pictures": _get(stats, "pictures"),
         "seconds": _get(stats, "seconds"),
         "peak_rss_bytes": _get(stats, "peak_rss_bytes"),
+        "text_integrity": integrity.metrics,
     }
+    recovery = _text_recovery(pages, integrity.verdict)
+    if recovery is not None:
+        metrics["text_recovery"] = recovery
     enrichment = getattr(resp, "enrichment", None)
     if enrichment is not None:
         metrics.update(_enrichment_metrics(enrichment))
@@ -96,9 +124,13 @@ def assess(resp: ConvertResult, content_type: str) -> Quality:
         return Quality("failed", [reason], metrics)
     if paged and count == 0:
         return Quality("failed", ["no_pages"], metrics)
+    if integrity.verdict == "failed":
+        return Quality("failed", ["unreadable_text"], metrics)
+    held = integrity.verdict == "held"
     if chars == 0:
         if described > 0:
-            return Quality("degraded", ["ai_only", "ai_descriptions"], metrics)
+            ai_only = ["ai_only", *(["some_unreadable_text"] if held else []), "ai_descriptions"]
+            return Quality("degraded", ai_only, metrics)
         return Quality("failed", ["empty_text"], metrics)
 
     reasons: list[str] = []
@@ -111,7 +143,13 @@ def assess(resp: ConvertResult, content_type: str) -> Quality:
         reasons.append("little_text")
     if _get(stats, "table_errors") > 0:
         reasons.append("table_errors")
+    if held:
+        reasons.append("some_unreadable_text")
+    if recovery is not None and recovery["incomplete_pages"]:
+        reasons.append("recovery_incomplete")
     state: Literal["passed", "degraded"] = "degraded" if reasons else "passed"
+    if recovery is not None and recovery["outcome"] == "recovered":
+        reasons.append("text_recovered")  # a mark for the review page; it does not change the state
     if described > 0:
         reasons.append("ai_descriptions")  # a mark for the review page; it does not change the state
     return Quality(state, reasons, metrics)

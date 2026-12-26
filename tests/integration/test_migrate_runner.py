@@ -34,6 +34,7 @@ READER_VIEWS = "0024_reader_views.sql"
 CLIENT_HOST = "0025_oauth_client_host.sql"
 TRUST_ZONE = "0026_trust_zone.sql"
 LOCAL_CLIENTS = "0027_oauth_local_clients.sql"
+TEXT_CHECK = "0028_text_check.sql"
 
 
 def _empty_db(cluster, name: str) -> str:
@@ -50,7 +51,8 @@ def test_eight_migrations_are_shipped():
     assert names == [BASELINE, USAGE, SUPERSEDE, TECH_TIER, MOVE, IDENTITY, DATASETS, RECORD_DELETE,
              AUTHORITY, GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY, KEY_POLICY, ADMIN_DEFINERS,
             DROP_GIT, JOB_LANES, RENDITIONS, SUBMIT_PROCESSING, RENDITION_DEFINERS,
-            RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE, LOCAL_CLIENTS]
+            RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE, LOCAL_CLIENTS,
+            TEXT_CHECK]
 
 
 def test_apply_twice_is_noop(fresh_db):
@@ -67,7 +69,7 @@ def test_schema_migrations_lists_all_migrations(fresh_db):
                  GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY, KEY_POLICY, ADMIN_DEFINERS,
                  DROP_GIT, JOB_LANES, RENDITIONS, SUBMIT_PROCESSING, RENDITION_DEFINERS,
                  RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE,
-                 LOCAL_CLIENTS):
+                 LOCAL_CLIENTS, TEXT_CHECK):
         text = resources.files("knowledge_hub").joinpath(f"migrations/{name}").read_text()
         want.append((name, hashlib.sha256(text.encode()).hexdigest()))
     assert rows == want
@@ -86,7 +88,8 @@ def test_missing_schema_migrations_means_nothing_applied(migrated_db):
     assert migrate(dsn) == [BASELINE, USAGE, SUPERSEDE, TECH_TIER, MOVE, IDENTITY, DATASETS, RECORD_DELETE,
              AUTHORITY, GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY, KEY_POLICY, ADMIN_DEFINERS,
             DROP_GIT, JOB_LANES, RENDITIONS, SUBMIT_PROCESSING, RENDITION_DEFINERS,
-            RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE, LOCAL_CLIENTS]
+            RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE, LOCAL_CLIENTS,
+            TEXT_CHECK]
 
 
 def test_foreign_schema_migrations_name_is_refused(fresh_db):

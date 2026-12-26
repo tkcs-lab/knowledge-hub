@@ -136,6 +136,7 @@ By hand, with the token passed to curl as a config on standard input, so that it
 | `kh_search_keyword_fallback_total` | searches answered by keyword only because no query vector came; a rise means the embedding service was unavailable or slow |
 | `kh_conversion_seconds_sum`, `kh_conversion_seconds_count` | total seconds and number of conversions; the quotient of their rates is the mean conversion time |
 | `kh_renditions_total{state}` | conversions by outcome; watch `failed` and `degraded` |
+| `kh_text_recovery_total{outcome}` | documents with pages read by OCR because their text was unreadable, `recovered` or `not_recovered`; each such page costs about 1.5 s more |
 
 Container memory and CPU come from cAdvisor or `docker stats`, as in `bench_sample.sh`.
 

@@ -2,8 +2,11 @@
 
 A rendition is identified by the original's content hash and the configuration hash (settings plus the
 converter's ``/v1/info``). After an upgrade or a changed setting no rendition has the current hash, so the
-command queues one conversion per document; a passed result becomes active without a new approval
-(``kh.rendition_ready``). Documents that already have a rendition with the current hash queue nothing.
+command queues one conversion per content that can be published: the published revision's, and that of each
+pending update of other content (plan 142). A passed result of the published content becomes active without a
+new approval (``kh.rendition_ready``); a pending update that passes may publish by itself when its policy says
+so. A text extracted before the check for unreadable text cannot be approved until it is reprocessed. Content
+that already has a rendition with the current hash queues nothing.
 The hash is per document: the audience and the content type decide whether the converter's picture
 description info is part of it (plan 130, 3.6).
 """
@@ -28,8 +31,10 @@ from knowledge_hub.tools.docs import parse_id
 
 DEFAULT_LIMIT = 1000
 
-# The processed revision a document is about: the published one, or the newest pending one of a document
-# that has none yet.
+# The revisions a document needs a rendition for, one per content that can be published: the published
+# revision, and the newest revision of each other content among the pending ones that update the published
+# revision (or, without a published one, that have no base). A pending revision of the published content
+# shares its rendition. Ordered by document, then creation time; --limit counts conversions.
 _TARGETS = """
 SELECT d.id, r.id, r.sha256, d.audience, r.content_type,
        coalesce((SELECT g.local_only FROM kh.groups g WHERE g.name = d.audience), false),
@@ -43,11 +48,17 @@ SELECT d.id, r.id, r.sha256, d.audience, r.content_type,
                 '[]'::jsonb)
   FROM kh.documents d
   JOIN LATERAL (
-        SELECT r.id, r.sha256, r.content_type FROM kh.document_revisions r
-         WHERE r.document_id = d.id
-           AND ((d.published_revision IS NOT NULL AND r.id = d.published_revision)
-                OR (d.published_revision IS NULL AND r.state = 'pending'))
-         ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+        (SELECT p.id, p.sha256, p.content_type, p.created_at FROM kh.document_revisions p
+          WHERE p.id = d.published_revision)
+        UNION ALL
+        (SELECT x.id, x.sha256, x.content_type, x.created_at FROM (
+            SELECT DISTINCT ON (q.sha256) q.id, q.sha256, q.content_type, q.created_at
+              FROM kh.document_revisions q
+             WHERE q.document_id = d.id AND q.state = 'pending'
+               AND q.base_revision IS NOT DISTINCT FROM d.published_revision
+               AND q.sha256 IS DISTINCT FROM
+                   (SELECT p.sha256 FROM kh.document_revisions p WHERE p.id = d.published_revision)
+             ORDER BY q.sha256, q.created_at DESC, q.id DESC) x)
        ) r ON true
  WHERE d.state <> 'withdrawn' AND kh.is_processed_type(r.content_type)
    AND (%(doc)s::uuid IS NULL OR d.id = %(doc)s::uuid)
@@ -56,7 +67,7 @@ SELECT d.id, r.id, r.sha256, d.audience, r.content_type,
         SELECT 1 FROM kh.index_jobs j
          WHERE j.kind = 'process_revision' AND j.state = 'queued'
            AND j.payload ->> 'revision_id' = r.id::text)
- ORDER BY d.id
+ ORDER BY d.id, r.created_at, r.id
 """
 
 _DELETE_FAILED = (

@@ -59,7 +59,14 @@ def submit_pdf(admin, cluster, policy: str, data: bytes, ref: str = "drive:specs
                       sha256=hashlib.sha256(data).hexdigest(), size=len(data), content_type=PDF)
 
 
-def add_rendition(admin, doc: str, data: bytes, state: str = "passed", **quality) -> str:
+CHECKED = {"text_integrity": {"gate": 1}}
+
+
+def add_rendition(admin, doc: str, data: bytes, state: str = "passed", checked: bool = True,
+                  **quality) -> str:
+    """A rendition made by hand; ``checked`` adds the figures of the text check, as a current worker does."""
+    if checked:
+        quality.setdefault("metrics", dict(CHECKED))
     rid = str(uuid.uuid4())
     admin.execute(
         "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, quality,"
@@ -504,3 +511,50 @@ def test_person_submitted_revision_is_not_held_by_the_key_check(admin, fresh_db,
     assert ready(fresh_db, rendition)["action"] == "published"
     assert revision(admin, got["revision_id"])[0] == "published"
     assert audit(admin, "rendition_held") == []
+
+
+def test_unchecked_passed_rendition_neither_publishes_nor_activates(admin, fresh_db, policies):
+    """0028 (a): an extraction without the figures of the text check is held with the reason not_checked."""
+    data = b"%PDF auto old"
+    got = submit_pdf(admin, fresh_db, "auto", data)
+    rev, doc = got["revision_id"], got["document_id"]
+    old = add_rendition(admin, doc, data, checked=False)
+    assert ready(fresh_db, old) == {"action": "held"}
+    assert revision(admin, rev)[0] == "pending" and doc_row(admin, doc)[1:3] == (None, None)
+    assert jobs(admin) == []
+    assert audit(admin, "rendition_held") == [{"rendition": old, "reason": "not_checked"}]
+    # a checked rendition of the same content publishes
+    new = add_rendition(admin, doc, data)
+    assert ready(fresh_db, new) == {"action": "published", "revision": rev, "restore_revision_id": None}
+    # an unchecked one of the published content activates nothing
+    stale = add_rendition(admin, doc, data, checked=False)
+    assert ready(fresh_db, stale) == {"action": "held"}
+    assert doc_row(admin, doc)[2] == u(new)
+    assert [e["reason"] for e in audit(admin, "rendition_held")] == ["not_checked", "not_checked"]
+
+
+def test_pending_update_of_other_content_does_not_stop_the_activation_of_the_published_content(
+    admin, fresh_db, policies
+):
+    """0028 (b): a repaired published text is activated while an update with the rule now is pending."""
+    data = b"%PDF auto v1"
+    first = submit_pdf(admin, fresh_db, "auto", data)
+    doc = first["document_id"]
+    old = add_rendition(admin, doc, data, checked=False)
+    published = add_rendition(admin, doc, data)
+    assert ready(fresh_db, published)["action"] == "published"
+    update = submit_pdf(admin, fresh_db, "auto", b"%PDF auto v2")
+    assert update["document_id"] == doc and update["state"] == "pending"
+    assert admin.execute("SELECT publish_rule FROM kh.document_revisions WHERE id = %s",
+                         (update["revision_id"],)).fetchone() == ("now",)
+    new = add_rendition(admin, doc, data)
+    assert ready(fresh_db, new) == {"action": "activated", "revision": first["revision_id"]}
+    assert doc_row(admin, doc)[1:3] == (u(first["revision_id"]), u(new))
+    assert revision(admin, update["revision_id"])[0] == "pending"
+    assert rendition_state(admin, published) == "superseded"
+    assert ready(fresh_db, new) == {"action": "none"}
+    assert old  # the unchecked one stays untouched
+    # a rendition of the update's content still publishes the update
+    other = add_rendition(admin, doc, b"%PDF auto v2")
+    assert ready(fresh_db, other)["action"] == "published"
+    assert doc_row(admin, doc)[1:3] == (u(update["revision_id"]), u(other))

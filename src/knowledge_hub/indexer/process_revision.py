@@ -14,9 +14,10 @@ from typing import Any
 
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.processing.artifacts import artifact_key, write_artifact
-from knowledge_hub.processing.client import ConverterRejected, ConverterTimeout
+from knowledge_hub.processing.client import ConverterBadEncoding, ConverterRejected, ConverterTimeout
 from knowledge_hub.processing.config import config_hash, effective_info
-from knowledge_hub.processing.normalize import normalize_extracted
+from knowledge_hub.processing.integrity import GATE, measure
+from knowledge_hub.processing.normalize import normalize_response
 from knowledge_hub.processing.quality import assess, enrichment_incomplete
 from knowledge_hub.revisions.store import read_verified
 
@@ -208,7 +209,7 @@ async def process_revision(
             cur = await conn.execute(_PICK, (doc_id, sha256, base))
             picked = await cur.fetchone()
         h, attempt = picked if picked is not None else (base, 0)
-    config = {**asdict(cfg), "contract": 1, "base_hash": base, "attempt": attempt}
+    config = {**asdict(cfg), "contract": 1, "quality_gate": GATE, "base_hash": base, "attempt": attempt}
 
     async with pool.connection() as conn, conn.transaction():
         await conn.execute(_CLAIM_RENDITION, (doc_id, sha256, h, job_id, _dump(info), _dump(config)))
@@ -248,6 +249,12 @@ async def process_revision(
         await _ready(pool, rendition_id)
         await _drop_failed_retry(pool, rendition_id, base)
         return
+    except ConverterBadEncoding as exc:
+        METRICS.conversion_seconds(time.monotonic() - started)
+        await _fail(pool, rendition_id, "invalid_encoding", str(exc)[:200])
+        await _ready(pool, rendition_id)
+        await _drop_failed_retry(pool, rendition_id, base)
+        return
     except ConverterRejected as exc:
         METRICS.conversion_seconds(time.monotonic() - started)
         await _fail(pool, rendition_id, "converter_error", str(exc)[:200])
@@ -265,29 +272,19 @@ async def process_revision(
         raise
 
     METRICS.conversion_seconds(time.monotonic() - started)
-    markdown = normalize_extracted(resp.markdown)
-    chunks = [
-        {
-            "text": normalize_extracted(c.text),
-            "embed_text": normalize_extracted(c.embed_text),
-            "headings": [normalize_extracted(x) for x in c.headings],
-            "page_from": c.page_from,
-            "page_to": c.page_to,
-            "table": c.table,
-            "boxes": [list(b) for b in c.boxes],
-            **({"ai": True} if c.ai else {}),
-        }
-        for c in resp.chunks
-    ]
+    markdown, chunks = normalize_response(resp)
     enrichment = resp.enrichment
     with_descriptions = enrichment is not None and enrichment.described > 0
-    q = assess(resp, content_type)
+    q = assess(resp, content_type, integrity=measure(markdown, chunks))
     if enrichment is not None:
         _record_enrichment(enrichment)
         async with pool.connection() as conn:
             cur = await conn.execute(_ACTIVE_IMAGES, (doc_id, sha256))
             earlier = await cur.fetchone()
         q = enrichment_incomplete(q, enrichment, list(earlier[0] or []) if earlier else [])
+    recovery = q.metrics.get("text_recovery")
+    if recovery is not None:
+        METRICS.text_recovery(recovery["outcome"])
     quality: dict[str, Any] = {"reasons": q.reasons, "metrics": {**q.metrics, "chunks": len(chunks)}}
     diagnostics = {
         "errors": [

@@ -73,7 +73,9 @@ class Rig:
             return conn.execute("SELECT kh.submit_revision(%s::jsonb, %s::jsonb)",
                                 (json.dumps(doc), json.dumps(rev))).fetchone()[0]
 
-    async def submit_pdf(self, data: bytes, markdown: str, state: str) -> dict[str, Any]:
+    async def submit_pdf(
+        self, data: bytes, markdown: str, state: str, checked: bool = True
+    ) -> dict[str, Any]:
         """A pending PDF revision of ``hr`` with a finished rendition; adds ``rendition`` to the answer."""
         with self.admin() as conn:
             upload = make_upload(conn, key_sub=SUBMITTER, policy="pdf-docs", audience="hr",
@@ -101,7 +103,8 @@ class Rig:
                 "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, quality,"
                 " artifacts) VALUES (%s, %s, %s, %s, 'docling', %s, %s, %s)",
                 (rid, doc_id, sha(data), uuid.uuid4().hex, state,
-                 json.dumps({"reasons": ["little_text"] if state == "degraded" else [], "metrics": {}}),
+                 json.dumps({"reasons": ["little_text"] if state == "degraded" else [],
+                             "metrics": {"text_integrity": {"gate": 1}} if checked else {}}),
                  json.dumps(art)))
         return {**pending, "rendition": rid}
 

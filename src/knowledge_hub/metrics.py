@@ -19,6 +19,7 @@ REJECTION_CODES = frozenset(
 )  # fmt: skip
 WRITE_FAILURE_REASONS = frozenset({"refused"})
 RENDITION_STATES = frozenset({"passed", "degraded", "failed"})
+RECOVERY_OUTCOMES = frozenset({"recovered", "not_recovered"})
 ENRICHMENT_STATUSES = frozenset({"none", "complete", "limited", "failed"})
 ENRICHMENT_OUTCOMES = frozenset(
     {
@@ -54,6 +55,7 @@ class Metrics:
             self._seconds: dict[str, list[float]] = {}  # tool -> [sum, count]
             self._buckets: dict[str, list[int]] = {}
             self._renditions: dict[str, int] = {}
+            self._recoveries: dict[str, int] = {}
             self._conversion = [0.0, 0]  # [sum, count]
             self._enrichments: dict[str, int] = {}
             self._enrichment_pictures: dict[str, int] = {}
@@ -92,6 +94,11 @@ class Metrics:
         state = state if state in RENDITION_STATES else "other"
         with self._lock:
             self._renditions[state] = self._renditions.get(state, 0) + 1
+
+    def text_recovery(self, outcome: str) -> None:
+        outcome = outcome if outcome in RECOVERY_OUTCOMES else "other"
+        with self._lock:
+            self._recoveries[outcome] = self._recoveries.get(outcome, 0) + 1
 
     def conversion_seconds(self, seconds: float) -> None:
         with self._lock:
@@ -175,6 +182,7 @@ class Metrics:
             buckets = {t: list(c) for t, c in self._buckets.items()}
             failures = sorted(self._write_failures.items())
             renditions = sorted(self._renditions.items())
+            recoveries = sorted(self._recoveries.items())
             conv_sum, conv_count = self._conversion
             uploads = sorted(self._uploads.items())
             enrichments = sorted(self._enrichments.items())
@@ -234,6 +242,12 @@ class Metrics:
             "counter",
             "Finished renditions by final state.",
             [(f'kh_renditions_total{{state="{s}"}}', n) for s, n in renditions],
+        )
+        block(
+            "kh_text_recovery_total",
+            "counter",
+            "Conversions that read broken PDF pages by OCR, by outcome.",
+            [(f'kh_text_recovery_total{{outcome="{o}"}}', n) for o, n in recoveries],
         )
         block(
             "kh_conversion_seconds_sum",

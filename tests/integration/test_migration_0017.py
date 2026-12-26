@@ -22,7 +22,7 @@ LAST = "0017_drop_git.sql"
 AFTER = ["0018_job_lanes.sql", "0019_renditions.sql", "0020_submit_processing.sql",
          "0021_rendition_definers.sql", "0022_rendition_recheck.sql", "0023_rendition_hardening.sql",
          "0024_reader_views.sql", "0025_oauth_client_host.sql", "0026_trust_zone.sql",
-         "0027_oauth_local_clients.sql"]
+         "0027_oauth_local_clients.sql", "0028_text_check.sql"]
 UPGRADE_DB = "kh_upgrade_0017"
 SUB = "n8n-token:feed"
 

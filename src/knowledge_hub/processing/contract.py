@@ -13,6 +13,8 @@ MAX_DOCUMENT_B64 = 32 * 1024 * 1024
 MAX_ERRORS = 50
 MAX_BOXES = 20
 MAX_ENRICHMENT_ITEMS = 200
+MAX_PAGE = 100000
+MAX_REPLACED_PAGES = 10000
 
 ErrorCategory = Literal[
     "timeout", "password_protected", "corrupt", "unsupported", "too_many_pages", "page", "table", "other"
@@ -47,10 +49,18 @@ class ConvertError(_Strict):
     message: str = Field(max_length=500)
 
 
+class ReplacedPage(_Strict):
+    page: int = Field(ge=1, le=MAX_PAGE)
+    chars_before: int = Field(ge=0)
+    chars_after: int = Field(ge=0)
+
+
 class ConvertPages(_Strict):
     count: int = Field(ge=0)
     without_text: list[int]
     ocr: list[int]
+    # an old converter omits it
+    ocr_replaced: list[ReplacedPage] = Field(default=[], max_length=MAX_REPLACED_PAGES)
 
 
 class ConvertStats(_Strict):
