@@ -4,6 +4,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-26
+
 ### Changed
 
 - The MCP server no longer serves `subscriptions/listen` and answers it with "Method not found": the hub never published a change notification, so such a stream carried nothing and never ended.
