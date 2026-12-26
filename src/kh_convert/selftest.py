@@ -217,8 +217,14 @@ def check_broken_font(artifacts: Path) -> str | None:
         if any(other in line for other in others):
             return f"the {name} line holds the amount of another row: {lines[0]!r}"
     for chunk in chunks:
-        if chunk.get("table") and (chunk.get("page_from"), chunk.get("page_to")) != (1, 1):
-            return f"a table chunk is on pages {chunk.get('page_from')} to {chunk.get('page_to')}, not 1"
+        if not chunk.get("table"):
+            continue
+        # the chunker merges the table with the short text that follows it, so the chunk may end on page 2
+        pages = (chunk.get("page_from"), chunk.get("page_to"))
+        text = _squeezed(chunk.get("text", ""))  # holds text of page 2 when the two were merged
+        last = 2 if "secondbrokenpage" in text or "2026-11-30" in text else 1
+        if pages != (1, last):
+            return f"a table chunk is on pages {pages[0]} to {pages[1]}, expected 1 to {last}"
     for sentence in (
         "The converter must read a text layer on every page.",
         "Plain English text follows the Hungarian line on page one.",
