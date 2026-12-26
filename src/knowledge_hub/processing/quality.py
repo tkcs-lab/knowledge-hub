@@ -79,7 +79,9 @@ def _text_recovery(pages: Any, verdict: str) -> dict[str, Any] | None:
     incomplete = [
         _get(r, "page")
         for r in replaced
-        if _get(r, "chars_after") == 0 or _get(r, "chars_after") * 10 < _get(r, "chars_before") * 7
+        if _get(r, "chars_before") == 0  # the count before is lost or unknown: nothing shows it was recovered
+        or _get(r, "chars_after") == 0
+        or _get(r, "chars_after") * 10 < _get(r, "chars_before") * 7
     ]
     return {
         "method": "page_ocr",

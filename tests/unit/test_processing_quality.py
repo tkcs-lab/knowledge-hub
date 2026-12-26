@@ -269,6 +269,13 @@ def test_a_page_with_no_recovered_text_is_incomplete():
     assert q.reasons == ["recovery_incomplete"] and q.metrics["text_recovery"]["incomplete_pages"] == [1, 2]
 
 
+def test_a_page_with_an_unknown_count_before_is_incomplete_even_with_text_after():
+    q = assess(Resp(pages=_replaced((1, 0, 500))), PDF)
+    assert (q.state, q.reasons) == ("degraded", ["recovery_incomplete"])
+    recovery = q.metrics["text_recovery"]
+    assert recovery["incomplete_pages"] == [1] and recovery["outcome"] == "not_recovered"
+
+
 def test_held_text_after_recovery_is_not_recovered():
     q = assess(Resp(pages=_replaced((1, 100, 100))), PDF, integrity=Integrity("held", {"gate": 1}))
     assert q.reasons == ["some_unreadable_text"] and q.metrics["text_recovery"]["outcome"] == "not_recovered"
