@@ -36,6 +36,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## Final review
 
 - None.
+- final: blocking: symbol and hyphen repairs made only in a word cell were applied but not counted, so changed text could publish without a repair mark (security-reviewer, src/kh_convert/pdf_backend.py); the earlier none entry and the first approve verdict are superseded; fix-1
 
 ## Finishing
 
