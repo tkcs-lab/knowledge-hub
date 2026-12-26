@@ -185,3 +185,10 @@ async def test_valid_utf8_json_with_wrong_shape_is_rejected_but_not_bad_encoding
     with pytest.raises(ConverterRejected) as info:
         await _convert(lambda r: httpx.Response(200, content=b'{"contract": 2}'))
     assert not isinstance(info.value, ConverterBadEncoding)
+
+
+async def test_deeply_nested_answer_is_rejected_not_retried() -> None:
+    body = b"[" * 100000 + b"]" * 100000
+    with pytest.raises(ConverterRejected) as info:
+        await _convert(lambda r: httpx.Response(200, content=body))
+    assert not isinstance(info.value, ConverterBadEncoding)
