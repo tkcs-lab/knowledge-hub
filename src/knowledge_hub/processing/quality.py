@@ -70,6 +70,26 @@ def enrichment_incomplete(q: Quality, enrichment: Any, earlier_images: list[str]
     return Quality("degraded", [*q.reasons, "enrichment_incomplete"], q.metrics)
 
 
+def _text_recovery(pages: Any, verdict: str) -> dict[str, Any] | None:
+    """The record of the OCR recovery of broken pages (plan 142, 3.3); None when no page was replaced."""
+    replaced = _get(pages, "ocr_replaced", []) or []
+    if not replaced:
+        return None
+    # OCR drops the whole old layer, so what it misses leaves no unreadable character behind
+    incomplete = [
+        _get(r, "page")
+        for r in replaced
+        if _get(r, "chars_after") == 0 or _get(r, "chars_after") * 10 < _get(r, "chars_before") * 7
+    ]
+    return {
+        "method": "page_ocr",
+        "pages": [_get(r, "page") for r in replaced[:20]],
+        "page_count": len(replaced),
+        "incomplete_pages": incomplete[:20],
+        "outcome": "recovered" if not incomplete and verdict == "ok" else "not_recovered",
+    }
+
+
 def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Quality:
     pages, stats = resp.pages, resp.stats
     count = _get(pages, "count")
@@ -87,6 +107,9 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
         "peak_rss_bytes": _get(stats, "peak_rss_bytes"),
         "text_integrity": integrity.metrics,
     }
+    recovery = _text_recovery(pages, integrity.verdict)
+    if recovery is not None:
+        metrics["text_recovery"] = recovery
     enrichment = getattr(resp, "enrichment", None)
     if enrichment is not None:
         metrics.update(_enrichment_metrics(enrichment))
@@ -120,7 +143,11 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
         reasons.append("table_errors")
     if held:
         reasons.append("some_unreadable_text")
+    if recovery is not None and recovery["incomplete_pages"]:
+        reasons.append("recovery_incomplete")
     state: Literal["passed", "degraded"] = "degraded" if reasons else "passed"
+    if recovery is not None and recovery["outcome"] == "recovered":
+        reasons.append("text_recovered")  # a mark for the review page; it does not change the state
     if described > 0:
         reasons.append("ai_descriptions")  # a mark for the review page; it does not change the state
     return Quality(state, reasons, metrics)

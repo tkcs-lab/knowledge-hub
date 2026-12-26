@@ -93,9 +93,16 @@ def _some_unreadable(resp: dict[str, Any]) -> None:
     _with_text(resp, [_words("a" * 1970 + REPLACEMENT * 30)], 2000)
 
 
+def _replaced(resp: dict[str, Any], *entries: tuple[int, int, int]) -> None:
+    resp["pages"]["ocr_replaced"] = [
+        {"page": p, "chars_before": b, "chars_after": a} for p, b, a in entries
+    ]
+
+
 class FakeConverter:
     """Answers ``GET /v1/info`` and ``POST /v1/convert`` from the fixture response.
 
+    ``recovered``, ``incomplete`` and ``not_recovered`` answer with ``pages.ocr_replaced`` (plan 142, 3.3).
     ``mode`` is ``success`` (the fixture), ``failure`` (status failure, category ``corrupt``),
     ``partial`` (status partial_success), ``http503`` (every route answers 503) or ``convert503`` (only
     the conversion does). ``delay`` makes every conversion slow.
@@ -177,6 +184,13 @@ class FakeConverter:
             _unreadable(resp)
         elif self.mode == "unreadable_page":
             _unreadable_page(resp)
+        elif self.mode == "recovered":
+            _replaced(resp, (1, 100, 98))
+        elif self.mode == "incomplete":
+            _replaced(resp, (1, 100, 0))
+        elif self.mode == "not_recovered":
+            _unreadable(resp)
+            _replaced(resp, *[(n, 1665, 1665) for n in range(1, 6)])
         elif self.mode == "some_unreadable":
             _some_unreadable(resp)
         elif self.mode in DESCRIBE_MODES and request.query_params.get("describe") == "1":

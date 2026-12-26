@@ -282,6 +282,9 @@ async def process_revision(
             cur = await conn.execute(_ACTIVE_IMAGES, (doc_id, sha256))
             earlier = await cur.fetchone()
         q = enrichment_incomplete(q, enrichment, list(earlier[0] or []) if earlier else [])
+    recovery = q.metrics.get("text_recovery")
+    if recovery is not None:
+        METRICS.text_recovery(recovery["outcome"])
     quality: dict[str, Any] = {"reasons": q.reasons, "metrics": {**q.metrics, "chunks": len(chunks)}}
     diagnostics = {
         "errors": [

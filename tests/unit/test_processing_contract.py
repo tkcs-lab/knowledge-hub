@@ -86,3 +86,17 @@ def test_enrichment_is_strict_and_bounded() -> None:
     data["enrichment"] = {**base, "items": [item] * 201}
     with pytest.raises(ValidationError):
         ConvertResponse.model_validate(data)
+
+
+def test_ocr_replaced_is_optional_and_strict() -> None:
+    data = _load()
+    assert "ocr_replaced" not in data["pages"]  # an old converter
+    assert ConvertResponse.model_validate(data).pages.ocr_replaced == []
+    data["pages"]["ocr_replaced"] = [{"page": 2, "chars_before": 100, "chars_after": 98}]
+    assert ConvertResponse.model_validate(data).pages.ocr_replaced[0].page == 2
+    data["pages"]["ocr_replaced"] = [{"page": 2, "chars_before": 100}]
+    with pytest.raises(ValidationError):
+        ConvertResponse.model_validate(data)
+    data["pages"]["ocr_replaced"] = [{"page": 2, "chars_before": 1, "chars_after": 1, "x": 1}]
+    with pytest.raises(ValidationError):
+        ConvertResponse.model_validate(data)

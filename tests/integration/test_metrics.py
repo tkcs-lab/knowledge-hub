@@ -157,12 +157,35 @@ async def test_upload_metrics_exported(mcp_client):
     assert 'kh_uploads_total{result="refused"} 1' in text
 
 
+async def test_text_recovery_metric_counts_each_conversion_once(
+    mcp_client, admin, fresh_db, policies, blobs, indexer_pool  # noqa: F811
+):
+    from tests.support.fake_converter import FakeConverter
+
+    for n, mode in enumerate(("recovered", "incomplete", "not_recovered", "success")):
+        submit_pdf(admin, fresh_db, b"%PDF-1.7 recovery " + bytes([65 + n]), ref=f"drive:specs/r{n}")
+        assert await drain(lane(indexer_pool, blobs, FakeConverter(mode))) == 1
+    text = (await scrape(mcp_client.http)).text
+    assert 'kh_text_recovery_total{outcome="recovered"} 1' in text
+    assert 'kh_text_recovery_total{outcome="not_recovered"} 2' in text  # incomplete and still unreadable
+
+
 def test_upload_and_rendition_labels_come_from_fixed_sets():
     METRICS.upload_result("key:abc")
     METRICS.rendition_final("weird")
     text = METRICS.render()
     assert 'result="other"' in text and 'state="other"' in text
     assert "abc" not in text
+
+
+def test_text_recovery_counts_by_outcome_from_a_fixed_set():
+    METRICS.text_recovery("recovered")
+    METRICS.text_recovery("not_recovered")
+    METRICS.text_recovery("secret.pdf")
+    text = METRICS.render()
+    for outcome in ("recovered", "not_recovered", "other"):
+        assert f'kh_text_recovery_total{{outcome="{outcome}"}} 1' in text
+    assert "secret" not in text
 
 
 def test_bucket_rows_and_histogram_header():
