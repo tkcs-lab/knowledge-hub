@@ -160,7 +160,7 @@ def test_worker_reads_broken_pages_by_ocr_with_the_second_renderer():
     """Plan 142, 3.3: the recovery needs Docling's switch and the backend that draws a broken page again."""
     source = (KH_CONVERT / "worker.py").read_text(encoding="utf-8")
     assert "replace_broken_text_layer=True" in source
-    assert "backend=PdfBackend" in source
+    assert "backend=configured(" in source
 
 
 def test_requirements_in_requests_the_pipeline_extras():

@@ -14,6 +14,9 @@ COMMITTED = ROOT / "src" / "kh_convert" / "selftest.pdf"
 BROKEN_SCRIPT = ROOT / "scripts" / "make_broken_pdf.py"
 BROKEN = ROOT / "src" / "kh_convert" / "selftest-broken.pdf"
 
+SYMBOLS_SCRIPT = ROOT / "scripts" / "make_symbols_pdf.py"
+SYMBOLS = ROOT / "src" / "kh_convert" / "selftest-symbols.pdf"
+
 pytestmark = pytest.mark.unit
 
 
@@ -44,3 +47,15 @@ def test_broken_pdf_shape() -> None:
     assert b"<61> <0061>" in data and b"<21> <FFFD>" in data and b"<6E> <FFFD>" in data
     assert data.count(b"beginbfchar") == 3  # 223 codes in blocks of at most 100
     assert b"100 beginbfchar" in data and b"23 beginbfchar" in data
+
+
+def test_committed_symbols_pdf_equals_a_fresh_run(tmp_path: Path) -> None:
+    fresh = tmp_path / "fresh.pdf"
+    subprocess.run([sys.executable, str(SYMBOLS_SCRIPT), str(fresh)], check=True)
+    assert SYMBOLS.read_bytes() == fresh.read_bytes()
+
+
+def test_symbols_pdf_shape() -> None:
+    data = SYMBOLS.read_bytes()
+    assert data.startswith(b"%PDF-")
+    assert data.count(b"/Type /Page ") == 2

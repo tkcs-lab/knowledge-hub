@@ -24,6 +24,7 @@ from kh_convert.settings import DEFAULT_ARTIFACTS_PATH, DescribeSettings, load_d
 
 PDF = Path(__file__).with_name("selftest.pdf")
 BROKEN_PDF = Path(__file__).with_name("selftest-broken.pdf")
+SYMBOLS_PDF = Path(__file__).with_name("selftest-symbols.pdf")
 OPTIONS = {"timeout": 600, "max_pages": 10, "max_tokens": 512, "ocr_lang": "eng+hun"}
 MEMORY_BYTES = 6442450944
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -236,6 +237,73 @@ def check_broken_font(artifacts: Path) -> str | None:
     return None
 
 
+def check_symbols(artifacts: Path) -> str | None:
+    """Plan 144, 3.5: symbol-font codes of sound pages come out as the signs their fonts draw."""
+    result = _convert(SYMBOLS_PDF.read_bytes(), "application/pdf", artifacts, None)
+    if result.get("status") != "success":
+        return f"status {result.get('status')!r}: {result.get('errors')}"
+    if (result.get("pages") or {}).get("ocr_replaced"):
+        return f"pages were replaced: {result['pages']['ocr_replaced']}"
+    markdown = result.get("markdown", "")
+    if "Díj változása" not in markdown:
+        return "the table header is missing from the markdown"
+    lines = [_squeezed(line) for line in markdown.splitlines()]
+    for pair in ("12,5% → 14,0%", "8,0% → 9,5%", "20,0% → 18,0%"):
+        if not any(_squeezed(pair) in line for line in lines):
+            return f"no markdown line holds {pair!r}"
+    joined = _squeezed(" ".join(c.get("text", "") for c in result.get("chunks") or []))
+    for number in ("12,5%", "14,0%", "8,0%", "9,5%", "20,0%", "18,0%"):
+        if number not in joined:
+            return f"the chunks lack {number!r}"
+    if joined.count("→") < 3:
+        return f"the chunks hold {joined.count('→')} arrows, expected at least 3"
+    if "A Minta ® név" not in markdown or markdown.count("\uf0d2") != 1:
+        return "the registered sign or the unknown font's code is wrong in the markdown"
+    repair = result.get("text_repair") or {}
+    if repair.get("symbols") != 4 or repair.get("failures") != 0:
+        return f"the repair counts are {repair}, expected 4 symbols and no failures"
+    private = (result.get("stats") or {}).get("document_private_use_chars")
+    if private != 1:
+        return f"document_private_use_chars is {private}, expected 1"
+    return None
+
+
+def check_repair_failure() -> str | None:
+    """Plan 144: a repair that raises leaves the page's text as it was and is counted (no models needed)."""
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.document import InputDocument
+
+    from kh_convert import text_repair
+    from kh_convert.pdf_backend import PdfBackend
+
+    def broken(*args: Any) -> Any:
+        raise RuntimeError("injected")
+
+    original = text_repair.map_symbols
+    text_repair.map_symbols = broken
+    try:
+        document = InputDocument(
+            path_or_stream=io.BytesIO(SYMBOLS_PDF.read_bytes()),
+            format=InputFormat.PDF,
+            backend=PdfBackend,
+            filename="selftest.pdf",
+        )
+        backend = document._backend
+        pages = list(backend.iter_pages())
+        text = " ".join(c.text for p in pages for c in p.get_segmented_page().textline_cells)
+        failures = backend.repairs["failures"]
+        for page in pages:
+            page.unload()
+        backend.unload()
+    finally:
+        text_repair.map_symbols = original
+    if failures < 1:
+        return "the injected failure was not counted"
+    if "\uf0d2" not in text:
+        return "the text of a page whose repair failed has changed"
+    return None
+
+
 def run() -> int:
     artifacts = Path(os.environ.get("KHC_ARTIFACTS_PATH") or DEFAULT_ARTIFACTS_PATH)
     if not tokenizer_dir(artifacts).is_dir():
@@ -250,9 +318,17 @@ def run() -> int:
         return fail("no chunks were produced")
     if (result.get("pages") or {}).get("ocr_replaced"):
         return fail(f"the ordinary file has replaced pages: {result['pages']['ocr_replaced']}")
+    if "text_repair" in result:
+        return fail(f"the healthy file reports a repair: {result['text_repair']}")
     problem = check_broken_font(artifacts)
     if problem:
         return fail(f"broken font: {problem}")
+    problem = check_symbols(artifacts)
+    if problem:
+        return fail(f"symbols: {problem}")
+    problem = check_repair_failure()
+    if problem:
+        return fail(f"repair failure: {problem}")
     problem = check_descriptions(artifacts)
     if problem:
         return fail(f"picture descriptions: {problem}")

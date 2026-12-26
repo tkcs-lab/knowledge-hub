@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from kh_convert.worker import _page_numbers, failure
+from kh_convert.worker import _document_chars, _page_numbers, _text_repair, failure
 
 pytestmark = pytest.mark.unit
 
@@ -55,3 +55,39 @@ def test_replaced_pages_are_sorted_and_survive_a_gone_backend() -> None:
 
 def test_failure_answer_has_no_replaced_pages() -> None:
     assert failure("other", "x")["pages"] == {"count": 0, "without_text": [], "ocr": [], "ocr_replaced": []}
+
+
+def _backend(repairs: dict[str, int], pages: set[int]) -> NS:
+    return NS(input=NS(_backend=NS(repairs=repairs, repaired_pages=pages)))
+
+
+def test_text_repair_is_none_without_a_backend() -> None:
+    assert _text_repair(NS(input=None)) is None
+    assert _text_repair(NS()) is None
+
+
+def test_text_repair_is_none_when_all_counts_are_zero() -> None:
+    assert _text_repair(_backend({"symbols": 0, "failures": 0}, {3})) is None
+
+
+def test_text_repair_gives_counts_and_sorted_pages() -> None:
+    answer = _text_repair(_backend({"symbols": 4, "failures": 0}, {5, 1, 3}))
+    assert answer == {"symbols": 4, "failures": 0, "pages": [1, 3, 5]}
+
+
+def _items(*items: NS) -> NS:
+    return NS(iterate_items=lambda: iter([(item, 0) for item in items]))
+
+
+def test_document_chars_count_texts_and_table_cells() -> None:
+    table = NS(text=None, data=NS(table_cells=[NS(text="a\uf0d2"), NS(text="\ufffd\ufffd")]))
+    text = NS(text="b\ue000c\U000f0001\ufffd")
+    assert _document_chars(_items(text, table)) == {
+        "document_replacement_chars": 3,
+        "document_private_use_chars": 3,
+    }
+
+
+def test_document_chars_leave_zero_keys_out() -> None:
+    assert _document_chars(_items(NS(text="clean"))) == {}
+    assert _document_chars(_items(NS(text="x\uf0d2"))) == {"document_private_use_chars": 1}
