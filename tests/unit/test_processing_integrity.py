@@ -333,3 +333,14 @@ def test_one_very_long_line_is_measured_in_linear_time():
     got = measure(text, [chunk(text, page=1)])
     assert time.perf_counter() - began < 1.0
     assert got.verdict == "failed"
+
+
+def test_affected_page_count_is_exact_for_overlapping_spans_and_the_list_is_capped():
+    spans = []
+    for start in range(1, 3001, 500):
+        c = chunk(line(300, 100), page=start)
+        c["page_to"] = start + 999  # the longest span that is credible; spans overlap
+        spans.append(c)
+    got = measure("", spans)
+    assert got.metrics["affected_page_count"] == 3500
+    assert got.metrics["affected_pages"] == list(range(1, 21))

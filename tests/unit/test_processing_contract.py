@@ -100,3 +100,15 @@ def test_ocr_replaced_is_optional_and_strict() -> None:
     data["pages"]["ocr_replaced"] = [{"page": 2, "chars_before": 1, "chars_after": 1, "x": 1}]
     with pytest.raises(ValidationError):
         ConvertResponse.model_validate(data)
+
+
+def test_replaced_pages_are_bounded():
+    from pydantic import ValidationError
+
+    from knowledge_hub.processing.contract import MAX_PAGE, MAX_REPLACED_PAGES, ConvertPages, ReplacedPage
+
+    with pytest.raises(ValidationError):
+        ReplacedPage(page=MAX_PAGE + 1, chars_before=1, chars_after=1)
+    rows = [ReplacedPage(page=1, chars_before=1, chars_after=1)] * (MAX_REPLACED_PAGES + 1)
+    with pytest.raises(ValidationError):
+        ConvertPages(count=1, without_text=[], ocr=[], ocr_replaced=rows)
