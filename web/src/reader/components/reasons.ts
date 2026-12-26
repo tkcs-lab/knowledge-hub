@@ -20,6 +20,8 @@ const REASONS: Record<string, string> = {
     "the converter returned text that is not valid; reprocess the document, and report it if it happens again",
   text_recovered:
     "some pages were read by OCR because their text could not be read; compare names and amounts with the original",
+  text_repaired:
+    "some symbols or hyphens were restored from the font or the drawn page; compare amounts and names with the original",
   recovery_incomplete:
     "some pages read by OCR are missing text; compare them with the original",
   not_checked:

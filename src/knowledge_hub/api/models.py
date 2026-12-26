@@ -442,6 +442,7 @@ class ExtractionState(Answer):
     rendition: str
     state: RenditionState
     reasons: list[str]
+    figures: dict[str, Any] | None = None  # review/service.py: three quality.metrics keys
 
 
 class ReviewDetail(Answer):
