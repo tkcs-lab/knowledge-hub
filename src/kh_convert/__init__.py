@@ -4,4 +4,4 @@ It is a separate top-level package with its own image and pinned requirements. I
 ``knowledge_hub``, and Docling is imported only inside the functions that run in a conversion child.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

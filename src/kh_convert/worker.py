@@ -86,7 +86,7 @@ def failure(category: str, text: str, seconds: float = 0.0, peak_rss_bytes: int 
         "contract": CONTRACT,
         "status": "failure",
         "errors": [{"category": category, "message": message(text)}],
-        "pages": {"count": 0, "without_text": [], "ocr": []},
+        "pages": {"count": 0, "without_text": [], "ocr": [], "ocr_replaced": []},
         "stats": {
             "chars": 0,
             "tables": 0,
@@ -133,8 +133,15 @@ def categorize(error: Any) -> str:
     return "other"
 
 
-def _page_numbers(result: Any, document: Any) -> tuple[int, list[int], list[int]]:
-    """Page count, pages with no extracted text, and pages where OCR produced text."""
+def _page_numbers(
+    result: Any, document: Any
+) -> tuple[int, list[int], list[int], list[dict[str, int]]]:
+    """Page count, pages without text, pages where OCR produced text, and pages whose text layer was replaced.
+
+    The replaced pages are those Docling flagged as having a broken text layer (plan 142, 3.3), each as
+    ``{page, chars_before, chars_after}``: the characters of the dropped layer, which the backend counted,
+    and the non-whitespace characters of the OCR cells that took its place.
+    """
     numbers = sorted(int(n) for n in (getattr(document, "pages", None) or {}))
     count = len(numbers) or int(getattr(getattr(result, "input", None), "page_count", 0) or 0)
     with_text: set[int] = set()
@@ -142,13 +149,25 @@ def _page_numbers(result: Any, document: Any) -> tuple[int, list[int], list[int]
         if getattr(item, "text", None):
             for prov in getattr(item, "prov", None) or []:
                 with_text.add(int(prov.page_no))
+    backend = getattr(getattr(result, "input", None), "_backend", None)
+    before = getattr(backend, "broken_chars", None) or {}
     ocr: set[int] = set()
+    replaced: dict[int, dict[str, int]] = {}
     for page in getattr(result, "pages", None) or []:
+        number = int(page.page_no)  # Page.page_no starts at 1, like the provenance
         elements = getattr(getattr(page, "assembled", None), "elements", None) or []
-        if any(getattr(cell, "from_ocr", False) for el in elements for cell in el.cluster.cells):
-            ocr.add(int(page.page_no) + 1)  # Page.page_no is 0-based, provenance is 1-based
+        cells = {id(c): c for el in elements for c in el.cluster.cells if getattr(c, "from_ocr", False)}
+        if cells:
+            ocr.add(number)
+        if getattr(page, "_broken_text_layer", False):
+            after = sum(len("".join(str(c.text).split())) for c in cells.values())
+            replaced[number] = {
+                "page": number,
+                "chars_before": int(before.get(number, 0)),
+                "chars_after": after,
+            }
     without_text = [n for n in numbers if n not in with_text]
-    return count, without_text, sorted(ocr)
+    return count, without_text, sorted(ocr), [replaced[n] for n in sorted(replaced)]
 
 
 def _status(result: Any) -> str:
@@ -201,6 +220,7 @@ def convert(
     from docling_core.types.io import DocumentStream
 
     from kh_convert.chunks import chunk_document
+    from kh_convert.pdf_backend import PdfBackend
 
     timeout = int(options["timeout"])
     describing = bool(options.get("describe")) and content_type in DESCRIBED_TYPES and emit is not None
@@ -209,7 +229,9 @@ def convert(
         picture_options = {"generate_picture_images": True, "images_scale": IMAGES_SCALE}
     pdf_options = PdfPipelineOptions(
         do_ocr=True,
-        ocr_options=TesseractCliOcrOptions(lang=str(options["ocr_lang"]).split("+")),
+        ocr_options=TesseractCliOcrOptions(
+            lang=str(options["ocr_lang"]).split("+"), replace_broken_text_layer=True
+        ),
         do_table_structure=True,
         document_timeout=timeout,
         artifacts_path=artifacts_path,
@@ -229,7 +251,7 @@ def convert(
             InputFormat.HTML,
         ],
         format_options={
-            InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options),
+            InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options, backend=PdfBackend),
             InputFormat.IMAGE: ImageFormatOption(pipeline_options=pdf_options),
             InputFormat.HTML: HTMLFormatOption(backend_options=HTMLBackendOptions(**backend["html"])),
             InputFormat.DOCX: WordFormatOption(backend_options=MsWordBackendOptions(**backend["docx"])),
@@ -253,7 +275,7 @@ def convert(
         return answer
 
     markdown = document.export_to_markdown()
-    count, without_text, ocr = _page_numbers(result, document)
+    count, without_text, ocr, replaced = _page_numbers(result, document)
     tables = sum(1 for item, _ in document.iterate_items() if isinstance(item, TableItem))
     pictures = sum(1 for item, _ in document.iterate_items() if isinstance(item, PictureItem))
     table_errors = sum(1 for e in errors if e["category"] == "table")
@@ -273,7 +295,7 @@ def convert(
         "contract": CONTRACT,
         "status": status,
         "errors": errors[:50],
-        "pages": {"count": count, "without_text": without_text, "ocr": ocr},
+        "pages": {"count": count, "without_text": without_text, "ocr": ocr, "ocr_replaced": replaced},
         "stats": {
             "chars": text_chars(markdown),
             "tables": tables,
