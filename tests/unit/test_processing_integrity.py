@@ -60,6 +60,11 @@ def test_empty_text():
     assert got.metrics == {
         "gate": 1, "replacement_chars": 0, "private_use_chars": 0, "share": 0.0,
         "affected_chunks": 0, "affected_page_count": 0, "affected_pages": [],
+        "by_text": {
+            k: {"replacement_chars": 0, "private_use_chars": 0} for k in ("markdown", "chunks", "embedded")
+        },
+        "limits_reached": {"document": 0, "page": 0, "table": 0, "block": 0, "heading": 0},
+        "unreadable_page_count": 0, "unreadable_pages": [],
     }
     assert measure("", [chunk("")]).verdict == "ok"
 
@@ -302,6 +307,7 @@ def test_the_metrics_hold_no_text():
     assert set(got.metrics) == {
         "gate", "replacement_chars", "private_use_chars", "share",
         "affected_chunks", "affected_page_count", "affected_pages",
+        "by_text", "limits_reached", "unreadable_page_count", "unreadable_pages",
     }
 
 
@@ -350,3 +356,74 @@ def test_the_last_two_code_points_of_a_plane_are_not_unreadable_signs():
     # U+10FFFE and U+10FFFF are noncharacters, outside the private-use range of the design (ends at U+10FFFD)
     assert measure("a\U0010fffe\U0010ffffb " * 100, []).metrics["private_use_chars"] == 0
     assert measure("a\U0010fffdb " * 100, []).metrics["private_use_chars"] > 0
+
+
+# --- the figures of plan 144, 3.7 ---
+
+
+def test_by_text_differs_between_markdown_and_chunks():
+    got = measure("a " + BAD * 2, [chunk("b " + BAD * 5, page=1)]).metrics["by_text"]
+    assert got["markdown"] == {"replacement_chars": 2, "private_use_chars": 0}
+    assert got["chunks"] == {"replacement_chars": 5, "private_use_chars": 0}
+    assert got["embedded"] == {"replacement_chars": 5, "private_use_chars": 0}
+
+
+def test_a_repeated_table_header_counts_in_chunks_only():
+    header = "| a" + BAD + "b |"
+    md = header + "\n| 1 |\n| 2 |\n"
+    chunks = [chunk(header + f"\n| {n} |", page=1, table="#/tables/0") for n in range(3)]
+    by_text = measure(md, chunks).metrics["by_text"]
+    assert by_text["markdown"]["replacement_chars"] == 1
+    assert by_text["chunks"]["replacement_chars"] == 3
+
+
+def test_embedded_counts_the_embed_text_of_native_chunks_only():
+    chunks = [chunk("a", page=1, embed="a " + BAD * 4), chunk("b", ai=True, embed="b " + BAD * 9)]
+    assert measure("a", chunks).metrics["by_text"]["embedded"]["replacement_chars"] == 4
+
+
+def test_unreadable_pages_of_a_passed_document_with_two_replacement_characters():
+    chunks = [chunk(line(0, 50), page=1), chunk("x " + BAD + " y " + BAD, page=2), chunk(line(0, 50), page=3)]
+    got = measure("fine", chunks)
+    assert got.verdict == "ok"
+    assert got.metrics["unreadable_page_count"] == 1 and got.metrics["unreadable_pages"] == [2]
+    assert got.metrics["affected_pages"] == []
+
+
+def test_unreadable_pages_cover_embed_text_and_headings_but_not_ai_chunks():
+    chunks = [
+        chunk("a", page=1, embed="a " + BAD),
+        chunk("a", page=2, headings=["h " + BAD]),
+        chunk("a " + BAD, page=3, ai=True),
+    ]
+    got = measure("fine", chunks).metrics
+    assert got["unreadable_pages"] == [1, 2] and got["unreadable_page_count"] == 2
+
+
+def test_the_unreadable_page_list_is_cut_at_the_limit():
+    chunks = [chunk("a " + BAD, page=n) for n in range(1, 31)]
+    got = measure("fine", chunks).metrics
+    assert got["unreadable_page_count"] == 30 and got["unreadable_pages"] == list(range(1, 21))
+
+
+def test_limits_reached_per_scope():
+    clean = chunk(line(0, 200), page=1)
+    page = chunk(line(5, 200), page=2)  # page and block limit
+    table = chunk(line(3, 2000), page=3, table="#/tables/0")  # table limit only
+    heading = chunk("a", page=4, headings=["h", BAD + " " + BAD + " " + BAD])
+    ai = chunk(line(60, 100), ai=True)  # block limit of an AI chunk
+    got = measure(CLEAN + "\n\n" + line(60, 100), [clean, page, table, heading, ai]).metrics["limits_reached"]
+    assert got == {"document": 1, "page": 1, "table": 1, "block": 3, "heading": 1}
+
+
+def test_a_clean_scope_reaches_no_limit():
+    got = measure(CLEAN, [chunk(line(1, 2000), page=1)]).metrics["limits_reached"]
+    assert got == {"document": 0, "page": 0, "table": 0, "block": 0, "heading": 0}
+
+
+def test_many_private_use_characters_are_still_held():
+    text = line(60, 20000, mark="\ue001")
+    got = measure(text, [])
+    assert got.verdict == "held" and got.metrics["private_use_chars"] == 60
+    assert got.metrics["by_text"]["markdown"] == {"replacement_chars": 0, "private_use_chars": 60}
+    assert got.metrics["limits_reached"]["document"] == 1

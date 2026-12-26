@@ -156,6 +156,22 @@ def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return merged
 
 
+def _page_list(spans: list[tuple[int, int]]) -> tuple[int, list[int]]:
+    """The count of pages of some spans and the first PAGE_LIST_LIMIT of them."""
+    merged = _merge(spans)
+    page_count = sum(end - start + 1 for start, end in merged)
+    listed: list[int] = []
+    for start, end in merged:
+        listed.extend(range(start, min(end, start + PAGE_LIST_LIMIT - len(listed) - 1) + 1))
+        if len(listed) >= PAGE_LIST_LIMIT:
+            break
+    return page_count, listed
+
+
+def _figures(count: _Count) -> dict[str, int]:
+    return {"replacement_chars": count.replacement, "private_use_chars": count.private}
+
+
 def _texts(markdown: str, chunks: list[dict[str, Any]]) -> list[str]:
     parts = [markdown]
     for c in chunks:
@@ -170,14 +186,24 @@ def measure(markdown: str, chunks: list[dict[str, Any]]) -> Integrity:
         return Integrity("ok", {
             "gate": GATE, "replacement_chars": 0, "private_use_chars": 0, "share": 0.0,
             "affected_chunks": 0, "affected_page_count": 0, "affected_pages": [],
+            "by_text": {k: _figures(_EMPTY) for k in ("markdown", "chunks", "embedded")},
+            "limits_reached": {"document": 0, "page": 0, "table": 0, "block": 0, "heading": 0},
+            "unreadable_page_count": 0, "unreadable_pages": [],
         })
     md = _count(markdown)
-    verdict = _verdict(md, DOCUMENT_FAILED, DOCUMENT_HELD, DOCUMENT_HELD_INSIDE)
+    md_verdict = _verdict(md, DOCUMENT_FAILED, DOCUMENT_HELD, DOCUMENT_HELD_INSIDE)
+    verdict = md_verdict
+    block_limits = 0
     if md.total:
         for block in _BLANK_LINE.split(markdown):
-            verdict = _worst(verdict, _verdict(_count(block), BLOCK_FAILED, BLOCK_HELD))
+            block_verdict = _verdict(_count(block), BLOCK_FAILED, BLOCK_HELD)
+            block_limits += block_verdict != "ok"
+            verdict = _worst(verdict, block_verdict)
 
     native_counts: list[_Count] = []
+    embed_counts: list[_Count] = []
+    table_limits = heading_limits = 0
+    unreadable_spans: list[tuple[int, int]] = []
     pages: dict[int, list[_Count]] = {}
     affected_chunks = 0
     affected_spans: list[tuple[int, int]] = []
@@ -190,18 +216,27 @@ def measure(markdown: str, chunks: list[dict[str, Any]]) -> Integrity:
             _verdict(text, BLOCK_FAILED, BLOCK_HELD),
             _verdict(embed, BLOCK_FAILED, BLOCK_HELD),
         )
+        block_limits += own != "ok"
         if ai:
             own = "held" if own != "ok" else "ok"
         else:
             native_counts.append(text)
+            embed_counts.append(embed)
             page = _single_page(chunk)
             if page is not None:
                 pages.setdefault(page, []).append(text)
             if chunk.get("table"):
-                own = _worst(own, _verdict(text, TABLE_FAILED, TABLE_HELD))
+                table_verdict = _verdict(text, TABLE_FAILED, TABLE_HELD)
+                table_limits += table_verdict != "ok"
+                own = _worst(own, table_verdict)
             headings = _count(" ".join(chunk.get("headings", [])))
             if headings.total >= HEADING_HELD:
+                heading_limits += 1
                 own = _worst(own, "held")
+            if text.total + embed.total + headings.total > 0:
+                unreadable_span = _pages_of(chunk)
+                if unreadable_span is not None:
+                    unreadable_spans.append(unreadable_span)
         verdict = _worst(verdict, own)
         if own != "ok":
             affected_chunks += 1
@@ -210,21 +245,20 @@ def measure(markdown: str, chunks: list[dict[str, Any]]) -> Integrity:
                 affected_spans.append(span)
 
     chunk_total = _join(native_counts)
-    verdict = _worst(verdict, _verdict(chunk_total, DOCUMENT_FAILED, DOCUMENT_HELD, DOCUMENT_HELD_INSIDE))
+    chunk_verdict = _verdict(chunk_total, DOCUMENT_FAILED, DOCUMENT_HELD, DOCUMENT_HELD_INSIDE)
+    verdict = _worst(verdict, chunk_verdict)
+    page_limits = 0
     for page, counts in pages.items():
         page_verdict = _verdict(_join(counts), PAGE_FAILED, PAGE_HELD, PAGE_HELD_INSIDE)
         if page_verdict != "ok":
+            page_limits += 1
             affected_spans.append((page, page))
         verdict = _worst(verdict, page_verdict)
 
     main = md if md.total >= chunk_total.total else chunk_total
-    merged = _merge(affected_spans)
-    page_count = sum(end - start + 1 for start, end in merged)
-    listed: list[int] = []
-    for start, end in merged:
-        listed.extend(range(start, min(end, start + PAGE_LIST_LIMIT - len(listed) - 1) + 1))
-        if len(listed) >= PAGE_LIST_LIMIT:
-            break
+    page_count, listed = _page_list(affected_spans)
+    unreadable_count, unreadable_listed = _page_list(unreadable_spans)
+    document_limit = md_verdict != "ok" or chunk_verdict != "ok"
     metrics = {
         "gate": GATE,
         "replacement_chars": main.replacement,
@@ -233,5 +267,19 @@ def measure(markdown: str, chunks: list[dict[str, Any]]) -> Integrity:
         "affected_chunks": affected_chunks,
         "affected_page_count": page_count,
         "affected_pages": listed,
+        "by_text": {
+            "markdown": _figures(md),
+            "chunks": _figures(chunk_total),
+            "embedded": _figures(_join(embed_counts)),
+        },
+        "limits_reached": {
+            "document": int(document_limit),
+            "page": page_limits,
+            "table": table_limits,
+            "block": block_limits,
+            "heading": heading_limits,
+        },
+        "unreadable_page_count": unreadable_count,
+        "unreadable_pages": unreadable_listed,
     }
     return Integrity(verdict, metrics)

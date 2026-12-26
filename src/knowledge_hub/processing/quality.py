@@ -112,6 +112,27 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
     recovery = _text_recovery(pages, integrity.verdict)
     if recovery is not None:
         metrics["text_recovery"] = recovery
+    replacement = _get(stats, "document_replacement_chars", None)
+    private = _get(stats, "document_private_use_chars", None)
+    if replacement is not None or private is not None:
+        metrics["converter_document_chars"] = {
+            "replacement_chars": replacement or 0,
+            "private_use_chars": private or 0,
+        }
+    repair = getattr(resp, "text_repair", None)
+    repaired = 0
+    if repair is not None:
+        repair_pages = _get(repair, "pages", []) or []
+        repaired = _get(repair, "symbols") + _get(repair, "hyphens") + _get(repair, "soft_hyphens")
+        metrics["text_repair"] = {
+            "symbols": _get(repair, "symbols"),
+            "hyphens": _get(repair, "hyphens"),
+            "soft_hyphens": _get(repair, "soft_hyphens"),
+            "skipped": _get(repair, "skipped"),
+            "failures": _get(repair, "failures"),
+            "pages": list(repair_pages[:20]),
+            "page_count": len(repair_pages),
+        }
     enrichment = getattr(resp, "enrichment", None)
     if enrichment is not None:
         metrics.update(_enrichment_metrics(enrichment))
@@ -150,6 +171,8 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
     state: Literal["passed", "degraded"] = "degraded" if reasons else "passed"
     if recovery is not None and recovery["outcome"] == "recovered":
         reasons.append("text_recovered")  # a mark for the review page; it does not change the state
+    if repaired > 0:
+        reasons.append("text_repaired")  # a mark for the review page; it does not change the state
     if described > 0:
         reasons.append("ai_descriptions")  # a mark for the review page; it does not change the state
     return Quality(state, reasons, metrics)

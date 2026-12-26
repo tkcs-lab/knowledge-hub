@@ -665,6 +665,22 @@ async def test_an_answer_with_invalid_text_fails_with_invalid_encoding(
 # --- recovery of broken text layers (plan 142, 3.3) ---
 
 
+async def test_a_repaired_text_is_recorded_and_publishes_with_the_mark(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 repaired")
+    await drain(lane(indexer_pool, blobs, FakeConverter("repaired")))
+    await drain(main_lane(indexer_pool, blobs))
+    ((state, quality, _job),) = renditions(admin, got["document_id"])
+    assert state == "passed" and quality["reasons"] == ["text_repaired"]
+    assert quality["metrics"]["text_repair"] == {
+        "symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0,
+        "pages": [1], "page_count": 1,
+    }
+    assert quality["metrics"]["text_integrity"]["unreadable_pages"] == []
+    assert revision_state(admin, got["revision_id"]) == "published"
+
+
 async def test_a_recovered_page_is_recorded_and_publishes_with_the_mark(
     admin, fresh_db, policies, blobs, indexer_pool
 ):
