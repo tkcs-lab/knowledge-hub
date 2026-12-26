@@ -35,13 +35,51 @@ The first rule that fits decides.
 |---|---|---|
 | failed | the converter reports failure | `password_protected`, `corrupt`, `unsupported`, `too_many_pages`, `timeout_total`, else `converter_error` |
 | failed | a PDF or image with no pages; no text at all | `no_pages`, `empty_text` |
+| failed | most of the text, or of one page, table or block of it, is unreadable (limits below) | `unreadable_text` |
 | degraded | the converter returns a partial result | `partial` and its error categories |
 | degraded | more than 20% of the pages of a PDF or image have no text | `pages_without_text` |
 | degraded | fewer than 50 characters per page on average (PDF, image) | `little_text` |
 | degraded | a table could not be read | `table_errors` |
+| degraded | a little of the text is unreadable (limits below) | `some_unreadable_text` |
+| degraded | a page read by OCR has far less text than the layer it replaced | `recovery_incomplete` |
 | passed | otherwise | none |
 
-The numbers (pages, pages without text, OCR pages, characters, tables, pictures, chunks, seconds, peak memory) and the reasons are stored with the rendition and shown on the review page and by `kh renditions show`. Quality is not authority: it never changes `authority`, and hits show it as a separate `extraction` field. An approver may accept a degraded rendition on purpose; it is then published with `extraction: degraded` on every hit.
+The hub checks the normalized Markdown and every chunk for unreadable characters: U+FFFD and private-use characters. A lone sign between spaces at the start of a line (a bullet or an icon) is ignored. The share is the unreadable characters divided by the non-whitespace characters, and the worst scope decides. A small scope never fails a whole document: one formula in a symbol font is only held, and an approver can accept it.
+
+| Scope | Failed (`unreadable_text`) | Held (`some_unreadable_text`) |
+|---|---|---|
+| Document: the Markdown; the native chunk texts together | at least 20 and 5% | at least 50; or at least 5 and 1%; or at least 10 inside words |
+| Page: the native chunks that lie on one page only | at least 20 and 10% | at least 5 and 1%; or at least 10 inside words |
+| Table: the text of a table chunk | at least 10 and 10% | at least 3 |
+| Block: a Markdown block, a chunk's text, its embedded text | at least 50 and 20% | at least 5 and 1% |
+| Heading: the headings of a chunk | never | at least 3 |
+
+Isolated replacement characters (up to a handful in a long text) pass. A picture description (AI text) is measured as a block only and can only hold. The check has a version (`gate`, now 1) stored with the figures. An answer whose text is not valid UTF-8 is refused with `invalid_encoding`.
+
+A rendition that is not failed also carries the mark `text_recovered` when pages were read by OCR and the outcome is `recovered` (no incomplete page and a check verdict of `ok`); it does not change the state (below). The numbers (pages, pages without text, OCR pages, characters, tables, pictures, chunks, seconds, peak memory) and the reasons are stored with the rendition and shown on the review page and by `kh renditions show`. Quality is not authority: it never changes `authority`, and hits show it as a separate `extraction` field. An approver may accept a degraded rendition on purpose; it is then published with `extraction: degraded` on every hit.
+
+## Unreadable text and OCR recovery
+
+Some PDFs hold text that cannot be read: a font whose character map is damaged returns replacement characters or private-use signs instead of letters. Typical causes are exports from a program that writes a broken font map. **Form fields:** a filled field on a replaced page may be missing from the second renderer's picture, and the character count catches a large loss only, so compare filled forms with the original. **Invisible broken scans:** a scan with an invisible, broken text layer is not flagged by Docling; the check still judges its text, so such a file may fail with `unreadable_text`.
+
+- **What is detected.** The hub checks the text of every answer (above). In the converter, Docling judges each PDF page: at least 20 characters, and unreadable characters at 3% or more, or on many lines, or implausible letters.
+- **What the converter does.** A page with a broken layer is drawn by a second renderer (pypdfium2) and read by full-page OCR in the same conversion, within the same time and memory limits. The broken text of that page is dropped; every other page keeps its own text layer. There is no retry. A page that cannot be drawn fails; it is never drawn from the damaged map.
+- **What is stored.** With the figures of the check (`text_integrity`: `gate`, counts of replacement and private-use characters, `share`, `affected_chunks`, `affected_page_count` and the first 20 `affected_pages`), a rendition that recovered pages gets `text_recovery`: `method` `page_ocr`, `pages` (the first 20), `page_count`, `incomplete_pages` and `outcome` (`recovered` or `not_recovered`). They are counts and page numbers, never text. A page is incomplete when OCR returned nothing or less than 0.7 of the characters of the layer it replaced. `kh renditions show` and the review page print them.
+- **Not found.** Letters that are mapped to other ordinary letters (a shifted map) are neither detected by Docling nor by the check: the text looks like text. Read a sample of documents from an unknown exporter.
+- **Recovered amounts need a look.** OCR can misread a name or an amount, as with any scan. The reason `text_recovered` tells the approver to compare them with the original; with a policy that publishes by itself nobody reads the text first.
+
+When the text is still unreadable after the recovery, the rendition fails with `unreadable_text`, nothing is published, and the approver can only reject or ask for changes. The original and an earlier published revision stay as they are.
+
+## Check a private file on its own host
+
+A confidential original must not leave its host, so only its owner can check that the fix reads it.
+
+1. Build the hub image and the converter image from the release and set up a test installation as the [deployment guide](deployment.md) says, with the converter image set in `deployment.yaml`; `khctl status` must show every line ok.
+2. Upload the file and call `sync_document` under a policy that needs an approver ([feeds](feeds.md)).
+3. Run `kh renditions list --doc doc:<uuid>` until the newest row is `passed`, `degraded` or `failed`. It prints counts and reasons, no text.
+4. `failed`: the review page offers only Reject and Request changes; the recovery does not cover this file.
+5. `passed` or `degraded`: open the review page next to the original and compare five sentences, every amount, every date and every table.
+6. Report the state, the reasons, `share`, `page_count` and `incomplete_pages`, and pass or fail. Report no text and no file name.
 
 ## Citations
 
@@ -51,11 +89,13 @@ A hit of a processed document carries `content_type`, `rendition` (id), `extract
 
 A new converter, new models or a changed `KH_PROCESSING_*` setting changes the configuration hash, and no rendition has the new hash. `kh reprocess` queues the conversion again; a passed result **activates automatically**, with no new approval (the revision, its approver and its authority stay). A degraded or failed result changes nothing that is published.
 
+`kh reprocess` also covers a pending update: for a published document it queues the published content and each other content of a pending revision of it (`--limit` counts conversions). After the upgrade a held update can therefore publish by itself once it passes. An extraction made before the check for unreadable text has no figures and **cannot be approved, published or activated** until it is reprocessed; the review page says `not_checked` and offers only Reject and Request changes.
+
 **The converter is a published image.** In the product install the converter is the image `ghcr.io/tkcs-lab/knowledge-hub-convert`, pinned by digest inside the hub release (`converter.enabled: true`; `converter.image` stays as an override for an image you built). The converter is part of the release (the release builds it or reuses the approved image of the same build inputs and pins its digest), so `khctl upgrade X` starts the new converter with the new hub and prints `khctl: the converter changes from <old> to <new>; run "kh reprocess" as docs/guides/runbook.md says` when its fingerprint differs; `<old>` and `<new>` are the first 12 characters of the converter fingerprints. `khctl version` shows the converter digest and fingerprint. Rollback rule: `khctl rollback --yes` switches back to the old release and so to the old converter pin; never change the converter alone. Renditions already made stay as they are; a different converter is a different configuration, so to get the old converter's output again run `kh reprocess` as below.
 
 Upgrade order:
 
-1. Build a new converter image and deploy it (`kh-convert` first, see the [deployment guide](deployment.md)).
+1. Deploy the new hub first, then the new converter (see the [deployment guide](deployment.md)); an older hub rejects the new converter's answer (`ocr_replaced`). With `khctl upgrade` both come together, hub first. Build the converter image first when you use `converter.image`.
 2. `kh reprocess --all --dry-run` prints `would queue N` and queues nothing.
 3. `kh reprocess --all --limit 200`, repeated in batches. The conversions run one at a time; the `index_document` jobs of the new renditions embed in the main lane and can delay records for a while after a large batch.
 4. `kh renditions list --state failed` and `--state degraded` show what needs attention; `kh reprocess --all --retry-failed` queues the failed ones again. `kh reprocess --cancel-queued` drops what is still queued.
@@ -94,4 +134,4 @@ When a threshold fails, change the `KH_PROCESSING_*` settings (`KH_PROCESSING_MA
 
 ## Metrics
 
-`/metrics` (when `KH_METRICS_TOKEN_FILE` is set) has `kh_renditions_total{state}`, `kh_conversion_seconds_sum` and `kh_conversion_seconds_count`, and `kh_uploads_total{result}`. The audit log records `rendition_failed`, `rendition_held` and `rendition_activated`, and `published` with the rendition.
+`/metrics` (when `KH_METRICS_TOKEN_FILE` is set) has `kh_renditions_total{state}`, `kh_conversion_seconds_sum` and `kh_conversion_seconds_count`, `kh_uploads_total{result}` and `kh_text_recovery_total{outcome}` (`recovered`, `not_recovered`: documents with pages read by OCR). The audit log records `rendition_failed`, `rendition_held` and `rendition_activated`, and `published` with the rendition.
