@@ -7,6 +7,7 @@ describe("reasonText", () => {
     ["some_unreadable_text", "some characters are unreadable; compare the text with the original"],
     ["invalid_encoding", "the converter returned text that is not valid"],
     ["text_recovered", "some pages were read by OCR because their text could not be read"],
+    ["recovery_incomplete", "some pages read by OCR are missing text; compare them with the original"],
     ["not_checked", "this text is older than the check for unreadable text"],
   ])("%s has its text", (code, start) => {
     expect(reasonText(code)).toContain(start);

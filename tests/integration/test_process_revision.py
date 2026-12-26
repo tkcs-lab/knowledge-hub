@@ -660,3 +660,69 @@ async def test_an_answer_with_invalid_text_fails_with_invalid_encoding(
     assert state == "failed" and quality["reasons"] == ["invalid_encoding"]
     (diagnostics,) = admin.execute("SELECT diagnostics FROM kh.renditions").fetchone()
     assert "titkos" not in json.dumps(diagnostics)
+
+
+# --- recovery of broken text layers (plan 142, 3.3) ---
+
+
+async def test_a_recovered_page_is_recorded_and_publishes_with_the_mark(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 recovered")
+    await drain(lane(indexer_pool, blobs, FakeConverter("recovered")))
+    await drain(main_lane(indexer_pool, blobs))
+    ((state, quality, _job),) = renditions(admin, got["document_id"])
+    assert state == "passed" and quality["reasons"] == ["text_recovered"]
+    assert quality["metrics"]["text_recovery"] == {
+        "method": "page_ocr", "pages": [1], "page_count": 1, "incomplete_pages": [], "outcome": "recovered"}
+    assert revision_state(admin, got["revision_id"]) == "published"
+
+
+async def test_recovery_loses_text_holds_the_rendition_and_records_the_page(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 recovery loses text")
+    await drain(lane(indexer_pool, blobs, FakeConverter("incomplete")))
+    await drain(main_lane(indexer_pool, blobs))
+    ((state, quality, _job),) = renditions(admin, got["document_id"])
+    assert state == "degraded" and quality["reasons"] == ["recovery_incomplete"]
+    recovery = quality["metrics"]["text_recovery"]
+    assert recovery["incomplete_pages"] == [1] and recovery["outcome"] == "not_recovered"
+    assert revision_state(admin, got["revision_id"]) == "pending"
+    assert chunk_rows(admin, got["document_id"]) == []
+
+
+async def test_recovery_fails_when_the_text_is_still_unreadable(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    fake = FakeConverter("success")
+    first = await publish(admin, fresh_db, blobs, indexer_pool, fake, data=b"%PDF-1.7 version one")
+    doc = first["document_id"]
+    published = admin.execute(
+        "SELECT published_revision, active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone()
+    chunks_before = chunk_rows(admin, doc)
+    fake.mode = "not_recovered"
+    data = b"%PDF-1.7 version two"
+    second = await publish(admin, fresh_db, blobs, indexer_pool, fake, data=data)
+    states = [s for s, _q, _j in renditions(admin, doc)]
+    assert states == ["passed", "failed"]
+    quality = renditions(admin, doc)[1][1]
+    assert quality["reasons"] == ["unreadable_text"]
+    recovery = quality["metrics"]["text_recovery"]
+    assert recovery["outcome"] == "not_recovered" and recovery["pages"] == [1, 2, 3, 4, 5]
+    assert admin.execute(
+        "SELECT published_revision, active_rendition FROM kh.documents WHERE id = %s", (doc,)
+    ).fetchone() == published
+    assert chunk_rows(admin, doc) == chunks_before
+    assert revision_state(admin, second["revision_id"]) == "pending"
+    assert admin.execute("SELECT sha256 FROM kh.document_revisions WHERE id = %s",
+                         (second["revision_id"],)).fetchone() == (hashlib.sha256(data).hexdigest(),)
+
+
+async def test_an_answer_without_ocr_replaced_is_an_old_converter(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 old converter")
+    await drain(lane(indexer_pool, blobs, fake))
+    ((_state, quality, _job),) = renditions(admin, got["document_id"])
+    assert "text_recovery" not in quality["metrics"]

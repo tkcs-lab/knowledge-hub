@@ -47,10 +47,17 @@ class ConvertError(_Strict):
     message: str = Field(max_length=500)
 
 
+class ReplacedPage(_Strict):
+    page: int = Field(ge=1)
+    chars_before: int = Field(ge=0)
+    chars_after: int = Field(ge=0)
+
+
 class ConvertPages(_Strict):
     count: int = Field(ge=0)
     without_text: list[int]
     ocr: list[int]
+    ocr_replaced: list[ReplacedPage] = []  # an old converter omits it
 
 
 class ConvertStats(_Strict):
