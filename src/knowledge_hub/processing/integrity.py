@@ -29,7 +29,7 @@ BLOCK_HELD = ((5, 1),)
 HEADING_HELD = 3  # a heading never fails
 PAGE_LIST_LIMIT = 20
 
-_UNREADABLE = re.compile("[\ufffd\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010ffff]")
+_UNREADABLE = re.compile("[\ufffd\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
 _BLANK_LINE = re.compile(r"\n[ \t\r\f\v]*\n")
 _BULLET_PREFIX = 200  # a bullet or icon sits at the start of its line, not far into it
 _BULLET_OK = frozenset("|-*#")

@@ -344,3 +344,9 @@ def test_affected_page_count_is_exact_for_overlapping_spans_and_the_list_is_capp
     got = measure("", spans)
     assert got.metrics["affected_page_count"] == 3500
     assert got.metrics["affected_pages"] == list(range(1, 21))
+
+
+def test_the_last_two_code_points_of_a_plane_are_not_unreadable_signs():
+    # U+10FFFE and U+10FFFF are noncharacters, outside the private-use range of the design (ends at U+10FFFD)
+    assert measure("a\U0010fffe\U0010ffffb " * 100, []).metrics["private_use_chars"] == 0
+    assert measure("a\U0010fffdb " * 100, []).metrics["private_use_chars"] > 0
