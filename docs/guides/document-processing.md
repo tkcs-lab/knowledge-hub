@@ -56,7 +56,7 @@ The hub checks the normalized Markdown and every chunk for unreadable characters
 
 Isolated replacement characters (up to a handful in a long text) pass. A picture description (AI text) is measured as a block only and can only hold. The check has a version (`gate`, now 1) stored with the figures. An answer whose text is not valid UTF-8 is refused with `invalid_encoding`.
 
-A passed or degraded rendition made after OCR recovery also carries the mark `text_recovered`, which does not change its state (below). The numbers (pages, pages without text, OCR pages, characters, tables, pictures, chunks, seconds, peak memory) and the reasons are stored with the rendition and shown on the review page and by `kh renditions show`. Quality is not authority: it never changes `authority`, and hits show it as a separate `extraction` field. An approver may accept a degraded rendition on purpose; it is then published with `extraction: degraded` on every hit.
+A rendition that is not failed also carries the mark `text_recovered` when pages were read by OCR and the outcome is `recovered` (no incomplete page and a check verdict of `ok`); it does not change the state (below). The numbers (pages, pages without text, OCR pages, characters, tables, pictures, chunks, seconds, peak memory) and the reasons are stored with the rendition and shown on the review page and by `kh renditions show`. Quality is not authority: it never changes `authority`, and hits show it as a separate `extraction` field. An approver may accept a degraded rendition on purpose; it is then published with `extraction: degraded` on every hit.
 
 ## Unreadable text and OCR recovery
 
@@ -95,8 +95,7 @@ A new converter, new models or a changed `KH_PROCESSING_*` setting changes the c
 
 Upgrade order:
 
-0. The hub is deployed before the converter: an older hub rejects the converter's new answer (`ocr_replaced`). With `khctl upgrade` both come together, and the hub must be the new one first.
-1. Build a new converter image and deploy it (`kh-convert` after the hub, see the [deployment guide](deployment.md)).
+1. Deploy the new hub first, then the new converter (see the [deployment guide](deployment.md)); an older hub rejects the new converter's answer (`ocr_replaced`). With `khctl upgrade` both come together, hub first. Build the converter image first when you use `converter.image`.
 2. `kh reprocess --all --dry-run` prints `would queue N` and queues nothing.
 3. `kh reprocess --all --limit 200`, repeated in batches. The conversions run one at a time; the `index_document` jobs of the new renditions embed in the main lane and can delay records for a while after a large batch.
 4. `kh renditions list --state failed` and `--state degraded` show what needs attention; `kh reprocess --all --retry-failed` queues the failed ones again. `kh reprocess --cancel-queued` drops what is still queued.
