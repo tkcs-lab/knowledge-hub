@@ -37,7 +37,7 @@ def _bad_encoding(body: bytes) -> bool:
         return True
     try:
         parsed = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # not JSON, or nested too deep: a bad answer, not bad text
         return False
     try:
         json.dumps(parsed, ensure_ascii=False).encode("utf-8")

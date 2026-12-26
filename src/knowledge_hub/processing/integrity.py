@@ -29,7 +29,7 @@ BLOCK_HELD = ((5, 1),)
 HEADING_HELD = 3  # a heading never fails
 PAGE_LIST_LIMIT = 20
 
-_UNREADABLE = re.compile("[\ufffd\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010ffff]")
+_UNREADABLE = re.compile("[\ufffd\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
 _BLANK_LINE = re.compile(r"\n[ \t\r\f\v]*\n")
 _BULLET_PREFIX = 200  # a bullet or icon sits at the start of its line, not far into it
 _BULLET_OK = frozenset("|-*#")
@@ -137,11 +137,23 @@ def _single_page(chunk: dict[str, Any]) -> int | None:
     return start if start is not None and start == end else None
 
 
-def _pages_of(chunk: dict[str, Any]) -> range:
+def _pages_of(chunk: dict[str, Any]) -> tuple[int, int] | None:
+    """The first and last page of a chunk, or None when the span is missing or not credible."""
     start, end = chunk.get("page_from"), chunk.get("page_to")
     if start is None or end is None or end < start or end - start > 1000:
-        return range(0)
-    return range(start, end + 1)
+        return None
+    return start, end
+
+
+def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Join page spans that overlap or touch: the count of pages stays exact with no page list in memory."""
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 def _texts(markdown: str, chunks: list[dict[str, Any]]) -> list[str]:
@@ -168,7 +180,7 @@ def measure(markdown: str, chunks: list[dict[str, Any]]) -> Integrity:
     native_counts: list[_Count] = []
     pages: dict[int, list[_Count]] = {}
     affected_chunks = 0
-    affected_pages: set[int] = set()
+    affected_spans: list[tuple[int, int]] = []
 
     for chunk in chunks:
         ai = bool(chunk.get("ai"))
@@ -193,25 +205,33 @@ def measure(markdown: str, chunks: list[dict[str, Any]]) -> Integrity:
         verdict = _worst(verdict, own)
         if own != "ok":
             affected_chunks += 1
-            affected_pages.update(_pages_of(chunk))
+            span = _pages_of(chunk)
+            if span is not None:
+                affected_spans.append(span)
 
     chunk_total = _join(native_counts)
     verdict = _worst(verdict, _verdict(chunk_total, DOCUMENT_FAILED, DOCUMENT_HELD, DOCUMENT_HELD_INSIDE))
     for page, counts in pages.items():
         page_verdict = _verdict(_join(counts), PAGE_FAILED, PAGE_HELD, PAGE_HELD_INSIDE)
         if page_verdict != "ok":
-            affected_pages.add(page)
+            affected_spans.append((page, page))
         verdict = _worst(verdict, page_verdict)
 
     main = md if md.total >= chunk_total.total else chunk_total
-    ordered = sorted(affected_pages)
+    merged = _merge(affected_spans)
+    page_count = sum(end - start + 1 for start, end in merged)
+    listed: list[int] = []
+    for start, end in merged:
+        listed.extend(range(start, min(end, start + PAGE_LIST_LIMIT - len(listed) - 1) + 1))
+        if len(listed) >= PAGE_LIST_LIMIT:
+            break
     metrics = {
         "gate": GATE,
         "replacement_chars": main.replacement,
         "private_use_chars": main.private,
         "share": round(max(md.share(), chunk_total.share()), 4),
         "affected_chunks": affected_chunks,
-        "affected_page_count": len(ordered),
-        "affected_pages": ordered[:PAGE_LIST_LIMIT],
+        "affected_page_count": page_count,
+        "affected_pages": listed,
     }
     return Integrity(verdict, metrics)

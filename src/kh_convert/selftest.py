@@ -189,6 +189,8 @@ def check_broken_font(artifacts: Path) -> str | None:
     if [entry.get("page") for entry in replaced] != [1, 2]:
         return f"the replaced pages are {[entry.get('page') for entry in replaced]}, expected [1, 2]"
     for entry in replaced:
+        if entry["chars_before"] <= 0:  # a lost backend count would hide an incomplete recovery
+            return f"page {entry['page']}: the count of characters before is {entry['chars_before']}"
         if entry["chars_after"] < 0.7 * entry["chars_before"]:
             return (
                 f"page {entry['page']}: OCR read {entry['chars_after']} of {entry['chars_before']} characters"
