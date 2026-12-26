@@ -14,11 +14,12 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-page-recovery
 
-- pending
+- conflict: Merged after p4: the converter sends pages.ocr_replaced, which the hub contract refuses until p4 adds it (4 server tests failed with p3 alone).
+- worker: The worker could not run the full test suite or the converter pipeline in its container; the full suite ran green after the merge, the pipeline self-test runs first in CI.
 
 ## p4-recovery-record
 
-- pending
+- review: An answer with only AI text does not get the reason recovery_incomplete; it is held as degraded anyway.
 
 ## p5-docs-and-retirement
 
