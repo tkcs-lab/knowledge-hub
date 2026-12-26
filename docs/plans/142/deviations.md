@@ -5,7 +5,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-text-check
 
-- pending
+- review: A lone unreadable sign counts as a bullet or icon only when it is within the first 200 characters of its line (a performance bound the design does not name).
+- review: An answer with only AI text that the check holds also gets the reason some_unreadable_text.
 
 ## p2-old-extractions
 
