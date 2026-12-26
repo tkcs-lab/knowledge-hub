@@ -53,6 +53,46 @@ def _ai_chunk(text: str) -> dict[str, Any]:
             "page_to": 1, "table": None, "boxes": [[1, 10.0, 200.0, 300.0, 100.0]], "ai": True}
 
 
+REPLACEMENT = "\ufffd"
+
+
+def _words(text: str) -> str:
+    """The text cut into words of nine characters, so that it has whitespace like a real text."""
+    return " ".join(text[i : i + 9] for i in range(0, len(text), 9))
+
+
+def _page_chunk(page: int, text: str) -> dict[str, Any]:
+    return {"text": text, "embed_text": f"Jelentés\n{text}", "headings": ["Jelentés"], "page_from": page,
+            "page_to": page, "table": None, "boxes": [[page, 72.0, 700.0, 520.0, 680.0]]}
+
+
+def _with_text(resp: dict[str, Any], pages: list[str], chars: int) -> None:
+    """Replace the answer's text by one chunk per page; ``pages`` holds the text of each page."""
+    resp.update(
+        markdown="# Jelentés\n\n" + "\n\n".join(pages) + "\n",
+        chunks=[_page_chunk(n, t) for n, t in enumerate(pages, 1)],
+    )
+    resp["pages"] = {"count": len(pages), "without_text": [], "ocr": []}
+    resp["stats"].update(chars=chars, tables=0)
+
+
+def _unreadable(resp: dict[str, Any]) -> None:
+    # 5 pages of 1665 non-whitespace characters, 1013 of them U+FFFD: 5065 of 8325 (60.84%)
+    _with_text(resp, [_words(REPLACEMENT * 1013 + "a" * 652)] * 5, 8325)
+
+
+def _unreadable_page(resp: dict[str, Any]) -> None:
+    clean = _words("abcdefghij" * 40)
+    pages = [clean] * 40
+    pages[6] = _words(REPLACEMENT * 400)  # page 7 only
+    _with_text(resp, pages, 40 * 400)
+
+
+def _some_unreadable(resp: dict[str, Any]) -> None:
+    # 30 U+FFFD among 2000 characters: held, not failed
+    _with_text(resp, [_words("a" * 1970 + REPLACEMENT * 30)], 2000)
+
+
 class FakeConverter:
     """Answers ``GET /v1/info`` and ``POST /v1/convert`` from the fixture response.
 
@@ -133,6 +173,12 @@ class FakeConverter:
             resp["stats"]["chars"] = 0
         elif self.mode == "partial":
             resp.update(status="partial_success", errors=[{"category": "page", "message": "page 2 failed"}])
+        elif self.mode == "unreadable":
+            _unreadable(resp)
+        elif self.mode == "unreadable_page":
+            _unreadable_page(resp)
+        elif self.mode == "some_unreadable":
+            _some_unreadable(resp)
         elif self.mode in DESCRIBE_MODES and request.query_params.get("describe") == "1":
             self._describe(resp)
         return JSONResponse(resp)

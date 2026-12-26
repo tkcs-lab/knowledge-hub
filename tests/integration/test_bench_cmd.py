@@ -82,3 +82,35 @@ def test_command_needs_the_converter(corpus, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(bench_cmd, "make_converter_client", lambda s: None)
     assert bench_cmd._bench(argparse.Namespace(dir=corpus, out=tmp_path / "o")) == 2
     assert "KH_CONVERTER_URL" in capsys.readouterr().out
+
+
+async def test_unreadable_text_is_a_failed_record_with_no_text(corpus):
+    lines = await bench_cmd.bench(corpus, FakeConverter("unreadable").client(), CFG)
+    pdf = next(f for f in lines[:-1] if f["type"] == "application/pdf")
+    assert pdf["state"] == "failed" and pdf["reasons"] == ["unreadable_text"]
+    assert lines[-1]["states"]["failed"] == 1
+    out = "\n".join(json.dumps(line, ensure_ascii=False) for line in lines)
+    assert "\ufffd" not in out and SECRET_NAME not in out
+
+
+async def test_some_unreadable_text_is_a_degraded_record(corpus):
+    lines = await bench_cmd.bench(corpus, FakeConverter("some_unreadable").client(), CFG)
+    pdf = next(f for f in lines[:-1] if f["type"] == "application/pdf")
+    assert pdf["state"] == "degraded" and "some_unreadable_text" in pdf["reasons"]
+
+
+async def test_an_answer_with_invalid_text_is_recorded_as_invalid_encoding(corpus):
+    import httpx
+
+    from knowledge_hub.processing.client import ConverterClient
+    from tests.support.fake_converter import INFO
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/info":
+            return httpx.Response(200, json=INFO)
+        return httpx.Response(200, content=b'{"markdown": "bizalmas \xff"}')
+
+    client = ConverterClient("http://c.test", "t" * 40, transport=httpx.MockTransport(handler))
+    lines = await bench_cmd.bench(corpus, client, CFG)
+    pdf = next(f for f in lines[:-1] if f["type"] == "application/pdf")
+    assert pdf["state"] == "failed" and pdf["reasons"] == ["invalid_encoding"]

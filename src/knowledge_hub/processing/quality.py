@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
+from knowledge_hub.processing.integrity import Integrity
+
 PAGED_TYPES = ("application/pdf", "image/png", "image/jpeg", "image/tiff")
 FAILURE_CATEGORIES = (
     "password_protected",
@@ -68,7 +70,7 @@ def enrichment_incomplete(q: Quality, enrichment: Any, earlier_images: list[str]
     return Quality("degraded", [*q.reasons, "enrichment_incomplete"], q.metrics)
 
 
-def assess(resp: ConvertResult, content_type: str) -> Quality:
+def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Quality:
     pages, stats = resp.pages, resp.stats
     count = _get(pages, "count")
     without = len(_get(pages, "without_text", []) or [])
@@ -83,6 +85,7 @@ def assess(resp: ConvertResult, content_type: str) -> Quality:
         "pictures": _get(stats, "pictures"),
         "seconds": _get(stats, "seconds"),
         "peak_rss_bytes": _get(stats, "peak_rss_bytes"),
+        "text_integrity": integrity.metrics,
     }
     enrichment = getattr(resp, "enrichment", None)
     if enrichment is not None:
@@ -96,9 +99,13 @@ def assess(resp: ConvertResult, content_type: str) -> Quality:
         return Quality("failed", [reason], metrics)
     if paged and count == 0:
         return Quality("failed", ["no_pages"], metrics)
+    if integrity.verdict == "failed":
+        return Quality("failed", ["unreadable_text"], metrics)
+    held = integrity.verdict == "held"
     if chars == 0:
         if described > 0:
-            return Quality("degraded", ["ai_only", "ai_descriptions"], metrics)
+            ai_only = ["ai_only", *(["some_unreadable_text"] if held else []), "ai_descriptions"]
+            return Quality("degraded", ai_only, metrics)
         return Quality("failed", ["empty_text"], metrics)
 
     reasons: list[str] = []
@@ -111,6 +118,8 @@ def assess(resp: ConvertResult, content_type: str) -> Quality:
         reasons.append("little_text")
     if _get(stats, "table_errors") > 0:
         reasons.append("table_errors")
+    if held:
+        reasons.append("some_unreadable_text")
     state: Literal["passed", "degraded"] = "degraded" if reasons else "passed"
     if described > 0:
         reasons.append("ai_descriptions")  # a mark for the review page; it does not change the state

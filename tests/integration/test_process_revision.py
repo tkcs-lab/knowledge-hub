@@ -540,3 +540,123 @@ async def test_a_group_marked_in_the_database_is_never_described(
     await drain(local_lane(indexer_pool, blobs, fake))
     assert [c["params"].get("describe") for c in fake.calls] == [None]
     assert rendition_row(admin, got["document_id"])[5] == plain_hash()
+
+
+# --- unreadable text (plan 142, 3.1) ---
+
+from tests.integration.test_publish_definers import error_of  # noqa: E402
+
+CLEAN_PAGE_TEXT = "abcdefghi"  # what the fake's clean pages are made of
+
+
+def revision_state(admin, rev: str) -> str:
+    return admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone()[0]
+
+
+def count(admin, table: str, doc: str) -> int:
+    return admin.execute(f"SELECT count(*) FROM kh.{table} WHERE document_id = %s", (doc,)).fetchone()[0]
+
+
+@pytest.mark.parametrize("policy", ["auto", "manual"])
+async def test_mostly_unreadable_document_fails_and_publishes_nothing(
+    admin, fresh_db, policies, blobs, indexer_pool, policy
+):
+    fake = FakeConverter("unreadable")
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 broken fonts", policy=policy)
+    await drain(lane(indexer_pool, blobs, fake))
+    await drain(main_lane(indexer_pool, blobs))
+    doc, rev = got["document_id"], got["revision_id"]
+    ((state, quality, _job),) = renditions(admin, doc)
+    assert state == "failed" and quality["reasons"] == ["unreadable_text"]
+    integrity = quality["metrics"]["text_integrity"]
+    assert integrity["gate"] == 1 and integrity["share"] == 0.6084
+    assert integrity["replacement_chars"] == 5065 and integrity["affected_pages"] == [1, 2, 3, 4, 5]
+    assert admin.execute("SELECT artifacts FROM kh.renditions").fetchone() == ({},)
+    assert revision_state(admin, rev) == "pending"
+    assert chunk_rows(admin, doc) == []
+    assert admin.execute("SELECT config -> 'quality_gate' FROM kh.renditions").fetchone() == (1,)
+    rid = rendition_id(admin, doc)
+    for accept in (False, True):
+        with review_conn(fresh_db) as review:
+            sqlstate, _msg = error_of(lambda accept=accept: review.execute(
+                "SELECT kh.publish_revision(%s, %s, '', %s, %s)", (rev, digest(admin, rev), rid, accept)))
+        assert sqlstate == "P0K15"
+    assert revision_state(admin, rev) == "pending"
+
+
+async def test_damage_on_one_page_fails_with_the_page(admin, fresh_db, policies, blobs, indexer_pool):
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 one bad page")
+    await drain(lane(indexer_pool, blobs, FakeConverter("unreadable_page")))
+    doc = got["document_id"]
+    ((state, quality, _job),) = renditions(admin, doc)
+    assert state == "failed" and quality["reasons"] == ["unreadable_text"]
+    integrity = quality["metrics"]["text_integrity"]
+    assert integrity["affected_pages"] == [7] and integrity["affected_page_count"] == 1
+    assert integrity["affected_chunks"] == 1
+    # no text of the document in the stored figures or the diagnostics
+    (diagnostics,) = admin.execute("SELECT diagnostics FROM kh.renditions WHERE document_id = %s",
+                                   (doc,)).fetchone()
+    stored = json.dumps([quality, diagnostics], ensure_ascii=False)
+    assert CLEAN_PAGE_TEXT not in stored and "Jelentés" not in stored and "\ufffd" not in stored
+
+
+async def test_a_little_damage_is_held_with_some_unreadable_text(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 a little damage")
+    await drain(lane(indexer_pool, blobs, FakeConverter("some_unreadable")))
+    await drain(main_lane(indexer_pool, blobs))
+    doc = got["document_id"]
+    ((state, quality, _job),) = renditions(admin, doc)
+    assert state == "degraded" and quality["reasons"] == ["some_unreadable_text"]
+    assert quality["metrics"]["text_integrity"]["replacement_chars"] == 30
+    assert revision_state(admin, got["revision_id"]) == "pending"
+    assert chunk_rows(admin, doc) == []
+
+
+async def test_an_unreadable_update_keeps_the_published_revision(
+    admin, fresh_db, policies, blobs, indexer_pool
+):
+    fake = FakeConverter()
+    first = await publish(admin, fresh_db, blobs, indexer_pool, fake, data=b"%PDF-1.7 version one")
+    doc = first["document_id"]
+    published = admin.execute(
+        "SELECT published_revision, active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone()
+    chunks_before = chunk_rows(admin, doc)
+    assert chunks_before and published[1] is not None
+    fake.mode = "unreadable"
+    second = await publish(admin, fresh_db, blobs, indexer_pool, fake, data=b"%PDF-1.7 version two")
+    assert second["document_id"] == doc
+    states = [s for s, _q, _j in renditions(admin, doc)]
+    assert states == ["passed", "failed"]
+    assert admin.execute(
+        "SELECT published_revision, active_rendition FROM kh.documents WHERE id = %s", (doc,)
+    ).fetchone() == published
+    assert chunk_rows(admin, doc) == chunks_before
+    assert revision_state(admin, second["revision_id"]) == "pending"
+    assert revision_state(admin, first["revision_id"]) == "published"
+
+
+async def test_the_failed_check_does_not_touch_the_revision(admin, fresh_db, policies, blobs, indexer_pool):
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 untouched")
+    query = "SELECT blob_key, sha256, digest FROM kh.document_revisions WHERE id = %s"
+    before = admin.execute(query, (got["revision_id"],)).fetchone()
+    await drain(lane(indexer_pool, blobs, FakeConverter("unreadable")))
+    assert admin.execute(query, (got["revision_id"],)).fetchone() == before
+
+
+async def test_an_answer_with_invalid_text_fails_with_invalid_encoding(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/info":
+            return httpx.Response(200, json=INFO)
+        return httpx.Response(200, content=b'{"markdown": "titkos \xff"}')
+
+    client = ConverterClient("http://converter.test", TOKEN, transport=httpx.MockTransport(handler))
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 bad bytes")
+    await drain(lane(indexer_pool, blobs, fake, client))
+    ((state, quality, _job),) = renditions(admin, got["document_id"])
+    assert state == "failed" and quality["reasons"] == ["invalid_encoding"]
+    (diagnostics,) = admin.execute("SELECT diagnostics FROM kh.renditions").fetchone()
+    assert "titkos" not in json.dumps(diagnostics)

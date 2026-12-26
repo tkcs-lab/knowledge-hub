@@ -22,12 +22,15 @@ from typing import Any
 from knowledge_hub.deps import make_converter_client
 from knowledge_hub.indexer.chunker import chunk_markdown
 from knowledge_hub.processing.client import (
+    ConverterBadEncoding,
     ConverterClient,
     ConverterRejected,
     ConverterTimeout,
     ConverterUnavailable,
 )
 from knowledge_hub.processing.config import ProcessingConfig
+from knowledge_hub.processing.integrity import measure
+from knowledge_hub.processing.normalize import normalize_response
 from knowledge_hub.processing.quality import PAGED_TYPES, assess
 from knowledge_hub.settings import Settings, load_settings
 
@@ -92,11 +95,14 @@ async def _processed(
         resp = await client.convert(data, content_type, cfg)
     except ConverterTimeout:
         return {"state": "failed", "reasons": ["timeout_total"]}
+    except ConverterBadEncoding:
+        return {"state": "failed", "reasons": ["invalid_encoding"]}
     except ConverterRejected:
         return {"state": "failed", "reasons": ["converter_rejected"]}
     except ConverterUnavailable:
         return {"state": "failed", "reasons": ["converter_unavailable"]}
-    quality = assess(resp, content_type)
+    markdown, chunks = normalize_response(resp)
+    quality = assess(resp, content_type, integrity=measure(markdown, chunks))
     m = quality.metrics
     ocr = len(resp.pages.ocr)
     return {
