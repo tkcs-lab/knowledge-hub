@@ -28,7 +28,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: changes: the unreadable-text check scanned to the start of the line for every unreadable character, quadratic on long lines (integrity.py); fixed by fix-1.
 
 ## Finishing
 
