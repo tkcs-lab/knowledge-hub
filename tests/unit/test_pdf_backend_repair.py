@@ -1,0 +1,153 @@
+"""The line-then-word decision of ``PageBackend._repair`` (plan 144, 3.2 and 3.3), with Docling stubbed."""
+
+from __future__ import annotations
+
+import importlib
+import sys
+import types
+from types import SimpleNamespace as NS
+from typing import Any
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+
+class Box:
+    def __init__(self, l: float, t: float, r: float, b: float) -> None:  # noqa: E741
+        self.l, self.t, self.r, self.b = l, t, r, b
+
+
+def _stub(name: str, **attrs: Any) -> types.ModuleType:
+    module = types.ModuleType(name)
+    module.__dict__.update(attrs)
+    return module
+
+
+@pytest.fixture
+def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
+    class Base:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+    stubs = {
+        "PIL": _stub("PIL"),
+        "PIL.Image": _stub("PIL.Image", Image=object),
+        "pypdfium2": _stub("pypdfium2", PdfDocument=object),
+        "docling": _stub("docling"),
+        "docling.backend": _stub("docling.backend"),
+        "docling.backend.docling_parse_backend": _stub(
+            "docling.backend.docling_parse_backend",
+            ThreadedDoclingParseDocumentBackend=Base,
+            ThreadedDoclingParsePageBackend=Base,
+            _visible_text_cells=lambda cells: cells,
+        ),
+        "docling.backend.pypdfium2_backend": _stub(
+            "docling.backend.pypdfium2_backend", PyPdfiumPageBackend=object
+        ),
+        "docling.utils": _stub("docling.utils"),
+        "docling.utils.locks": _stub("docling.utils.locks", pypdfium2_lock=None),
+        "docling.utils.text_quality": _stub(
+            "docling.utils.text_quality", is_broken_text_layer=lambda text: False
+        ),
+        "docling_core": _stub("docling_core"),
+        "docling_core.types": _stub("docling_core.types"),
+        "docling_core.types.doc": _stub("docling_core.types.doc", BoundingBox=Box, CoordOrigin=object),
+        "docling_core.types.doc.page": _stub("docling_core.types.doc.page", SegmentedPdfPage=object),
+    }
+    for name, module in stubs.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.delitem(sys.modules, "kh_convert.pdf_backend", raising=False)
+    module = importlib.import_module("kh_convert.pdf_backend")
+    yield module
+    sys.modules.pop("kh_convert.pdf_backend", None)
+
+
+def _cell(text: str, l: float, r: float) -> NS:  # noqa: E741
+    box = Box(l, 0, r, 10)
+    return NS(text=text, rect=NS(to_bounding_box=lambda: box))
+
+
+class Owner:
+    def __init__(self) -> None:
+        self.repair = True
+        self.counts: dict[str, int] = {}
+        self.pages: set[int] = set()
+        self.shaped = True
+
+    def count(self, kind: str, number: int, page_no: int | None) -> None:
+        self.counts[kind] = self.counts.get(kind, 0) + number
+        if page_no is not None:
+            self.pages.add(page_no)
+
+    def pdfium_page(self, page_no: int) -> Any:
+        return NS(unload=lambda: None)
+
+    def hyphen_shaped(self, page: Any, glyph: Any) -> bool:
+        return self.shaped
+
+
+def _run(backend: Any, glyphs: list[Any], lines: list[NS], words: list[NS]) -> tuple[Owner, int]:
+    owner = Owner()
+    page = backend.PageBackend.__new__(backend.PageBackend)
+    page._owner, page.page_no = owner, 3
+    page._glyphs = lambda height: glyphs
+    page._repair(NS(textline_cells=lines, word_cells=words, dimension=NS(height=10)))
+    return owner, 3
+
+
+def _glyph(backend: Any, text: str, font: str | None, left: float) -> Any:
+    return backend.Glyph(text, font, left, 0, left + 1, 10)
+
+
+def test_one_code_in_two_fonts_changes_neither_line_nor_word(backend: Any) -> None:
+    glyphs = [_glyph(backend, "\uf031", "symbol", 1), _glyph(backend, "\uf031", None, 6)]
+    line = _cell("\uf031000 \uf031000", 0, 10)
+    first, second = _cell("\uf031000", 0, 4), _cell("\uf031000", 5, 9)
+    owner, _ = _run(backend, glyphs, [line], [first, second])
+    assert (line.text, first.text, second.text) == ("\uf031000 \uf031000",) * 1 + ("\uf031000",) * 2
+    assert owner.counts == {} and owner.pages == set()
+
+
+def test_a_known_code_changes_line_and_words_and_counts_once(backend: Any) -> None:
+    glyphs = [_glyph(backend, "\uf0d2", "wingdings3", 4)]
+    line = _cell("a \uf0d2 b", 0, 10)
+    word = _cell("\uf0d2", 3, 6)
+    owner, page = _run(backend, glyphs, [line], [word])
+    assert (line.text, word.text) == ("a \u2192 b", "\u2192")
+    assert owner.counts == {"symbols": 1} and owner.pages == {page}
+
+
+def test_a_word_outside_every_line_is_decided_alone_and_counted(backend: Any) -> None:
+    glyphs = [_glyph(backend, "\uf0d2", "wingdings3", 4)]
+    word = _cell("\uf0d2", 3, 6)
+    owner, page = _run(backend, glyphs, [], [word])
+    assert word.text == "\u2192"
+    assert owner.counts == {"symbols": 1} and owner.pages == {page}
+
+
+def test_a_word_keeps_a_hyphen_whose_line_neighbour_is_a_digit(backend: Any) -> None:
+    glyphs = [_glyph(backend, "\ufffd", "symbol", 4)]
+    line = _cell("ab\ufffd1", 0, 10)  # the line shows a digit after the lost character
+    word = _cell("ab\ufffd", 0, 6)  # the word ends at it
+    owner, _ = _run(backend, glyphs, [line], [word])
+    assert (line.text, word.text) == ("ab\ufffd1", "ab\ufffd")
+    assert owner.counts == {}
+
+
+def test_a_hyphen_a_line_approves_comes_back_in_its_word_once(backend: Any) -> None:
+    glyphs = [_glyph(backend, "\ufffd", None, 4)]
+    line = _cell("ab\ufffdcd", 0, 10)
+    word = _cell("ab\ufffdcd", 0, 10)
+    owner, page = _run(backend, glyphs, [line], [word])
+    assert (line.text, word.text) == ("ab-cd", "ab-cd")
+    assert owner.counts == {"hyphens": 1} and owner.pages == {page}
+
+
+def test_a_glyph_count_mismatch_in_the_line_stops_the_word(backend: Any) -> None:
+    glyphs = [_glyph(backend, "\ufffd", None, 4)]
+    line = _cell("ab\ufffdcd\ufffdef", 0, 10)  # two lost characters, one glyph
+    word = _cell("ab\ufffdcd", 0, 6)
+    owner, _ = _run(backend, glyphs, [line], [word])
+    assert (line.text, word.text) == ("ab\ufffdcd\ufffdef", "ab\ufffdcd")
+    assert owner.counts == {}

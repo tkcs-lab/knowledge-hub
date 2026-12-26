@@ -7,9 +7,12 @@ import pytest
 from kh_convert import symbol_fonts
 from kh_convert.text_repair import (
     Ink,
+    apply_symbols,
+    approved_hyphens,
     is_hyphen_shaped,
     map_symbols,
     may_be_hyphen,
+    resolve_symbols,
     restore_hyphens,
     symbol,
     symbol_font,
@@ -130,3 +133,37 @@ def test_restore_hyphens_false_entry_stays() -> None:
 
 def test_restore_hyphens_never_changes_digits() -> None:
     assert restore_hyphens("2024\ufffd2025 és\ufffd5", [True, True]) == ("2024\ufffd2025 és\ufffd5", 0, 0)
+
+
+def test_resolve_symbols_names_font_and_character() -> None:
+    assert resolve_symbols("a\uf0d2", {"\uf0d2": {"wingdings3"}}) == {"\uf0d2": ("wingdings3", "\u2192")}
+    assert resolve_symbols("a\uf0d2", {"\uf0d2": {"wingdings3", None}}) == {}
+    assert resolve_symbols("a\uf0d2", {}) == {}
+
+
+def test_a_word_never_changes_a_code_its_line_refuses() -> None:
+    # one code from two fonts on a line: the line keeps it, so must the word that holds one font
+    line_fonts = {"\uf031": {"symbol", None}}
+    resolved = resolve_symbols("1\uf031000", line_fonts)
+    assert resolved == {}
+    assert apply_symbols("\uf031000", resolved, {"\uf031": {"symbol"}}) == ("\uf031000", 0)
+    assert map_symbols("1\uf031000", line_fonts) == ("1\uf031000", 0)
+
+
+def test_a_word_keeps_a_code_whose_own_glyphs_disagree_with_its_line() -> None:
+    resolved = resolve_symbols("\uf0d2", {"\uf0d2": {"wingdings3"}})
+    assert apply_symbols("\uf0d2", resolved, {"\uf0d2": {"wingdings3"}}) == ("\u2192", 1)
+    assert apply_symbols("\uf0d2", resolved, {"\uf0d2": {"symbol"}}) == ("\uf0d2", 0)
+    assert apply_symbols("\uf0d2", resolved, {}) == ("\uf0d2", 0)
+
+
+def test_approved_hyphens_follow_neighbours_and_length() -> None:
+    assert approved_hyphens("ab\ufffdcd 1\ufffd2", [True, True]) == [True, False]
+    assert approved_hyphens("ab\ufffdcd", [True, True]) == [False]
+    assert approved_hyphens("ab\ufffdcd", [False]) == [False]
+
+
+def test_a_word_cannot_hyphenate_what_its_line_keeps() -> None:
+    # the word ends at the lost character; the line shows a digit after it
+    assert approved_hyphens("ab\ufffd1", [True]) == [False]
+    assert restore_hyphens("ab\ufffd", [False]) == ("ab\ufffd", 0, 0)

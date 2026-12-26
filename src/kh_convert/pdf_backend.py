@@ -55,6 +55,20 @@ class Glyph:
     shaped: bool | None = None  # None: not looked at yet
 
 
+@dataclass
+class Decision:
+    cell: Any
+    text: str
+    counts: dict[str, int]
+    resolved: dict[str, tuple[str, str]]  # symbol codes this cell resolves: font and character
+    approved: set[int]  # ids of the damaged glyphs that come back as hyphens
+
+
+def _within(box: BoundingBox, left: float, top: float, right: float, bottom: float) -> bool:
+    """The middle of the given box lies inside ``box``."""
+    return box.l <= (left + right) / 2 <= box.r and box.t <= (top + bottom) / 2 <= box.b
+
+
 class PageBackend(ThreadedDoclingParsePageBackend):
     """docling-parse text, repaired; a page with a broken text layer is drawn by pypdfium2."""
 
@@ -98,54 +112,97 @@ class PageBackend(ThreadedDoclingParsePageBackend):
             ))  # fmt: skip
         return sorted(found, key=lambda g: g.left)
 
+    def _decide(
+        self,
+        cell: Any,
+        glyphs: list[Glyph],
+        drawn: list[PyPdfiumPageBackend | None],
+        line: Decision | None = None,
+    ) -> Decision:
+        """The new text of one cell. A word follows the decision of its line: it resolves nothing itself, so
+        it never changes a character that its line keeps."""
+        box = cell.rect.to_bounding_box()
+        inside = [g for g in glyphs if _within(box, g.left, g.top, g.right, g.bottom)]
+        fonts: dict[str, set[str | None]] = {}
+        for g in inside:
+            for ch in g.text:
+                fonts.setdefault(ch, set()).add(g.font)
+        resolved = line.resolved if line else text_repair.resolve_symbols(cell.text, fonts)
+        text, symbols = text_repair.apply_symbols(cell.text, resolved, fonts)
+        damaged = [g for g in inside if g.text in (text_repair.LOST, text_repair.SOFT)]
+        approved: set[int] = set()
+        lost = soft = 0
+        if damaged and len(damaged) == len(text_repair.DAMAGED.findall(text)):
+            if line is None:
+                for g in damaged:
+                    if g.shaped is None:
+                        if drawn[0] is None:
+                            drawn[0] = self._owner.pdfium_page(self.page_no)
+                        g.shaped = self._owner.hyphen_shaped(drawn[0], g)
+                shaped = [bool(g.shaped) for g in damaged]
+            else:
+                shaped = [id(g) in line.approved for g in damaged]
+            keep = text_repair.approved_hyphens(text, shaped)
+            approved = {id(g) for g, ok in zip(damaged, keep, strict=True) if ok}
+            text, lost, soft = text_repair.restore_hyphens(text, shaped)
+        return Decision(
+            cell, text, {"symbols": symbols, "hyphens": lost, "soft_hyphens": soft}, resolved, approved
+        )
+
     def _repair(self, page: SegmentedPdfPage) -> None:
-        """Build the new texts first and assign them last, so a failure leaves the page as it was."""
-        cells = [
-            c
+        """Build the new texts first and assign them last, so a failure leaves the page as it was.
+
+        Each line is decided on its own glyphs and the words inside it take that decision, so a table that
+        reads word cells gets the text of the line cells. A word outside every line is decided alone.
+        """
+        if not any(
+            text_repair.PRIVATE_USE.search(c.text) or text_repair.DAMAGED.search(c.text)
             for c in (*page.textline_cells, *page.word_cells)
-            if text_repair.PRIVATE_USE.search(c.text) or text_repair.DAMAGED.search(c.text)
-        ]
-        if not cells:
+        ):
             return
         glyphs = self._glyphs(page.dimension.height)
         if len(glyphs) > MAX_GLYPHS:
             self._owner.count("skipped", len(glyphs), None)
             return
-        lines = {id(c) for c in page.textline_cells}
+        lines = list(page.textline_cells)
+        words: dict[int, list[Any]] = {i: [] for i in range(len(lines))}
+        alone = []
+        for w in page.word_cells:
+            if not (text_repair.PRIVATE_USE.search(w.text) or text_repair.DAMAGED.search(w.text)):
+                continue
+            box = w.rect.to_bounding_box()
+            centre = ((box.l + box.r) / 2, (box.t + box.b) / 2)
+            home = next(
+                (i for i, c in enumerate(lines) if _within(c.rect.to_bounding_box(), *centre, *centre)), None
+            )
+            if home is None:
+                alone.append(w)
+            else:
+                words[home].append(w)
         counts = {"symbols": 0, "hyphens": 0, "soft_hyphens": 0}
         new: list[tuple[Any, str]] = []
-        drawn = None
+        drawn: list[PyPdfiumPageBackend | None] = [None]
         try:
-            for cell in cells:
-                box = cell.rect.to_bounding_box()
-                inside = [
-                    g
-                    for g in glyphs
-                    if box.l <= (g.left + g.right) / 2 <= box.r and box.t <= (g.top + g.bottom) / 2 <= box.b
-                ]
-                fonts: dict[str, set[str | None]] = {}
-                for g in inside:
-                    for ch in g.text:
-                        fonts.setdefault(ch, set()).add(g.font)
-                text, symbols = text_repair.map_symbols(cell.text, fonts)
-                damaged = [g for g in inside if g.text in (text_repair.LOST, text_repair.SOFT)]
-                lost = soft = 0
-                if damaged and len(damaged) == len(text_repair.DAMAGED.findall(text)):
-                    for g in damaged:
-                        if g.shaped is None:
-                            if drawn is None:
-                                drawn = self._owner.pdfium_page(self.page_no)
-                            g.shaped = self._owner.hyphen_shaped(drawn, g)
-                    text, lost, soft = text_repair.restore_hyphens(text, [bool(g.shaped) for g in damaged])
-                if text != cell.text:
-                    new.append((cell, text))
-                    if id(cell) in lines:
-                        counts["symbols"] += symbols
-                        counts["hyphens"] += lost
-                        counts["soft_hyphens"] += soft
+            groups = [(c, words[i]) for i, c in enumerate(lines)] + [(w, []) for w in alone]
+            for cell, inner in groups:
+                if not (
+                    inner
+                    or text_repair.PRIVATE_USE.search(cell.text)
+                    or text_repair.DAMAGED.search(cell.text)
+                ):
+                    continue
+                head = self._decide(cell, glyphs, drawn)
+                found = [self._decide(w, glyphs, drawn, head) for w in inner]
+                for d in (head, *found):
+                    if d.text != d.cell.text:
+                        new.append((d.cell, d.text))
+                # a line and its words show the same characters: count them once, and count a change that
+                # only a word has, so no changed text goes without a count and a page number
+                for kind in counts:
+                    counts[kind] += max(head.counts[kind], sum(d.counts[kind] for d in found))
         finally:
-            if drawn is not None:
-                drawn.unload()
+            if drawn[0] is not None:
+                drawn[0].unload()
         for cell, text in new:
             cell.text = text
         # a page that is still broken is read by OCR as a whole: nothing repaired here is used

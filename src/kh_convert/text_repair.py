@@ -59,26 +59,51 @@ def symbol(ch: str, font: str) -> str | None:
     return None if known == LOST else known
 
 
-def map_symbols(text: str, fonts: dict[str, set[str | None]]) -> tuple[str, int]:
-    """Replace the private-use codes whose glyphs all come from one known symbol font.
+def resolve_symbols(text: str, fonts: dict[str, set[str | None]]) -> dict[str, tuple[str, str]]:
+    """For each private-use character of the text whose glyphs all come from one known symbol font: that font
+    and the character it draws. An unknown font, two different fonts or an unknown code are left out.
 
-    ``fonts`` holds, for each private-use character of the text, the ``symbol_font`` of every glyph with that
-    code inside the cell. An unknown font or two different fonts leave the code as it is.
+    ``fonts`` holds, for each private-use character, the ``symbol_font`` of every glyph with that code inside
+    the cell.
+    """
+    found: dict[str, tuple[str, str]] = {}
+    for ch in set(PRIVATE_USE.findall(text)):
+        used = fonts.get(ch) or {None}
+        font = next(iter(used)) if len(used) == 1 else None
+        drawn = symbol(ch, font) if font is not None else None
+        if font is not None and drawn is not None:
+            found[ch] = (font, drawn)
+    return found
+
+
+def apply_symbols(
+    text: str, resolved: dict[str, tuple[str, str]], fonts: dict[str, set[str | None]]
+) -> tuple[str, int]:
+    """Replace the characters of ``resolved`` whose glyphs in this cell all come from the font it names.
+
+    A word of a line is rewritten with the decision made for the line: a code the line refused stays in the
+    word, and a word whose own glyphs disagree with the line keeps the code too.
     """
     count = 0
 
     def known(match: re.Match[str]) -> str:
         nonlocal count
         ch = match.group()
-        used = fonts.get(ch) or {None}
-        font = next(iter(used)) if len(used) == 1 else None
-        found = symbol(ch, font) if font is not None else None
-        if found is None:
+        entry = resolved.get(ch)
+        if entry is None or fonts.get(ch) != {entry[0]}:
             return ch
         count += 1
-        return found
+        return entry[1]
 
     return PRIVATE_USE.sub(known, text), count
+
+
+def map_symbols(text: str, fonts: dict[str, set[str | None]]) -> tuple[str, int]:
+    """Replace the private-use codes whose glyphs all come from one known symbol font.
+
+    An unknown font or two different fonts leave the code as it is.
+    """
+    return apply_symbols(text, resolve_symbols(text, fonts), fonts)
 
 
 @dataclass(frozen=True)
@@ -113,20 +138,30 @@ def may_be_hyphen(text: str, i: int) -> bool:
     return i + 1 == len(text) or text[i + 1].isalpha() or text[i + 1].isspace()
 
 
+def approved_hyphens(text: str, shaped: list[bool]) -> list[bool]:
+    """For each U+FFFD and soft hyphen of the text, in reading order: does it come back as a hyphen?
+
+    ``shaped`` says whether the glyph at its place is hyphen shaped. A list of another length approves none.
+    """
+    places = [m.start() for m in DAMAGED.finditer(text)]
+    if len(places) != len(shaped):
+        return [False] * len(places)
+    return [ok and may_be_hyphen(text, i) for i, ok in zip(places, shaped, strict=True)]
+
+
 def restore_hyphens(text: str, shaped: list[bool]) -> tuple[str, int, int]:
     """Put back the lost and soft hyphens of a cell that the page draws as hyphens.
 
     ``shaped`` says for each U+FFFD and soft hyphen of the text, in reading order, whether the glyph at its
-    place is hyphen shaped. A list of another length changes nothing. Returns the text, the number of lost
-    hyphens and the number of soft hyphens that came back.
+    place is hyphen shaped. A list of another length changes nothing. A word of a line passes the glyphs its
+    line approved, so it never changes a hyphen the line keeps. Returns the text, the number of lost hyphens
+    and the number of soft hyphens that came back.
     """
     places = [m.start() for m in DAMAGED.finditer(text)]
-    if len(places) != len(shaped):
-        return text, 0, 0
     out = list(text)
     lost = soft = 0
-    for i, ok in zip(places, shaped, strict=True):
-        if not ok or not may_be_hyphen(text, i):
+    for i, ok in zip(places, approved_hyphens(text, shaped), strict=True):
+        if not ok:
             continue
         out[i] = "-"
         if text[i] == LOST:
