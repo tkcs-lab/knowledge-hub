@@ -75,6 +75,8 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
 
 
 def build_mcp(deps: Deps) -> MCPServer:
-    server = MCPServer("knowledge-hub", instructions=INSTRUCTIONS)
+    # subscriptions=False: the hub publishes no list or resource changes, and an open subscriptions/listen
+    # stream would hold a request open for ever (issue #139).
+    server = MCPServer("knowledge-hub", instructions=INSTRUCTIONS, subscriptions=False)
     register_tools(server, deps)
     return server

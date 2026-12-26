@@ -4,6 +4,15 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Changed
+
+- The MCP server no longer serves `subscriptions/listen` and answers it with "Method not found": the hub never published a change notification, so such a stream carried nothing and never ended.
+- The hub services of the compose bundle have `stop_grace_period: 100s`, so from the next upgrade on `khctl down`, `restart`, `backup` and `upgrade` let a running job finish (up to 60 s) instead of killing it after 10 s.
+
+### Fixed
+
+- A change of `kh.yaml` always restarts the hub (issue #139). A client that kept a request open, for example an MCP `subscriptions/listen` stream or a half-sent upload, stopped `kh serve` from leaving, so the hub no longer listened and stayed down until a manual restart. Open requests now get 10 s, jobs up to 60 s, and the process leaves after 90 s at the latest.
+
 ## [0.12.1] - 2026-12-25
 
 ### Fixed

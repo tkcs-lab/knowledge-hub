@@ -206,13 +206,12 @@ def build_app(
                     await refresher
             for w, _ in tasks:
                 w.stop()
-            for _, task in tasks:
-                try:
-                    await asyncio.wait_for(task, DRAIN_SECONDS)
-                except (TimeoutError, asyncio.CancelledError):
+            if tasks:
+                # One budget for all workers together, so the drain never takes DRAIN_SECONDS per worker.
+                _, pending = await asyncio.wait([task for _, task in tasks], timeout=DRAIN_SECONDS)
+                for task in pending:
                     task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await task
+                await asyncio.gather(*(task for _, task in tasks), return_exceptions=True)
 
     routes = [
         Route("/mcp", endpoint=McpRoute()),

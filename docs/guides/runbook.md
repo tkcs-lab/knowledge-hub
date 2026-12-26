@@ -189,6 +189,19 @@ There is no alert table. Look in three places:
 
 A revision that fails `read_verified` (its stored bytes differ from the SHA-256 in the database) is never served: `get_doc` answers an internal error and the indexing job fails. Restore the blob from the bucket mirror, or send the document again from its source.
 
+### The hub after a change of `kh.yaml`
+
+A valid change of any key except `admins` (comments and formatting do not count) restarts both hub instances (`knowledge-hub`, and `knowledge-hub-local` when it is on), unless `KH_CONFIG_WATCH_SECONDS` is 0. The hub notices a change after up to two checks, about 20 s with the default. Expect a short outage: the hub stops listening at once, open requests get 10 s, running jobs up to 60 s, and the process leaves after 90 s at the latest; then the container starts again. Without open requests or jobs the restart itself takes a few seconds. A request or job that was cut off is not lost silently: the client gets a closed connection or an error and calls again, and the job runs again when its lease ends (10 minutes; `KH_PROCESSING_LEASE_SECONDS`, 20 minutes by default, for a conversion), which counts as one of its five attempts.
+
+Process liveness is not readiness. `docker ps` shows a running container while the hub is still draining; `/healthz` answers `ok` once the new process listens, and its `X-KH-Config-Digest` shows which config it loaded; `/readyz` answers 200 once the database answers too (internal only: the public name answers 404).
+
+If the hub does not answer three minutes after the change:
+
+1. `sudo docker logs --since 10m knowledge-hub-knowledge-hub-1` and look for, in this order: `config changed on disk; exiting with code 75`, `Waiting for connections to close`, `Cancel <n> running task(s), timeout graceful shutdown exceeded` (a client held requests open; harmless, also with the traceback of the cancelled request), `kh serve: still running 90 s after the restart request` (a blocked thread; report it), then the start of the new process.
+2. `sudo docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.RestartCount}}' knowledge-hub-knowledge-hub-1`: a healthy restart adds one to the count; `restarting`, or a count that keeps growing between two calls, means that the new process does not start; the log names the setting or the `kh.yaml` key.
+3. Restart only the instance that is down: `sudo docker restart knowledge-hub-knowledge-hub-1` (the local one is `knowledge-hub-knowledge-hub-local-1`). It waits up to 100 s for running jobs; `-t 30` shortens that. No rollback of `kh.yaml` and no database repair is needed.
+4. Check with `sudo khctl status`.
+
 ### MCP service
 
 - **`/readyz`** answers JSON `{"status", "checks", "directory_snapshot_age_seconds"}` with `checks` `database` (`ok` after `SELECT 1` within 2 seconds, else `fail` and HTTP 503), `blobs` and `embedder` (`ok` or `missing`) and `oauth` (`on` or `off`). A stale directory snapshot is reported by its age, never failed: membership already falls back to the static entries. It is internal only: the hub answers 404 for it on the public name, so probe it on the container address or `hub.port`. `/healthz` stays the liveness check.

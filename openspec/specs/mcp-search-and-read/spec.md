@@ -225,3 +225,10 @@ The system SHALL mark a search hit that comes from a picture description with `a
 #### Scenario: Whole document and one section
 - **WHEN** `get_doc` reads a described document whole, or one section that holds a description
 - **THEN** the answer has `ai_generated_content` true, and false for a section without one
+
+### Requirement: No change subscriptions
+The system SHALL NOT serve subscriptions to list or resource changes over MCP, because it publishes no such change, and SHALL answer a request for one with "Method not found".
+
+#### Scenario: Subscription refused
+- **WHEN** a client sends subscriptions/listen
+- **THEN** the answer is the error "Method not found" and no stream stays open

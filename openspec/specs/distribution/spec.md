@@ -299,3 +299,10 @@ The system SHALL start a second hub service in the local zone only when the depl
 #### Scenario: Local service starts only when enabled
 - **WHEN** khctl setup or up runs
 - **THEN** the local service runs only when enabled
+
+### Requirement: Stop grace of the hub services
+The system SHALL give the public and the local hub service of the product a stop grace of 100 seconds, longer than the hub's own shutdown limit, so that a stop from outside lets a running job finish.
+
+#### Scenario: Grace above the limit
+- **WHEN** the compose bundle is read
+- **THEN** the stop grace of both hub services is longer than the 90 seconds after which the hub leaves by itself
