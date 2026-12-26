@@ -323,6 +323,70 @@ def check_repair_failure() -> str | None:
     return None
 
 
+def _repeated(data: bytes, times: int) -> bytes:
+    """The pages of one PDF, repeated ``times`` times in a new document."""
+    import pypdfium2
+
+    source = pypdfium2.PdfDocument(data)
+    target = pypdfium2.PdfDocument.new()
+    for _ in range(times):
+        target.import_pages(source)
+    out = io.BytesIO()
+    target.save(out)
+    return out.getvalue()
+
+
+def benchmark_problem(off: dict[str, Any], on: dict[str, Any]) -> str | None:
+    """Plan 144, 3.6: what is wrong with a pair of benchmark runs (repair off, repair on), or None."""
+    for name, run_ in (("off", off), ("on", on)):
+        if run_["status"] != "success":
+            return f"the run with repair {name} has status {run_['status']!r}"
+        if run_["ocr_pages"] > 0 or run_["replaced_pages"] > 0:
+            return f"the run with repair {name} used OCR or replaced pages"
+    if on["seconds"] > off["seconds"] * 1.25 + 30:
+        return f"repair took {on['seconds']} s against {off['seconds']} s"
+    if on["peak_rss_bytes"] > off["peak_rss_bytes"] + 512 * 1024 * 1024:
+        return "repair needs more than 512 MiB of memory over the run without it"
+    if on["private_use_chars"] >= off["private_use_chars"]:
+        return "repair did not reduce the private-use characters"
+    if on["replacement_chars"] >= off["replacement_chars"]:
+        return "repair did not reduce the replacement characters"
+    return None
+
+
+def benchmark(artifacts: Path) -> int:
+    """Convert a 48-page PDF without and with the repair and print one JSON line for each run."""
+    data = _repeated(SYMBOLS_PDF.read_bytes(), 12)
+    runs = []
+    for repair in (False, True):
+        options = {**OPTIONS, "max_pages": 100, "timeout": 900, "repair": repair}
+        result = server.run_child(
+            worker.convert, (data, "application/pdf", options, str(artifacts)), MEMORY_BYTES, 930
+        )
+        pages = result.get("pages") or {}
+        markdown = result.get("markdown") or ""
+        stats = result.get("stats") or {}
+        run_ = {
+            "repair": repair,
+            "status": result.get("status"),
+            "pages": pages.get("count"),
+            "seconds": stats.get("seconds"),
+            "peak_rss_bytes": stats.get("peak_rss_bytes"),
+            "ocr_pages": len(pages.get("ocr") or []),
+            "replaced_pages": len(pages.get("ocr_replaced") or []),
+            "replacement_chars": markdown.count("\ufffd"),
+            "private_use_chars": sum(1 for c in markdown if "\ue000" <= c <= "\uf8ff"),
+            "text_repair": result.get("text_repair"),
+        }
+        print(json.dumps(run_, ensure_ascii=False, sort_keys=True))
+        runs.append(run_)
+    problem = benchmark_problem(*runs)
+    if problem:
+        return fail(f"benchmark: {problem}")
+    print("benchmark: ok")
+    return 0
+
+
 def run() -> int:
     artifacts = Path(os.environ.get("KHC_ARTIFACTS_PATH") or DEFAULT_ARTIFACTS_PATH)
     if not tokenizer_dir(artifacts).is_dir():
@@ -363,4 +427,6 @@ def fail(text: str) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--benchmark"]:
+        raise SystemExit(benchmark(Path(os.environ.get("KHC_ARTIFACTS_PATH") or DEFAULT_ARTIFACTS_PATH)))
     raise SystemExit(run())

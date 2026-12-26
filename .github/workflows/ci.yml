@@ -168,6 +168,12 @@ jobs:
           set -euo pipefail
           docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest
 
+      - name: Repair benchmark (no network)
+        if: matrix.arch == 'amd64'
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest --benchmark
+
   distribution:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
