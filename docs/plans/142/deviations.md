@@ -32,4 +32,6 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: fix round: 0 fixed, 13 declined
+- final: Owner decision during the run: the pull request releases 0.12.3 (version and changelog heading), against the plan final check of no new version heading and the separate release pull request.
+- final: The fix round was not merged: its AI-description pattern was quadratic on unclosed markers (752 kB took 99 s), so all 13 non-blocking findings stay open. Scope: no file outside a phase.

@@ -4,6 +4,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-26
+
 ### Fixed
 
 - Unreadable text no longer passes (plan 142, issue #142): a PDF whose font map is damaged returned replacement characters, and 60.84% of its text still got a passed extraction that could be approved, published and searched. The hub now checks the extracted text and every chunk, page, table and heading; most-unreadable text fails with `unreadable_text`, a little damage is held as `some_unreadable_text`, and isolated characters pass.
