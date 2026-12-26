@@ -1,17 +1,30 @@
-"""Repair of single characters in the text layer of a PDF page (plan 144, 3.2; pure).
+"""Repair of single characters in the text layer of a PDF page (plan 144, 3.2 and 3.3; pure).
 
-A private-use code of a known symbol font gets the character that font draws: the font of the glyph is the
-evidence. Everything else stays as it is, for the hub to judge.
+Two repairs, each only on evidence from the file: a private-use code of a known symbol font gets the character
+that font draws, and a lost or soft hyphen after a letter comes back when the glyph at its place is drawn as
+a hyphen. A digit is never a neighbour of a repaired hyphen. Everything else stays as it is, for the hub to
+judge.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from kh_convert.symbol_fonts import FIRST_CODE, FONTS
 
 LOST = "\ufffd"
+SOFT = "\u00ad"
 PRIVATE_USE = re.compile("[\ue000-\uf8ff]")
+DAMAGED = re.compile("[\ufffd\u00ad]")
+
+# The shape of a hyphen, as shares of the height of the glyph box (plan 144, 3.3).
+MIN_WIDTH = 0.15
+MAX_WIDTH = 0.45
+MAX_HEIGHT = 0.18
+MIN_FILL = 0.80
+MIN_ASPECT = 1.6
+CENTRE = (0.30, 0.75)  # the ink's middle, from the bottom of the box
 
 _SUBSET = re.compile(r"^[A-Z]{6}\+")
 _STYLE = re.compile(r"(?:regular|bold|italic|oblique|psmt|mt)+$")
@@ -66,3 +79,58 @@ def map_symbols(text: str, fonts: dict[str, set[str | None]]) -> tuple[str, int]
         return found
 
     return PRIVATE_USE.sub(known, text), count
+
+
+@dataclass(frozen=True)
+class Ink:
+    """The ink inside a glyph box: width, height and middle as shares of the box height, and how full."""
+
+    width: float
+    height: float
+    middle: float
+    fill: float
+    clear: bool  # no ink at the left or right edge of the box, so nothing runs through it
+
+
+def is_hyphen_shaped(ink: Ink | None) -> bool:
+    """One solid horizontal bar of hyphen size in the middle of the line, with space on both sides."""
+    if ink is None:
+        return False
+    return (
+        ink.clear
+        and MIN_WIDTH <= ink.width <= MAX_WIDTH
+        and ink.height <= MAX_HEIGHT
+        and ink.fill >= MIN_FILL
+        and ink.width >= MIN_ASPECT * ink.height
+        and CENTRE[0] <= ink.middle <= CENTRE[1]
+    )
+
+
+def may_be_hyphen(text: str, i: int) -> bool:
+    """After a letter, and before a letter, a space or the end: a digit is never a neighbour."""
+    if i == 0 or not text[i - 1].isalpha():
+        return False
+    return i + 1 == len(text) or text[i + 1].isalpha() or text[i + 1].isspace()
+
+
+def restore_hyphens(text: str, shaped: list[bool]) -> tuple[str, int, int]:
+    """Put back the lost and soft hyphens of a cell that the page draws as hyphens.
+
+    ``shaped`` says for each U+FFFD and soft hyphen of the text, in reading order, whether the glyph at its
+    place is hyphen shaped. A list of another length changes nothing. Returns the text, the number of lost
+    hyphens and the number of soft hyphens that came back.
+    """
+    places = [m.start() for m in DAMAGED.finditer(text)]
+    if len(places) != len(shaped):
+        return text, 0, 0
+    out = list(text)
+    lost = soft = 0
+    for i, ok in zip(places, shaped, strict=True):
+        if not ok or not may_be_hyphen(text, i):
+            continue
+        out[i] = "-"
+        if text[i] == LOST:
+            lost += 1
+        else:
+            soft += 1
+    return "".join(out), lost, soft

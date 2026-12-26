@@ -1,11 +1,12 @@
-"""Write the symbol self-test PDF (plan 144, 3.5): sound pages with a few symbol-font characters.
+"""Write the symbol self-test PDF (plan 144, 3.5): four sound pages with a few damaged characters.
 
 Standard library only and deterministic: the committed ``src/kh_convert/selftest-symbols.pdf`` must equal a
 fresh run (tests/unit/test_selftest_pdf.py). Usage: ``python scripts/make_symbols_pdf.py [output.pdf]``.
 
 Page 1: a table whose percentages stand around the arrow of Wingdings 3 (U+F0D2 in the map). Page 2: the same
-code in Symbol (a registered sign) and in an unknown font (not to be guessed). The fonts are not embedded.
-The text is invented.
+code in Symbol (a registered sign) and in an unknown font (not to be guessed). Page 3: lost hyphens inside
+words and between numbers. Page 4: a word split by a soft hyphen, a lost slash, and a blank struck
+through. The fonts are not embedded. The text is invented.
 """
 
 from __future__ import annotations
@@ -69,6 +70,24 @@ def page_two() -> bytes:
     return bytes(ops + filler(680))
 
 
+def page_three() -> bytes:
+    ops = bytearray(line(72, 770, "Kötöjelek", "F2", 18))
+    ops += line(72, 740, "Az ügyfél-azonosító és a díj-fizetés módja a mellékletben van.", "F6")
+    ops += line(72, 720, "A 2024-2025 évi díjat a melléklet tartalmazza.", "F6")
+    ops += line(72, 680, "A havi díj 12 500 Ft marad.", "F9")
+    return bytes(ops + filler(650))
+
+
+def page_four() -> bytes:
+    ops = bytearray(line(72, 770, "Tiszta oldal", "F2", 18))
+    ops += line(72, 740, "A megrendelö a teljesítést követöen átvételi jegyzököny-", "F7")
+    ops += line(72, 726, "vet állít ki, amelyet mindkét fél aláír.", "F7")
+    ops += line(72, 700, "A melléklet és/vagy a szerzödés irányadó.", "F8")
+    ops += line(72, 670, "nem kotelezo", "F9")
+    ops += b"0.7 w 72 673.5 m 140 673.5 l S\n"  # struck out: a line is not a hyphen
+    return bytes(ops + filler(640))
+
+
 def cmap(entries: list[tuple[int, int]]) -> bytes:
     """A ToUnicode map in blocks of at most 100 entries."""
     lines = [
@@ -83,32 +102,46 @@ def cmap(entries: list[tuple[int, int]]) -> bytes:
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
+def remapped(source: str, target: int) -> bytes:
+    """Helvetica's map with only one character sent to ``target``."""
+    codes = [*range(32, 127), *range(192, 256)]
+    return cmap([(c, target if c == ord(source) else c) for c in codes])
+
+
 def build() -> bytes:
     def stream(data: bytes) -> bytes:
         return b"<< /Length %d >>\nstream\n%s\nendstream" % (len(data), data)
 
-    helvetica = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica%s /Encoding /WinAnsiEncoding >>"
+    helvetica = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica%s /Encoding /WinAnsiEncoding%s >>"
     symbol = (
         b"<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEE+%s /FirstChar 210 /LastChar 210 /Widths [900] "
-        b"/ToUnicode 12 0 R >>"
+        b"/ToUnicode 18 0 R >>"
     )
-    fonts = b" ".join(b"/F%d %d 0 R" % (n, 6 + n) for n in range(1, 6))
+    fonts = b" ".join(b"/F%d %d 0 R" % (n, 10 + n) for n in range(1, 8)) + b" /F8 23 0 R /F9 24 0 R"
     objects: dict[int, bytes] = {
         1: b"<< /Type /Catalog /Pages 2 0 R >>",
-        2: b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
-        7: helvetica % b"",
-        8: helvetica % b"-Bold",
-        9: symbol % b"Wingdings3",
-        10: symbol % b"Symbol",
-        11: symbol % b"CompanyIcons",
-        12: stream(cmap([(0xD2, 0xF0D2)])),
+        2: b"<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 >>",
+        11: helvetica % (b"", b""),
+        12: helvetica % (b"-Bold", b""),
+        13: symbol % b"Wingdings3",
+        14: symbol % b"Symbol",
+        15: symbol % b"CompanyIcons",
+        16: helvetica % (b"", b" /ToUnicode 19 0 R"),
+        17: helvetica % (b"", b" /ToUnicode 20 0 R"),
+        23: helvetica % (b"", b" /ToUnicode 21 0 R"),
+        24: helvetica % (b"", b" /ToUnicode 22 0 R"),
+        18: stream(cmap([(0xD2, 0xF0D2)])),
+        19: stream(remapped("-", 0xFFFD)),
+        20: stream(remapped("-", 0x00AD)),
+        21: stream(remapped("/", 0xFFFD)),
+        22: stream(remapped(" ", 0x00AD)),
     }
-    for index, content in enumerate((page_one(), page_two())):
+    for index, content in enumerate((page_one(), page_two(), page_three(), page_four())):
         objects[3 + index] = (
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R "
-            b"/Resources << /Font << %s >> >> >>" % (base.PAGE_W, base.PAGE_H, 5 + index, fonts)
+            b"/Resources << /Font << %s >> >> >>" % (base.PAGE_W, base.PAGE_H, 7 + index, fonts)
         )
-        objects[5 + index] = stream(content)
+        objects[7 + index] = stream(content)
     return base.assemble(objects)
 
 
