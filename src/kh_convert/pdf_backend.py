@@ -5,7 +5,8 @@ Docling's ``replace_broken_text_layer`` reads a flagged page by OCR from the pag
 draws that picture from the same damaged font map, so a page whose font is not embedded would be read from
 question-mark signs. A page whose text layer is broken is therefore drawn by pypdfium2, which draws from the
 font itself. Other pages are drawn as before. Their text is repaired by ``text_repair``: the font of each
-private-use glyph decides its character.
+private-use glyph decides its character, and a lost or soft hyphen comes back when pypdfium2 draws a hyphen
+at its place.
 
 Imported only inside ``worker.convert``, so the server and the unit tests do not need Docling.
 """
@@ -28,13 +29,17 @@ from docling.backend.docling_parse_backend import (
 from docling.backend.pypdfium2_backend import PyPdfiumPageBackend
 from docling.utils.locks import pypdfium2_lock
 from docling.utils.text_quality import is_broken_text_layer
-from docling_core.types.doc import BoundingBox
+from docling_core.types.doc import BoundingBox, CoordOrigin
 from docling_core.types.doc.page import SegmentedPdfPage
 from PIL.Image import Image
 
 from kh_convert import text_repair
 
 MAX_GLYPHS = 2000  # damaged glyphs of one page; a page with more is left as it is
+MAX_SHAPES = 200  # glyphs of one document whose shape is looked at
+SHAPE_SCALE = 8.0  # pixels for a point of a glyph picture
+MAX_BOX = 72.0  # points; a larger glyph box is not looked at
+DARK = 128
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +52,7 @@ class Glyph:
     top: float
     right: float
     bottom: float
+    shaped: bool | None = None  # None: not looked at yet
 
 
 class PageBackend(ThreadedDoclingParsePageBackend):
@@ -81,7 +87,7 @@ class PageBackend(ThreadedDoclingParsePageBackend):
         found = []
         # the native cells: a line cell names only its first font
         for c in self._result._require_page_decoder().get_char_cells():
-            if not text_repair.PRIVATE_USE.search(c.text):
+            if not (text_repair.PRIVATE_USE.search(c.text) or c.text in (text_repair.LOST, text_repair.SOFT)):
                 continue
             if not c.left_to_right or abs(c.r_y0 - c.r_y1) > 0.5:  # turned text is left as it is
                 continue
@@ -95,7 +101,9 @@ class PageBackend(ThreadedDoclingParsePageBackend):
     def _repair(self, page: SegmentedPdfPage) -> None:
         """Build the new texts first and assign them last, so a failure leaves the page as it was."""
         cells = [
-            c for c in (*page.textline_cells, *page.word_cells) if text_repair.PRIVATE_USE.search(c.text)
+            c
+            for c in (*page.textline_cells, *page.word_cells)
+            if text_repair.PRIVATE_USE.search(c.text) or text_repair.DAMAGED.search(c.text)
         ]
         if not cells:
             return
@@ -104,28 +112,48 @@ class PageBackend(ThreadedDoclingParsePageBackend):
             self._owner.count("skipped", len(glyphs), None)
             return
         lines = {id(c) for c in page.textline_cells}
-        symbols = 0
+        counts = {"symbols": 0, "hyphens": 0, "soft_hyphens": 0}
         new: list[tuple[Any, str]] = []
-        for cell in cells:
-            box = cell.rect.to_bounding_box()
-            fonts: dict[str, set[str | None]] = {}
-            for g in glyphs:
-                x, y = (g.left + g.right) / 2, (g.top + g.bottom) / 2
-                if box.l <= x <= box.r and box.t <= y <= box.b:
+        drawn = None
+        try:
+            for cell in cells:
+                box = cell.rect.to_bounding_box()
+                inside = [
+                    g
+                    for g in glyphs
+                    if box.l <= (g.left + g.right) / 2 <= box.r and box.t <= (g.top + g.bottom) / 2 <= box.b
+                ]
+                fonts: dict[str, set[str | None]] = {}
+                for g in inside:
                     for ch in g.text:
                         fonts.setdefault(ch, set()).add(g.font)
-            text, count = text_repair.map_symbols(cell.text, fonts)
-            if count:
-                new.append((cell, text))
-                if id(cell) in lines:
-                    symbols += count
+                text, symbols = text_repair.map_symbols(cell.text, fonts)
+                damaged = [g for g in inside if g.text in (text_repair.LOST, text_repair.SOFT)]
+                lost = soft = 0
+                if damaged and len(damaged) == len(text_repair.DAMAGED.findall(text)):
+                    for g in damaged:
+                        if g.shaped is None:
+                            if drawn is None:
+                                drawn = self._owner.pdfium_page(self.page_no)
+                            g.shaped = self._owner.hyphen_shaped(drawn, g)
+                    text, lost, soft = text_repair.restore_hyphens(text, [bool(g.shaped) for g in damaged])
+                if text != cell.text:
+                    new.append((cell, text))
+                    if id(cell) in lines:
+                        counts["symbols"] += symbols
+                        counts["hyphens"] += lost
+                        counts["soft_hyphens"] += soft
+        finally:
+            if drawn is not None:
+                drawn.unload()
         for cell, text in new:
             cell.text = text
         # a page that is still broken is read by OCR as a whole: nothing repaired here is used
         if is_broken_text_layer("\n".join(c.text for c in _visible_text_cells(page.textline_cells))):
             return
-        if symbols:
-            self._owner.count("symbols", symbols, self.page_no)
+        for kind, number in counts.items():
+            if number:
+                self._owner.count(kind, number, self.page_no)
 
     def get_page_image(self, scale: float = 1, cropbox: BoundingBox | None = None) -> Image:
         if self._drawn is None:
@@ -149,6 +177,7 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
         self.broken_chars: dict[int, int] = {}  # page number -> characters of the dropped text layer
         self.repairs = {"symbols": 0, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0}
         self.repaired_pages: set[int] = set()
+        self._shapes = 0
         self._lock = threading.Lock()
 
     def unload(self) -> None:
@@ -176,6 +205,39 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
             self.repairs[kind] += number
             if page_no is not None:
                 self.repaired_pages.add(page_no)
+
+    def hyphen_shaped(self, page: PyPdfiumPageBackend, glyph: Glyph) -> bool:
+        """Draw the box of one glyph from the font itself and judge its ink."""
+        width, height = glyph.right - glyph.left, glyph.bottom - glyph.top
+        if not (0 < width <= MAX_BOX and 0 < height <= MAX_BOX):
+            return False
+        with self._lock:
+            if self._shapes >= MAX_SHAPES:
+                self.repairs["skipped"] += 1
+                return False
+            self._shapes += 1
+        box = BoundingBox(
+            l=glyph.left, t=glyph.top, r=glyph.right, b=glyph.bottom, coord_origin=CoordOrigin.TOPLEFT
+        )
+        picture = page.get_page_image(SHAPE_SCALE, box).convert("L")
+        return text_repair.is_hyphen_shaped(measure_ink(picture))
+
+
+def measure_ink(picture: Image) -> text_repair.Ink | None:
+    """The dark pixels of a glyph picture on a light page."""
+    mask = picture.point(lambda value: 255 if value < DARK else 0)
+    found = mask.getbbox()
+    if found is None:
+        return None
+    left, top, right, bottom = found
+    height = picture.height
+    return text_repair.Ink(
+        width=(right - left) / height,
+        height=(bottom - top) / height,
+        middle=(height - (top + bottom) / 2) / height,
+        fill=mask.crop(found).histogram()[255] / ((right - left) * (bottom - top)),
+        clear=left > 0 and right < picture.width,
+    )
 
 
 def configured(repair: bool = True) -> type[PdfBackend]:

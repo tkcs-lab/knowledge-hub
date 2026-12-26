@@ -265,6 +265,25 @@ def check_symbols(artifacts: Path) -> str | None:
     private = (result.get("stats") or {}).get("document_private_use_chars")
     if private != 1:
         return f"document_private_use_chars is {private}, expected 1"
+    if repair.get("hyphens") != 2 or repair.get("soft_hyphens") != 1:
+        return f"the repair counts are {repair}, expected 2 hyphens and 1 soft hyphen"
+    for word in ("ügyfél-azonosító", "díj-fizetés", "jegyzökönyvet"):
+        if word not in markdown:
+            return f"the markdown lacks {word!r}"
+    if "2024\ufffd2025" not in markdown or "és\ufffdvagy" not in markdown:
+        return "a lost character next to a number or a slash was changed"
+    if "nem\u00adkotelezo" not in markdown:
+        return "the struck-through blank is no longer a soft hyphen"
+    if "12-500" in markdown:
+        return "a lost character inside a number became a hyphen"
+    untouched = server.run_child(
+        worker.convert,
+        (SYMBOLS_PDF.read_bytes(), "application/pdf", {**OPTIONS, "repair": False}, str(artifacts)),
+        MEMORY_BYTES,
+        OPTIONS["timeout"] + 30,
+    )
+    if (untouched.get("pages") or {}).get("ocr_replaced"):
+        return f"without repair pages were replaced: {untouched['pages']['ocr_replaced']}"
     return None
 
 

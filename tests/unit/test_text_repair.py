@@ -5,7 +5,15 @@ from __future__ import annotations
 import pytest
 
 from kh_convert import symbol_fonts
-from kh_convert.text_repair import map_symbols, symbol, symbol_font
+from kh_convert.text_repair import (
+    Ink,
+    is_hyphen_shaped,
+    map_symbols,
+    may_be_hyphen,
+    restore_hyphens,
+    symbol,
+    symbol_font,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -57,3 +65,68 @@ def test_map_symbols_changes_no_other_character() -> None:
 def test_symbol_fonts_has_five_tables_of_224_characters() -> None:
     assert len(symbol_fonts.FONTS) == 5
     assert all(len(table) == 224 for table in symbol_fonts.FONTS.values())
+
+
+HYPHEN = Ink(width=0.27, height=0.08, middle=0.53, fill=1.0, clear=True)
+
+
+def test_hyphen_shape_accepts_a_hyphen() -> None:
+    assert is_hyphen_shaped(HYPHEN)
+
+
+@pytest.mark.parametrize(
+    "ink",
+    [
+        Ink(0.13, 0.13, 0.53, 1.0, True),  # a middle dot
+        Ink(0.9, 0.08, 0.53, 1.0, True),  # an em dash
+        Ink(0.10, 0.04, 0.53, 1.0, True),  # too narrow
+        Ink(0.27, 0.19, 0.53, 1.0, True),  # too high
+        Ink(0.27, 0.08, 0.53, 0.5, True),  # not solid
+        Ink(0.27, 0.08, 0.10, 1.0, True),  # an underscore
+        Ink(0.27, 0.08, 0.90, 1.0, True),  # a high bar
+        Ink(0.27, 0.08, 0.53, 1.0, False),  # runs through the box
+        Ink(0.20, 0.15, 0.53, 1.0, True),  # not flat enough
+    ],
+)
+def test_hyphen_shape_refuses_other_shapes(ink: Ink) -> None:
+    assert not is_hyphen_shaped(ink)
+
+
+def test_hyphen_shape_refuses_no_ink() -> None:
+    assert not is_hyphen_shaped(None)
+
+
+@pytest.mark.parametrize(
+    ("text", "i", "expected"),
+    [
+        ("ab-cd", 2, True),
+        ("ab- cd", 2, True),
+        ("ab-", 2, True),
+        ("12-5", 2, False),
+        ("ab-5", 2, False),
+        ("5-ab", 1, False),
+        (" - ", 1, False),
+        ("-ab", 0, False),
+    ],
+)
+def test_may_be_hyphen(text: str, i: int, expected: bool) -> None:
+    assert may_be_hyphen(text, i) is expected
+
+
+def test_restore_hyphens_lost_and_soft() -> None:
+    assert restore_hyphens("ügyfél\ufffdazonosító", [True]) == ("ügyfél-azonosító", 1, 0)
+    assert restore_hyphens("jegyzököny\u00advet", [True]) == ("jegyzököny-vet", 0, 1)
+    assert restore_hyphens("a\ufffdb c\u00add", [True, True]) == ("a-b c-d", 1, 1)
+
+
+def test_restore_hyphens_wrong_length_changes_nothing() -> None:
+    assert restore_hyphens("a\ufffdb", []) == ("a\ufffdb", 0, 0)
+    assert restore_hyphens("a\ufffdb", [True, True]) == ("a\ufffdb", 0, 0)
+
+
+def test_restore_hyphens_false_entry_stays() -> None:
+    assert restore_hyphens("a\ufffdb c\ufffdd", [False, True]) == ("a\ufffdb c-d", 1, 0)
+
+
+def test_restore_hyphens_never_changes_digits() -> None:
+    assert restore_hyphens("2024\ufffd2025 és\ufffd5", [True, True]) == ("2024\ufffd2025 és\ufffd5", 0, 0)

@@ -58,4 +58,4 @@ def test_committed_symbols_pdf_equals_a_fresh_run(tmp_path: Path) -> None:
 def test_symbols_pdf_shape() -> None:
     data = SYMBOLS.read_bytes()
     assert data.startswith(b"%PDF-")
-    assert data.count(b"/Type /Page ") == 2
+    assert data.count(b"/Type /Page ") == 4
