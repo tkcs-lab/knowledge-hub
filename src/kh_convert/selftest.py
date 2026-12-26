@@ -23,6 +23,7 @@ from kh_convert.chunks import tokenizer_dir
 from kh_convert.settings import DEFAULT_ARTIFACTS_PATH, DescribeSettings, load_describe
 
 PDF = Path(__file__).with_name("selftest.pdf")
+BROKEN_PDF = Path(__file__).with_name("selftest-broken.pdf")
 OPTIONS = {"timeout": 600, "max_pages": 10, "max_tokens": 512, "ocr_lang": "eng+hun"}
 MEMORY_BYTES = 6442450944
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -175,6 +176,58 @@ def check_descriptions(artifacts: Path) -> str | None:
     return None
 
 
+def _squeezed(text: str) -> str:
+    return "".join(text.split())
+
+
+def check_broken_font(artifacts: Path) -> str | None:
+    """Plan 142, 3.3: pages 1 and 2 of the broken-font file are read by OCR, page 3 keeps its text."""
+    result = _convert(BROKEN_PDF.read_bytes(), "application/pdf", artifacts, None)
+    if result.get("status") != "success":
+        return f"status {result.get('status')!r}: {result.get('errors')}"
+    replaced = (result.get("pages") or {}).get("ocr_replaced") or []
+    if [entry.get("page") for entry in replaced] != [1, 2]:
+        return f"the replaced pages are {[entry.get('page') for entry in replaced]}, expected [1, 2]"
+    for entry in replaced:
+        if entry["chars_after"] < 0.7 * entry["chars_before"]:
+            return (
+                f"page {entry['page']}: OCR read {entry['chars_after']} of {entry['chars_before']} characters"
+            )
+    markdown = result.get("markdown", "")
+    chunks = result.get("chunks") or []
+    if "\ufffd" in markdown or any("\ufffd" in json.dumps(c, ensure_ascii=False) for c in chunks):
+        return "the markdown or a chunk holds U+FFFD"
+    squeezed = _squeezed(markdown)
+    for expected in ("Azőrzőésatűzoltó", "2026-03-15", "2026-11-30"):
+        if expected not in squeezed:
+            return f"the text {expected!r} is missing from the markdown"
+    rows = {
+        "Portas": ("1250000Ft", "ejszakaimuszak"),
+        "Gondnok": ("640500Ft", "kulsoszolgalat"),
+        "Takarito": ("385200Ft", "napimuszak"),
+    }
+    for name, (amount, note) in rows.items():
+        lines = [line for line in markdown.splitlines() if name in line]
+        if not lines:
+            return f"no markdown line has {name}"
+        line = _squeezed(lines[0])
+        if amount not in line or note not in line:
+            return f"the {name} line lacks {amount} or {note}: {lines[0]!r}"
+        others = [a[:-2] for n, (a, _) in rows.items() if n != name]
+        if any(other in line for other in others):
+            return f"the {name} line holds the amount of another row: {lines[0]!r}"
+    for chunk in chunks:
+        if chunk.get("table") and (chunk.get("page_from"), chunk.get("page_to")) != (1, 1):
+            return f"a table chunk is on pages {chunk.get('page_from')} to {chunk.get('page_to')}, not 1"
+    for sentence in (
+        "The converter must read a text layer on every page.",
+        "Plain English text follows the Hungarian line on page one.",
+    ):
+        if sentence not in markdown:
+            return f"the sentence {sentence!r} of page 3 is missing or changed"
+    return None
+
+
 def run() -> int:
     artifacts = Path(os.environ.get("KHC_ARTIFACTS_PATH") or DEFAULT_ARTIFACTS_PATH)
     if not tokenizer_dir(artifacts).is_dir():
@@ -187,6 +240,11 @@ def run() -> int:
         return fail("the Hungarian text őrző is missing from the markdown")
     if not result.get("chunks"):
         return fail("no chunks were produced")
+    if (result.get("pages") or {}).get("ocr_replaced"):
+        return fail(f"the ordinary file has replaced pages: {result['pages']['ocr_replaced']}")
+    problem = check_broken_font(artifacts)
+    if problem:
+        return fail(f"broken font: {problem}")
     problem = check_descriptions(artifacts)
     if problem:
         return fail(f"picture descriptions: {problem}")
