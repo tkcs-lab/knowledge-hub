@@ -23,7 +23,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-docs-and-retirement
 
-- pending
+- worker: Shortened the wording of two modified requirements of the archived document-indexing spec (over 500 characters failed spec validate); meaning unchanged.
+- retry: Sent back once: the upgrade steps contradicted the hub-first order, and the text_recovered condition was stated too broadly.
 
 ## Final review
 
