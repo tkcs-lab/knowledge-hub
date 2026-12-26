@@ -220,7 +220,7 @@ def convert(
     from docling_core.types.io import DocumentStream
 
     from kh_convert.chunks import chunk_document
-    from kh_convert.pdf_backend import PdfBackend
+    from kh_convert.pdf_backend import configured
 
     timeout = int(options["timeout"])
     describing = bool(options.get("describe")) and content_type in DESCRIBED_TYPES and emit is not None
@@ -251,7 +251,9 @@ def convert(
             InputFormat.HTML,
         ],
         format_options={
-            InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options, backend=PdfBackend),
+            InputFormat.PDF: PdfFormatOption(
+                pipeline_options=pdf_options, backend=configured(bool(options.get("repair", True)))
+            ),
             InputFormat.IMAGE: ImageFormatOption(pipeline_options=pdf_options),
             InputFormat.HTML: HTMLFormatOption(backend_options=HTMLBackendOptions(**backend["html"])),
             InputFormat.DOCX: WordFormatOption(backend_options=MsWordBackendOptions(**backend["docx"])),
@@ -308,9 +310,40 @@ def convert(
         "document_gz_b64": native_json,
         "chunks": chunks,
     }
+    answer["stats"].update(_document_chars(document))
+    repair = _text_repair(result)
+    if repair:
+        answer["text_repair"] = repair
     if not describing:
         return answer
     return _described(answer, document, chunks, emit)  # type: ignore[arg-type]
+
+
+_UNREADABLE = re.compile("[\ufffd\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
+
+
+def _text_repair(result: Any) -> dict[str, Any] | None:
+    """The repairs of a PDF backend; None when it counted nothing."""
+    backend = getattr(getattr(result, "input", None), "_backend", None)
+    counts = dict(getattr(backend, "repairs", None) or {})
+    if not any(counts.values()):
+        return None
+    return {**counts, "pages": sorted(backend.repaired_pages)[:10000]}
+
+
+def _document_chars(document: Any) -> dict[str, int]:
+    """Unreadable characters of the Docling document's texts and table cells; zero counts are left out."""
+    replacement = private = 0
+    for item, _level in document.iterate_items():
+        cells = getattr(getattr(item, "data", None), "table_cells", None) or []
+        for text in [getattr(item, "text", None), *(c.text for c in cells)]:
+            for ch in _UNREADABLE.findall(text or ""):
+                if ch == "\ufffd":
+                    replacement += 1
+                else:
+                    private += 1
+    found = {"document_replacement_chars": replacement, "document_private_use_chars": private}
+    return {key: value for key, value in found.items() if value}
 
 
 def _described(

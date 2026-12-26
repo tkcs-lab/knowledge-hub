@@ -1,16 +1,21 @@
-"""The PDF backend of plan 142, 3.3: docling-parse text, and a second renderer for broken text layers.
+"""The PDF backend of plans 142 and 144: docling-parse text with single characters repaired, and a second
+renderer for broken text layers.
 
 Docling's ``replace_broken_text_layer`` reads a flagged page by OCR from the page picture. docling-parse
 draws that picture from the same damaged font map, so a page whose font is not embedded would be read from
 question-mark signs. A page whose text layer is broken is therefore drawn by pypdfium2, which draws from the
-font itself. Other pages are drawn and read as before.
+font itself. Other pages are drawn as before. Their text is repaired by ``text_repair``: the font of each
+private-use glyph decides its character.
 
 Imported only inside ``worker.convert``, so the server and the unit tests do not need Docling.
 """
 
 from __future__ import annotations
 
+import logging
+import threading
 from collections.abc import Iterator
+from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
 
@@ -18,20 +23,39 @@ import pypdfium2 as pdfium
 from docling.backend.docling_parse_backend import (
     ThreadedDoclingParseDocumentBackend,
     ThreadedDoclingParsePageBackend,
+    _visible_text_cells,
 )
 from docling.backend.pypdfium2_backend import PyPdfiumPageBackend
 from docling.utils.locks import pypdfium2_lock
 from docling.utils.text_quality import is_broken_text_layer
 from docling_core.types.doc import BoundingBox
+from docling_core.types.doc.page import SegmentedPdfPage
 from PIL.Image import Image
+
+from kh_convert import text_repair
+
+MAX_GLYPHS = 2000  # damaged glyphs of one page; a page with more is left as it is
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class Glyph:
+    text: str
+    font: str | None
+    left: float
+    top: float
+    right: float
+    bottom: float
 
 
 class PageBackend(ThreadedDoclingParsePageBackend):
-    """docling-parse text; a page with a broken text layer is drawn by pypdfium2."""
+    """docling-parse text, repaired; a page with a broken text layer is drawn by pypdfium2."""
 
     def __init__(self, result: Any, rendered: bool, owner: PdfBackend) -> None:
         super().__init__(result, rendered)
         self._owner = owner
+        self._repaired = False
         # None: not decided; False: docling-parse draws; else the pypdfium2 page
         self._drawn: PyPdfiumPageBackend | bool | None = None
 
@@ -39,6 +63,69 @@ class PageBackend(ThreadedDoclingParsePageBackend):
         if self._drawn:
             self._drawn.unload()
             self._drawn = None
+
+    def get_segmented_page(self) -> SegmentedPdfPage | None:
+        """Called first by Docling's single preprocess thread; the repair runs once."""
+        page = super().get_segmented_page()
+        if page is None or self._repaired or not self._owner.repair:
+            return page
+        try:
+            self._repair(page)
+        except Exception as exc:  # a repair never fails a page
+            self._owner.count("failures", 1, None)
+            log.warning("a page was not repaired: %s", type(exc).__name__)  # never its text
+        self._repaired = True
+        return page
+
+    def _glyphs(self, height: float) -> list[Glyph]:
+        found = []
+        # the native cells: a line cell names only its first font
+        for c in self._result._require_page_decoder().get_char_cells():
+            if not text_repair.PRIVATE_USE.search(c.text):
+                continue
+            if not c.left_to_right or abs(c.r_y0 - c.r_y1) > 0.5:  # turned text is left as it is
+                continue
+            xs, ys = (c.r_x0, c.r_x1, c.r_x2, c.r_x3), (c.r_y0, c.r_y1, c.r_y2, c.r_y3)
+            found.append(Glyph(
+                c.text, text_repair.symbol_font(c.font_name),
+                min(xs), height - max(ys), max(xs), height - min(ys),
+            ))  # fmt: skip
+        return sorted(found, key=lambda g: g.left)
+
+    def _repair(self, page: SegmentedPdfPage) -> None:
+        """Build the new texts first and assign them last, so a failure leaves the page as it was."""
+        cells = [
+            c for c in (*page.textline_cells, *page.word_cells) if text_repair.PRIVATE_USE.search(c.text)
+        ]
+        if not cells:
+            return
+        glyphs = self._glyphs(page.dimension.height)
+        if len(glyphs) > MAX_GLYPHS:
+            self._owner.count("skipped", len(glyphs), None)
+            return
+        lines = {id(c) for c in page.textline_cells}
+        symbols = 0
+        new: list[tuple[Any, str]] = []
+        for cell in cells:
+            box = cell.rect.to_bounding_box()
+            fonts: dict[str, set[str | None]] = {}
+            for g in glyphs:
+                x, y = (g.left + g.right) / 2, (g.top + g.bottom) / 2
+                if box.l <= x <= box.r and box.t <= y <= box.b:
+                    for ch in g.text:
+                        fonts.setdefault(ch, set()).add(g.font)
+            text, count = text_repair.map_symbols(cell.text, fonts)
+            if count:
+                new.append((cell, text))
+                if id(cell) in lines:
+                    symbols += count
+        for cell, text in new:
+            cell.text = text
+        # a page that is still broken is read by OCR as a whole: nothing repaired here is used
+        if is_broken_text_layer("\n".join(c.text for c in _visible_text_cells(page.textline_cells))):
+            return
+        if symbols:
+            self._owner.count("symbols", symbols, self.page_no)
 
     def get_page_image(self, scale: float = 1, cropbox: BoundingBox | None = None) -> Image:
         if self._drawn is None:
@@ -54,11 +141,15 @@ class PageBackend(ThreadedDoclingParsePageBackend):
 
 
 class PdfBackend(ThreadedDoclingParseDocumentBackend):
+    repair = True
     _pdfium: pdfium.PdfDocument | None = None
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.broken_chars: dict[int, int] = {}  # page number -> characters of the dropped text layer
+        self.repairs = {"symbols": 0, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0}
+        self.repaired_pages: set[int] = set()
+        self._lock = threading.Lock()
 
     def unload(self) -> None:
         with pypdfium2_lock:
@@ -79,3 +170,14 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
                     source.getvalue() if isinstance(source, BytesIO) else source
                 )
             return PyPdfiumPageBackend(self._pdfium, self.document_hash, page_no - 1)
+
+    def count(self, kind: str, number: int, page_no: int | None) -> None:
+        with self._lock:
+            self.repairs[kind] += number
+            if page_no is not None:
+                self.repaired_pages.add(page_no)
+
+
+def configured(repair: bool = True) -> type[PdfBackend]:
+    """The backend class for one conversion: Docling takes a class, not an instance."""
+    return type("ConfiguredPdfBackend", (PdfBackend,), {"repair": repair})
