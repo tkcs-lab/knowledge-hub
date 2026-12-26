@@ -18,7 +18,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-hyphen-repair
 
-- pending
+- None.
 
 ## p5-benchmark
 
