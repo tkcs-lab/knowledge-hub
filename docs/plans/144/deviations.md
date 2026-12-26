@@ -37,6 +37,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - None.
 - final: blocking: symbol and hyphen repairs made only in a word cell were applied but not counted, so changed text could publish without a repair mark (security-reviewer, src/kh_convert/pdf_backend.py); the earlier none entry and the first approve verdict are superseded; fix-1
+- final: fix-1: the page repair in pdf_backend.py is now decided per line and applied to its words, so it no longer matches the code blocks of plan sections 3.2 and 3.3; text_repair.py gained three pure functions; no image self-test case was added for one code in two fonts, only unit tests
 
 ## Finishing
 
