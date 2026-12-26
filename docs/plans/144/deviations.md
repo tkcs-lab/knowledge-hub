@@ -9,7 +9,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-symbol-map
 
-- pending
+- worker: The full pytest run could not complete in the worker container (no pgvector extension); ruff and the unit tests passed.
 
 ## p3-symbol-backend
 
