@@ -26,7 +26,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p6-figures-ui
 
-- pending
+- worker: Added figures: null to a web test mock outside the phase file list, because the new field made the type check fail.
+- scope: scope: web/src/shared/mocks/hub/reviews.ts
 
 ## p7-docs-retire
 
