@@ -35,3 +35,5 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - final: fix round: 0 fixed, 13 declined
 - final: Owner decision during the run: the pull request releases 0.12.3 (version and changelog heading), against the plan final check of no new version heading and the separate release pull request.
 - final: The fix round was not merged: its AI-description pattern was quadratic on unclosed markers (752 kB took 99 s), so all 13 non-blocking findings stay open. Scope: no file outside a phase.
+- final: Owner decision after the pull request opened: the fixes for F1, F2, F3, F4 and F7 were merged from fix-2 (1822a04); its F6 and F9 commits stay out.
+- final: CI: the broken-font self-test expected the table chunk on page 1 only, but the chunker merges it with the text of page 2; the self-test now allows page 2 only when the chunk holds that text.
