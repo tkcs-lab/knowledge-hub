@@ -114,3 +114,19 @@ async def test_an_answer_with_invalid_text_is_recorded_as_invalid_encoding(corpu
     lines = await bench_cmd.bench(corpus, client, CFG)
     pdf = next(f for f in lines[:-1] if f["type"] == "application/pdf")
     assert pdf["state"] == "failed" and pdf["reasons"] == ["invalid_encoding"]
+
+
+async def test_the_record_has_the_figures_and_no_text(corpus):
+    lines = await bench_cmd.bench(corpus, FakeConverter("repaired").client(), CFG)
+    pdf = next(f for f in lines[:-1] if f["type"] == "application/pdf")
+    assert pdf["state"] == "passed" and pdf["reasons"] == ["text_repaired"]
+    assert pdf["text_repair"] == {
+        "symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0,
+        "pages": [1], "page_count": 1,
+    }
+    assert pdf["text_integrity"]["gate"] == 1 and pdf["text_integrity"]["unreadable_pages"] == []
+    assert "converter_document_chars" not in pdf
+    md = next(f for f in lines[:-1] if f["type"] == "text/markdown")
+    assert "text_integrity" not in md
+    out = "\n".join(json.dumps(line, ensure_ascii=False) for line in lines)
+    assert SECRET_NAME not in out and SECRET_TEXT not in out

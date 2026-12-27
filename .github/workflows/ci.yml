@@ -136,7 +136,7 @@ jobs:
   convert-image:
     name: convert-image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -167,6 +167,12 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest
+
+      - name: Repair benchmark (no network)
+        if: matrix.arch == 'amd64'
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest --benchmark
 
   distribution:
     runs-on: ubuntu-24.04

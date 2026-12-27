@@ -56,6 +56,36 @@ describe("Review", () => {
     expect(screen.queryByText("ai_only")).toBeNull();
   });
 
+  it("a held review with figures shows the table", async () => {
+    server.use(
+      http.get("*/api/v1/reviews/:rev", ({ params }) => {
+        const d = reviewDetail(String(params.rev))!;
+        return HttpResponse.json({
+          ...d,
+          extraction: {
+            rendition: "55555555-5555-4555-8555-555555555555",
+            state: "degraded",
+            reasons: ["some_unreadable_text"],
+            figures: {
+              text_integrity: {
+                by_text: {
+                  markdown: { replacement_chars: 2, private_use_chars: 0 },
+                  chunks: { replacement_chars: 2, private_use_chars: 0 },
+                  embedded: { replacement_chars: 2, private_use_chars: 0 },
+                },
+                unreadable_page_count: 1,
+                unreadable_pages: [4],
+              },
+            },
+          },
+        });
+      }),
+    );
+    renderReview();
+    expect(await screen.findByRole("table", { name: "Unreadable characters" })).toBeTruthy();
+    expect(screen.getByText("Pages with unreadable characters: 4")).toBeTruthy();
+  });
+
   it("Review body shown as text", async () => {
     const { container } = renderReview();
     expect(await screen.findByText("Up to 15 percent.<script>alert(1)</script>")).toBeTruthy();

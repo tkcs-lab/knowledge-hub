@@ -102,6 +102,7 @@ def _replaced(resp: dict[str, Any], *entries: tuple[int, int, int]) -> None:
 class FakeConverter:
     """Answers ``GET /v1/info`` and ``POST /v1/convert`` from the fixture response.
 
+    ``repaired`` answers with ``text_repair`` ({symbols: 3, pages: [1]}) and a clean text (plan 144).
     ``recovered``, ``incomplete`` and ``not_recovered`` answer with ``pages.ocr_replaced`` (plan 142, 3.3).
     ``mode`` is ``success`` (the fixture), ``failure`` (status failure, category ``corrupt``),
     ``partial`` (status partial_success), ``http503`` (every route answers 503) or ``convert503`` (only
@@ -186,6 +187,8 @@ class FakeConverter:
             _unreadable_page(resp)
         elif self.mode == "recovered":
             _replaced(resp, (1, 100, 98))
+        elif self.mode == "repaired":
+            resp["text_repair"] = {"symbols": 3, "pages": [1]}
         elif self.mode == "incomplete":
             _replaced(resp, (1, 100, 0))
         elif self.mode == "not_recovered":

@@ -4,9 +4,18 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Fixed
+
+- Symbol codes and lost hyphens of a PDF (plan 144, issue #144): a private-use code of Symbol, Webdings, Wingdings, Wingdings 2 or Wingdings 3 becomes the sign its font draws, and a lost or soft hyphen between letters returns when the page draws a hyphen, so a sound PDF is no longer held for them. Anything the file does not prove stays as it is and is judged by the unchanged check.
+
 ### Added
 
 - The document page has a tab "Stored text": the text the hub stores, for a PDF, Office file or image the extracted Markdown, as source or formatted (issue #145).
+- The reason `text_repaired` and the figures `text_repair`, `converter_document_chars` and, in `text_integrity`, `by_text`, `limits_reached`, `unreadable_page_count` and `unreadable_pages`; the Review page and the Processing tab show them, and `kh bench-processing` prints them. `python -m kh_convert.selftest --benchmark` and a CI step measure the repair.
+
+### Changed
+
+- Converter 0.3.0: every document is converted again after the upgrade. Deploy the hub before the converter; an older hub refuses the new fields.
 
 ## [0.12.3] - 2026-12-26
 

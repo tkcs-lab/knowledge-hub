@@ -1,6 +1,7 @@
 import { Badge, Group, List, Stack, Table, Text } from "@mantine/core";
 import type { components } from "../../shared/api/schema";
 import { qualityReasons, reasonText } from "./reasons";
+import { TextFigures } from "./TextFigures";
 
 type Rendition = components["schemas"]["RenditionSummary"];
 
@@ -42,6 +43,7 @@ export function ProcessingTab({ rendition }: { rendition: Rendition | null }) {
           </List>
         </Stack>
       ) : null}
+      <TextFigures metrics={(rendition.quality as { metrics?: unknown } | null | undefined)?.metrics} />
       {versions.length > 0 ? (
         <Table aria-label="Converter versions" withTableBorder>
           <Table.Tbody>
