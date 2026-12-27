@@ -229,3 +229,22 @@ def test_a_spent_shape_budget_opens_no_pdfium_page(backend: Any) -> None:
     _run(backend, glyphs, [line], [], owner)
     assert line.text == "ab\ufffdcd"
     assert owner.opened == 0 and owner.counts == {"skipped": 1}
+
+
+def test_the_shape_budget_of_a_document_ends_at_max_shapes(
+    backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    monkeypatch.setattr(backend, "MAX_SHAPES", 2)
+    monkeypatch.setattr(backend, "CoordOrigin", NS(TOPLEFT=1))
+    monkeypatch.setattr(backend, "BoundingBox", lambda **kwargs: NS(**kwargs))
+    monkeypatch.setattr(backend, "measure_ink", lambda picture: None)
+    doc = backend.PdfBackend.__new__(backend.PdfBackend)
+    doc._shapes, doc._lock = 0, threading.Lock()
+    doc.repairs = {"skipped": 0}
+    drawn = NS(get_page_image=lambda scale, box: NS(convert=lambda mode: "picture"))
+    glyph = backend.Glyph("\ufffd", None, 0, 0, 3, 10)
+    assert [doc.hyphen_shaped(drawn, glyph) for _ in range(4)] == [False] * 4
+    assert doc._shapes == 2 and doc.repairs["skipped"] == 2
+    assert doc.shapes_left() is False
