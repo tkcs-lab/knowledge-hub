@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from knowledge_hub.processing.integrity import GATE, measure
@@ -331,14 +333,25 @@ def test_a_bullet_on_the_first_line_stays_a_bullet():
     assert got.metrics["private_use_chars"] == 0
 
 
-def test_one_very_long_line_is_measured_in_linear_time():
-    import time
+def _cpu_seconds_for_one_long_line(words: int) -> float:
+    """The least CPU time of three checks of one line of ``words`` unreadable signs."""
+    text = "\ufffd " * words
+    chunks = [chunk(text, page=1)]
+    spent = []
+    for _ in range(3):
+        began = time.thread_time()
+        got = measure(text, chunks)
+        spent.append(time.thread_time() - began)
+        assert got.verdict == "failed"
+    return min(spent)
 
-    text = "\ufffd " * 200_000
-    began = time.perf_counter()
-    got = measure(text, [chunk(text, page=1)])
-    assert time.perf_counter() - began < 1.0
-    assert got.verdict == "failed"
+
+def test_one_very_long_line_is_measured_in_linear_time():
+    # A time limit in seconds fails on a slow or loaded runner, so compare two sizes on the same
+    # machine: 16 times the text costs about 16 times as much when linear, far over 48 when quadratic.
+    small = _cpu_seconds_for_one_long_line(10_000)
+    large = _cpu_seconds_for_one_long_line(160_000)
+    assert large < 48 * small, f"{large:.3f} s for 16 times the text of {small:.3f} s"
 
 
 def test_affected_page_count_is_exact_for_overlapping_spans_and_the_list_is_capped():
