@@ -136,7 +136,7 @@ jobs:
   convert-image:
     name: convert-image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
