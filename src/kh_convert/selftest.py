@@ -269,7 +269,8 @@ def check_symbols(artifacts: Path) -> str | None:
         return f"the repair counts are {repair}, expected 2 hyphens and 1 soft hyphen"
     for word in ("ügyfél-azonosító", "díj-fizetés", "jegyzökönyvet"):
         if word not in markdown:
-            return f"the markdown lacks {word!r}"
+            # plan 144, Risks: report the Markdown of the synthetic file (it holds no real document)
+            return f"the markdown lacks {word!r}; markdown of the synthetic file: {markdown!r}"
     if "2024\ufffd2025" not in markdown or "és\ufffdvagy" not in markdown:
         return "a lost character next to a number or a slash was changed"
     if "nem\u00adkotelezo" not in markdown:
