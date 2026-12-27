@@ -80,12 +80,15 @@ def page_three() -> bytes:
 
 def page_four() -> bytes:
     ops = bytearray(line(72, 770, "Tiszta oldal", "F2", 18))
-    ops += line(72, 740, "A megrendelö a teljesítést követöen átvételi jegyzököny-", "F7")
-    ops += line(72, 726, "vet állít ki, amelyet mindkét fél aláír.", "F7")
-    ops += line(72, 700, "A melléklet és/vagy a szerzödés irányadó.", "F8")
-    ops += line(72, 670, "nem kotelezo", "F9")
-    ops += b"0.7 w 72 673.5 m 140 673.5 l S\n"  # struck out: a line is not a hyphen
-    return bytes(ops + filler(640))
+    # evenly spaced paragraph lines around the split word, so the layout keeps its two halves together
+    ops += line(72, 740, FILLER[0])
+    ops += line(72, 724, "A megrendelö a teljesítést követöen átvételi jegyzököny-", "F7")
+    ops += line(72, 708, "vet állít ki, amelyet mindkét fél aláír a teljesítés napján.", "F7")
+    ops += line(72, 692, FILLER[1])
+    ops += line(72, 660, "A melléklet és/vagy a szerzödés irányadó.", "F8")
+    ops += line(72, 630, "nem kotelezo", "F9")
+    ops += b"0.7 w 72 633.5 m 140 633.5 l S\n"  # struck out: a line is not a hyphen
+    return bytes(ops + filler(600))
 
 
 def cmap(entries: list[tuple[int, int]]) -> bytes:
