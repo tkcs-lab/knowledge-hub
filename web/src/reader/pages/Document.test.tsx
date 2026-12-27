@@ -95,4 +95,64 @@ describe("Document", () => {
     expect(await screen.findByText("some pages have no text (scanned without OCR)")).toBeTruthy();
     expect(screen.getByText("2.9.0")).toBeTruthy();
   });
+
+  describe("Stored text tab", () => {
+    const answer = (body: object, status = 200) =>
+      server.use(http.get("*/api/v1/documents/:id/content", () => HttpResponse.json(body, { status })));
+    const openTab = async (path: string) => {
+      renderAt(path);
+      fireEvent.click(await screen.findByRole("tab", { name: "Stored text" }));
+    };
+    const source = () => screen.findByRole("region", { name: "Stored text" });
+
+    it("shows the extracted Markdown of a PDF as source, then formatted", async () => {
+      await openTab(`/doc/${pdfDoc.uuid}`);
+      expect((await source()).textContent).toContain("# Self-test");
+      expect(screen.getByText("Stored Markdown")).toBeTruthy();
+      expect(screen.getByText("Extraction degraded")).toBeTruthy();
+      fireEvent.click(screen.getByRole("switch", { name: "Show formatted" }));
+      expect(await screen.findByRole("heading", { name: "Self-test" })).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Stored text" })).toBeNull();
+    });
+
+    it("shows the text of the revision in the address", async () => {
+      await openTab(`/doc/${markdownDoc.uuid}/v/1`);
+      expect((await source()).textContent).toContain("Expenses are paid within 30 days.");
+      expect(screen.queryByText(/^Extraction /)).toBeNull();
+    });
+
+    it("shows markup as text and marks model text and a cut", async () => {
+      const body = "<script>alert(1)</script>";
+      server.use(
+        http.get("*/api/v1/documents/:id", () => HttpResponse.json({ ...details[pdfDoc.uuid], ai_generated_content: true })),
+      );
+      answer({ format: "markdown", body, truncated: true, extraction: "passed", rendition: null });
+      await openTab(`/doc/${pdfDoc.uuid}`);
+      const region = await source();
+      expect(region.textContent).toBe(body);
+      expect(region.querySelector("script")).toBeNull();
+      expect(screen.getByText("AI-generated, unverified")).toBeTruthy();
+      expect(screen.getByText("The text is cut here.")).toBeTruthy();
+    });
+
+    it("offers no formatted view of plain text", async () => {
+      answer({ format: "text", body: "plain", truncated: false, extraction: null, rendition: null });
+      await openTab(`/doc/${markdownDoc.uuid}`);
+      await source();
+      expect(screen.getByText("Stored plain text")).toBeTruthy();
+      expect(screen.queryByRole("switch")).toBeNull();
+    });
+
+    it("says so when the document has no stored text", async () => {
+      answer({ error: "not_found", message: "Not found." }, 404);
+      await openTab(`/doc/${pdfDoc.uuid}`);
+      expect(await screen.findByText("No stored text is available for this revision.")).toBeTruthy();
+    });
+
+    it("says so when the text cannot be loaded", async () => {
+      answer({ error: "internal", message: "Failed." }, 500);
+      await openTab(`/doc/${pdfDoc.uuid}`);
+      expect(await screen.findByText("The text could not be loaded.", undefined, { timeout: 5000 })).toBeTruthy();
+    });
+  });
 });

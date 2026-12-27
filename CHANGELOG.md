@@ -10,6 +10,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- The document page has a tab "Stored text": the text the hub stores, for a PDF, Office file or image the extracted Markdown, as source or formatted (issue #145).
 - The reason `text_repaired` and the figures `text_repair`, `converter_document_chars` and, in `text_integrity`, `by_text`, `limits_reached`, `unreadable_page_count` and `unreadable_pages`; the Review page and the Processing tab show them, and `kh bench-processing` prints them. `python -m kh_convert.selftest --benchmark` and a CI step measure the repair.
 
 ### Changed

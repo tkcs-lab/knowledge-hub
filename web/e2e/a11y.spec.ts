@@ -40,6 +40,15 @@ for (const theme of ["light", "dark"] as Theme[]) {
         if (name === "Search") await expect(page.getByRole("article").first()).toBeVisible();
         if (name === "Review") await expect(page.getByRole("table", { name: "Metadata changes" })).toBeVisible();
         for (const v of await axeViolations(page)) found.push(`${name}: ${v}`);
+        if (name.startsWith("Document,")) {
+          await page.getByRole("tab", { name: "Stored text" }).click();
+          const source = page.getByRole("region", { name: "Stored text" });
+          await expect(source, name).toBeVisible();
+          for (const v of await axeViolations(page)) found.push(`${name}, stored text: ${v}`);
+          await page.getByRole("switch", { name: "Show formatted" }).click();
+          await expect(source, name).toHaveCount(0);
+          for (const v of await axeViolations(page)) found.push(`${name}, formatted text: ${v}`);
+        }
       }
       expect(found).toEqual([]);
     });

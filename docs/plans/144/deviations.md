@@ -44,4 +44,5 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: scope: the one out-of-scope path, web/src/shared/mocks/hub/reviews.ts from p6, is accepted and still in the diff
+- final: fix round: 8 fixed, 17 declined
