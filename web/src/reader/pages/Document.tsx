@@ -11,38 +11,31 @@ import AuthorityBadge from "../../shared/components/AuthorityBadge";
 import ExtractionBadge from "../../shared/components/ExtractionBadge";
 import LifecycleBadge from "../../shared/components/LifecycleBadge";
 import StatusPage from "../../shared/components/StatusPage";
+import { useDocumentContent } from "../components/documentContent";
 import HistoryTab from "../components/HistoryTab";
 import MarkdownView from "../components/MarkdownView";
 import PdfPreview from "../components/PdfPreview";
 import ProcessingTab from "../components/ProcessingTab";
 import { qualityReasons, reasonText } from "../components/reasons";
+import StoredTextTab from "../components/StoredTextTab";
 
 type Detail = components["schemas"]["DocumentDetail"];
 
 const TEXT_TYPES = ["text/markdown", "text/plain"];
 
-function revisionQuery(revision: number | undefined) {
-  return revision === undefined ? {} : { revision };
+function isAiGenerated(doc: Detail): boolean {
+  return doc.ai_generated_content === true || qualityReasons(doc.rendition?.quality).includes("ai_descriptions");
 }
 
 function Preview({ doc, id, revision, hash }: { doc: Detail; id: string; revision?: number; hash: string }) {
   const pdf = doc.content_type === "application/pdf";
-  const content = useQuery({
-    queryKey: queryKeys.documentContent(id, revision),
-    enabled: !pdf,
-    queryFn: async () =>
-      unwrap(
-        await hubApi.GET("/api/v1/documents/{id}/content", {
-          params: { path: { id }, query: revisionQuery(revision) },
-        }),
-      ),
-  });
+  const content = useDocumentContent(id, revision, !pdf);
   const original = useQuery({
     queryKey: ["document", id, "original", revision ?? null],
     enabled: pdf,
     queryFn: async () => {
       const r = await hubApi.GET("/api/v1/documents/{id}/original", {
-        params: { path: { id }, query: revisionQuery(revision) },
+        params: { path: { id }, query: revision === undefined ? {} : { revision } },
         parseAs: "arrayBuffer",
       });
       if (r.data === undefined) throw new ApiError("internal", "The original could not be loaded.", r.response.status);
@@ -60,11 +53,10 @@ function Preview({ doc, id, revision, hash }: { doc: Detail; id: string; revisio
   const reasons = qualityReasons(doc.rendition?.quality);
   const page = /^#page=(\d+)$/.exec(hash);
   const authored = TEXT_TYPES.includes(doc.content_type);
-  const aiGenerated = doc.ai_generated_content === true || reasons.includes("ai_descriptions");
 
   return (
     <Stack>
-      {aiGenerated ? (
+      {isAiGenerated(doc) ? (
         <Group>
           <AiBadge />
         </Group>
@@ -181,12 +173,16 @@ export default function Document() {
       <Tabs defaultValue="preview" keepMounted={false}>
         <Tabs.List>
           <Tabs.Tab value="preview">Preview</Tabs.Tab>
+          <Tabs.Tab value="text">Stored text</Tabs.Tab>
           <Tabs.Tab value="details">Details</Tabs.Tab>
           <Tabs.Tab value="history">History</Tabs.Tab>
           <Tabs.Tab value="processing">Processing</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="preview" pt="md">
           <Preview doc={d} id={uuid} revision={revision} hash={hash} />
+        </Tabs.Panel>
+        <Tabs.Panel value="text" pt="md">
+          <StoredTextTab id={uuid} revision={revision} aiGenerated={isAiGenerated(d)} />
         </Tabs.Panel>
         <Tabs.Panel value="details" pt="md">
           <Details doc={d} />

@@ -58,6 +58,10 @@ test.describe("journey 3 with the keyboard", () => {
     // The tabs are reached and changed with the arrow keys.
     await tabTo(page, page.getByRole("tab", { name: "Preview" }));
     await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: "Stored text" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("region", { name: "Stored text" })).toContainText("# Self-test");
+    await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("tab", { name: "Details" })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("list", { name: "Details" }).or(page.getByLabel("Details").first())).toBeVisible();

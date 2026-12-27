@@ -4,6 +4,10 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- The document page has a tab "Stored text": the text the hub stores, for a PDF, Office file or image the extracted Markdown, as source or formatted (issue #145).
+
 ## [0.12.3] - 2026-12-26
 
 ### Fixed
