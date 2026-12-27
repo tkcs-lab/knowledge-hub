@@ -87,8 +87,10 @@ class Owner:
         return self.shaped
 
 
-def _run(backend: Any, glyphs: list[Any], lines: list[NS], words: list[NS]) -> tuple[Owner, int]:
-    owner = Owner()
+def _run(
+    backend: Any, glyphs: list[Any], lines: list[NS], words: list[NS], owner: Owner | None = None
+) -> tuple[Owner, int]:
+    owner = owner or Owner()
     page = backend.PageBackend.__new__(backend.PageBackend)
     page._owner, page.page_no = owner, 3
     page._glyphs = lambda height: glyphs
@@ -183,3 +185,32 @@ def test_a_repair_that_raises_leaves_line_and_word_text_and_is_counted(
     assert page.get_segmented_page() is segmented
     assert (line.text, word.text) == ("a \uf0d2 b", "\uf0d2")
     assert owner.counts == {"failures": 1}
+
+
+def test_a_page_with_too_many_damaged_cells_is_skipped_and_counted(
+    backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(backend, "MAX_CELLS", 3)
+    glyphs = [_glyph(backend, "\uf0d2", "wingdings3", 1)]
+    lines = [_cell("\uf0d2", 0, 10) for _ in range(4)]
+    owner, _ = _run(backend, glyphs, lines, [])
+    assert [c.text for c in lines] == ["\uf0d2"] * 4
+    assert owner.counts == {"skipped": 4}
+
+
+def test_a_page_with_too_many_damaged_glyphs_is_skipped_and_counted(
+    backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(backend, "MAX_GLYPHS", 1)
+    glyphs = [_glyph(backend, "\uf0d2", "wingdings3", 1), _glyph(backend, "\uf0d2", "wingdings3", 3)]
+    line = _cell("\uf0d2\uf0d2", 0, 10)
+    owner, _ = _run(backend, glyphs, [line], [])
+    assert line.text == "\uf0d2\uf0d2" and owner.counts == {"skipped": 2}
+
+
+def test_glyphs_of_a_cell_are_found_by_their_middle(backend: Any) -> None:
+    index = backend.GlyphIndex([_glyph(backend, "a", None, x) for x in (9, 1, 5)])
+    assert [g.left for g in index.inside(Box(0, 0, 6.5, 10))] == [1, 5]
+    assert [g.left for g in index.inside(Box(0, 0, 3, 10))] == [1]
+    assert index.inside(Box(20, 0, 30, 10)) == []
+

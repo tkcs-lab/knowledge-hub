@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass
 from io import BytesIO
@@ -36,6 +37,7 @@ from PIL.Image import Image
 from kh_convert import text_repair
 
 MAX_GLYPHS = 2000  # damaged glyphs of one page; a page with more is left as it is
+MAX_CELLS = 1000  # damaged cells (lines and words) of one page; a page with more is left as it is
 MAX_SHAPES = 200  # glyphs of one document whose shape is looked at
 SHAPE_SCALE = 8.0  # pixels for a point of a glyph picture
 MAX_BOX = 72.0  # points; a larger glyph box is not looked at
@@ -63,6 +65,22 @@ class Decision:
     resolved: dict[str, tuple[str, str]]  # symbol codes this cell resolves: font and character
     approved: set[int]  # ids of the damaged glyphs that come back as hyphens
     glyphs: set[int]  # ids of the glyphs inside the cell
+
+
+class GlyphIndex:
+    """The damaged glyphs of a page, ordered by the middle of their box, so the glyphs of a cell are found
+    by bisection and not by a scan of the page."""
+
+    def __init__(self, glyphs: list[Glyph]) -> None:
+        self.glyphs = sorted(glyphs, key=lambda g: (g.left + g.right) / 2)
+        self._centres = [(g.left + g.right) / 2 for g in self.glyphs]
+
+    def __len__(self) -> int:
+        return len(self.glyphs)
+
+    def inside(self, box: BoundingBox) -> list[Glyph]:
+        low, high = bisect_left(self._centres, box.l), bisect_right(self._centres, box.r)
+        return [g for g in self.glyphs[low:high] if _within(box, g.left, g.top, g.right, g.bottom)]
 
 
 def _within(box: BoundingBox, left: float, top: float, right: float, bottom: float) -> bool:
@@ -116,14 +134,14 @@ class PageBackend(ThreadedDoclingParsePageBackend):
     def _decide(
         self,
         cell: Any,
-        glyphs: list[Glyph],
+        glyphs: GlyphIndex,
         drawn: list[PyPdfiumPageBackend | None],
         line: Decision | None = None,
     ) -> Decision:
         """The new text of one cell. A word follows the decision of its line: it resolves nothing itself, so
         it never changes a character that its line keeps."""
         box = cell.rect.to_bounding_box()
-        inside = [g for g in glyphs if _within(box, g.left, g.top, g.right, g.bottom)]
+        inside = glyphs.inside(box)
         if line is not None:  # a word box that reaches past its line holds no glyph the line does not
             inside = [g for g in inside if id(g) in line.glyphs]
         fonts: dict[str, set[str | None]] = {}
@@ -162,7 +180,15 @@ class PageBackend(ThreadedDoclingParsePageBackend):
             for c in (*page.textline_cells, *page.word_cells)
         ):
             return
-        glyphs = self._glyphs(page.dimension.height)
+        damaged = sum(
+            1
+            for c in (*page.textline_cells, *page.word_cells)
+            if text_repair.PRIVATE_USE.search(c.text) or text_repair.DAMAGED.search(c.text)
+        )
+        if damaged > MAX_CELLS:  # turned and right-to-left cells count too: the cap is on the work
+            self._owner.count("skipped", damaged, None)
+            return
+        glyphs = GlyphIndex(self._glyphs(page.dimension.height))
         if len(glyphs) > MAX_GLYPHS:
             self._owner.count("skipped", len(glyphs), None)
             return
