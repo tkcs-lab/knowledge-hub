@@ -333,12 +333,12 @@ def test_a_bullet_on_the_first_line_stays_a_bullet():
     assert got.metrics["private_use_chars"] == 0
 
 
-def _cpu_seconds_for_one_long_line(words: int) -> float:
-    """The least CPU time of three checks of one line of ``words`` unreadable signs."""
+def _cpu_seconds_for_one_long_line(words: int, *, repeats: int) -> float:
+    """The least CPU time of ``repeats`` checks of one line of ``words`` unreadable signs."""
     text = "\ufffd " * words
     chunks = [chunk(text, page=1)]
     spent = []
-    for _ in range(3):
+    for _ in range(repeats):
         began = time.thread_time()
         got = measure(text, chunks)
         spent.append(time.thread_time() - began)
@@ -349,8 +349,9 @@ def _cpu_seconds_for_one_long_line(words: int) -> float:
 def test_one_very_long_line_is_measured_in_linear_time():
     # A time limit in seconds fails on a slow or loaded runner, so compare two sizes on the same
     # machine: 16 times the text costs about 16 times as much when linear, far over 48 when quadratic.
-    small = _cpu_seconds_for_one_long_line(10_000)
-    large = _cpu_seconds_for_one_long_line(160_000)
+    small = _cpu_seconds_for_one_long_line(10_000, repeats=3)
+    # once: against a quadratic check every repeat of the large size costs many seconds
+    large = _cpu_seconds_for_one_long_line(160_000, repeats=1)
     assert large < 48 * small, f"{large:.3f} s for 16 times the text of {small:.3f} s"
 
 
