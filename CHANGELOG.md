@@ -4,6 +4,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+## [0.12.4] - 2026-12-27
+
 ### Fixed
 
 - Symbol codes and lost hyphens of a PDF (plan 144, issue #144): a private-use code of Symbol, Webdings, Wingdings, Wingdings 2 or Wingdings 3 becomes the sign its font draws, and a lost or soft hyphen between letters returns when the page draws a hyphen, so a sound PDF is no longer held for them. Anything the file does not prove stays as it is and is judged by the unchanged check.
