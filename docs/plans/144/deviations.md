@@ -40,6 +40,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - final: fix-1: the page repair in pdf_backend.py is now decided per line and applied to its words, so it no longer matches the code blocks of plan sections 3.2 and 3.3; text_repair.py gained three pure functions; no image self-test case was added for one code in two fonts, only unit tests
 - final: blocking (second review): the image self-test check_repair_failure replaces a function the repair no longer calls since fix-1, so the injected failure never fires and the self-test would fail (src/kh_convert/selftest.py); not fixed, waiting for the owner
 - final: fix-2, on the owner's answer to fix the second review's finding and review once more: check_repair_failure now breaks resolve_symbols instead of map_symbols, and a word takes only glyphs that are also inside its line, both differing from the code blocks of plan sections 3.2 and 3.5
+- final: third review after fix-2: approve, no blocking finding
 
 ## Finishing
 
