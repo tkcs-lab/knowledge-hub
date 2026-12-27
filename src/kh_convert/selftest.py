@@ -298,8 +298,8 @@ def check_repair_failure() -> str | None:
     def broken(*args: Any) -> Any:
         raise RuntimeError("injected")
 
-    original = text_repair.map_symbols
-    text_repair.map_symbols = broken
+    original = text_repair.resolve_symbols
+    text_repair.resolve_symbols = broken
     try:
         document = InputDocument(
             path_or_stream=io.BytesIO(SYMBOLS_PDF.read_bytes()),
@@ -315,7 +315,7 @@ def check_repair_failure() -> str | None:
             page.unload()
         backend.unload()
     finally:
-        text_repair.map_symbols = original
+        text_repair.resolve_symbols = original
     if failures < 1:
         return "the injected failure was not counted"
     if "\uf0d2" not in text:

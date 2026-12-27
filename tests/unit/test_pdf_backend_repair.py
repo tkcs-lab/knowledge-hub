@@ -151,3 +151,35 @@ def test_a_glyph_count_mismatch_in_the_line_stops_the_word(backend: Any) -> None
     owner, _ = _run(backend, glyphs, [line], [word])
     assert (line.text, word.text) == ("ab\ufffdcd\ufffdef", "ab\ufffdcd")
     assert owner.counts == {}
+
+
+def test_a_word_box_past_its_line_ignores_glyphs_the_line_lacks(backend: Any) -> None:
+    # the first lost character is inside the line, the second only inside the word box
+    glyphs = [_glyph(backend, "\ufffd", None, 4), _glyph(backend, "\ufffd", None, 12)]
+    line = _cell("ab\ufffdcd", 0, 10)
+    word = _cell("ab\ufffdcd", 0, 14)
+    owner, _ = _run(backend, glyphs, [line], [word])
+    assert (line.text, word.text) == ("ab-cd", "ab-cd")
+    assert owner.counts == {"hyphens": 1}
+
+
+def test_a_repair_that_raises_leaves_line_and_word_text_and_is_counted(
+    backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: Any) -> Any:
+        raise RuntimeError("injected")
+
+    monkeypatch.setattr(backend.text_repair, "resolve_symbols", broken)
+    glyphs = [_glyph(backend, "\uf0d2", "wingdings3", 4)]
+    line, word = _cell("a \uf0d2 b", 0, 10), _cell("\uf0d2", 3, 6)
+    owner = Owner()
+    page = backend.PageBackend.__new__(backend.PageBackend)
+    page._owner, page.page_no, page._repaired = owner, 3, False
+    page._glyphs = lambda height: glyphs
+    segmented = NS(textline_cells=[line], word_cells=[word], dimension=NS(height=10))
+    monkeypatch.setattr(
+        backend.ThreadedDoclingParsePageBackend, "get_segmented_page", lambda self: segmented, raising=False
+    )
+    assert page.get_segmented_page() is segmented
+    assert (line.text, word.text) == ("a \uf0d2 b", "\uf0d2")
+    assert owner.counts == {"failures": 1}
