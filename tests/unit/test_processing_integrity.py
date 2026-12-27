@@ -356,6 +356,34 @@ def test_one_very_long_line_is_measured_in_linear_time():
     assert large < 48 * small, f"{large:.3f} s for 16 times the text of {small:.3f} s"
 
 
+class _RecordedText(str):
+    """A text that notes how many characters each line-start search and each slice spans."""
+
+    def __init__(self, value: str) -> None:
+        self.searched: list[int] = []
+        self.sliced: list[int] = []
+
+    def rfind(self, sub, start=None, end=None):
+        self.searched.append(len(range(*slice(start, end).indices(len(self)))))
+        return super().rfind(sub, start, end)
+
+    def __getitem__(self, key):
+        got = super().__getitem__(key)
+        if isinstance(key, slice):
+            self.sliced.append(len(got))
+        return got
+
+
+def test_the_bullet_look_back_is_bounded_on_one_long_line():
+    # Counted, not timed: an unbounded line-start search or slice fails here on any machine.
+    text = _RecordedText("\ufffd " * 1_000)
+    assert measure(text, []).verdict == "failed"
+    # both were seen: a look-back that uses other calls needs this test changed, not skipped
+    assert text.searched and text.sliced
+    assert max(text.searched) <= 201  # a bullet's prefix of 200 and the newline before it
+    assert max(text.sliced) <= 201
+
+
 def test_affected_page_count_is_exact_for_overlapping_spans_and_the_list_is_capped():
     spans = []
     for start in range(1, 3001, 500):
