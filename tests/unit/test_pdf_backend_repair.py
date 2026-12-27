@@ -74,6 +74,8 @@ class Owner:
         self.counts: dict[str, int] = {}
         self.pages: set[int] = set()
         self.shaped = True
+        self.spent = False
+        self.opened = 0
 
     def count(self, kind: str, number: int, page_no: int | None) -> None:
         self.counts[kind] = self.counts.get(kind, 0) + number
@@ -81,14 +83,20 @@ class Owner:
             self.pages.add(page_no)
 
     def pdfium_page(self, page_no: int) -> Any:
+        self.opened += 1
         return NS(unload=lambda: None)
+
+    def shapes_left(self) -> bool:
+        return not self.spent
 
     def hyphen_shaped(self, page: Any, glyph: Any) -> bool:
         return self.shaped
 
 
-def _run(backend: Any, glyphs: list[Any], lines: list[NS], words: list[NS]) -> tuple[Owner, int]:
-    owner = Owner()
+def _run(
+    backend: Any, glyphs: list[Any], lines: list[NS], words: list[NS], owner: Owner | None = None
+) -> tuple[Owner, int]:
+    owner = owner or Owner()
     page = backend.PageBackend.__new__(backend.PageBackend)
     page._owner, page.page_no = owner, 3
     page._glyphs = lambda height: glyphs
@@ -183,3 +191,60 @@ def test_a_repair_that_raises_leaves_line_and_word_text_and_is_counted(
     assert page.get_segmented_page() is segmented
     assert (line.text, word.text) == ("a \uf0d2 b", "\uf0d2")
     assert owner.counts == {"failures": 1}
+
+
+def test_a_page_with_too_many_damaged_cells_is_skipped_and_counted(
+    backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(backend, "MAX_CELLS", 3)
+    glyphs = [_glyph(backend, "\uf0d2", "wingdings3", 1)]
+    lines = [_cell("\uf0d2", 0, 10) for _ in range(4)]
+    owner, _ = _run(backend, glyphs, lines, [])
+    assert [c.text for c in lines] == ["\uf0d2"] * 4
+    assert owner.counts == {"skipped": 4}
+
+
+def test_a_page_with_too_many_damaged_glyphs_is_skipped_and_counted(
+    backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(backend, "MAX_GLYPHS", 1)
+    glyphs = [_glyph(backend, "\uf0d2", "wingdings3", 1), _glyph(backend, "\uf0d2", "wingdings3", 3)]
+    line = _cell("\uf0d2\uf0d2", 0, 10)
+    owner, _ = _run(backend, glyphs, [line], [])
+    assert line.text == "\uf0d2\uf0d2" and owner.counts == {"skipped": 2}
+
+
+def test_glyphs_of_a_cell_are_found_by_their_middle(backend: Any) -> None:
+    index = backend.GlyphIndex([_glyph(backend, "a", None, x) for x in (9, 1, 5)])
+    assert [g.left for g in index.inside(Box(0, 0, 6.5, 10))] == [1, 5]
+    assert [g.left for g in index.inside(Box(0, 0, 3, 10))] == [1]
+    assert index.inside(Box(20, 0, 30, 10)) == []
+
+
+def test_a_spent_shape_budget_opens_no_pdfium_page(backend: Any) -> None:
+    owner = Owner()
+    owner.spent = True
+    glyphs = [_glyph(backend, "\ufffd", None, 4)]
+    line = _cell("ab\ufffdcd", 0, 10)
+    _run(backend, glyphs, [line], [], owner)
+    assert line.text == "ab\ufffdcd"
+    assert owner.opened == 0 and owner.counts == {"skipped": 1}
+
+
+def test_the_shape_budget_of_a_document_ends_at_max_shapes(
+    backend: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    monkeypatch.setattr(backend, "MAX_SHAPES", 2)
+    monkeypatch.setattr(backend, "CoordOrigin", NS(TOPLEFT=1))
+    monkeypatch.setattr(backend, "BoundingBox", lambda **kwargs: NS(**kwargs))
+    monkeypatch.setattr(backend, "measure_ink", lambda picture: None)
+    doc = backend.PdfBackend.__new__(backend.PdfBackend)
+    doc._shapes, doc._lock = 0, threading.Lock()
+    doc.repairs = {"skipped": 0}
+    drawn = NS(get_page_image=lambda scale, box: NS(convert=lambda mode: "picture"))
+    glyph = backend.Glyph("\ufffd", None, 0, 0, 3, 10)
+    assert [doc.hyphen_shaped(drawn, glyph) for _ in range(4)] == [False] * 4
+    assert doc._shapes == 2 and doc.repairs["skipped"] == 2
+    assert doc.shapes_left() is False

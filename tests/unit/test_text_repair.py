@@ -29,6 +29,8 @@ pytestmark = pytest.mark.unit
         ("/Wingdings3", "wingdings3"),
         ("/ArialMT", None),
         ("/CompanyIcons", None),
+        ("/Symbol-BoldItalicMT", "symbol"),
+        ("/" + "A" * 200 + "Symbol", None),
     ],
 )
 def test_symbol_font(name: str, key: str | None) -> None:
@@ -167,3 +169,14 @@ def test_a_word_cannot_hyphenate_what_its_line_keeps() -> None:
     # the word ends at the lost character; the line shows a digit after it
     assert approved_hyphens("ab\ufffd1", [True]) == [False]
     assert restore_hyphens("ab\ufffd", [False]) == ("ab\ufffd", 0, 0)
+
+
+def test_symbol_font_of_a_long_repetitive_name_is_fast_and_cached() -> None:
+    import time
+
+    name = "/" + "mt" * 60  # 121 characters of style suffixes
+    start = time.perf_counter()
+    assert symbol_font("/" + "mt" * 500_000) is None
+    assert symbol_font(name) is None
+    assert time.perf_counter() - start < 1
+    assert symbol_font.cache_info().currsize > 0

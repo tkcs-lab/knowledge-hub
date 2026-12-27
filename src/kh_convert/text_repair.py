@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from kh_convert.symbol_fonts import FIRST_CODE, FONTS
 
@@ -27,7 +28,8 @@ MIN_ASPECT = 1.6
 CENTRE = (0.30, 0.75)  # the ink's middle, from the bottom of the box
 
 _SUBSET = re.compile(r"^[A-Z]{6}\+")
-_STYLE = re.compile(r"(?:regular|bold|italic|oblique|psmt|mt)+$")
+_STYLES = ("regular", "bold", "italic", "oblique", "psmt", "mt")
+MAX_FONT_NAME = 128  # a real font name is far shorter; a longer one is not looked at
 
 # docling-parse names the glyphs of Symbol by Adobe's list, which gives some of them private codes.
 _ADOBE_SYMBOL = {
@@ -40,11 +42,24 @@ _ADOBE_SYMBOL = {
 }  # fmt: skip
 
 
+@lru_cache(maxsize=1024)
 def symbol_font(font_name: str) -> str | None:
-    """The key in ``FONTS`` of a PDF font name such as ``/ABCDEE+Wingdings 3``; None for any other font."""
+    """The key in ``FONTS`` of a PDF font name such as ``/ABCDEE+Wingdings 3``; None for any other font.
+
+    The work is bounded by the name: a name over ``MAX_FONT_NAME`` characters is no known font, and style
+    suffixes come off in a loop of at most one step for each of its characters.
+    """
+    if len(font_name) > MAX_FONT_NAME:
+        return None
     name = _SUBSET.sub("", font_name.lstrip("/"))
     name = re.sub(r"[^a-z0-9]", "", name.lower())
-    name = _STYLE.sub("", name)
+    for _ in range(len(name)):
+        for style in _STYLES:
+            if name.endswith(style):
+                name = name[: -len(style)]
+                break
+        else:
+            break
     return name if name in FONTS else None
 
 
