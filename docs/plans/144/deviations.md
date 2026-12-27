@@ -46,3 +46,4 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - final: scope: the one out-of-scope path, web/src/shared/mocks/hub/reviews.ts from p6, is accepted and still in the diff
 - final: fix round: 8 fixed, 17 declined
+- final: the fix round added a cap the plan does not have (a page with more than 1000 damaged cells is left unrepaired and counted as skipped), raised the convert-image job timeout from 45 to 90 minutes, and refuses font names over 128 characters; origin/main moved during the run and was merged with one CHANGELOG.md conflict, both entries kept
