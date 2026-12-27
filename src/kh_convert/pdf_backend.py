@@ -157,6 +157,10 @@ class PageBackend(ThreadedDoclingParsePageBackend):
             if line is None:
                 for g in damaged:
                     if g.shaped is None:
+                        if not self._owner.shapes_left():  # no page is opened for a spent budget
+                            g.shaped = False
+                            self._owner.count("skipped", 1, None)
+                            continue
                         if drawn[0] is None:
                             drawn[0] = self._owner.pdfium_page(self.page_no)
                         g.shaped = self._owner.hyphen_shaped(drawn[0], g)
@@ -290,6 +294,11 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
             self.repairs[kind] += number
             if page_no is not None:
                 self.repaired_pages.add(page_no)
+
+    def shapes_left(self) -> bool:
+        """Whether the document's budget of glyph shapes is not spent."""
+        with self._lock:
+            return self._shapes < MAX_SHAPES
 
     def hyphen_shaped(self, page: PyPdfiumPageBackend, glyph: Glyph) -> bool:
         """Draw the box of one glyph from the font itself and judge its ink."""

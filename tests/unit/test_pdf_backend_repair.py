@@ -74,6 +74,8 @@ class Owner:
         self.counts: dict[str, int] = {}
         self.pages: set[int] = set()
         self.shaped = True
+        self.spent = False
+        self.opened = 0
 
     def count(self, kind: str, number: int, page_no: int | None) -> None:
         self.counts[kind] = self.counts.get(kind, 0) + number
@@ -81,7 +83,11 @@ class Owner:
             self.pages.add(page_no)
 
     def pdfium_page(self, page_no: int) -> Any:
+        self.opened += 1
         return NS(unload=lambda: None)
+
+    def shapes_left(self) -> bool:
+        return not self.spent
 
     def hyphen_shaped(self, page: Any, glyph: Any) -> bool:
         return self.shaped
@@ -214,3 +220,12 @@ def test_glyphs_of_a_cell_are_found_by_their_middle(backend: Any) -> None:
     assert [g.left for g in index.inside(Box(0, 0, 3, 10))] == [1]
     assert index.inside(Box(20, 0, 30, 10)) == []
 
+
+def test_a_spent_shape_budget_opens_no_pdfium_page(backend: Any) -> None:
+    owner = Owner()
+    owner.spent = True
+    glyphs = [_glyph(backend, "\ufffd", None, 4)]
+    line = _cell("ab\ufffdcd", 0, 10)
+    _run(backend, glyphs, [line], [], owner)
+    assert line.text == "ab\ufffdcd"
+    assert owner.opened == 0 and owner.counts == {"skipped": 1}
