@@ -62,6 +62,7 @@ class Decision:
     counts: dict[str, int]
     resolved: dict[str, tuple[str, str]]  # symbol codes this cell resolves: font and character
     approved: set[int]  # ids of the damaged glyphs that come back as hyphens
+    glyphs: set[int]  # ids of the glyphs inside the cell
 
 
 def _within(box: BoundingBox, left: float, top: float, right: float, bottom: float) -> bool:
@@ -123,6 +124,8 @@ class PageBackend(ThreadedDoclingParsePageBackend):
         it never changes a character that its line keeps."""
         box = cell.rect.to_bounding_box()
         inside = [g for g in glyphs if _within(box, g.left, g.top, g.right, g.bottom)]
+        if line is not None:  # a word box that reaches past its line holds no glyph the line does not
+            inside = [g for g in inside if id(g) in line.glyphs]
         fonts: dict[str, set[str | None]] = {}
         for g in inside:
             for ch in g.text:
@@ -145,9 +148,8 @@ class PageBackend(ThreadedDoclingParsePageBackend):
             keep = text_repair.approved_hyphens(text, shaped)
             approved = {id(g) for g, ok in zip(damaged, keep, strict=True) if ok}
             text, lost, soft = text_repair.restore_hyphens(text, shaped)
-        return Decision(
-            cell, text, {"symbols": symbols, "hyphens": lost, "soft_hyphens": soft}, resolved, approved
-        )
+        counts = {"symbols": symbols, "hyphens": lost, "soft_hyphens": soft}
+        return Decision(cell, text, counts, resolved, approved, {id(g) for g in inside})
 
     def _repair(self, page: SegmentedPdfPage) -> None:
         """Build the new texts first and assign them last, so a failure leaves the page as it was.
