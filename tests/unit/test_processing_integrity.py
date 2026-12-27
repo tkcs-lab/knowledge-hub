@@ -348,7 +348,8 @@ def _cpu_seconds_for_one_long_line(words: int, *, repeats: int) -> float:
 
 def test_one_very_long_line_is_measured_in_linear_time():
     # A time limit in seconds fails on a slow or loaded runner, so compare two sizes on the same
-    # machine: 16 times the text costs about 16 times as much when linear, far over 48 when quadratic.
+    # machine: 16 times the text costs about 16 times as much when linear. This catches only a gross
+    # quadratic cost; a weak quadratic term can stay under the limit of 48 times.
     small = _cpu_seconds_for_one_long_line(10_000, repeats=3)
     # once: against a quadratic check every repeat of the large size costs many seconds
     large = _cpu_seconds_for_one_long_line(160_000, repeats=1)
