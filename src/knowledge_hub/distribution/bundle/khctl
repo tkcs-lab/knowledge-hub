@@ -566,10 +566,15 @@ cmd_upgrade() {
     [ -f "$H/deployment.yaml.next" ] && [ ! -L "$H/deployment.yaml.next" ] ||
       die 2 "upgrade: $H/deployment.yaml.next is not a regular file; refusing it"
     rm -rf "$H/next.staged"
-    mkdir -m 700 "$H/next.staged" "$H/next.staged/config"
-    (umask 077 && cp "$H/deployment.yaml.next" "$H/next.staged/deployment.yaml" && cp "$H/config/kh.yaml" "$H/next.staged/config/kh.yaml") ||
+    mkdir -m 700 "$H/next.staged"
+    # config/ is writable by the panel: tar archives a link as a link, never reads through it (no check-then-use gap)
+    [ ! -L "$H/config" ] || die 2 "upgrade: $H/config is a link; refusing it"
+    (umask 077 && cp "$H/deployment.yaml.next" "$H/next.staged/deployment.yaml" &&
+      tar -C "$H" -cf - config/kh.yaml | tar -x --no-same-owner -C "$H/next.staged") ||
       die 1 "upgrade: staging deployment.yaml.next failed"
     $CHOWN -R 0:0 "$H/next.staged"
+    [ -f "$H/next.staged/config/kh.yaml" ] && [ ! -L "$H/next.staged/config/kh.yaml" ] ||
+      die 2 "upgrade: $H/config/kh.yaml is not a regular file; refusing it"
     echo "upgrade: checking $H/deployment.yaml.next"
     RENDER_ROOT="$H/next.staged"
   fi
