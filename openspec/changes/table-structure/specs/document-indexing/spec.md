@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Chunks of processed documents carry source locations
-The system SHALL store for every chunk of a rendition its rendition, its first and last page, its heading path and, when the converter reports them, the table identifier and the bounding boxes. Every chunk of a table SHALL hold whole rows under the column headings of that table, with several heading rows joined into one; a row that does not fit one chunk SHALL go on in the next chunk under the same headings without losing a word. A chunk SHALL repeat the group row its first row belongs to, and an empty cell SHALL stay empty.
+The system SHALL store for every chunk of a rendition its rendition, its first and last page, its heading path and, when the converter reports them, the table identifier and the bounding boxes. Every chunk of a table SHALL hold whole rows under the column headings of that table, with several heading rows joined into one; a row that does not fit one chunk SHALL go on in the next chunk under the same headings without losing a word. Only a cell that spans the full width of its table SHALL be treated as a group row, and a chunk SHALL repeat the group row its first row belongs to. Empty cells and neighbouring rows SHALL give no row a label. An empty cell SHALL stay empty. A chunk of a split table SHALL say which rows and columns it holds.
 
 #### Scenario: Table chunk keeps its header
 - **WHEN** a PDF with a table longer than one chunk is processed
@@ -23,41 +23,57 @@ The system SHALL store for every chunk of a rendition its rendition, its first a
 - **WHEN** a classification list with group rows is split between the rows of one group
 - **THEN** the later chunk repeats that group's row above its rows
 
+#### Scenario: Name-only row
+- **WHEN** a row holds only a name and empty cells
+- **THEN** it is stored as a row and no later row takes its name
+
+#### Scenario: Table too large to split by rows
+- **WHEN** a table is over the cell or chunk limit
+- **THEN** its chunks are marked as not split by rows and as uncertain, and no row is dropped
+
 ## ADDED Requirements
 
-### Requirement: Headings of a continued table are taken over only on evidence
-The system SHALL give a table at the top of a page the column headings of the table that ends the page before only when both have the same columns and edges and the first row holds the numbers or dates of the columns below it, and SHALL say so in the stored text and in every chunk. When the first row of a table may be data but this is not proven, the system SHALL keep the row where the converter put it and mark the table as doubtful in the stored text and in every chunk.
+### Requirement: Column headings are confirmed only by the page that shows them
+The system SHALL NOT give a table the column headings of another page. A table that may continue the table of the page before, and does not repeat its headings, SHALL be marked as not confirmed in the stored text and in every chunk; when nothing stands between the two tables, no row of it SHALL be bound as column headings. All its cells SHALL be kept.
 
 #### Scenario: Continuation without headings
-- **WHEN** a table of amounts goes on over the next page without its heading row
-- **THEN** the rows of the second page carry the headings of the first page and the note that they were repeated, and its first row is data
+- **WHEN** a table goes on over the next page without its heading row
+- **THEN** the second part has no column headings, its first row is data and it says that it may continue the table of the page before
 
-#### Scenario: Doubtful first row
-- **WHEN** a list of words goes on over the next page without its heading row
-- **THEN** its text is kept as read, with the note that the first row may be data
+#### Scenario: Independent tables of one shape
+- **WHEN** two tables with their own numeric headings stand at the same place on consecutive pages
+- **THEN** the second keeps its headings as cells, takes none from the first and is marked as not confirmed
 
 #### Scenario: Clean table and prose
-- **WHEN** a document has only prose and tables with clear headings
-- **THEN** its stored Markdown is the same as without this check
+- **WHEN** a document has only prose and tables with headings the page shows
+- **THEN** its stored Markdown is Docling's export
 
 ### Requirement: Checkboxes drawn in table cells are read from the page
-The system SHALL store a box drawn in a table cell of a PDF page as selected, empty or unclear, from the drawn shape alone, and SHALL leave a cell unchanged when the file holds text for it or no single box is found. A failure or a limit of this reading SHALL never fail a conversion.
+The system SHALL store a box drawn in a table cell of a PDF page as selected, empty or unclear, and only for the one cell that holds it. It SHALL replace text of that cell only when the text was read from the box and the drawn shape explains it. A box that cannot be given to one cell, a limit or a failure SHALL mark the table and SHALL never fail a conversion.
 
 #### Scenario: Drawn boxes
-- **WHEN** a list of options shows its selection as drawn boxes, in a text PDF or a scan
+- **WHEN** a list of options shows its selection as drawn boxes
 - **THEN** a crossed box is stored as `[x]` and an empty box as `[ ]`
 
 #### Scenario: Box that cannot be judged
-- **WHEN** the cell of a scan holds a box and a digit
-- **THEN** the digit stays and the cell is marked `[unclear mark]`
+- **WHEN** a box holds a number
+- **THEN** the number stays in the cell
+
+#### Scenario: Box between two cells
+- **WHEN** a drawn box lies in no single column
+- **THEN** no cell gets a mark from it and the table says that some checkboxes may not have been read
 
 ### Requirement: Doubtful tables are marked with their pages
-The system SHALL mark a rendition with a doubtful table or an unclear box for the reader without changing its state, and SHALL record how many tables took over headings, how many are doubtful, how many boxes were read or unclear, and the pages of the tables. No figure SHALL hold document text.
+The system SHALL mark a rendition that has an uncertain table without changing its state, and SHALL record counts and page numbers of uncertain tables and marks. No figure SHALL hold document text. A page whose only text is in a table SHALL count as a page with text.
 
 #### Scenario: Rendition with a doubtful table
-- **WHEN** a converted document has a table whose first row may be data
+- **WHEN** a converted document has a table that is not confirmed
 - **THEN** the rendition is passed with the mark for unclear tables, and its figures name the page
 
 #### Scenario: Rendition without a doubtful table
 - **WHEN** a converted document has only clear tables
 - **THEN** it has no such mark
+
+#### Scenario: Pages holding only a table
+- **WHEN** more than a fifth of the pages of a document hold only a table
+- **THEN** the rendition is not degraded for pages without text
