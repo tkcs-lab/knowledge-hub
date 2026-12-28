@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 import uuid
 from types import SimpleNamespace
 
@@ -33,8 +34,8 @@ OAUTH_ENV = {
     "KH_OIDC_ALLOWED_DOMAINS": "example.test",
 }
 
-# one path per switched-off surface
-WEB_PATHS = ["/api/v1/me", "/api/v1/documents", "/api/v1/search", "/auth/login", "/library", "/assets/x"]
+# fixed application paths; the /api/v1 routes are derived from an app with the application on
+WEB_PATHS = ["/auth/login", "/library", "/assets/x", "/", "/reviews", "/datasets", "/profile"]
 READ_PATHS = ["/read/x", "/read/login", f"/doc/{UUID}"]
 MCP_PATHS = [
     "/mcp", "/authorize", "/token", "/register", "/revoke",
@@ -185,14 +186,35 @@ def _statuses(app, host: str, paths: list[str]) -> dict[str, int]:
     return {p: client.get(p).status_code for p in paths}
 
 
+def _api_paths() -> list[str]:
+    """Every /api/v1 route of an app with the application on, path parameters filled with a stand-in."""
+    import tempfile
+    from pathlib import Path
+
+    from _pytest.monkeypatch import MonkeyPatch
+
+    with MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
+        _s, _d, app = _app(Path(tmp), mp, web=True, read=True, mcp=True)
+    paths = set()
+    for route in getattr(app, "app", app).routes:
+        path = getattr(route, "path", "")
+        if path.startswith("/api/v1/"):
+            paths.add(re.sub(r"\{[^}]+\}", "x", path))
+    assert len(paths) >= 10, paths
+    return sorted(paths)
+
+
+API_PATHS = _api_paths()
+
+
 @pytest.mark.parametrize("web,read,mcp", list(itertools.product([False, True], repeat=3)))
 @pytest.mark.parametrize("host", ["hub.example.test", OTHER])
 def test_switched_off_paths_answer_404(tmp_path, monkeypatch, web, read, mcp, host):
     _settings, _deps, app = _app(tmp_path, monkeypatch, web=web, read=read, mcp=mcp)
     if not web:
-        for path, status in _statuses(app, host, WEB_PATHS).items():
+        for path, status in _statuses(app, host, [*WEB_PATHS, *API_PATHS]).items():
             assert status == 404, path
-    if not read and not web:
+    if not read:  # "Page off": also when the application is on
         assert _statuses(app, host, ["/read/x", "/read/login"]) == {"/read/x": 404, "/read/login": 404}
     if not read and not web:
         assert _statuses(app, host, [f"/doc/{UUID}"]) == {f"/doc/{UUID}": 404}
@@ -277,3 +299,57 @@ def test_review_url_points_at_the_portal_without_the_application(tmp_path, monke
 def test_review_url_is_empty_without_application_or_portal(tmp_path, monkeypatch):
     _s, deps, _a = _app(tmp_path, monkeypatch, web=False, read=True, mcp=True)
     assert _review_url(deps, "r1", "pending") == ""
+
+
+def test_mcp_endpoint_off_leaves_the_application_signing_in(tmp_path, monkeypatch):
+    """Scenario "MCP endpoint off": the sign-in of an enabled application is still served."""
+    _s, _d, app = _app(tmp_path, monkeypatch, web=True, read=True, mcp=False)
+    client = TestClient(app, base_url=f"http://{OTHER}", raise_server_exceptions=False)
+    assert client.get("/auth/login").status_code != 404  # no IdP in this test: a 500 is not a 404
+    assert client.get("/mcp").status_code == 404
+
+
+def test_page_off_leaves_no_hub_links(tmp_path, monkeypatch):
+    """Scenario "Page off": /read answers 404 and every hub link is empty."""
+    from knowledge_hub.links import hub_url
+
+    settings, _d, app = _app(tmp_path, monkeypatch, web=True, read=False, mcp=True)
+    assert hub_url(settings, f"doc:{UUID}") == ""
+    assert _statuses(app, "hub.example.test", [f"/read/doc:{UUID}"]) == {f"/read/doc:{UUID}": 404}
+
+
+class _Worker:
+    def __init__(self) -> None:
+        self.started = False
+        self.stopped = False
+        self._stop = None
+
+    async def run_forever(self) -> None:
+        import asyncio
+
+        self.started = True
+        self._stop = asyncio.Event()
+        await self._stop.wait()
+
+    def stop(self) -> None:
+        self.stopped = True
+        if self._stop is not None:
+            self._stop.set()
+
+
+def test_background_work_with_every_interface_off(tmp_path, monkeypatch):
+    """Scenario "Background work with every interface off": the lifespan runs, /healthz answers and the
+    indexing worker is run."""
+    settings, deps, app = _app(tmp_path, monkeypatch, web=False, read=False, mcp=False)
+    worker = deps.worker = _Worker()
+    with TestClient(app, base_url=f"http://{OTHER}") as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/mcp").status_code == 404
+        import time
+
+        for _ in range(100):
+            if worker.started:
+                break
+            time.sleep(0.01)
+        assert worker.started
+    assert worker.stopped
