@@ -666,6 +666,20 @@ def test_a_missing_kh_yaml_says_so(staged: Env) -> None:
     _no_stop(staged)
 
 
+def test_the_staged_upgrade_from_0_11_0(installed: Env) -> None:
+    env = install_release(installed, "0.11.0", target=LATER)
+    (env.home / "deployment.yaml").write_text(OLD_FILE)
+    (env.home / "deployment.yaml.next").write_text(NEXT_FILE)
+    env.extra["FAKE_RENDER_REJECT"] = f"{REPO}:0.11.0=local_hub {NEW_IMAGE}=local:"
+    r = env.run("upgrade", LATER)
+    assert r.returncode == 0, r.stderr
+    assert (env.home / "deployment.yaml").read_text() == NEXT_FILE
+    assert (env.home / f"deployment.yaml.before-{LATER}").read_text() == OLD_FILE
+    assert not (env.home / "deployment.yaml.next").exists()
+    assert not (env.home / "next.staged").exists()
+    assert os.readlink(env.home / "current") == f"releases/{LATER}"
+
+
 def test_symlinked_config_directory_is_refused(staged: Env) -> None:
     real = staged.home / "config-real"
     (staged.home / "config").rename(real)
