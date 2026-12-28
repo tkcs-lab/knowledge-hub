@@ -15,7 +15,7 @@ import psycopg
 from psycopg.conninfo import make_conninfo
 
 from knowledge_hub.config import KhConfig, load_config
-from knowledge_hub.datasets import bi, ddl
+from knowledge_hub.datasets import bi, ddl, lifecycle
 from knowledge_hub.datasets.importer import ImportRefused, import_csv
 from knowledge_hub.datasets.model import SYNC_RE, Column, Dataset, DatasetError
 from knowledge_hub.deps import build_deps, close_deps
@@ -51,6 +51,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title", required=True)
     p.add_argument("--audiences", required=True, type=_csv)
     p.add_argument("--description", default="")
+
+    p = mutating("delete", "delete a dataset, its rows and its mirrored records")
+    p.add_argument("name")
+    p.add_argument("--dry-run", action="store_true", help="print what would be deleted and a digest")
+    p.add_argument("--confirm", metavar="DIGEST", help="delete; the digest of a preview")
+    p.add_argument("--delete-saved-queries", action="store_true")
+    p.add_argument("--max-rows", type=int, metavar="N", help="refuse a dataset with more rows (and history)")
 
     p = mutating("add-column", "add a column")
     p.add_argument("dataset")
@@ -310,6 +317,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in ("list", "show"):
             return _read(args, load_settings().dsn("migrator"))
         email = args.by.lower()
+        if args.command == "delete" and args.dry_run == (args.confirm is not None):
+            raise _Refused("give --dry-run or --confirm", 2)
         if args.config is None:
             print("dataset: --config or KH_CONFIG_FILE is required")
             return 2
@@ -317,6 +326,20 @@ def main(argv: list[str] | None = None) -> int:
         if email not in config.admins:
             print(f"dataset: {email} is not an administrator")
             return 1
+        if args.command == "delete":
+            report = lifecycle.delete_dataset(
+                load_settings().dsn("migrator"),
+                args.name,
+                by=email,
+                confirm=args.confirm,
+                delete_saved_queries=args.delete_saved_queries,
+                max_rows=args.max_rows,
+                local_groups={n for n, g in config.groups.items() if g.local_only},
+            )
+            if args.confirm is not None:
+                log.info("dataset delete by=%s dataset=%s", email, args.name)
+            print(json.dumps(report.as_dict(), sort_keys=True))
+            return 0
         if args.command == "import":
             if args.finish and not args.sync_id:
                 raise _Refused("--finish needs --sync-id", 2)
@@ -338,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except DatasetError as exc:
         print(f"dataset: {exc}")
-        return 1
+        return getattr(exc, "code", 1)
     except psycopg.Error as exc:
         print(f"dataset: database error: {str(exc).splitlines()[0] if str(exc) else type(exc).__name__}")
         return 1
