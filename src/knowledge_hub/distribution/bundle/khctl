@@ -583,8 +583,8 @@ cmd_upgrade() {
   render_to "$H/generated.check"
   RENDER_ROOT=""
   preflight_networks "$H/generated.check" || exit 2
-  if [ "$bridge" = 1 ]; then # the installed release renders the unchanged file, before any service stops
-    (KHCTL_IMAGE="" UPGRADE_IMAGE="ghcr.io/tkcs-lab/knowledge-hub:$cur"; render_try "$H/generated.check") ||
+  if [ "$bridge" = 1 ] || [ -d "$H/next.staged" ]; then # the installed release renders the unchanged file, before any service stops
+    (KHCTL_IMAGE="" UPGRADE_IMAGE="$(version_key "$H/current/VERSIONS.json" hub_image)"; render_try "$H/generated.check") ||
       die 2 "upgrade: the installed release $cur cannot read deployment.yaml; restore it and put the new file in deployment.yaml.next"
   fi
   a="$(version_key "$H/current/VERSIONS.json" postgres_major)"
