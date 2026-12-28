@@ -1,10 +1,10 @@
 import "../../shared/theme/jsdomPolyfills";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter } from "react-router";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { uiConfig } from "../../shared/mocks/hub/session";
+import { people, uiConfig } from "../../shared/mocks/hub/session";
 import { server } from "../../shared/mocks/server";
 import { BrandingProvider } from "../../shared/theme/BrandingProvider";
 
@@ -45,6 +45,16 @@ describe("Home", () => {
     expect(await screen.findByText("Document 01 Pricing")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Recently updated" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Due for review" })).toBeTruthy();
+  });
+
+  it("marks the listed documents in the local zone and not in the public zone", async () => {
+    renderHome("reader");
+    await screen.findByText("Document 01 Pricing");
+    expect(screen.queryByText("Shared")).toBeNull();
+    cleanup();
+    server.use(http.get("*/api/v1/me", () => HttpResponse.json({ ...people.reader, zone: "local" })));
+    renderHome("reader");
+    expect((await screen.findAllByText("Shared")).length).toBeGreaterThan(0);
   });
 
   it("shows reviews waiting only for an approver", async () => {

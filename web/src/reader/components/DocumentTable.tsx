@@ -6,6 +6,7 @@ import AuthorityBadge from "../../shared/components/AuthorityBadge";
 import DataTable, { type DataColumn } from "../../shared/components/DataTable";
 import ExtractionBadge from "../../shared/components/ExtractionBadge";
 import LifecycleBadge from "../../shared/components/LifecycleBadge";
+import { useIsLocalZone, ConfidentialityBadge } from "./ConfidentialityBadge";
 import { isHttpUrl } from "../../shared/security/safeUrl";
 
 export type DocumentRow = components["schemas"]["DocumentRow"];
@@ -55,6 +56,7 @@ interface Props {
 }
 
 export function DocumentTable({ rows, authorityRanks = {}, nextCursor, onCursor, onSelect, loading }: Props) {
+  const local = useIsLocalZone();
   const columns = useMemo<DataColumn<DocumentRow>[]>(
     () => [
       {
@@ -79,13 +81,16 @@ export function DocumentTable({ rows, authorityRanks = {}, nextCursor, onCursor,
         ),
       },
       { id: "labels", header: "Labels", cell: (d) => <Text size="sm">{d.labels.join(", ")}</Text> },
+      ...(local
+        ? [{ id: "confidentiality", header: "Confidentiality", cell: (d: DocumentRow) => <ConfidentialityBadge localOnly={d.local_only} /> }]
+        : []),
       { id: "group", header: "Group", cell: (d) => d.group },
       { id: "updated", header: "Updated", cell: (d) => d.updated_at.slice(0, 10) },
       { id: "review_by", header: "Review by", cell: (d) => d.review_by ?? "" },
       { id: "extraction", header: "Extraction", cell: (d) => <ExtractionBadge state={d.extraction} /> },
       { id: "actions", header: "Actions", cell: (d) => <RowMenu doc={d} /> },
     ],
-    [onSelect, authorityRanks],
+    [onSelect, authorityRanks, local],
   );
   return (
     <DataTable
