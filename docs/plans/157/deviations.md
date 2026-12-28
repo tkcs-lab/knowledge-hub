@@ -34,7 +34,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-scenario
 
-- pending
+- worker: The scenario uses one dataset per audience kind, because a dataset may not mix local-only and shared groups.
+- worker: The group removal step checks no audit event, because kh group remove writes none and the plan changes none.
 
 ## p8-retirement
 
