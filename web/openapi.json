@@ -196,6 +196,10 @@
             "title": "Last Syncs",
             "type": "array"
           },
+          "local_only": {
+            "title": "Local Only",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -246,7 +250,8 @@
           "history",
           "columns",
           "watermark",
-          "last_syncs"
+          "last_syncs",
+          "local_only"
         ],
         "title": "DatasetInfo",
         "type": "object"
@@ -595,6 +600,10 @@
             "title": "Lifecycle",
             "type": "string"
           },
+          "local_only": {
+            "title": "Local Only",
+            "type": "boolean"
+          },
           "original_sha256": {
             "anyOf": [
               {
@@ -769,7 +778,8 @@
           "authority_rank",
           "lifecycle",
           "updated_at",
-          "citation"
+          "citation",
+          "local_only"
         ],
         "title": "DocumentDetail",
         "type": "object"
@@ -784,6 +794,22 @@
             },
             "title": "Authority",
             "type": "array"
+          },
+          "confidentiality": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shared",
+                  "local_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confidentiality"
           },
           "cursor": {
             "anyOf": [
@@ -1009,6 +1035,10 @@
             "title": "Labels",
             "type": "array"
           },
+          "local_only": {
+            "title": "Local Only",
+            "type": "boolean"
+          },
           "review_by": {
             "anyOf": [
               {
@@ -1109,7 +1139,8 @@
           "revision",
           "updated_at",
           "superseded_by",
-          "url"
+          "url",
+          "local_only"
         ],
         "title": "DocumentRow",
         "type": "object"
@@ -1360,6 +1391,14 @@
           "session_expires_at": {
             "title": "Session Expires At",
             "type": "string"
+          },
+          "zone": {
+            "enum": [
+              "public",
+              "local"
+            ],
+            "title": "Zone",
+            "type": "string"
           }
         },
         "required": [
@@ -1370,7 +1409,8 @@
           "admin_url",
           "csrf",
           "datasets",
-          "session_expires_at"
+          "session_expires_at",
+          "zone"
         ],
         "title": "Me",
         "type": "object"
@@ -1460,6 +1500,10 @@
             "title": "Lifecycle",
             "type": "string"
           },
+          "local_only": {
+            "title": "Local Only",
+            "type": "boolean"
+          },
           "note": {
             "anyOf": [
               {
@@ -1539,7 +1583,8 @@
           "hub_url",
           "authority_rank",
           "lifecycle",
-          "citation"
+          "citation",
+          "local_only"
         ],
         "title": "RecordDetail",
         "type": "object"
@@ -1657,6 +1702,10 @@
             "title": "Group",
             "type": "string"
           },
+          "local_only": {
+            "title": "Local Only",
+            "type": "boolean"
+          },
           "meta": {
             "items": {
               "$ref": "#/components/schemas/MetaRow"
@@ -1736,7 +1785,8 @@
           "extraction",
           "decisions",
           "authorities",
-          "digest"
+          "digest",
+          "local_only"
         ],
         "title": "ReviewDetail",
         "type": "object"
@@ -1792,6 +1842,10 @@
             "title": "Group",
             "type": "string"
           },
+          "local_only": {
+            "title": "Local Only",
+            "type": "boolean"
+          },
           "number": {
             "title": "Number",
             "type": "integer"
@@ -1828,7 +1882,8 @@
           "submitted_at",
           "submitter",
           "content_type",
-          "extraction"
+          "extraction",
+          "local_only"
         ],
         "title": "ReviewRow",
         "type": "object"
@@ -2114,6 +2169,10 @@
             "title": "Lifecycle",
             "type": "string"
           },
+          "local_only": {
+            "title": "Local Only",
+            "type": "boolean"
+          },
           "occurred_at": {
             "title": "Occurred At",
             "type": "string"
@@ -2255,7 +2314,8 @@
           "lifecycle",
           "published_at",
           "updated_at",
-          "citation"
+          "citation",
+          "local_only"
         ],
         "title": "SearchHit",
         "type": "object"
@@ -2841,6 +2901,27 @@
               ],
               "title": "Sort",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confidentiality",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "shared",
+                    "local_only"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Confidentiality"
             }
           }
         ],
