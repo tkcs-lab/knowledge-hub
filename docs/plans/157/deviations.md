@@ -15,7 +15,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-purge
 
-- pending
+- worker: The lifecycle preview items also carry withdrawn_at, used for blocked_until; it is not part of the digest.
+- worker: The no blob store refusal is decided from the S3 endpoint setting before the dependencies are built.
+- worker: Two refusals the plan does not give: --resume with ids or a mode flag, and purge with neither ids nor --resume (both exit 2).
+- worker: The kh document purge --resume command path itself has no end-to-end test; the queue drain behind it has one.
 
 ## p4-dataset-delete
 
