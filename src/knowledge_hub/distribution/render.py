@@ -85,6 +85,10 @@ def _oidc(prefix: str, path: str, oidc: OidcConfig, secret: str) -> dict[str, st
     }
 
 
+def _flag(value: bool) -> str:
+    return "true" if value else "false"
+
+
 def _secret(name: str) -> str:
     return f"/run/secrets/{name}"
 
@@ -305,6 +309,9 @@ def render(
 
     hub_env = {
         **db_core,
+        "KH_WEB_APP": _flag(hub.web_app),
+        "KH_READ_PAGE": _flag(hub.web_app),
+        "KH_MCP": "true",
         **web,
         **services,
         "KH_ALLOWED_HOSTS": allowed_hosts,
@@ -350,6 +357,9 @@ def render(
             "KH_PUBLIC_URL": _safe("local.public_url", local.public_url),
             "KH_ALLOWED_HOSTS": ",".join(dict.fromkeys(local_hosts)),
             "KH_SESSION_KEY_FILE": _secret("kh_local_session_key"),
+            "KH_WEB_APP": "true",
+            "KH_READ_PAGE": "true",
+            "KH_MCP": "true",
             # the public hub's backend names (plan 131 3.3): the aliases are on the stack's own networks
             **private,
         }

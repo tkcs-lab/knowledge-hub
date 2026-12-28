@@ -213,7 +213,7 @@ async def test_review_url_names_the_review_page_when_it_is_on(mcp_client, admin,
     # with the web application on, the link is the application's review page
     session = tmp_path / "session.key"
     session.write_bytes(b"s" * 48)
-    deps.settings = deps.settings.model_copy(update={"session_key_file": session})
+    deps.settings = deps.settings.model_copy(update={"session_key_file": session, "web_app": True})
     web = await _sync(mcp_client, manual)
     assert web["state"] == "pending"
     assert web["review_url"] == f"https://hub.example.test/reviews/{web['revision']}"
