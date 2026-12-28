@@ -636,17 +636,24 @@ def test_symlinked_next_file_is_refused(staged: Env) -> None:
     _no_stop(staged)
 
 
-def test_symlinked_kh_yaml_is_refused(staged: Env) -> None:
+@pytest.mark.parametrize("kind", ["link", "fifo"])
+def test_a_kh_yaml_that_is_not_a_file_is_refused(staged: Env, kind: str) -> None:
     """config/ is panel-writable: root must not copy the target of a planted link into the staged render."""
     cfg = staged.home / "config" / "kh.yaml"
     secret = staged.home / "host-secret.txt"
     secret.write_text("SECRET")
     cfg.unlink()
-    cfg.symlink_to(secret)
+    if kind == "link":
+        cfg.symlink_to(secret)
+    else:
+        os.mkfifo(cfg)
     r = staged.run("upgrade", LATER)
     assert r.returncode == 2
     assert "kh.yaml is not a regular file; refusing it" in r.stderr
     assert (staged.home / "deployment.yaml").read_text() == OLD_FILE
+    assert not (staged.home / "next.staged").exists()
+    assert "SECRET" not in r.stdout + r.stderr
+    assert not any("distribution render" in c for c in staged.calls())  # nothing reached the render input
     _no_stop(staged)
 
 
