@@ -5,7 +5,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-deletion-queue
 
-- pending
+- review: The phase commit message has its Plan-Phase line above a blank line, so git does not read it as a trailer; the merge commit carries it.
 
 ## p2-list-and-withdraw
 
