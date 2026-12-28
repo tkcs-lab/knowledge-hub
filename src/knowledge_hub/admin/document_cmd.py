@@ -1,4 +1,4 @@
-"""``kh document list|withdraw``: list documents and withdraw them as administrator (plan 157, 3.2)."""
+"""``kh document list|withdraw|purge``: list, withdraw and purge documents as administrator (plan 157)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import asyncio
 import hmac
 import json
 import os
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,8 @@ import psycopg
 
 from knowledge_hub.admin.cli import add_common
 from knowledge_hub.config import KhConfig, load_config
-from knowledge_hub.revisions import lifecycle
+from knowledge_hub.deps import build_deps, close_deps
+from knowledge_hub.revisions import lifecycle, object_queue
 from knowledge_hub.settings import Settings, load_settings
 from knowledge_hub.zones import local_only_groups
 
@@ -145,6 +147,121 @@ async def _withdraw(args: argparse.Namespace) -> int:
     return 0
 
 
+PURGE_WARNINGS = [
+    "source references stay blocked until each item's blocked_until",
+    "backups made before now still hold this content",
+]
+CONVERSION_STATE = "P0K16"
+
+
+def _purge_item(item: dict[str, Any], days: int) -> dict[str, Any]:
+    keys = ("id", "audience", "state", "revisions", "pending", "renditions", "chunks")
+    since = item["withdrawn_at"]
+    blocked = None if since is None else (since + timedelta(days=days)).date().isoformat()
+    return {**{k: item[k] for k in keys}, "blocked_until": blocked}
+
+
+async def do_purge(
+    settings: Settings, email: str, ids: list[Any], *, confirm: str | None, pool: Any, blobs: Any
+) -> dict[str, Any]:
+    """Preview (``confirm`` None) or apply the purge as ``kh_migrator``, then delete the queued files.
+
+    The rows go in one transaction (documents locked, digest compared, definer called); the files go after
+    the commit through the queue, so a failed delete leaves ``objects_pending`` and nothing is orphaned.
+    """
+    dry_run = confirm is None
+    conn = await psycopg.AsyncConnection.connect(settings.dsn("migrator"))
+    try:
+        async with conn, conn.transaction():
+            await conn.execute(
+                "SELECT set_config('kh.sub', %s, true), set_config('kh.principal_type', 'admin', true),"
+                f" set_config('lock_timeout', '{LOCK_TIMEOUT}', true)",
+                (f"admin:{email}",),
+            )
+            if dry_run:
+                await conn.execute("SET TRANSACTION READ ONLY")
+            items = await lifecycle.preview(conn, "purge", ids, lock=not dry_run)
+            known = {item["id"] for item in items}
+            for one in ids:
+                if lifecycle.doc_id(one) not in known:
+                    raise DocumentError(f"unknown document {lifecycle.doc_id(one)}")
+            for item in items:
+                if item["state"] != "withdrawn":
+                    raise DocumentError(f"{item['id']} is not withdrawn; withdraw it first")
+            busy = await lifecycle.converting(conn, ids)
+            if busy:
+                raise DocumentError(f"{busy[0]} is being converted; try again when the job ends")
+            digest = lifecycle.digest_of("purge", items)
+            if not dry_run:
+                if not hmac.compare_digest(digest, confirm or ""):
+                    raise DocumentError("the documents changed since the preview; preview again", 2)
+                await conn.execute("SELECT kh.admin_purge_documents(%s)", (ids,))
+    except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
+        raise DocumentError("another operation is using one of these documents; try again") from None
+    except psycopg.Error as exc:
+        if exc.sqlstate != CONVERSION_STATE:
+            raise
+        raise DocumentError("a document is being converted; try again when the job ends") from None
+    purged = sum(1 for item in items if not item["purged"])
+    out: dict[str, Any] = {
+        "digest": digest,
+        "operation": "purge",
+        "dry_run": dry_run,
+        "count": len(items),
+        "purged": purged,
+        "already_purged": len(items) - purged,
+    }
+    if not dry_run:
+        out.update(await _drain(pool, blobs))
+    days = settings.document_purge_days
+    out["warnings"] = list(PURGE_WARNINGS)
+    out["items"] = [_purge_item(item, days) for item in items]
+    return out
+
+
+async def _drain(pool: Any, blobs: Any) -> dict[str, int]:
+    result = await object_queue.drain(pool, blobs)
+    return {"objects_deleted": result.deleted, "objects_pending": await object_queue.pending(pool)}
+
+
+async def _purge(args: argparse.Namespace) -> int:
+    resume = args.resume
+    if resume and (args.ids or args.dry_run or args.confirm is not None):
+        raise DocumentError("--resume takes no ids, --dry-run or --confirm", 2)
+    ids: list[Any] = []
+    if not resume:
+        if args.dry_run == (args.confirm is not None):
+            raise DocumentError("give --dry-run or --confirm", 2)
+        try:
+            ids = lifecycle.parse_ids(args.ids)
+        except lifecycle.BadDocumentId as exc:
+            raise DocumentError(f"{exc} is not a document id", 2) from None
+        if not ids:
+            raise DocumentError("give document ids or --resume", 2)
+        if len(ids) > MAX_IDS:
+            raise DocumentError(f"give at most {MAX_IDS} documents", 2)
+    config, settings = _load(args)
+    email = args.by.lower()
+    if email not in config.admins:
+        raise DocumentError(f"{email} is not an administrator")
+    if not settings.s3_endpoint:
+        raise DocumentError("no blob store configured", 2)
+    deps = await build_deps(settings, config)
+    try:
+        if deps.blobs is None or deps.indexer_pool is None:
+            raise DocumentError("no blob store configured", 2)
+        if resume:
+            out = await _drain(deps.indexer_pool, deps.blobs)
+        else:
+            out = await do_purge(
+                settings, email, ids, confirm=args.confirm, pool=deps.indexer_pool, blobs=deps.blobs
+            )
+    finally:
+        await close_deps(deps)
+    print(json.dumps(out))
+    return 0
+
+
 def _run(coro: Any) -> int:
     try:
         return asyncio.run(coro)
@@ -157,7 +274,7 @@ def _run(coro: Any) -> int:
 
 
 def register(sub: Any) -> None:
-    parser = sub.add_parser("document", help="list documents and withdraw them as administrator")
+    parser = sub.add_parser("document", help="list, withdraw and purge documents as administrator")
     actions = parser.add_subparsers(dest="document_action", required=True)
 
     p = actions.add_parser("list", help="list documents (no content), ordered by id")
@@ -178,3 +295,12 @@ def register(sub: Any) -> None:
     p.add_argument("--dry-run", action="store_true", help="print what would change and its digest")
     p.add_argument("--confirm", metavar="DIGEST", help="apply the previewed change")
     p.set_defaults(func=lambda args: _run(_withdraw(args)))
+
+    p = actions.add_parser("purge", help="purge withdrawn documents for good (--dry-run, then --confirm)")
+    p.add_argument("ids", nargs="*", metavar="ID", help="doc:<uuid>")
+    p.add_argument("--by", required=True, help="email of the administrator")
+    p.add_argument("--config", type=Path, default=Path(env) if env else None, help="path of kh.yaml")
+    p.add_argument("--dry-run", action="store_true", help="print what would change and its digest")
+    p.add_argument("--confirm", metavar="DIGEST", help="apply the previewed change")
+    p.add_argument("--resume", action="store_true", help="delete the files a failed purge left queued")
+    p.set_defaults(func=lambda args: _run(_purge(args)))

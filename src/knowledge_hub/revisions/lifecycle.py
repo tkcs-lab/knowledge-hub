@@ -81,7 +81,7 @@ def _item(row: dict[str, Any], local_groups: frozenset[str]) -> dict[str, Any]:
         "superseded_by": None if row["superseded_by"] is None else doc_id(row["superseded_by"]),
         "updated_at": _iso(row["updated_at"]),
         "withdrawn_at": _iso(row["withdrawn_at"]),
-        "purged_at": None,  # kh.documents.purged_at arrives with the purge (plan 157, 3.3)
+        "purged_at": _iso(row["purged_at"]),
     }
 
 
@@ -105,7 +105,8 @@ async def list_documents(
         " coalesce(d.source_ref, '') AS source_ref, coalesce(d.source_url, '') AS source_url, d.title,"
         " coalesce(d.policy, '') AS policy, d.authority, r.published, r.latest,"
         " coalesce(r.revisions, 0) AS revisions, coalesce(r.pending, 0) AS pending,"
-        " coalesce(n.n, 0) AS renditions, d.superseded_by, d.updated_at, d.withdrawn_at"
+        " coalesce(n.n, 0) AS renditions, d.superseded_by, d.updated_at, d.withdrawn_at,"
+        " d.purged_at"
         f" FROM kh.documents d {_COUNTS}"
         " WHERE d.state = ANY(%s) AND (%s::text IS NULL OR d.audience = %s)"
         " AND (%s::text IS NULL OR d.source = %s) AND (%s::text IS NULL OR d.policy = %s)"
@@ -126,12 +127,14 @@ async def preview(conn: Any, operation: str, ids: Sequence[uuid.UUID], lock: boo
 
     With ``lock`` the document rows are locked ``FOR UPDATE`` in id order (the order of the definers).
     Items hold ``id``, ``audience``, ``state``, ``published_revision``, ``latest_revision``, ``revisions``,
-    ``pending``, ``renditions``, ``chunks`` and ``purged``; ids that do not exist are left out.
+    ``pending``, ``renditions``, ``chunks``, ``purged`` and ``withdrawn_at`` (the last is not in the digest);
+    ids that do not exist are left out.
     """
     sql = (
         "SELECT d.id, d.audience, d.state, r.published, r.latest, coalesce(r.revisions, 0) AS revisions,"
         " coalesce(r.pending, 0) AS pending, coalesce(n.n, 0) AS renditions,"
-        " (SELECT count(*) FROM kh.chunks c WHERE c.document_id = d.id) AS chunks"
+        " (SELECT count(*) FROM kh.chunks c WHERE c.document_id = d.id) AS chunks,"
+        " d.purged_at IS NOT NULL AS purged, d.withdrawn_at"
         f" FROM kh.documents d {_COUNTS}"
         " WHERE d.id = ANY(%s) ORDER BY d.id" + (" FOR UPDATE OF d" if lock else "")
     )
@@ -149,7 +152,8 @@ async def preview(conn: Any, operation: str, ids: Sequence[uuid.UUID], lock: boo
             "pending": row["pending"],
             "renditions": row["renditions"],
             "chunks": row["chunks"],
-            "purged": False,  # purged_at IS NOT NULL once 0031 exists
+            "purged": row["purged"],
+            "withdrawn_at": row["withdrawn_at"],
         }
         for row in rows
     ]
@@ -167,3 +171,20 @@ def digest_of(operation: str, items: Sequence[dict[str, Any]]) -> str:
     }
     text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+async def converting(conn: Any, ids: Sequence[uuid.UUID]) -> list[str]:
+    """The ids (``doc:<uuid>``, ordered) among ``ids`` that a conversion job holds with a live lease.
+
+    The definer of the purge refuses the same documents (SQLSTATE P0K16); this names them first.
+    """
+    sql = (
+        "SELECT d.id FROM kh.documents d WHERE d.id = ANY(%s) AND EXISTS ("
+        " SELECT 1 FROM kh.index_jobs j"
+        " JOIN kh.document_revisions r ON r.id::text = j.payload ->> 'revision_id'"
+        "  WHERE r.document_id = d.id AND j.kind = 'process_revision' AND j.state = 'running'"
+        "   AND j.lease_until > now()) ORDER BY d.id"
+    )
+    async with conn.cursor() as cur:
+        await cur.execute(sql, [list(ids)])
+        return [doc_id(row[0]) for row in await cur.fetchall()]

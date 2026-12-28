@@ -23,7 +23,7 @@ AFTER = ["0018_job_lanes.sql", "0019_renditions.sql", "0020_submit_processing.sq
          "0021_rendition_definers.sql", "0022_rendition_recheck.sql", "0023_rendition_hardening.sql",
          "0024_reader_views.sql", "0025_oauth_client_host.sql", "0026_trust_zone.sql",
          "0027_oauth_local_clients.sql", "0028_text_check.sql", "0029_object_deletions.sql",
-         "0030_admin_withdraw.sql"]
+         "0030_admin_withdraw.sql", "0031_admin_purge.sql"]
 UPGRADE_DB = "kh_upgrade_0017"
 SUB = "n8n-token:feed"
 
