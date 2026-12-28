@@ -2,8 +2,10 @@ import "../../shared/theme/jsdomPolyfills";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
+import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { people } from "../../shared/mocks/hub/session";
 import { server } from "../../shared/mocks/server";
 import { uiConfig } from "../../shared/mocks/hub/session";
 import { BrandingProvider } from "../../shared/theme/BrandingProvider";
@@ -19,6 +21,9 @@ afterEach(() => {
   server.events.removeAllListeners();
 });
 afterAll(() => server.close());
+
+const asZone = (zone: "public" | "local") =>
+  server.use(http.get("*/api/v1/me", () => HttpResponse.json({ ...people.reader, zone })));
 
 function renderLibrary(path = "/library") {
   const requests: URL[] = [];
@@ -72,6 +77,35 @@ describe("Library", () => {
     click(screen.getByRole("button", { name: /^Sort:/ }));
     click(await screen.findByRole("menuitem", { name: "Title, A to Z" }));
     await waitFor(() => expect(requests.at(-1)?.searchParams.get("sort")).toBe("title_asc"));
+  });
+
+  it("Both kinds in one library: marks every row on the local instance", async () => {
+    asZone("local");
+    renderLibrary();
+    await screen.findByText("Document 01 Pricing");
+    expect(await screen.findByRole("columnheader", { name: "Confidentiality" })).toBeTruthy();
+    expect((await screen.findAllByText("Confidential – local only")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Shared").length).toBeGreaterThan(0);
+  });
+
+  it("Filter by confidentiality: the request carries the parameter", async () => {
+    asZone("local");
+    Element.prototype.scrollIntoView = () => undefined;
+    const requests = renderLibrary();
+    const select = await screen.findByRole("combobox", { name: "Confidentiality" });
+    click(select);
+    click(await screen.findByRole("option", { name: "Confidential – local only", hidden: true }));
+    await waitFor(() => expect(requests.at(-1)?.searchParams.get("confidentiality")).toBe("local_only"));
+  });
+
+  it("Public instance shows no marks, no column, no filter and sends no parameter", async () => {
+    const requests = renderLibrary("/library?confidentiality=local_only");
+    await screen.findByText("Document 01 Pricing");
+    expect(screen.queryByRole("textbox", { name: "Confidentiality" })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Confidentiality" })).toBeNull();
+    expect(screen.queryByText("Confidential – local only")).toBeNull();
+    expect(screen.queryByText("Shared")).toBeNull();
+    expect(requests.every((r) => r.searchParams.get("confidentiality") === null)).toBe(true);
   });
 
   it("parses the source route", async () => {

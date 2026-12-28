@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import AuthorityBadge from "../../shared/components/AuthorityBadge";
 import ExtractionBadge from "../../shared/components/ExtractionBadge";
 import LifecycleBadge from "../../shared/components/LifecycleBadge";
+import ConfidentialityBadge from "./ConfidentialityBadge";
 import { type DocumentRow, originalPath } from "./DocumentTable";
 
 interface Props {
@@ -32,6 +33,7 @@ export function DocumentPanel({ doc, authorityRank, onClose }: Props) {
         <Stack gap="sm">
           <Group gap={6}>
             <AuthorityBadge name={doc.authority} rank={authorityRank} />
+            <ConfidentialityBadge localOnly={doc.local_only} />
             <LifecycleBadge state={doc.state} />
             {doc.stale ? <LifecycleBadge state="stale" /> : null}
             <ExtractionBadge state={doc.extraction} />
