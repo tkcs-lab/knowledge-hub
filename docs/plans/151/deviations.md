@@ -41,7 +41,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: Blocking (security): khctl upgrade staged config/kh.yaml with cp as root, which follows a link the panel could plant; fixed in fix-1.
 
 ## Finishing
 
