@@ -338,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             if args.confirm is not None:
                 log.info("dataset delete by=%s dataset=%s", email, args.name)
-            print(json.dumps(report.as_dict(), sort_keys=True))
+            print(json.dumps(report.as_dict()))
             return 0
         if args.command == "import":
             if args.finish and not args.sync_id:

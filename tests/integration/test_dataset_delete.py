@@ -314,3 +314,13 @@ def test_list_as_json_no_longer_shows_it(run, dsn, deals, capsys):
     code = cli.main(["list", "--json"])
     assert code == 0
     assert json.loads(capsys.readouterr().out) == []
+
+
+def test_output_keys_are_in_plan_order_and_start_with_the_digest(run, deals):
+    code, out = run("deals", "--dry-run")
+    assert code == 0
+    assert out.startswith('{"digest": "') and len(out.split('"')[3]) == 64
+    assert list(json.loads(out)) == [
+        "digest", "operation", "dry_run", "dataset", "blockers", "warnings", "counts", "groups",
+        "saved_queries",
+    ]
