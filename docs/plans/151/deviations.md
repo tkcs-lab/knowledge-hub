@@ -33,7 +33,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-docs
 
-- pending
+- worker: docs/reference/configuration.md was written more compactly than planned (running paragraphs, flow-style policy example) to stay under the 400-line docs test; content unchanged.
 
 ## p9-retirement
 
