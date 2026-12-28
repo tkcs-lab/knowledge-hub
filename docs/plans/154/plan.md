@@ -37,7 +37,18 @@ Measured with the released converter image of 0.13.0 on synthetic PDFs, as text 
 
 The loss is therefore in this system, not only in the reasoning of a downstream model.
 
-(pending MEASURE)
+Before and after on the 15-page file of section 3.7, one run each on a 4-core container, released converter 0.3.0 against the code of section 3 (2026-12-28):
+
+| | Text PDF: before | after | Scan: before | after |
+|---|---|---|---|---|
+| Seconds | 130 | 112 | 122 | 117 |
+| Peak memory (MB) | 1,888 | 2,017 | 2,096 | 2,193 |
+| Chunks | 20 | 20 | 21 | 20 |
+| Characters in all chunks | 14,873 | 9,362 | 14,864 | 9,348 |
+| Largest chunk (characters) | 1,428 | 1,131 | 1,439 | 1,131 |
+| Stored Markdown (characters) | 13,208 | 12,662 | 13,252 | 12,706 |
+
+The times differ by less than runs do, so only the sizes are a claim. No page is read by OCR that was not before. The self-test prints the "after" figures on every build.
 
 `src/kh_convert/describe.py:392` exports the Markdown a second time when pictures are described, so any change of the export must reach it too. The contract is strict (`src/knowledge_hub/processing/contract.py:19`): the hub must know a field before the converter sends it.
 
