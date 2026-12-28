@@ -1,4 +1,5 @@
 import {
+  Badge,
   createTheme,
   keys,
   type CSSVariablesResolver,
@@ -95,6 +96,9 @@ export function buildTheme(config: UiConfig): MantineThemeOverride {
     // The WCAG crossover: white text is better than black on a background only below this luminance.
     luminanceThreshold: 0.179,
     fontFamily: fontFamilyOf(config),
+    // Mantine cuts a badge that has too little room to "Conf…", and a table column then shrinks to its header.
+    // A label that keeps its width makes the column (or the wrapping row) as wide as the text.
+    components: { Badge: Badge.extend({ styles: { label: { overflow: "visible" } } }) },
     other: {
       onPrimary: contrastText(config.primary_color),
       onSecondary: contrastText(config.secondary_color),

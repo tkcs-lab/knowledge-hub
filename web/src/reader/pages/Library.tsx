@@ -1,4 +1,4 @@
-import { Anchor, Breadcrumbs, Button, Grid, Group, Menu, MultiSelect, Select, Stack, Switch, TextInput, Title } from "@mantine/core";
+import { Anchor, Breadcrumbs, Button, Group, Menu, MultiSelect, Select, Stack, Switch, TextInput, Title } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
@@ -10,7 +10,6 @@ import { useBranding } from "../../shared/theme/BrandingProvider";
 import { useIsLocalZone } from "../components/ConfidentialityBadge";
 import DocumentPanel from "../components/DocumentPanel";
 import DocumentTable, { type DocumentRow } from "../components/DocumentTable";
-import FacetTree from "../components/FacetTree";
 
 export type LibraryScope =
   | { kind: "all" }
@@ -146,95 +145,92 @@ export default function Library() {
   const sortLabel = SORTS.find((s) => s.value === sort)?.label;
 
   return (
-    <Grid>
-      <Grid.Col span={{ base: 12, md: 3 }}>{facets.data ? <FacetTree facets={facets.data} /> : null}</Grid.Col>
-      <Grid.Col span={{ base: 12, md: 9 }}>
-        <Stack>
-          <Breadcrumbs aria-label="Breadcrumb">
-            {crumbs.map((c) =>
-              c.to ? (
-                <Anchor key={c.label} component={Link} to={c.to}>
-                  {c.label}
-                </Anchor>
-              ) : (
-                <span key={c.label}>{c.label}</span>
-              ),
-            )}
-          </Breadcrumbs>
-          <Title order={1} size="h2">
-            {crumbs[crumbs.length - 1].label}
-          </Title>
-          <Group align="flex-end">
-            <MultiSelect
-              label="Authority"
-              data={(facets.data?.authority ?? []).map((a) => a.name)}
-              value={authority}
-              onChange={(v) =>
-                update((p) => {
-                  p.delete("authority");
-                  v.forEach((a) => p.append("authority", a));
-                })
-              }
-              clearable
-            />
-            {local ? (
-              <Select
-                label="Confidentiality"
-                data={CONFIDENTIALITY_OPTIONS}
-                value={confidentiality ?? "all"}
-                allowDeselect={false}
-                onChange={(v) => update((p) => setOrDelete(p, "confidentiality", v && v !== "all" ? v : ""))}
-              />
-            ) : null}
-            <TextInput label="Title" value={q} onChange={(e) => setQ(e.currentTarget.value)} maxLength={100} />
-            <TextInput
-              label="Updated after"
-              type="date"
-              value={after}
-              onChange={(e) => update((p) => setOrDelete(p, "after", e.currentTarget.value))}
-            />
-            <TextInput
-              label="Updated before"
-              type="date"
-              value={before}
-              onChange={(e) => update((p) => setOrDelete(p, "before", e.currentTarget.value))}
-            />
-            <Switch
-              label="Stale only"
-              checked={stale}
-              onChange={(e) => update((p) => setOrDelete(p, "stale", e.currentTarget.checked ? "1" : ""))}
-            />
-            <Switch
-              label="Include superseded"
-              checked={superseded}
-              onChange={(e) => update((p) => setOrDelete(p, "superseded", e.currentTarget.checked ? "1" : ""))}
-            />
-            <Menu>
-              <Menu.Target>
-                <Button variant="default">Sort: {sortLabel}</Button>
-              </Menu.Target>
-              <Menu.Dropdown>
-                {SORTS.map((s) => (
-                  <Menu.Item key={s.value} onClick={() => update((p) => p.set("sort", s.value))}>
-                    {s.label}
-                  </Menu.Item>
-                ))}
-              </Menu.Dropdown>
-            </Menu>
-          </Group>
-          {documents.error ? <StatusPage kind="500" /> : null}
-          <DocumentTable
-            key={filterKey}
-            rows={rows}
-            authorityRanks={ranks}
-            nextCursor={documents.data?.next_cursor ?? null}
-            onCursor={(c) => setPaging({ key: filterKey, cursor: c })}
-            onSelect={(d) => update((p) => p.set("doc", d.uuid))}
-            loading={documents.isLoading}
+    <>
+      <Stack>
+        <Breadcrumbs aria-label="Breadcrumb">
+          {crumbs.map((c) =>
+            c.to ? (
+              <Anchor key={c.label} component={Link} to={c.to}>
+                {c.label}
+              </Anchor>
+            ) : (
+              <span key={c.label}>{c.label}</span>
+            ),
+          )}
+        </Breadcrumbs>
+        <Title order={1} size="h2">
+          {crumbs[crumbs.length - 1].label}
+        </Title>
+        <Group align="flex-end">
+          <MultiSelect
+            label="Authority"
+            data={(facets.data?.authority ?? []).map((a) => a.name)}
+            value={authority}
+            onChange={(v) =>
+              update((p) => {
+                p.delete("authority");
+                v.forEach((a) => p.append("authority", a));
+              })
+            }
+            clearable
           />
-        </Stack>
-        <DocumentPanel doc={chosen} authorityRank={chosen ? ranks[chosen.authority] : undefined} onClose={() => update((p) => p.delete("doc"))} />
-      </Grid.Col>
-    </Grid>
+          {local ? (
+            <Select
+              label="Confidentiality"
+              data={CONFIDENTIALITY_OPTIONS}
+              value={confidentiality ?? "all"}
+              allowDeselect={false}
+              onChange={(v) => update((p) => setOrDelete(p, "confidentiality", v && v !== "all" ? v : ""))}
+            />
+          ) : null}
+          <TextInput label="Title" value={q} onChange={(e) => setQ(e.currentTarget.value)} maxLength={100} />
+          <TextInput
+            label="Updated after"
+            type="date"
+            value={after}
+            onChange={(e) => update((p) => setOrDelete(p, "after", e.currentTarget.value))}
+          />
+          <TextInput
+            label="Updated before"
+            type="date"
+            value={before}
+            onChange={(e) => update((p) => setOrDelete(p, "before", e.currentTarget.value))}
+          />
+          <Switch
+            label="Stale only"
+            checked={stale}
+            onChange={(e) => update((p) => setOrDelete(p, "stale", e.currentTarget.checked ? "1" : ""))}
+          />
+          <Switch
+            label="Include superseded"
+            checked={superseded}
+            onChange={(e) => update((p) => setOrDelete(p, "superseded", e.currentTarget.checked ? "1" : ""))}
+          />
+          <Menu>
+            <Menu.Target>
+              <Button variant="default">Sort: {sortLabel}</Button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              {SORTS.map((s) => (
+                <Menu.Item key={s.value} onClick={() => update((p) => p.set("sort", s.value))}>
+                  {s.label}
+                </Menu.Item>
+              ))}
+            </Menu.Dropdown>
+          </Menu>
+        </Group>
+        {documents.error ? <StatusPage kind="500" /> : null}
+        <DocumentTable
+          key={filterKey}
+          rows={rows}
+          authorityRanks={ranks}
+          nextCursor={documents.data?.next_cursor ?? null}
+          onCursor={(c) => setPaging({ key: filterKey, cursor: c })}
+          onSelect={(d) => update((p) => p.set("doc", d.uuid))}
+          loading={documents.isLoading}
+        />
+      </Stack>
+      <DocumentPanel doc={chosen} authorityRank={chosen ? ranks[chosen.authority] : undefined} onClose={() => update((p) => p.delete("doc"))} />
+    </>
   );
 }

@@ -28,35 +28,37 @@ export default function Datasets() {
         Datasets
       </Title>
       {datasets.isLoading ? <Text c="dimmed">Loading…</Text> : null}
-      <Table>
-        <Table.Caption>Datasets</Table.Caption>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Dataset</Table.Th>
-            <Table.Th>Description</Table.Th>
-            <Table.Th>Rows</Table.Th>
-            <Table.Th>Watermark</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {items.map((d) => (
-            <Table.Tr key={d.name}>
-              <Table.Td>
-                <Anchor component={Link} to={`/datasets/${encodeURIComponent(d.name)}`}>
-                  {d.title || d.name}
-                </Anchor>{" "}
-                <ConfidentialityBadge localOnly={d.local_only} />
-              </Table.Td>
-              <Table.Td>{d.description}</Table.Td>
-              <Table.Td>
-                {d.rows ?? ""}
-                {d.rows_capped ? "+" : ""}
-              </Table.Td>
-              <Table.Td>{d.watermark}</Table.Td>
+      <Table.ScrollContainer minWidth={0} type="native" tabIndex={0} role="region" aria-label="Datasets">
+        <Table>
+          <Table.Caption>Datasets</Table.Caption>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Dataset</Table.Th>
+              <Table.Th>Description</Table.Th>
+              <Table.Th>Rows</Table.Th>
+              <Table.Th>Watermark</Table.Th>
             </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
+          </Table.Thead>
+          <Table.Tbody>
+            {items.map((d) => (
+              <Table.Tr key={d.name}>
+                <Table.Td>
+                  <Anchor component={Link} to={`/datasets/${encodeURIComponent(d.name)}`}>
+                    {d.title || d.name}
+                  </Anchor>{" "}
+                  <ConfidentialityBadge localOnly={d.local_only} />
+                </Table.Td>
+                <Table.Td>{d.description}</Table.Td>
+                <Table.Td>
+                  {d.rows ?? ""}
+                  {d.rows_capped ? "+" : ""}
+                </Table.Td>
+                <Table.Td>{d.watermark}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
     </Stack>
   );
 }

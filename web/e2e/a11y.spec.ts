@@ -37,6 +37,11 @@ for (const theme of ["light", "dark"] as Theme[]) {
         if (name === "Document, PDF") await expect(page.getByLabel("Original, page 2")).toBeVisible();
         // The drawer of the selected document fades in; axe would measure its text half transparent.
         if (name === "Library") await expect(page.getByRole("dialog")).toHaveCSS("opacity", "1");
+        // The navigation opens the heading of the value on the page; axe would measure its links half unfolded.
+        // On a phone the navigation is off screen until it is opened.
+        if (name === "Library, topic hr" && !(await page.getByRole("button", { name: "Navigation" }).isVisible())) {
+          await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^hr \(/ })).toBeInViewport({ ratio: 1 });
+        }
         if (name === "Search") await expect(page.getByRole("article").first()).toBeVisible();
         if (name === "Review") await expect(page.getByRole("table", { name: "Metadata changes" })).toBeVisible();
         for (const v of await axeViolations(page)) found.push(`${name}: ${v}`);

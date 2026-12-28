@@ -129,7 +129,7 @@ export function AppFrame({ search, navbar, children }: Props) {
           </Group>
         </Group>
       </AppShell.Header>
-      {navbar ? <AppShell.Navbar p="md">{navbar}</AppShell.Navbar> : null}
+      {navbar ? <AppShell.Navbar p="md" style={{ overflowY: "auto" }}>{navbar}</AppShell.Navbar> : null}
       <AppShell.Main id="main-content" ref={main}>
         {children}
       </AppShell.Main>
