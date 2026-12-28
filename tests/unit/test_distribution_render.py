@@ -371,7 +371,7 @@ def test_oauth_scopes_rendered_only_when_changed_and_oidc_set():
 
 LOCAL_ON = (
     f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, web_app: true}}\n"
-    "local: {enabled: true, public_url: 'https://kb-local.example.internal',\n"
+    "local_hub: {enabled: true, public_url: 'https://kb-local.example.internal',\n"
     "  allowed_hosts: [kb2.internal:8082]}\n"
 )
 
@@ -399,6 +399,7 @@ def test_rendered_local_env_passes_settings_validation(monkeypatch, tmp_path):
 
 
 def test_local_off_renders_defaults_and_empty_local_env():
+    """Scenario: Local instance follows the configuration (nothing changes when it is false)."""
     files = render(dep(), kh())
     assert "local.env" in files
     assert env(files, "local.env") == {}
@@ -417,10 +418,101 @@ def test_local_on_changes_only_local_parts():
         assert on[name] == off[name]
     assert "local" in env(on, "compose.env")["COMPOSE_PROFILES"].split(",")
     assert env(on, "init.env")["KH_DISTRIBUTION_LOCAL"] == "true"
-    assert "kh_local_session_key local.enabled" in on["required-secrets.txt"].splitlines()
+    assert "kh_local_session_key local_hub.enabled" in on["required-secrets.txt"].splitlines()
+
+
+def test_portal_url_is_the_only_new_hub_key_and_only_without_the_application():
+    """Scenario: Local instance follows the configuration (the public instance gains only KH_PORTAL_URL)."""
+    no_app = LOCAL_ON.replace("web_app: true", "read_page: true")
+    off = env(render(dep(no_app.replace("enabled: true", "enabled: false")), kh()), "hub.env")
+    on = env(render(dep(no_app), kh()), "hub.env")
+    assert set(on) - set(off) == {"KH_PORTAL_URL"} and set(off) <= set(on)
+    assert on["KH_PORTAL_URL"] == "https://kb-local.example.internal"
+    assert {k: v for k, v in on.items() if k != "KH_PORTAL_URL"} == off
+    # with the application on the public instance, the review link is its own: no portal address
+    with_app = env(render(dep(LOCAL_ON), kh()), "hub.env")
+    assert "KH_PORTAL_URL" not in with_app
+    # a local instance without the application is no portal
+    no_portal = no_app.replace("allowed_hosts:", "web_app: false, allowed_hosts:")
+    assert "KH_PORTAL_URL" not in env(render(dep(no_portal), kh()), "hub.env")
+
+
+def test_rendered_hub_and_local_env_of_the_target_configuration_pass_settings(monkeypatch, tmp_path):
+    """The portal on the local instance and citation pages plus MCP on the public one both start."""
+    from knowledge_hub.settings import Settings
+
+    text = LOCAL_ON.replace("web_app: true", "read_page: true")
+    files = render(dep(text), kh_local())
+    for name in ("hub.env", "local.env"):
+        values = env(files, name)
+        for key in [k for k in os.environ if k.startswith("KH_")]:
+            monkeypatch.delenv(key)
+        for key, value in values.items():
+            if value.startswith("/run/secrets/"):
+                secret = tmp_path / value.rsplit("/", 1)[1]
+                secret.write_bytes(b"k" * 48)
+                value = str(secret)
+            monkeypatch.setenv(key, value)
+        settings = Settings()
+        if name == "hub.env":
+            assert (settings.web_app, settings.read_page, settings.mcp) == (False, True, True)
+            assert settings.read_enabled and not settings.web_enabled
+            assert settings.portal_url == "https://kb-local.example.internal"
+        else:
+            assert (settings.web_app, settings.read_page, settings.mcp) == (True, True, True)
+            assert settings.web_enabled and settings.read_enabled
+
+
+def test_citation_pages_and_mcp_only_renders_no_review_login():
+    """Scenario: Citation pages and MCP only."""
+    text = f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, read_page: true}}\n"
+    files = render(dep(text), kh())
+    hub = env(files, "hub.env")
+    assert (hub["KH_WEB_APP"], hub["KH_READ_PAGE"], hub["KH_MCP"]) == ("false", "true", "true")
+    assert hub["KH_SESSION_KEY_FILE"] == "/run/secrets/kh_session_key"
+    assert "KH_DB_REVIEW_PASSWORD_FILE" not in hub and "KH_ADMIN_URL" not in hub
+    assert "kh_session_key hub.read_page" in files["required-secrets.txt"].splitlines()
+    assert env(files, "init.env")["KH_DISTRIBUTION_INTERFACES"] == "web=off,read=on,mcp=on"
+
+
+def test_hub_switches_default_and_render_every_combination():
+    files = render(dep(), kh())
+    hub = env(files, "hub.env")
+    assert (hub["KH_WEB_APP"], hub["KH_READ_PAGE"], hub["KH_MCP"]) == ("false", "false", "true")
+    assert "KH_SESSION_KEY_FILE" not in hub
+    assert env(files, "init.env")["KH_DISTRIBUTION_INTERFACES"] == "web=off,read=off,mcp=on"
+    base = f"public_url: 'https://kh.example.com', oidc: {OIDC}"
+    both = env(render(dep(f"hub: {{{base}, web_app: true}}\n"), kh()), "hub.env")
+    assert (both["KH_WEB_APP"], both["KH_READ_PAGE"]) == ("true", "true")
+    assert both["KH_DB_REVIEW_PASSWORD_FILE"] == "/run/secrets/pg_kh_review"
+    app_text = f"hub: {{{base}, web_app: true, read_page: false, mcp: false}}\n"
+    app_only = env(render(dep(app_text), kh()), "hub.env")
+    assert (app_only["KH_READ_PAGE"], app_only["KH_MCP"]) == ("false", "false")
+    assert "KH_SESSION_KEY_FILE" in app_only
+
+
+def test_local_hub_switches_and_administration_link():
+    """Scenario: Private portal keeps the administration link."""
+    panel = f"panel: {{enabled: true, public_url: 'https://admin.example.com', oidc: {OIDC}}}\n"
+    files = render(dep(LOCAL_ON + panel), kh())
+    local = env(files, "local.env")
+    assert local["KH_ADMIN_URL"] == "https://admin.example.com"
+    assert env(files, "hub.env")["KH_ADMIN_URL"] == "https://admin.example.com"
+    assert env(files, "init.env")["KH_DISTRIBUTION_LOCAL_INTERFACES"] == "web=on,read=on,mcp=on"
+    # no application on the local instance: no administration link, no review login
+    page = LOCAL_ON.replace("allowed_hosts:", "web_app: false, allowed_hosts:")
+    local = env(render(dep(page + panel), kh()), "local.env")
+    assert "KH_ADMIN_URL" not in local and "KH_DB_REVIEW_PASSWORD_FILE" not in local
+    assert (local["KH_WEB_APP"], local["KH_READ_PAGE"], local["KH_MCP"]) == ("false", "true", "true")
+    # mcp only: no session key at all, and the secret stays listed
+    mcp = LOCAL_ON.replace("allowed_hosts:", "web_app: false, read_page: false, allowed_hosts:")
+    files = render(dep(mcp), kh())
+    assert "KH_SESSION_KEY_FILE" not in env(files, "local.env")
+    assert "kh_local_session_key local_hub.enabled" in files["required-secrets.txt"].splitlines()
 
 
 def test_local_env_content():
+    """Scenario: Local instance runs no workers (the rendered local instance sets KH_WORKERS false)."""
     local = env(render(dep(LOCAL_ON), kh()), "local.env")
     assert local["KH_TRUST_ZONE"] == "local"
     assert local["KH_WORKERS"] == "false"
@@ -449,11 +541,12 @@ def test_local_env_carries_converter():
 
 
 def test_local_only_group_with_external_embedding_refused():
+    """Scenario: Unsafe local settings refused (external embeddings not declared local)."""
     text = "embedding: {mode: external, url: 'http://emb.example.com:11434'}\n"
     for extra in ("", LOCAL_ON):
-        with pytest.raises(DeploymentError, match="local.embedding_is_local"):
+        with pytest.raises(DeploymentError, match="local_hub.embedding_is_local"):
             render(dep(text + extra), kh_local())
-    ok = text + "local: {embedding_is_local: true}\n"
+    ok = text + "local_hub: {embedding_is_local: true}\n"
     render(dep(ok), kh_local())
     render(dep(text), kh())
     render(dep("embedding: {mode: managed}\n"), kh_local())
@@ -662,7 +755,7 @@ def test_picture_description_refuses_a_local_only_group():
         with pytest.raises(DeploymentError, match=refused):
             render(dep(text), marked)
         with pytest.raises(DeploymentError, match="local_only"):
-            render(dep(text + "local: {embedding_is_local: true}\n"), marked)
+            render(dep(text + "local_hub: {embedding_is_local: true}\n"), marked)
     # off: the list is not looked at; a local-only group outside the list is fine
     assert render(dep(PD_ON.replace("enabled: true", "enabled: false")), marked)
     assert render(dep(PD_ON.replace("groups: [eng, ops]", "groups: [eng]")), marked)

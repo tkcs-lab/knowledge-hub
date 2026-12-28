@@ -89,6 +89,12 @@ def _flag(value: bool) -> str:
     return "true" if value else "false"
 
 
+def _interfaces(web: bool, read: bool, mcp: bool) -> str:
+    """The configured interfaces, as ``/readyz`` names them (``on`` or ``off``)."""
+    on = {True: "on", False: "off"}
+    return f"web={on[web]},read={on[read]},mcp={on[mcp]}"
+
+
 def _secret(name: str) -> str:
     return f"/run/secrets/{name}"
 
@@ -162,14 +168,14 @@ def render(
     deployment: DeploymentConfig, kh: KhConfig, *, image_override: str | None = None
 ) -> dict[str, str]:
     _check_directory(deployment, kh)
-    hub, panel, local = deployment.hub, deployment.panel, deployment.local
+    hub, panel, local = deployment.hub, deployment.panel, deployment.local_hub
     if (
         any(g.local_only for g in kh.groups.values())
         and deployment.embedding.mode == "external"
         and not local.embedding_is_local
     ):
         raise DeploymentError(
-            "deployment.yaml: local.embedding_is_local must be true: a group in kh.yaml is local_only "
+            "deployment.yaml: local_hub.embedding_is_local must be true: a group in kh.yaml is local_only "
             "and embedding.mode is external"
         )
     image = image_override or versions.HUB_IMAGE
@@ -225,7 +231,7 @@ def render(
         "KH_BIND_ADDRESS": _host_address(_safe("hub.bind_address", hub.bind_address)),
         "KH_HUB_PORT": str(hub.port),
         "KH_PANEL_PORT": str(panel.port),
-        "KH_LOCAL_BIND_ADDRESS": _host_address(_safe("local.bind_address", local.bind_address)),
+        "KH_LOCAL_BIND_ADDRESS": _host_address(_safe("local_hub.bind_address", local.bind_address)),
         "KH_LOCAL_PORT": str(local.port),
         "KH_OLLAMA_MEMORY": _safe("resources.ollama_memory", deployment.resources.ollama_memory),
         "KH_CONVERTER_MEMORY": _safe("resources.converter_memory", deployment.resources.converter_memory),
@@ -288,13 +294,18 @@ def render(
         default_uris = Settings.model_fields["oauth_redirect_allowlist"].default.split(",")
         entries = [_safe(f"hub.oauth_redirect_uris[{i}]", u) for i, u in enumerate(hub.oauth_redirect_uris)]
         sign_in["KH_OAUTH_REDIRECT_ALLOWLIST"] = ",".join(dict.fromkeys([*default_uris, *entries]))
+    read_page = hub.read_page_on
     web: dict[str, str] = {}
+    if hub.web_app or read_page:
+        web["KH_SESSION_KEY_FILE"] = _secret("kh_session_key")
+        external.append(("kh_session_key", "hub.web_app" if hub.web_app else "hub.read_page"))
     if hub.web_app:
         web["KH_DB_REVIEW_PASSWORD_FILE"] = _secret("pg_kh_review")
-        web["KH_SESSION_KEY_FILE"] = _secret("kh_session_key")
         if panel.enabled and panel.public_url:
             web["KH_ADMIN_URL"] = _safe("panel.public_url", panel.public_url)
-        external.append(("kh_session_key", "hub.web_app"))
+    if not hub.web_app and local.enabled and local.web_app and local.public_url:
+        # review links of this instance open in the portal on the local instance
+        web["KH_PORTAL_URL"] = _safe("local_hub.public_url", local.public_url)
 
     private: dict[str, str] = {}
     if hub.networks:
@@ -310,8 +321,8 @@ def render(
     hub_env = {
         **db_core,
         "KH_WEB_APP": _flag(hub.web_app),
-        "KH_READ_PAGE": _flag(hub.web_app),
-        "KH_MCP": "true",
+        "KH_READ_PAGE": _flag(read_page),
+        "KH_MCP": _flag(hub.mcp),
         **web,
         **services,
         "KH_ALLOWED_HOSTS": allowed_hosts,
@@ -336,11 +347,10 @@ def render(
             _host_port(local.bind_address, local.port),
             f"localhost:{local.port}",
             urlsplit(local.public_url).netloc,
-            *(_safe("local.allowed_hosts", h) for h in local.allowed_hosts),
+            *(_safe("local_hub.allowed_hosts", h) for h in local.allowed_hosts),
         ]
         local_env = {
             **{k: v for k, v in db_core.items() if k != "KH_DB_MIGRATOR_PASSWORD_FILE"},
-            "KH_DB_REVIEW_PASSWORD_FILE": _secret("pg_kh_review"),
             **services,
             # the picture groups are the public hub's setting; the local instance describes nothing
             **{
@@ -354,16 +364,21 @@ def render(
             "KH_WORKERS": "false",
             "KH_OAUTH_DCR": "false",
             "KH_OAUTH_SCOPES": "kh:read",
-            "KH_PUBLIC_URL": _safe("local.public_url", local.public_url),
+            "KH_PUBLIC_URL": _safe("local_hub.public_url", local.public_url),
             "KH_ALLOWED_HOSTS": ",".join(dict.fromkeys(local_hosts)),
-            "KH_SESSION_KEY_FILE": _secret("kh_local_session_key"),
-            "KH_WEB_APP": "true",
-            "KH_READ_PAGE": "true",
-            "KH_MCP": "true",
+            "KH_WEB_APP": _flag(local.web_app),
+            "KH_READ_PAGE": _flag(local.read_page),
+            "KH_MCP": _flag(local.mcp),
             # the public hub's backend names (plan 131 3.3): the aliases are on the stack's own networks
             **private,
         }
-        external.append(("kh_local_session_key", "local.enabled"))
+        if local.web_app or local.read_page:
+            local_env["KH_SESSION_KEY_FILE"] = _secret("kh_local_session_key")
+        if local.web_app:
+            local_env["KH_DB_REVIEW_PASSWORD_FILE"] = _secret("pg_kh_review")
+            if panel.enabled and panel.public_url:
+                local_env["KH_ADMIN_URL"] = _safe("panel.public_url", panel.public_url)
+        external.append(("kh_local_session_key", "local_hub.enabled"))
 
     d = deployment.directory
     directory_env = {"KH_ENV": "prod", "KH_DB_HOST": "postgres", "KH_DB_NAME": "kh"}
@@ -400,7 +415,13 @@ def render(
         "KH_DISTRIBUTION_EMBEDDING": embedding.mode,
         "KH_DISTRIBUTION_PUBLIC_BIND": _bool(deployment.public_bind),
         "KH_DISTRIBUTION_IMAGE": compose["KH_IMAGE"],
+        "KH_DISTRIBUTION_INTERFACES": _interfaces(hub.web_app, read_page, hub.mcp),
         **({"KH_DISTRIBUTION_LOCAL": "true"} if local.enabled else {}),
+        **(
+            {"KH_DISTRIBUTION_LOCAL_INTERFACES": _interfaces(local.web_app, local.read_page, local.mcp)}
+            if local.enabled
+            else {}
+        ),
     }
 
     embed_env = {

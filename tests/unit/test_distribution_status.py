@@ -16,6 +16,16 @@ ENV = {
     "KH_DISTRIBUTION_IMAGE": IMAGE,
     "KH_DISTRIBUTION_PANEL": "false",
     "KH_DISTRIBUTION_PUBLIC_BIND": "false",
+    "KH_DISTRIBUTION_INTERFACES": "web=off,read=on,mcp=on",
+}
+LOCAL_ENV = {
+    **ENV,
+    "KH_DISTRIBUTION_LOCAL": "true",
+    "KH_DISTRIBUTION_LOCAL_INTERFACES": "web=on,read=on,mcp=on",
+}
+READY = {
+    "knowledge-hub": {"web": "off", "read": "on", "mcp": "on"},
+    "knowledge-hub-local": {"web": "on", "read": "on", "mcp": "on"},
 }
 STEPS = ("postgres", "labels", "governance", "ollama", "s3")
 
@@ -54,10 +64,17 @@ def ps(**overrides):
     return "\n".join(json.dumps(r) for r in rows)
 
 
-def web(dims=1024):
+def web(dims=1024, ready=None):
+    ready = READY if ready is None else ready
+
     def handler(request):
         if request.url.path == "/api/embed":
             return httpx.Response(200, json={"embeddings": [[0.0] * dims]})
+        if request.url.path == "/readyz":
+            answer = ready.get(request.url.host)
+            if answer is None:
+                raise httpx.ConnectError("no route", request=request)
+            return httpx.Response(503, json={"status": "not ready", "checks": answer})
         return httpx.Response(200, text="ok")
 
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -71,12 +88,12 @@ async def _no_stale():
     return 0
 
 
-async def run(ps_json=None, dims=1024, env=None, steps=None, models=_no_stale):
+async def run(ps_json=None, dims=1024, env=None, steps=None, models=_no_stale, ready=None):
     return await status.run_status(
         Settings(),
         KhConfig(),
         ps_json if ps_json is not None else ps(),
-        web(dims),
+        web(dims, ready),
         env=env or ENV,
         garage=FakeGarage(),
         steps=steps or {n: (lambda: FakeStep()) for n in STEPS},
@@ -94,7 +111,7 @@ async def test_all_ok_exit_0():
     checks = await run()
     assert [c["id"] for c in checks] == [
         "containers", "images", "database", "migrations", "setup",
-        "embedding", "embedding-models", "garage", "hub", "panel", "exposure",
+        "embedding", "embedding-models", "garage", "hub", "panel", "capabilities", "exposure",
     ]
     assert all(c["status"] == "ok" for c in checks)
     assert status.exit_code(checks) == 0
@@ -102,6 +119,7 @@ async def test_all_ok_exit_0():
 
 
 async def test_failing_container_exit_1():
+    """Scenario: Failing component sets exit 1."""
     checks = await run(ps(postgres={"State": "exited"}, garage={"Health": "unhealthy"}))
     c = by_id(checks)["containers"]
     assert c["status"] == "fail"
@@ -116,6 +134,7 @@ async def test_image_mismatch_fails():
 
 
 async def test_json_output_shape():
+    """Scenario: Machine-readable status."""
     checks = await run()
     data = json.loads(status.render_json(checks))
     assert set(data) == {"product_version", "checks"}
@@ -233,6 +252,7 @@ async def test_embedding_models_ok_for_zero():
 
 
 async def test_embedding_models_warns_with_count_and_keeps_exit_code():
+    """Scenario: Chunks of another model."""
     async def stale():
         return 7
 
@@ -262,3 +282,52 @@ def test_gate_is_expected_only_when_enabled():
     assert "kh-vlm-gate" not in status.expected_services(KhConfig(), ENV)
     on = {**ENV, "KH_DISTRIBUTION_VLM_GATE": "true"}
     assert "kh-vlm-gate" in status.expected_services(KhConfig(), on)
+
+
+def local_ps():
+    rows = [json.loads(line) for line in ps().splitlines()]
+    rows.append({"Service": "knowledge-hub-local", "State": "running", "Health": "healthy", "Image": IMAGE})
+    return "\n".join(json.dumps(r) for r in rows)
+
+
+async def test_capabilities_lists_the_interfaces_of_each_enabled_instance():
+    """Scenario: Interfaces listed."""
+    only_hub = by_id(await run())["capabilities"]
+    assert only_hub == {"id": "capabilities", "status": "ok", "detail": "hub: web=off read=on mcp=on"}
+    both = by_id(await run(ps_json=local_ps(), env=LOCAL_ENV))["capabilities"]
+    assert both["status"] == "ok"
+    assert both["detail"] == "hub: web=off read=on mcp=on; local_hub: web=on read=on mcp=on"
+
+
+async def test_capabilities_fails_when_an_instance_runs_other_interfaces_than_configured():
+    """Scenario: Interfaces listed (compared with what each instance answers)."""
+    ready = {**READY, "knowledge-hub": {"web": "on", "read": "on", "mcp": "on"}}
+    c = by_id(await run(ready=ready))["capabilities"]
+    assert c["status"] == "fail"
+    assert c["detail"] == "hub runs web=on read=on mcp=on, configured web=off read=on mcp=on"
+    ready = {**READY, "knowledge-hub-local": {"web": "on", "read": "off", "mcp": "on"}}
+    c = by_id(await run(ps_json=local_ps(), env=LOCAL_ENV, ready=ready))["capabilities"]
+    assert c["status"] == "fail"
+    assert c["detail"] == "local_hub runs web=on read=off mcp=on, configured web=on read=on mcp=on"
+
+
+async def test_capabilities_fails_when_an_instance_does_not_answer():
+    """Scenario: Interfaces listed (an instance that does not answer /readyz)."""
+    checks = await run(ps_json=local_ps(), env=LOCAL_ENV, ready={"knowledge-hub": READY["knowledge-hub"]})
+    c = by_id(checks)["capabilities"]
+    assert (c["status"], c["detail"]) == ("fail", "local_hub does not answer /readyz")
+    assert status.exit_code(checks) == 1
+
+
+async def test_capabilities_warns_when_mcp_is_off_on_an_enabled_instance():
+    """Scenario: Interfaces listed (workflows write through /mcp)."""
+    env = {**ENV, "KH_DISTRIBUTION_INTERFACES": "web=off,read=on,mcp=off"}
+    ready = {"knowledge-hub": {"web": "off", "read": "on", "mcp": "off"}}
+    checks = await run(env=env, ready=ready)
+    c = by_id(checks)["capabilities"]
+    assert (c["status"], c["detail"]) == ("warn", "MCP is off on hub: workflows write through /mcp")
+    assert status.exit_code(checks) == 0
+    local_env = {**LOCAL_ENV, "KH_DISTRIBUTION_LOCAL_INTERFACES": "web=on,read=on,mcp=off"}
+    ready = {**READY, "knowledge-hub-local": {"web": "on", "read": "on", "mcp": "off"}}
+    c = by_id(await run(ps_json=local_ps(), env=local_env, ready=ready))["capabilities"]
+    assert (c["status"], c["detail"]) == ("warn", "MCP is off on local_hub: workflows write through /mcp")
