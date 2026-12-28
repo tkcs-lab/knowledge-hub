@@ -28,7 +28,7 @@ hub:
 - `hub.oauth_redirect_uris`: each entry `https`, with a host, no credentials, query or fragment (else `hub.oauth_redirect_uris[<i>] must be an https URL without query, fragment or credentials`); it needs `hub.oidc`. The entries are added to the defaults (Claude's callback and the loopback hosts); Open WebUI is refused until its callback is listed.
 - `hub.oauth_scopes: [kh:read]` (default `[kh:read, kh:write]`; `kh:read` is required). **The tool list shows every tool to every caller, whatever this setting says.** With `[kh:read]` every OAuth client is limited to the read tools, tokens already issued included, so each OAuth write tool (`mark_record_outdated` and `save_query`) is refused when called, with the error code `TOOL_NOT_ALLOWED`; it is not hidden. The key-only tools (`ingest_record`, `sync_document`, `upsert_rows`, `delete_rows`, `delete_records`, `finish_sync`, `withdraw_documents`, `list_source_documents`) are never callable over OAuth, whatever this setting says; ingestion stays with n8n and its hub key. Without the setting only `mark_record_outdated` and `save_query` become callable, for a person whose groups allow them.
 - Open WebUI's `WEBUI_URL` must be set and `https` (its callback is built from it). What Open WebUI does without it, or with `http`, is unverified.
-- For citation links the web application must be on (`hub.web_app`) and the read page not turned off; without it `hub_url` is empty and the citation line has no link.
+- For citation links the read page must be on (`hub.read_page: true`, or `hub.web_app: true` with `read_page` unset); it does not need the web application. Without it `hub_url` is empty and the citation line has no link.
 - An Open WebUI release with native MCP support (Streamable HTTP, OAuth 2.1 with dynamic client registration). The steps follow v0.14.0, the version of the research of 2026-12-14; labels and menus can differ in yours.
 
 ## Register the connection
@@ -39,7 +39,7 @@ The callback URL comes from Open WebUI, so the order is: add the connection, cop
 2. **Copy the callback URL Open WebUI shows for the server.** It is built from `WEBUI_URL` and the server's id (the pattern is `<WEBUI_URL>/oauth/clients/<type>:<server_id>/callback`). Copy it as shown; do not type it, because the `<type>` literal is not verified.
 3. **Allow it.** Add the URL to `hub.oauth_redirect_uris` in `deployment.yaml`, run `khctl config check` (prints `config: ok`) and `khctl restart`. An `https` entry matches only the identical URI.
 4. **Each person signs in once.** Connect on the server, sign in at the identity provider, and on the first time confirm the hub's consent page (client name, redirect host, email). Open WebUI keeps a token per person and refreshes it.
-5. **Register the read page callback.** At the identity provider add `<hub.public_url>/read/callback` to the valid redirect URIs of the hub's client, next to `/oauth/callback` and `/auth/callback`. Without it the link in a citation cannot sign a person in.
+5. **Register the read page callback.** At the identity provider add `<hub.public_url>/read/callback` to the valid redirect URIs of the hub's client, next to `/oauth/callback` (and `/auth/callback` when that instance serves the web application). Without it the link in a citation cannot sign a person in.
 
 The hub needs a public client with PKCE S256 and no secret, with the grant types authorization code and refresh token. If registration or sign-in fails, see "Troubleshooting".
 

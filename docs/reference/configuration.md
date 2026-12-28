@@ -71,13 +71,19 @@ Read by `kh serve` (the view) and by `kh directory` and `kh setup`. The sync is 
 | `KH_CONFIG_FILE` | none | Path of `kh.yaml`. Without it the built-in defaults apply (no people, no groups, the three default authority categories, no policies). The branding files named in `ui.branding` are read from `KH_BRANDING_DIR` (hub and panel; default `<directory of KH_CONFIG_FILE>/branding`). |
 | `KH_CONFIG_WATCH_SECONDS` | `10` | Seconds between two checks of `kh.yaml` by `kh serve` (0 to 3600; 0 switches the watch off). `kh serve` exits with code 75 after a valid change that is still the same at the next check, and the container's restart policy brings it back. For `kh directory sync --every` the value only switches the watch on (above 0): the sync checks once per interval and restarts one to two intervals after the change. |
 
-### Web application
+### Web application, read page and MCP endpoint
 
-The browser application at `<KH_PUBLIC_URL>/`, its REST API under `/api/v1/` and the sign-in under `/auth/` (reviewing: see the [governance guide](../guides/governance.md)). It is on when `KH_PUBLIC_URL`, the `KH_OIDC_*` settings and `KH_SESSION_KEY_FILE` are all set (`web_enabled`); otherwise `/`, `/auth/*` and `/api/v1/*` answer 404. The `kh_review` pool exists when it is on and `KH_DB_REVIEW_PASSWORD_FILE` is set. Register `<KH_PUBLIC_URL>/auth/callback` at the identity provider (a manual step; `/review/callback` is no longer used). **`KH_CURSOR_KEY_FILE` is required when the application is on**: `GET /api/v1/documents` signs its cursors with it, so `kh serve` refuses to start with `KH_SESSION_KEY_FILE` set and the cursor key unset (the product always sets both). `GET /api/v1/ui/config` answers `font_family` as an empty string when none is set (the application then uses the system font). The public-host path prefixes (`/assets/`, `/auth/`, `/api/v1/`, `/branding/`, `/library`, `/doc/`, `/rec/`, `/reviews`, `/datasets`, and the exact `/`, `/signin`, `/search`, `/profile`) are plain prefix matches: `/libraryx` passes the host guard and the application answers 404. **`KH_READ_PAGE`** (default `true`) controls the read page `GET /read/<id>` that citation links (`hub_url`) point to: it is active only when the application is on, and `false` makes `/read/<id>` answer 404 and leaves `hub_url` empty. It has its own sign-in, so register `<KH_PUBLIC_URL>/read/callback` at the identity provider; its cookie `__Host-kh_read` (HttpOnly, Secure, SameSite Lax) is signed with the key of `KH_SESSION_KEY_FILE` under its own purposes and lives `KH_REVIEW_SESSION_MINUTES`. **`KH_REVIEW_KEY_FILE` is removed** with the review page: it is ignored, and `kh serve` logs "KH_REVIEW_KEY_FILE is no longer used" once when it is still set.
+Three switches decide which interfaces an instance serves; each is independent of the other two. **The application is no longer turned on by the session key alone**: `KH_SESSION_KEY_FILE` only supplies the signing key, and an instance that has it must say which interface it is for.
+- **`KH_WEB_APP`** (default `false`): the browser application at `<KH_PUBLIC_URL>/`, its REST API under `/api/v1/` and the sign-in under `/auth/` (reviewing: see the [governance guide](../guides/governance.md)). On only with OAuth (`KH_PUBLIC_URL` and the `KH_OIDC_*` settings) and `KH_SESSION_KEY_FILE`; off, `/`, `/auth/*`, `/api/v1/*`, `/assets/`, `/library` and `/reviews/…` have no route and answer 404. The `kh_review` pool exists when it is on and `KH_DB_REVIEW_PASSWORD_FILE` is set. Register `<KH_PUBLIC_URL>/auth/callback` at the identity provider. **`KH_CURSOR_KEY_FILE` is required when the application is on**: `GET /api/v1/documents` signs its cursors with it, so `kh serve` refuses to start with `KH_WEB_APP=true` and the cursor key unset (the product always sets both).
+- **`KH_READ_PAGE`** (default `false`, it was `true` and needed the application): the read page `GET /read/<id>` that citation links (`hub_url`) point to, independent of the application. Off, `/read/<id>` answers 404 and `hub_url` is empty. It has its own sign-in, so register `<KH_PUBLIC_URL>/read/callback`; its cookie `__Host-kh_read` (HttpOnly, Secure, SameSite Lax) is signed with the key of `KH_SESSION_KEY_FILE` under its own purposes and lives `KH_REVIEW_SESSION_MINUTES`. With the page on and the application off, `GET /doc/<uuid>` answers 307 to `/read/doc:<uuid>` (no lookup, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`; anything but a canonical lower-case UUID answers 404), so the `url` values MCP answers gave out still work. `/doc/<uuid>/v/<n>` answers 404.
+- **`KH_MCP`** (default `true`): `/mcp` and the OAuth authorization server (the two well-known documents, `/authorize`, `/token`, `/register`, `/revoke`, `/oauth/…`). `false` registers none of them and runs no MCP session manager; they answer 404. **`KH_MCP=false` stops every feed of that instance**: `sync_document`, `ingest_record` and `upsert_rows` go through `/mcp`. `/ingest/upload`, `/healthz`, `/readyz`, `/metrics` and the workers never depend on a switch.
+- **`KH_PORTAL_URL`** (default none): the portal that review links point to when this instance has no application (public zone only). A `review_url` of a pending revision is the instance's own `/reviews/<revision>` with the application on, else `<KH_PORTAL_URL>/reviews/<revision>`, else empty. Only workflow keys get this field.
+
+`/readyz` `checks` holds `web`, `read` and `mcp`, each `on` or `off`; the panel's `mcp` check answers `ok` with the detail `off` when the endpoint is off. Without the product bundle you must set `KH_WEB_APP` (and `KH_READ_PAGE`) yourself. Start-up errors (exit 2), checked in this order after the 32-byte key length check: (1) `KH_SESSION_KEY_FILE is set: set KH_WEB_APP to true or false` (key file set, `KH_WEB_APP` absent); (2) `KH_SESSION_KEY_FILE is set but KH_WEB_APP and KH_READ_PAGE are false`; (3) `KH_WEB_APP and KH_READ_PAGE need KH_PUBLIC_URL and the KH_OIDC_ settings`; (4) `KH_SESSION_KEY_FILE is required when KH_WEB_APP or KH_READ_PAGE is true`; (5) the cursor-key error above; (6) `KH_PORTAL_URL`: empty means none, it must pass the public URL check (`https`, no path), `KH_PORTAL_URL is only for the public zone` in the local zone, `KH_PORTAL_URL must differ from KH_PUBLIC_URL`. Other notes: `GET /api/v1/ui/config` answers `font_family` as an empty string when none is set (the application then uses the system font). The public-host path prefixes (`/assets/`, `/auth/`, `/api/v1/`, `/branding/`, `/library`, `/doc/`, `/rec/`, `/reviews`, `/datasets`, and the exact `/`, `/signin`, `/search`, `/profile`) are plain prefix matches: `/libraryx` passes the host guard and the application answers 404. **`KH_REVIEW_KEY_FILE` is removed**: it is ignored, and `kh serve` logs "KH_REVIEW_KEY_FILE is no longer used" once when it is still set.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KH_SESSION_KEY_FILE` | none | File with the key that signs the session cookie `__Host-kh_session`, the flow cookie and the CSRF token; at least 32 bytes after stripping (`KH_SESSION_KEY_FILE must hold at least 32 bytes`, exit 2). Setting it turns the application on. A file of its own, never the panel's key. |
+| `KH_SESSION_KEY_FILE` | none | File with the key that signs the session cookie `__Host-kh_session`, the read page cookie, the flow cookie and the CSRF token; at least 32 bytes after stripping (`KH_SESSION_KEY_FILE must hold at least 32 bytes`, exit 2). Required when `KH_WEB_APP` or `KH_READ_PAGE` is true; it does not turn anything on by itself. A file of its own, never the panel's key. |
 | `KH_SESSION_MINUTES` | `480` | 15 to 720: lifetime of the session cookie. |
 | `KH_REVIEW_SESSION_MINUTES` | `60` | 5 to 60: how old a sign-in may be for a review decision; older answers 401 `reauth` and the application signs the person in again. It is also the lifetime of the read page session (`__Host-kh_read`). |
 | `KH_ADMIN_URL` | none | `https://host` with no path: the panel's address, only to draw the "Administration" link (the product renders it from `panel.public_url`). |
@@ -306,12 +312,8 @@ people:
   alice: alice@example.com
   bob: bob@example.com
 groups:
-  all:
-    members: [alice, bob]
-    approvers: [alice]
-  mgmt:
-    members: [alice]
-    approvers: [alice]
+  all: {members: [alice, bob], approvers: [alice]}
+  mgmt: {members: [alice], approvers: [alice]}
 labels:
   product:ember: Ember product
 authority:
@@ -319,20 +321,8 @@ authority:
   reference: {rank: 2, weight: 0.7}
   unverified: {rank: 1, weight: 0.4}
 policies:
-  drive-handbook:
-    group: all
-    kind: document
-    sources: [drive:handbook]
-    authority: reference
-    publish: auto
-    on_update: publish
-  policy-repo:
-    group: mgmt
-    kind: document
-    sources: [git:company-policies]
-    authority: authoritative
-    max_authority: authoritative
-    approvers: mgmt
+  drive-handbook: {group: all, kind: document, sources: [drive:handbook], authority: reference, publish: auto, on_update: publish}
+  policy-repo: {group: mgmt, kind: document, sources: ["git:company-policies"], authority: authoritative, max_authority: authoritative, approvers: mgmt}
 ```
 
 The hub reads `kh.yaml` when `kh serve` starts, and `kh serve` exits with code 75 within `KH_CONFIG_WATCH_SECONDS` plus the debounce after a valid change to any key except `admins` (comments and formatting restart nothing) so that the container restarts it (set `KH_CONFIG_WATCH_SECONDS=0` to restart by hand instead); directory changes need no restart (the snapshot is re-read every `KH_DIRECTORY_VIEW_SECONDS`). `deploy/kh.example.yaml` is the maintained example.
