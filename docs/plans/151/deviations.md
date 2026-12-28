@@ -5,7 +5,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-interfaces
 
-- pending
+- retry: Sent back once: several acceptance scenarios had no test; the worker added them.
 
 ## p2-local-hub
 
