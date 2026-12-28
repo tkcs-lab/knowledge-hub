@@ -41,7 +41,7 @@ export function DocumentPanel({ doc, authorityRank, onClose }: Props) {
           {doc.labels.length > 0 ? (
             <Group gap={4} aria-label="Labels">
               {doc.labels.map((l) => (
-                <Badge key={l} variant="outline" tt="none">
+                <Badge key={l} variant="outline" tt="none" h="auto" styles={{ label: { whiteSpace: "normal", overflowWrap: "anywhere" } }}>
                   {l}
                 </Badge>
               ))}

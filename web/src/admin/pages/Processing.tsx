@@ -49,6 +49,7 @@ export default function Processing() {
         <Text role="alert" c="red">{list.error.message}</Text>
       ) : (
         <DataTable<Row>
+          label="Renditions"
           columns={columns}
           data={list.data?.items ?? []}
           loading={list.isPending}

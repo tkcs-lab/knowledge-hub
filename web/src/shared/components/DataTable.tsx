@@ -1,6 +1,6 @@
 import { Button, Checkbox, Group, Menu, Skeleton, Table, UnstyledButton } from "@mantine/core";
 import { type RowData, columnVisibilityFeature, createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table";
-import { type ReactNode, useMemo, useState } from "react";
+import { type CSSProperties, type ReactNode, useMemo, useState } from "react";
 import StatusPage from "./StatusPage";
 
 export interface DataColumn<T extends RowData> {
@@ -9,6 +9,10 @@ export interface DataColumn<T extends RowData> {
   cell: (row: T) => ReactNode;
   /** The column can be sorted by the server; the header becomes a button. */
   sortable?: boolean;
+  /** Keep header and cells on one line (dates). */
+  nowrap?: boolean;
+  /** The least width in pixels, for a column of running text. */
+  minWidth?: number;
 }
 
 export interface Sort {
@@ -29,8 +33,15 @@ interface Props<T extends RowData> {
   loading?: boolean;
   emptyTitle?: string;
   caption?: string;
+  /** The name of the scrollable region of a table without a caption. */
+  label?: string;
   getRowId?: (row: T) => string;
 }
+
+const cellStyle = (c?: { nowrap?: boolean; minWidth?: number }): CSSProperties => ({
+  whiteSpace: c?.nowrap ? "nowrap" : undefined,
+  minWidth: c?.minWidth,
+});
 
 const features = tableFeatures({ columnVisibilityFeature });
 
@@ -44,6 +55,7 @@ export function DataTable<T extends RowData>({
   loading = false,
   emptyTitle = "Nothing to show.",
   caption,
+  label,
   getRowId,
 }: Props<T>) {
   // The cursors of the pages visited, the current page last; the first page has the cursor null.
@@ -105,53 +117,56 @@ export function DataTable<T extends RowData>({
           </Menu.Dropdown>
         </Menu>
       </Group>
-      <Table aria-busy={loading}>
-        {caption ? <Table.Caption>{caption}</Table.Caption> : null}
-        <Table.Thead>
-          <Table.Tr>
-            {visible.map((col) => {
-              const spec = specs.get(col.id);
-              const active = sort?.id === col.id;
-              return (
-                <Table.Th
-                  key={col.id}
-                  aria-sort={active ? (sort.desc ? "descending" : "ascending") : undefined}
-                >
-                  {spec?.sortable && onSort ? (
-                    <UnstyledButton onClick={() => sortBy(col.id)} fw={700} fz="sm">
-                      {spec.header}
-                      {active ? (sort.desc ? " ↓" : " ↑") : ""}
-                    </UnstyledButton>
-                  ) : (
-                    spec?.header
-                  )}
-                </Table.Th>
-              );
-            })}
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {loading
-            ? Array.from({ length: 5 }, (_, i) => (
-                <Table.Tr key={`skeleton-${i}`} data-testid="skeleton-row">
-                  {visible.map((col) => (
-                    <Table.Td key={col.id}>
-                      <Skeleton height={16} />
-                    </Table.Td>
-                  ))}
-                </Table.Tr>
-              ))
-            : table.getRowModel().rows.map((row) => (
-                <Table.Tr key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <Table.Td key={cell.id}>
-                      <table.FlexRender cell={cell} />
-                    </Table.Td>
-                  ))}
-                </Table.Tr>
-              ))}
-        </Table.Tbody>
-      </Table>
+      <Table.ScrollContainer minWidth={0} type="native" tabIndex={0} role="region" aria-label={caption ?? label ?? "Table"}>
+        <Table aria-busy={loading}>
+          {caption ? <Table.Caption>{caption}</Table.Caption> : null}
+          <Table.Thead>
+            <Table.Tr>
+              {visible.map((col) => {
+                const spec = specs.get(col.id);
+                const active = sort?.id === col.id;
+                return (
+                  <Table.Th
+                    key={col.id}
+                    style={cellStyle(spec)}
+                    aria-sort={active ? (sort.desc ? "descending" : "ascending") : undefined}
+                  >
+                    {spec?.sortable && onSort ? (
+                      <UnstyledButton onClick={() => sortBy(col.id)} fw={700} fz="sm">
+                        {spec.header}
+                        {active ? (sort.desc ? " ↓" : " ↑") : ""}
+                      </UnstyledButton>
+                    ) : (
+                      spec?.header
+                    )}
+                  </Table.Th>
+                );
+              })}
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {loading
+              ? Array.from({ length: 5 }, (_, i) => (
+                  <Table.Tr key={`skeleton-${i}`} data-testid="skeleton-row">
+                    {visible.map((col) => (
+                      <Table.Td key={col.id}>
+                        <Skeleton height={16} />
+                      </Table.Td>
+                    ))}
+                  </Table.Tr>
+                ))
+              : table.getRowModel().rows.map((row) => (
+                  <Table.Tr key={row.id}>
+                    {row.getVisibleCells().map((cell) => (
+                      <Table.Td key={cell.id} style={cellStyle(specs.get(cell.column.id))}>
+                        <table.FlexRender cell={cell} />
+                      </Table.Td>
+                    ))}
+                  </Table.Tr>
+                ))}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
       {!loading && data.length === 0 ? <StatusPage kind="empty" title={emptyTitle} /> : null}
       <Group justify="flex-end" mt="xs">
         <Button variant="default" size="xs" onClick={previous} disabled={cursors.length < 2 || loading}>

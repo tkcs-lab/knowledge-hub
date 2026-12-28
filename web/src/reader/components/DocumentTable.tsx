@@ -62,6 +62,7 @@ export function DocumentTable({ rows, authorityRanks = {}, nextCursor, onCursor,
       {
         id: "title",
         header: "Title",
+        minWidth: 220,
         cell: (d) => (
           <Anchor component="button" type="button" onClick={() => onSelect(d)} ta="left">
             {d.title}
@@ -85,8 +86,8 @@ export function DocumentTable({ rows, authorityRanks = {}, nextCursor, onCursor,
         ? [{ id: "confidentiality", header: "Confidentiality", cell: (d: DocumentRow) => <ConfidentialityBadge localOnly={d.local_only} /> }]
         : []),
       { id: "group", header: "Group", cell: (d) => d.group },
-      { id: "updated", header: "Updated", cell: (d) => d.updated_at.slice(0, 10) },
-      { id: "review_by", header: "Review by", cell: (d) => d.review_by ?? "" },
+      { id: "updated", header: "Updated", nowrap: true, cell: (d) => d.updated_at.slice(0, 10) },
+      { id: "review_by", header: "Review by", nowrap: true, cell: (d) => d.review_by ?? "" },
       { id: "extraction", header: "Extraction", cell: (d) => <ExtractionBadge state={d.extraction} /> },
       { id: "actions", header: "Actions", cell: (d) => <RowMenu doc={d} /> },
     ],

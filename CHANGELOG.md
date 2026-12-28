@@ -4,6 +4,14 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Changed
+
+- The library facets, sources and groups open in the left navigation, under Library, with their counts; the separate panel is gone and the documents use its width (issue #155).
+
+### Fixed
+
+- Badges in the tables show their whole text instead of being cut to "auth…"; a table wider than the page scrolls sideways in its own frame (issue #155).
+
 ## [0.13.0] - 2026-12-28
 
 ### Changed

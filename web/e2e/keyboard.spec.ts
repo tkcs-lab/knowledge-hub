@@ -1,4 +1,4 @@
-import { expect, expectHeading, goInApp, PDF_DOC, tabTo, test } from "./fixtures";
+import { expect, expectHeading, goInApp, openNavigation, PDF_DOC, tabTo, test } from "./fixtures";
 
 // Tab, Shift+Tab, Enter, Space and arrow keys; text entry types into a focused field.
 
@@ -8,15 +8,16 @@ test.describe("journey 1 with the keyboard", () => {
     await goInApp(page, "/library");
     await expectHeading(page, "Library");
 
-    const facets = page.getByRole("navigation", { name: "Library facets" });
-    // The tree has one tab stop (its first item); the arrow keys move inside it.
-    // Focus is on the heading after the route change; the tree is before it.
-    await tabTo(page, facets.getByRole("treeitem").first(), 80, "Shift+Tab");
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
-    await expect(facets.getByRole("treeitem").filter({ hasText: "Topics" })).toBeFocused();
-    await page.keyboard.press("ArrowRight");
-    const hr = facets.getByRole("button", { name: /^hr \(/ });
+    // Focus is on the heading after the route change and the navigation is before it; on a phone focus is on the
+    // button that opened the navigation, and the navigation is after that.
+    await openNavigation(page);
+    const phone = await page.getByRole("button", { name: "Navigation" }).isVisible();
+    const main = page.getByRole("navigation", { name: "Main" });
+    const topics = main.getByRole("button", { name: "Topics" });
+    await tabTo(page, topics, 80, phone ? "Tab" : "Shift+Tab");
+    await page.keyboard.press("Space");
+    await expect(topics).toHaveAttribute("aria-expanded", "true");
+    const hr = main.getByRole("link", { name: /^hr \(/ });
     await tabTo(page, hr);
     await page.keyboard.press("Enter");
     await expectHeading(page, "topic:hr");

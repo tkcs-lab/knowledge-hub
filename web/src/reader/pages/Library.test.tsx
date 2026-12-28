@@ -1,6 +1,6 @@
 import "../../shared/theme/jsdomPolyfills";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -57,11 +57,10 @@ describe("Library", () => {
     await screen.findByText("Document 08 Security");
   });
 
-  it("filters by a facet when its node is clicked", async () => {
-    const requests = renderLibrary();
-    const tree = await screen.findByRole("navigation", { name: "Library facets" });
-    click(within(tree).getByText(/Topics/));
-    click(await within(tree).findByText(/^hr \(/));
+  it("filters by the facet value of the route and has no facet panel of its own", async () => {
+    const requests = renderLibrary("/library/topic:/hr");
+    await screen.findByRole("heading", { level: 1, name: "topic:hr" });
+    expect(screen.queryByRole("navigation", { name: "Library facets" })).toBeNull();
     await waitFor(() => {
       const q = requests.at(-1)?.searchParams;
       expect(q?.get("prefix")).toBe("topic:");
