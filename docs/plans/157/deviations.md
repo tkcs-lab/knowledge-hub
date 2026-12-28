@@ -19,7 +19,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-dataset-delete
 
-- pending
+- retry: Sent back once: the delete report was printed with sorted keys, against the plan key order; fixed with a test.
 
 ## p5-panel-api
 
