@@ -569,8 +569,10 @@ cmd_upgrade() {
     mkdir -m 700 "$H/next.staged"
     # config/ is writable by the panel: tar archives a link as a link, never reads through it (no check-then-use gap)
     [ ! -L "$H/config" ] || die 2 "upgrade: $H/config is a link; refusing it"
+    [ -e "$H/config/kh.yaml" ] || [ -L "$H/config/kh.yaml" ] || die 2 "upgrade: $H/config/kh.yaml is missing; run khctl setup"
     (umask 077 && cp "$H/deployment.yaml.next" "$H/next.staged/deployment.yaml" &&
-      tar -C "$H" -cf - config/kh.yaml | tar -x --no-same-owner -C "$H/next.staged") ||
+      tar -C "$H" --no-recursion -cf "$H/next.staged/kh.tar" config/kh.yaml &&
+      tar -x --no-same-owner -C "$H/next.staged" -f "$H/next.staged/kh.tar" && rm -f "$H/next.staged/kh.tar") ||
       die 1 "upgrade: staging deployment.yaml.next failed"
     $CHOWN -R 0:0 "$H/next.staged"
     [ -f "$H/next.staged/config/kh.yaml" ] && [ ! -L "$H/next.staged/config/kh.yaml" ] ||
@@ -581,8 +583,8 @@ cmd_upgrade() {
   render_to "$H/generated.check"
   RENDER_ROOT=""
   preflight_networks "$H/generated.check" || exit 2
-  if [ "$bridge" = 1 ]; then # the installed release renders the unchanged file, before any service stops
-    (KHCTL_IMAGE="" UPGRADE_IMAGE="ghcr.io/tkcs-lab/knowledge-hub:$cur"; render_try "$H/generated.check") ||
+  if [ "$bridge" = 1 ] || [ -d "$H/next.staged" ]; then # the installed release renders the unchanged file, before any service stops
+    (KHCTL_IMAGE="" UPGRADE_IMAGE="$(version_key "$H/current/VERSIONS.json" hub_image)"; render_try "$H/generated.check") ||
       die 2 "upgrade: the installed release $cur cannot read deployment.yaml; restore it and put the new file in deployment.yaml.next"
   fi
   a="$(version_key "$H/current/VERSIONS.json" postgres_major)"

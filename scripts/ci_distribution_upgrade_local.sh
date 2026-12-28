@@ -82,7 +82,7 @@ echo "== roll back to $SRC"
 khctl_as "$SRC_IMAGE" "$H/khctl" rollback --yes
 [ "$(sudo readlink "$H/current")" = "releases/$SRC" ]
 sudo grep -q "local:" "$H/deployment.yaml"
-! sudo grep -q "local_hub:" "$H/deployment.yaml"
+if sudo grep -q "local_hub:" "$H/deployment.yaml"; then exit 1; fi
 khctl_as "$SRC_IMAGE" "$H/khctl" status --json
 
 khctl_as "$SRC_IMAGE" "$H/khctl" reset --yes

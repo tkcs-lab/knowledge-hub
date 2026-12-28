@@ -636,18 +636,48 @@ def test_symlinked_next_file_is_refused(staged: Env) -> None:
     _no_stop(staged)
 
 
-def test_symlinked_kh_yaml_is_refused(staged: Env) -> None:
+@pytest.mark.parametrize("kind", ["link", "fifo"])
+def test_a_kh_yaml_that_is_not_a_file_is_refused(staged: Env, kind: str) -> None:
     """config/ is panel-writable: root must not copy the target of a planted link into the staged render."""
     cfg = staged.home / "config" / "kh.yaml"
     secret = staged.home / "host-secret.txt"
     secret.write_text("SECRET")
     cfg.unlink()
-    cfg.symlink_to(secret)
+    if kind == "link":
+        cfg.symlink_to(secret)
+    else:
+        os.mkfifo(cfg)
     r = staged.run("upgrade", LATER)
     assert r.returncode == 2
     assert "kh.yaml is not a regular file; refusing it" in r.stderr
     assert (staged.home / "deployment.yaml").read_text() == OLD_FILE
+    assert not (staged.home / "next.staged").exists()
+    assert "SECRET" not in r.stdout + r.stderr
+    assert not any("distribution render" in c for c in staged.calls())  # nothing reached the render input
     _no_stop(staged)
+
+
+def test_a_missing_kh_yaml_says_so(staged: Env) -> None:
+    (staged.home / "config" / "kh.yaml").unlink()
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 2
+    assert "config/kh.yaml is missing; run khctl setup" in r.stderr
+    assert not (staged.home / "next.staged").exists()
+    _no_stop(staged)
+
+
+def test_the_staged_upgrade_from_0_11_0(installed: Env) -> None:
+    env = install_release(installed, "0.11.0", target=LATER)
+    (env.home / "deployment.yaml").write_text(OLD_FILE)
+    (env.home / "deployment.yaml.next").write_text(NEXT_FILE)
+    env.extra["FAKE_RENDER_REJECT"] = f"{REPO}:0.11.0=local_hub {NEW_IMAGE}=local:"
+    r = env.run("upgrade", LATER)
+    assert r.returncode == 0, r.stderr
+    assert (env.home / "deployment.yaml").read_text() == NEXT_FILE
+    assert (env.home / f"deployment.yaml.before-{LATER}").read_text() == OLD_FILE
+    assert not (env.home / "deployment.yaml.next").exists()
+    assert not (env.home / "next.staged").exists()
+    assert os.readlink(env.home / "current") == f"releases/{LATER}"
 
 
 def test_symlinked_config_directory_is_refused(staged: Env) -> None:
