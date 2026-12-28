@@ -4,6 +4,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-28
+
 ### Changed
 
 - BREAKING (plan 151): the `local` block of deployment.yaml is now `local_hub`. Upgrade with `deployment.yaml.next`: copy the file, edit it, export the new release and run `releases/X.Y.Z/khctl upgrade X.Y.Z` from the new release; the installed khctl does not know `deployment.yaml.next`.
