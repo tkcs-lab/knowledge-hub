@@ -87,6 +87,17 @@ _FINISH = """
 UPDATE kh.renditions
    SET state = %s, quality = %s::jsonb, diagnostics = %s::jsonb, artifacts = %s::jsonb, finished_at = now()
  WHERE id = %s
+RETURNING id
+"""
+
+# The document row is locked so a purge (which deletes it) waits for the claim, or the claim sees it gone.
+_LOCK_DOCUMENT = """
+SELECT d.state FROM kh.documents d JOIN kh.document_revisions r ON r.document_id = d.id
+ WHERE r.id = %s AND d.id = %s FOR UPDATE OF d
+"""
+
+_QUEUE_KEY = """
+INSERT INTO kh.object_deletions (kind, value, document_id) VALUES ('key', %s, %s) ON CONFLICT DO NOTHING
 """
 
 
@@ -144,11 +155,31 @@ async def _last_attempt(pool: Any, job_id: int | None) -> bool:
     return row is not None and row[0] >= MAX_ATTEMPTS
 
 
-async def _fail(pool: Any, rendition_id: Any, reason: str, detail: str) -> None:
-    quality = {"reasons": [reason], "metrics": {}}
+async def _finish(
+    pool: Any, doc_id: Any, rendition_id: Any, state: str, quality: Any, diagnostics: Any, artifacts: dict
+) -> bool:
+    """Store the outcome; False when the rendition is gone (deleted while converting).
+
+    The artifacts already written then have no row to name them, so their keys go into the deletion queue in
+    the same transaction.
+    """
     async with pool.connection() as conn, conn.transaction():
-        await conn.execute(_FINISH, ("failed", _dump(quality), _dump({"error": detail}), "{}", rendition_id))
+        cur = await conn.execute(
+            _FINISH, (state, _dump(quality), _dump(diagnostics), _dump(artifacts), rendition_id)
+        )
+        if await cur.fetchone() is not None:
+            return True
+        for ref in artifacts.values():
+            await conn.execute(_QUEUE_KEY, (ref["key"], doc_id))
+    return False
+
+
+async def _fail(pool: Any, doc_id: Any, rendition_id: Any, reason: str, detail: str) -> bool:
+    quality = {"reasons": [reason], "metrics": {}}
+    if not await _finish(pool, doc_id, rendition_id, "failed", quality, {"error": detail}, {}):
+        return False
     METRICS.rendition_final("failed")
+    return True
 
 
 def _artifact_name(name: str, data: bytes, described: bool) -> str:
@@ -212,6 +243,10 @@ async def process_revision(
     config = {**asdict(cfg), "contract": 1, "quality_gate": GATE, "base_hash": base, "attempt": attempt}
 
     async with pool.connection() as conn, conn.transaction():
+        cur = await conn.execute(_LOCK_DOCUMENT, (rev_id, doc_id))
+        locked = await cur.fetchone()
+        if locked is None or locked[0] == "withdrawn":
+            return  # the revision is gone or the document withdrawn: claim nothing
         await conn.execute(_CLAIM_RENDITION, (doc_id, sha256, h, job_id, _dump(info), _dump(config)))
         cur = await conn.execute(_LOCK_RENDITION, (doc_id, sha256, h))
         rendition_id, state, owner = await cur.fetchone()
@@ -245,28 +280,32 @@ async def process_revision(
         )
     except ConverterTimeout as exc:
         METRICS.conversion_seconds(time.monotonic() - started)
-        await _fail(pool, rendition_id, "timeout_total", str(exc)[:200])
+        if not await _fail(pool, doc_id, rendition_id, "timeout_total", str(exc)[:200]):
+            return
         await _ready(pool, rendition_id)
         await _drop_failed_retry(pool, rendition_id, base)
         return
     except ConverterBadEncoding as exc:
         METRICS.conversion_seconds(time.monotonic() - started)
-        await _fail(pool, rendition_id, "invalid_encoding", str(exc)[:200])
+        if not await _fail(pool, doc_id, rendition_id, "invalid_encoding", str(exc)[:200]):
+            return
         await _ready(pool, rendition_id)
         await _drop_failed_retry(pool, rendition_id, base)
         return
     except ConverterRejected as exc:
         METRICS.conversion_seconds(time.monotonic() - started)
-        await _fail(pool, rendition_id, "converter_error", str(exc)[:200])
+        if not await _fail(pool, doc_id, rendition_id, "converter_error", str(exc)[:200]):
+            return
         await _ready(pool, rendition_id)
         await _drop_failed_retry(pool, rendition_id, base)
         return
     except Exception as exc:  # ConverterUnavailable and anything unexpected: the job retries and runs again
         if await _last_attempt(pool, job_id):
             # no retry follows: a failed rendition is what kh reprocess --retry-failed queues again
-            await _fail(pool, rendition_id, "converter_error", f"{type(exc).__name__}: {exc}"[:200])
-            await _ready(pool, rendition_id)
-            await _drop_failed_retry(pool, rendition_id, base)
+            detail = f"{type(exc).__name__}: {exc}"[:200]
+            if await _fail(pool, doc_id, rendition_id, "converter_error", detail):
+                await _ready(pool, rendition_id)
+                await _drop_failed_retry(pool, rendition_id, base)
         else:
             await _requeue(pool, rendition_id)
         raise
@@ -328,10 +367,8 @@ async def process_revision(
                 blobs, key("chunks.json.gz", chunks_gz), chunks_gz, "application/gzip"
             )
     quality["state"] = state_out  # a later restore of this rendition (3.6) needs it
-    async with pool.connection() as conn, conn.transaction():
-        await conn.execute(
-            _FINISH, (state_out, _dump(quality), _dump(diagnostics), _dump(artifacts), rendition_id)
-        )
+    if not await _finish(pool, doc_id, rendition_id, state_out, quality, diagnostics, artifacts):
+        return
     await _ready(pool, rendition_id)
     if state_out == "failed":
         await _drop_failed_retry(pool, rendition_id, base)

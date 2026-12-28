@@ -62,6 +62,7 @@ EXPECTED = {
                    "finished_at"],
     "uploads": ["id", "key_sub", "policy", "audience", "blob_key", "sha256", "size", "content_type",
                 "created_at", "expires_at", "consumed_at", "revision_id"],
+    "object_deletions": ["id", "kind", "value", "document_id", "queued_at", "attempts", "last_error"],
     "audit_events": ["id", "at", "actor_sub", "actor_type", "action", "target", "policy", "detail"],
 }
 
