@@ -37,7 +37,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p9-retirement
 
-- pending
+- worker: Four requirement texts in the merged specs ran over 500 characters after the archive; detail moved into new scenarios in distribution, knowledge-governance and web-ui without changing meaning.
 
 ## Final review
 
