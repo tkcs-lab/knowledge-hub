@@ -13,7 +13,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 ### Added
 
 - The switches `hub.read_page` and `hub.mcp` and the `local_hub` block in deployment.yaml, and the variables `KH_MCP` and `KH_PORTAL_URL`.
-- Confidentiality marks and a confidentiality filter on the library and the document page.
+- Confidentiality marks on home, library, search, document, record, datasets, dataset and both review pages (local instance only), and a confidentiality filter in the library.
 - Status check capabilities: the status check reports which portal capabilities are on.
 
 ## [0.12.4] - 2026-12-27
