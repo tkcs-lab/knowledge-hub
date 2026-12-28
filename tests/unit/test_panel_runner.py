@@ -9,7 +9,14 @@ import pytest
 
 from knowledge_hub.panel import ops, runner
 from knowledge_hub.panel.ops import OpError, validate
-from knowledge_hub.panel.runner import MAX_JOBS, MAX_OUTPUT, ApiBusy, Runner, child_environment
+from knowledge_hub.panel.runner import (
+    MAX_JOBS,
+    MAX_LIFECYCLE_OUTPUT,
+    MAX_OUTPUT,
+    ApiBusy,
+    Runner,
+    child_environment,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -105,8 +112,9 @@ async def test_success_fills_the_job():
     assert job["finished_at"] == "1970-01-01T00:00:00+00:00"
     assert set(job) == {
         "id", "op", "state", "ok", "exit_code", "dry_run", "output",
-        "restart_expected", "started_at", "finished_at",
+        "restart_expected", "started_at", "finished_at", "preview_digest",
     }  # fmt: skip
+    assert job["preview_digest"] is None
 
 
 async def test_submit_returns_at_once_with_a_running_job(killpg):
@@ -371,3 +379,66 @@ async def test_item_move_passes_the_session_email_and_expects_no_restart():
     assert "--by=a@b.test" in cmd
     assert job["ok"] is True
     assert job["restart_expected"] is False
+
+
+# ---- plan 157, 3.5 ----
+
+DOC = "doc:11111111-1111-4111-8111-111111111111"
+DIGEST = "ab" * 32
+
+
+def withdraw(dry_run=True):
+    return validate("documents.withdraw", {"docs": [DOC]}, dry_run, None, None if dry_run else DIGEST)
+
+
+async def test_a_finished_preview_carries_its_digest():
+    out = json.dumps({"digest": DIGEST, "operation": "withdraw", "dry_run": True}).encode() + b"\n"
+    r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc([out])))
+    job = await run_one(r, withdraw())
+    assert job["ok"] is True and job["preview_digest"] == DIGEST
+
+
+async def test_an_apply_and_other_operations_carry_no_digest():
+    out = json.dumps({"digest": DIGEST, "operation": "withdraw", "dry_run": False}).encode() + b"\n"
+    r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc([out]), FakeProc([out])))
+    assert (await run_one(r, withdraw(dry_run=False)))["preview_digest"] is None
+    assert (await run_one(r, label_add(dry_run=True)))["preview_digest"] is None
+
+
+async def test_output_that_does_not_start_with_a_digest_gives_none():
+    refusal = FakeProc([b"documents: unknown document doc:x\n"], code=1)
+    r = Runner(make_ctx(), env={}, spawn=FakeSpawn(refusal))
+    assert (await run_one(r, withdraw()))["preview_digest"] is None
+    bad = b'{"digest": "' + b"A" * 64 + b'"}\n'
+    r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc([bad])))
+    assert (await run_one(r, withdraw()))["preview_digest"] is None
+
+
+async def test_the_apply_gets_confirm_on_its_command_line():
+    spawn = FakeSpawn()
+    r = Runner(make_ctx(), env={}, spawn=spawn)
+    await run_one(r, withdraw(dry_run=False), email="a@b.test")
+    cmd, _ = spawn.calls[0]
+    assert f"--confirm={DIGEST}" in cmd and "--by=a@b.test" in cmd and "--dry-run" not in cmd
+
+
+async def test_lifecycle_output_is_capped_at_the_larger_limit():
+    chunks = [b"x" * 4096 for _ in range(20)]  # 81920 characters
+    r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc(chunks)))
+    job = await run_one(r, withdraw())
+    assert job["output"] == "x" * MAX_LIFECYCLE_OUTPUT
+    assert MAX_LIFECYCLE_OUTPUT == 65536 > MAX_OUTPUT
+    r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc(chunks)))
+    assert len((await run_one(r, label_add()))["output"]) == MAX_OUTPUT
+
+
+async def test_a_forty_item_output_passes_the_old_limit():
+    keys = ("audience", "state", "revisions", "pending", "renditions", "chunks", "blocked_until")
+    items = [
+        {"id": f"doc:{i:08x}-0000-4000-8000-000000000000", **dict.fromkeys(keys, "g" * 63)} for i in range(40)
+    ]
+    text = json.dumps({"digest": DIGEST, "operation": "withdraw", "items": items})
+    assert len(text) > MAX_OUTPUT
+    r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc([text.encode()])))
+    job = await run_one(r, withdraw())
+    assert job["output"] == text and job["preview_digest"] == DIGEST

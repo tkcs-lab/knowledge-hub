@@ -71,8 +71,22 @@ def test_admin_routes_are_unique_and_complete():
         ("POST", "/api/ops"),
         ("GET", "/api/ops/{id}"),
         ("GET", "/api/renditions"),
+        ("GET", "/api/documents"),
         ("GET", "/api/usage"),
     ]:
         assert needed in seen
 
 
+
+
+def test_document_page_and_op_models_of_plan_157():
+    route = next(r for r in ROUTES_ADMIN if r.path == "/api/documents")
+    assert route.answer_model is a.AdminDocumentPage and route.params_model is a.AdminDocumentParams
+    assert a.AdminDocumentParams().limit == 40 and a.AdminDocumentParams().state == "published"
+    with pytest.raises(Exception):  # noqa: B017 (pydantic ValidationError)
+        a.AdminDocumentParams(limit=41)
+    assert a.OpRequest(op="x", args={}).preview_digest is None
+    assert "preview_digest" in a.OpJob.model_fields
+    fields = set(a.AdminDocumentRow.model_fields)
+    assert {"title", "source_ref", "source_url", "local_only", "purged_at"} <= fields
+    assert not {"body", "excerpt", "text"} & set(a.AdminDocumentRow.model_fields)

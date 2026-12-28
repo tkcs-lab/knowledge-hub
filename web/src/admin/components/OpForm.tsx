@@ -128,7 +128,7 @@ export function OpForm({
     busyRef.current = true;
     setPhase({ kind: "busy", text: dryRun ? "Previewing…" : "Applying…" });
     try {
-      const started = await adminApi.POST("/api/ops", { body: { op, args: body, dry_run: dryRun, config_sha256: null } });
+      const started = await adminApi.POST("/api/ops", { body: { op, args: body, dry_run: dryRun, config_sha256: null, preview_digest: null } });
       if (started.data === undefined) throw new Error(errorText(started.error, started.response.status));
       let job: OpJob;
       for (;;) {

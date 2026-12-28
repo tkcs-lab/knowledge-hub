@@ -227,6 +227,7 @@ class OpRequest(Request):
     args: dict[str, Any]  # validated per operation by panel/ops.py
     dry_run: bool = False  # the preview
     config_sha256: str | None = None
+    preview_digest: str | None = None  # digest of the preview; required to apply a lifecycle operation
 
 
 class OpAccepted(Answer):
@@ -249,6 +250,7 @@ class OpJob(Answer):
     restart_expected: bool
     started_at: str
     finished_at: str | None
+    preview_digest: str | None  # the digest a finished dry run of a lifecycle operation printed
 
 
 # --- new reads (3.14) -------------------------------------------------------------------------------------
@@ -281,6 +283,46 @@ class RenditionPage(Answer):
     """``GET /api/renditions``: keyset on ``created_at, id``."""
 
     items: list[RenditionRow]
+    next: str | None
+
+
+class AdminDocumentParams(Request):
+    audience: str | None = None
+    source: str | None = None
+    policy: str | None = None
+    state: Literal["published", "draft", "withdrawn"] = "published"
+    limit: int = Field(40, ge=1, le=40)
+    after: str | None = Field(None, pattern=r"^doc:[0-9a-f-]{36}$")
+
+
+class AdminDocumentRow(Answer):
+    """One document of ``GET /api/documents``; no body or excerpt. Local-only rows mask the three texts."""
+
+    id: str
+    audience: str
+    local_only: bool
+    state: Literal["published", "draft", "withdrawn"]
+    source: str
+    source_ref: str
+    source_url: str
+    title: str
+    policy: str
+    authority: str
+    published_revision: int | None
+    latest_revision: int | None
+    revisions: int
+    pending: int
+    renditions: int
+    superseded_by: str | None
+    updated_at: str | None
+    withdrawn_at: str | None
+    purged_at: str | None
+
+
+class AdminDocumentPage(Answer):
+    """``GET /api/documents``: keyset on ``id``."""
+
+    items: list[AdminDocumentRow]
     next: str | None
 
 

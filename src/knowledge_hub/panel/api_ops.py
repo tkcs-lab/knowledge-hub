@@ -12,7 +12,7 @@ from knowledge_hub.panel.ops import OpError
 from knowledge_hub.panel.pipeline_ops import run_inproc
 from knowledge_hub.panel.runner import ApiBusy, Runner
 
-BODY_KEYS = {"op", "args", "dry_run", "config_sha256"}
+BODY_KEYS = {"op", "args", "dry_run", "config_sha256", "preview_digest"}
 
 
 def _error(status: int, code: str, detail: str = "") -> JSONResponse:
@@ -36,7 +36,8 @@ def build_ops_routes(ctx: PanelContext, runner: Runner | None = None) -> list[Ro
             return _error(400, "bad_args", "op and args are required")
         try:
             valid = ops.validate(
-                body["op"], body["args"], body.get("dry_run", False), body.get("config_sha256")
+                body["op"], body["args"], body.get("dry_run", False), body.get("config_sha256"),
+                body.get("preview_digest"),
             )
         except OpError as exc:
             return _error(400, "bad_args", exc.reason)
