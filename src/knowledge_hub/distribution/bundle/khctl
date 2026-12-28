@@ -569,6 +569,7 @@ cmd_upgrade() {
     mkdir -m 700 "$H/next.staged"
     # config/ is writable by the panel: tar archives a link as a link, never reads through it (no check-then-use gap)
     [ ! -L "$H/config" ] || die 2 "upgrade: $H/config is a link; refusing it"
+    [ -e "$H/config/kh.yaml" ] || [ -L "$H/config/kh.yaml" ] || die 2 "upgrade: $H/config/kh.yaml is missing; run khctl setup"
     (umask 077 && cp "$H/deployment.yaml.next" "$H/next.staged/deployment.yaml" &&
       tar -C "$H" --no-recursion -cf "$H/next.staged/kh.tar" config/kh.yaml &&
       tar -x --no-same-owner -C "$H/next.staged" -f "$H/next.staged/kh.tar" && rm -f "$H/next.staged/kh.tar") ||
