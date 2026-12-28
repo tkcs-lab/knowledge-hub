@@ -13,7 +13,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-upgrade
 
-- pending
+- review: CI script not run against a real 0.12.3 here: no worker or this session ran containers; the pull request CI is its first run.
 
 ## p4-classification-api
 
