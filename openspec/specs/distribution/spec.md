@@ -138,7 +138,7 @@ The system SHALL back up, with the writers stopped, the whole knowledge database
 - **THEN** they are recreated without login and the administrator is told to recreate the logins
 
 ### Requirement: One upgrade procedure
-The system SHALL upgrade to a named newer version by fetching its bundle, checking the configuration with it, taking a backup, switching releases atomically and running setup, and SHALL offer a rollback with that backup; the new release's host command SHALL upgrade 0.11.0 and every 0.12 release, writing the pre-upgrade backup itself where the installed release's own backup refuses dataset rows; it SHALL use a deployment.yaml.next in the install directory as the pending configuration, and SHALL refuse downgrades and a change of the database major version.
+The system SHALL upgrade to a named newer version by fetching its bundle, checking the configuration with it, taking a backup, switching releases atomically and running setup, and SHALL offer a rollback with that backup; the new release's host command SHALL upgrade 0.11.0 and every 0.12 release, SHALL use a deployment.yaml.next as the pending configuration, and SHALL refuse downgrades and a change of the database major version.
 
 #### Scenario: Pending configuration file
 - **WHEN** the install directory holds deployment.yaml.next
