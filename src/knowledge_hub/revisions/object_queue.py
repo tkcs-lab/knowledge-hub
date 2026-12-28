@@ -1,0 +1,89 @@
+"""The object deletion queue (plan 157, 3.1): stored files of deleted revisions and documents.
+
+Database triggers fill ``kh.object_deletions``; ``drain`` deletes the files and keeps what failed for the
+next call, so a failed store call never leaves an orphan behind.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+BATCH = 200
+
+_NEXT = """
+SELECT id, kind, value, document_id FROM kh.object_deletions
+ WHERE id > %s ORDER BY id LIMIT %s
+"""
+
+# Keys of the batch that something still names: a revision, an unconsumed upload, a record or an artifact
+# of a rendition (only the renditions of the entries' documents are read).
+_KEYS_IN_USE = """
+SELECT k FROM unnest(%(keys)s::text[]) AS k
+ WHERE EXISTS (SELECT 1 FROM kh.document_revisions WHERE blob_key = k)
+    OR EXISTS (SELECT 1 FROM kh.uploads WHERE blob_key = k AND consumed_at IS NULL)
+    OR EXISTS (SELECT 1 FROM kh.records WHERE blob_key = k)
+    OR k IN (SELECT jsonb_path_query(r.artifacts, 'strict $.**.key') #>> '{}'
+               FROM kh.renditions r WHERE r.document_id = ANY(%(docs)s::uuid[]))
+"""
+
+_DOCS_WITH_RENDITION = """
+SELECT DISTINCT document_id FROM kh.renditions WHERE document_id = ANY(%s::uuid[])
+"""
+
+_DROP = "DELETE FROM kh.object_deletions WHERE id = ANY(%s::bigint[])"
+
+_FAIL = "UPDATE kh.object_deletions SET attempts = attempts + 1, last_error = %s WHERE id = %s"
+
+
+@dataclass(frozen=True)
+class DrainResult:
+    deleted: int
+    failed: int
+
+
+async def drain(pool: Any, blobs: Any) -> DrainResult:
+    """Work through the queue once; an entry that fails stays queued with ``attempts`` and ``last_error``."""
+    deleted = failed = 0
+    last_id = 0
+    while True:
+        async with pool.connection() as conn:
+            cur = await conn.execute(_NEXT, (last_id, BATCH))
+            batch = await cur.fetchall()
+            if not batch:
+                return DrainResult(deleted, failed)
+            last_id = batch[-1][0]
+            keys = [v for _, kind, v, _ in batch if kind == "key"]
+            docs = sorted({str(d) for _, kind, _, d in batch if d is not None})
+            cur = await conn.execute(_KEYS_IN_USE, {"keys": keys, "docs": docs})
+            in_use = {row[0] for row in await cur.fetchall()}
+            cur = await conn.execute(_DOCS_WITH_RENDITION, (docs,))
+            with_rendition = {str(row[0]) for row in await cur.fetchall()}
+        done: list[int] = []
+        for entry_id, kind, value, doc_id in batch:
+            if (kind == "key" and value in in_use) or (kind == "prefix" and str(doc_id) in with_rendition):
+                done.append(entry_id)  # still referenced: leave the file, drop the entry
+                continue
+            try:
+                if kind == "key":
+                    await blobs.delete(value)
+                else:
+                    for key in await blobs.list_keys(value):
+                        await blobs.delete(key)
+            except Exception as exc:
+                failed += 1
+                async with pool.connection() as conn, conn.transaction():
+                    await conn.execute(_FAIL, (type(exc).__name__, entry_id))
+            else:
+                deleted += 1
+                done.append(entry_id)
+        if done:
+            async with pool.connection() as conn, conn.transaction():
+                await conn.execute(_DROP, (done,))
+
+
+async def pending(pool: Any) -> int:
+    """The number of entries still queued."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM kh.object_deletions")
+        return int((await cur.fetchone())[0])
