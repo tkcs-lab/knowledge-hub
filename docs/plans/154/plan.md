@@ -48,7 +48,7 @@ Before and after on the 15-page file of section 3.7, one run each on a 4-core co
 | Largest chunk (characters) | 1,428 | 1,131 | 1,439 | 1,131 |
 | Stored Markdown (characters) | 13,208 | 12,662 | 13,252 | 12,706 |
 
-The times differ by less than runs do, so only the sizes are a claim. No page is read by OCR that was not before. The self-test prints the "after" figures on every build.
+This comparison was run before the last review fixes, on the file without the introduction of page 9; section 3.7 has the figures of the final code. The times differ by less than runs do, so only the sizes are a claim. No page is read by OCR that was not before. The self-test prints the "after" figures on every build.
 
 `src/kh_convert/describe.py:392` exports the Markdown a second time when pictures are described, so any change of the export must reach it too. The contract is strict (`src/knowledge_hub/processing/contract.py:19`): the hub must know a field before the converter sends it.
 
@@ -639,7 +639,7 @@ Changes in existing files:
 
 - `chunks.py`: import `from kh_convert import table_chunks` and `from kh_convert.tables import View`. `make_chunker(artifacts_path, max_tokens, views: dict[str, View] | None = None)` ends with `return table_chunks.make_chunker(tokenizer, views or {})` and no longer imports `HybridChunker`. `chunk_document(document, artifacts_path, max_tokens, views: dict[str, View] | None = None)` passes `views` on. `map_chunk` passes `text`, `embed_text` and every heading through `tables.escape_tags`; `chunks.py` imports `tables` too.
 - `worker.py`, in `convert`: replace `markdown = document.export_to_markdown()` by `views = table_chunks.build_views(document, content_type)` and `markdown = table_chunks.export_markdown(document, views)`; pass `views` to `chunk_document` and to `_described` (new last parameter `views: dict[str, Any]`). After the `text_repair` lines: `figures = table_chunks.figures(views, marks)` and, when it is not None, `answer["tables"] = figures`. `marks` is `{}` until 3.4 sets it.
-- `describe.py`: `describe_document` gets the last keyword `export: Callable[[Any], str] = lambda document: document.export_to_markdown()` and uses `export(document)` where it exports today. `_described` passes `export=lambda d: table_chunks.export_markdown(d, views)`.
+- `describe.py`: `describe_document` gets the last keyword `export: Callable[[Any], str] = lambda document: document.export_to_markdown()` and uses `export(document)` where it exports today. `_described` passes `export=lambda d: table_chunks.export_markdown(d, views)`. `_ai_chunk` passes its `embed_text` and headings through `tables.escape_tags` too, so a section holds native and picture chunks alike.
 - `__init__.py`: version `0.4.0`.
 
 The heading rows of a table are the ones Docling's Markdown uses (`_count_header_rows`), which can be none; marks and group rows then land in the right row. `HOOKS` and that function are the private Docling names in use. docling-core is pinned; the self-test fails when one is gone, and its row checks fail when one is no longer called.
@@ -1323,7 +1323,7 @@ def check_tables(artifacts: Path) -> str | None:
 
 CI job `convert-image` already runs the self-test on both architectures for every pull request, so no workflow changes.
 
-Run on the code above in the released converter image (2026-12-28): `selftest: ok`, every other check of the self-test included. The table file printed 20 chunks of 9,362 characters as text and 9,348 as a scan, with a peak of 2,020 MB each and 75 and 91 seconds.
+Run in the released converter image on the code of this section (2026-12-28): `selftest: ok`, every other check of the self-test included. The table file printed 20 chunks of 9,393 characters as text and 9,379 as a scan, with peaks of 2,001 and 2,087 MB and 77 and 80 seconds. The one line for picture chunks in 3.3 is not part of this run.
 
 ### 3.8 Specs
 
@@ -1517,7 +1517,7 @@ phases:
       1. Write src/kh_convert/table_chunks.py exactly as section 3.3.
       2. Change chunks.py, worker.py, describe.py and __init__.py as the list in section 3.3 says. In worker.py set marks: dict[str, int] = {} right after views. Do not import docling, docling_core or table_chunks' inner classes at module level.
       3. tests/unit/test_kh_convert_table_chunks.py (pytestmark unit, no Docling): with SimpleNamespace items as test_kh_convert_chunks.py makes them, test _view (header_rows is passed in: two heading rows joined with " - ", zero heading rows give empty headings, a merged heading cell taken once, a row_section cell and a full-width cell as group rows, an empty grid) and _follows (true for matching tables; false for another page distance, column count, an item after the table above, an item before the one below, an edge 4% of the page width apart, no prov). Test figures: None for clean views; counts and sorted pages for carried, unclear and empty views and for a view with an unclear mark; ConvertResponse accepts the result.
-      4. test_kh_convert_describe.py: describe_document uses the given export for the Markdown when a picture was described, and does not call it otherwise.
+      4. test_kh_convert_describe.py: describe_document uses the given export for the Markdown when a picture was described, and does not call it otherwise. An AI chunk under a heading "<LOQ values" has the heading "&lt;LOQ values" in headings and embed_text.
       5. test_kh_convert_chunks.py: map_chunk of a chunk whose text is an introduction "Values <LOQ are left blank." above a table with a ">10" cell, with a heading "<LOQ": after normalize_extracted the text, embed_text and heading still hold every word and every cell.
     acceptance:
       - "The cases of steps 3 and 4 pass"
