@@ -63,6 +63,7 @@ function detail(doc: (typeof catalogDocuments)[number], extra: Partial<DocumentD
     lifecycle: doc.stale ? "stale" : "current",
     updated_at: "2026-11-20T10:00:00Z",
     citation: doc.title,
+    local_only: doc.local_only,
     ...extra,
   };
 }

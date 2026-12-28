@@ -19,6 +19,7 @@ export const reviewRows: ReviewRow[] = [
     submitter: "writer@example.com",
     content_type: "text/markdown",
     extraction: null,
+    local_only: false,
   },
   {
     revision: "33333333-3333-4333-8333-333333333333",
@@ -32,6 +33,7 @@ export const reviewRows: ReviewRow[] = [
     submitter: "writer@example.com",
     content_type: "application/pdf",
     extraction: "degraded",
+    local_only: false,
   },
 ];
 

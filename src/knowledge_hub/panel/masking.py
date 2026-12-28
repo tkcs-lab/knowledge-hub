@@ -12,6 +12,7 @@ from typing import Any
 
 from knowledge_hub.config import KhConfig
 from knowledge_hub.panel import stats
+from knowledge_hub.zones import local_only_groups
 
 MASKED = "(local only)"
 
@@ -25,8 +26,8 @@ async def applied_local_groups(pool: Any) -> frozenset[str]:
 
 async def local_groups(pool: Any, config: KhConfig) -> frozenset[str]:
     """Local-only in ``kh.yaml`` or in the database: either one is enough to mask."""
-    marked = {name for name, group in config.groups.items() if group.local_only}
-    return frozenset(marked | await applied_local_groups(pool))
+    async with stats._read(pool) as conn:
+        return await local_only_groups(conn, config)
 
 
 def mask(value: Any, audiences: str | Iterable[str] | None, local: frozenset[str]) -> Any:
