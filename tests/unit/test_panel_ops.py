@@ -291,8 +291,8 @@ def test_dataset_argv_parses_with_the_dataset_parser(op, args, expected):
     assert str(ns.config) == "/etc/kh.yaml"
 
 
-def test_ops_table_has_31_operations():
-    assert len(OPS) == 31
+def test_ops_table_has_34_operations():
+    assert len(OPS) == 34
 
 
 def test_repo_rebuild_is_unknown():
@@ -303,6 +303,7 @@ def test_repo_rebuild_is_unknown():
 
 def test_every_op_has_an_example():
     covered = {e[0] for e in EXAMPLES} | {e[0] for e in INPROC} | {e[0] for e in DATASET_EXAMPLES}
+    covered |= set(LIFECYCLE)  # argv and refusals: test_panel_ops, plan 157 section below
     assert covered == set(OPS)
 
 
@@ -689,3 +690,102 @@ def test_dataset_description_limit():
     validate("dataset.create", {**base, "description": "x" * 200}, False, None)
     with pytest.raises(OpError, match="description is longer than 200 characters"):
         validate("dataset.create", {**base, "description": "x" * 201}, False, None)
+
+
+# ---- plan 157, 3.5: the document operations and dataset delete ----
+
+DOC_A = "doc:" + "a" * 8 + "-aaaa-4aaa-8aaa-" + "a" * 12
+DOC_B = "doc:" + "b" * 8 + "-bbbb-4bbb-8bbb-" + "b" * 12
+DIGEST = "c" * 64
+LIFECYCLE = ("documents.withdraw", "documents.purge", "dataset.delete")
+
+
+def _lifecycle_args(op):
+    return {"dataset": "deals"} if op == "dataset.delete" else {"docs": [DOC_A, DOC_B]}
+
+
+def test_withdraw_preview_argv():
+    v = validate("documents.withdraw", {"docs": [DOC_A, DOC_B]}, True, None)
+    assert argv(v, "/etc/kh.yaml", "a@b.test") == [
+        "document", "withdraw", "--config=/etc/kh.yaml", "--dry-run", "--by=a@b.test", "--", DOC_A, DOC_B,
+    ]
+
+
+def test_purge_apply_argv_has_confirm():
+    v = validate("documents.purge", {"docs": [DOC_A]}, False, None, DIGEST)
+    assert argv(v, "/etc/kh.yaml", "a@b.test") == [
+        "document", "purge", "--config=/etc/kh.yaml", f"--confirm={DIGEST}", "--by=a@b.test", "--", DOC_A,
+    ]
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_dataset_delete_argv(saved):
+    args = {"dataset": "deals", **({"delete_saved_queries": True} if saved else {})}
+    v = validate("dataset.delete", args, False, None, DIGEST)
+    assert argv(v, "/etc/kh.yaml", "a@b.test") == [
+        "dataset", "delete", "--config=/etc/kh.yaml", f"--confirm={DIGEST}",
+        *(["--delete-saved-queries"] if saved else []), "--max-rows=100000", "--by=a@b.test", "--", "deals",
+    ]
+
+
+def test_dataset_delete_preview_keeps_the_row_limit():
+    v = validate("dataset.delete", {"dataset": "deals"}, True, None)
+    out = argv(v, "/c", "a@b.test")
+    assert "--dry-run" in out and "--max-rows=100000" in out
+    assert not any(t.startswith("--confirm") for t in out)
+
+
+@pytest.mark.parametrize("op", LIFECYCLE)
+def test_lifecycle_ops_are_previewable_and_need_the_email(op):
+    assert op in PREVIEWABLE_OPS
+    v = validate(op, _lifecycle_args(op), True, None)
+    with pytest.raises(OpError, match="signed-in email is missing"):
+        argv(v, "/c", None)
+
+
+@pytest.mark.parametrize("op", LIFECYCLE)
+def test_apply_needs_the_digest(op):
+    with pytest.raises(OpError, match="preview_digest is required: preview first"):
+        validate(op, _lifecycle_args(op), False, None)
+    with pytest.raises(OpError, match="preview_digest is required: preview first"):
+        validate(op, _lifecycle_args(op), False, None, None)
+
+
+@pytest.mark.parametrize("bad", ["", "C" * 64, "c" * 63, "c" * 65, 5, ["c" * 64]])
+def test_digest_must_be_64_lower_case_hex(bad):
+    with pytest.raises(OpError, match="preview_digest must be 64 lower case hex digits"):
+        validate("documents.purge", {"docs": [DOC_A]}, False, None, bad)
+
+
+@pytest.mark.parametrize("op", LIFECYCLE)
+def test_a_preview_refuses_a_digest(op):
+    with pytest.raises(OpError, match="preview_digest is not available with a dry run"):
+        validate(op, _lifecycle_args(op), True, None, DIGEST)
+
+
+def test_other_operations_refuse_a_digest():
+    with pytest.raises(OpError, match="preview_digest is not available for this operation"):
+        validate("label.archive", {"name": "old"}, False, None, DIGEST)
+    with pytest.raises(OpError, match="preview_digest is not available for this operation"):
+        validate("documents.reprocess", {"all": True}, True, None, DIGEST)
+    assert validate("label.archive", {"name": "old"}, False, None, None).preview_digest is None
+
+
+@pytest.mark.parametrize(
+    "docs",
+    [[], "doc:x", [DOC_A.upper()], ["doc:123"], [DOC_A, 5], ["rec:" + DOC_A[4:]], [DOC_A] * 41],
+)
+def test_docs_must_be_one_to_forty_document_ids(docs):
+    with pytest.raises(OpError):
+        validate("documents.withdraw", {"docs": docs}, True, None)
+
+
+def test_forty_docs_pass_and_extra_arguments_do_not():
+    ids = [f"doc:{i:08x}-0000-4000-8000-000000000000" for i in range(40)]
+    assert validate("documents.purge", {"docs": ids}, True, None).args["docs"] == ids
+    with pytest.raises(OpError, match="unexpected argument: delete_saved_queries"):
+        validate("documents.purge", {"docs": ids, "delete_saved_queries": True}, True, None)
+    with pytest.raises(OpError, match="value must be true or false"):
+        validate("dataset.delete", {"dataset": "deals", "delete_saved_queries": "yes"}, True, None)
+    with pytest.raises(OpError, match="missing argument: docs"):
+        validate("documents.withdraw", {}, True, None)

@@ -67,6 +67,9 @@ ROUTES_ADMIN: list[ApiRoute] = [
         "GET", "/api/renditions", a.RenditionListParams, None, a.RenditionPage, "Renditions, newest first"
     ),
     ApiRoute("GET", "/api/renditions/{id}", None, None, a.RenditionRow, "One rendition"),
+    ApiRoute(
+        "GET", "/api/documents", a.AdminDocumentParams, None, a.AdminDocumentPage, "Documents with state"
+    ),
     ApiRoute("GET", "/api/keys", None, None, a.KeyList, "API keys (no secrets)"),
     ApiRoute("GET", "/api/audit", a.AuditParams, None, a.AuditPage, "Audit events"),
     ApiRoute("GET", "/api/usage", a.UsageParams, None, a.UsageAnswer, "Usage counts"),

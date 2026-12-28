@@ -5,6 +5,7 @@ import previewableOps from "./previewableOps.json";
 type Health = components["schemas"]["HealthAnswer"];
 type Pipeline = components["schemas"]["PipelineAnswer"];
 type Rendition = components["schemas"]["RenditionRow"];
+type DocumentRow = components["schemas"]["AdminDocumentRow"];
 type KeyRow = components["schemas"]["KeyRow"];
 type OpJob = components["schemas"]["OpJob"];
 type OpRequest = components["schemas"]["OpRequest"];
@@ -30,6 +31,24 @@ export const pipeline: Pipeline = {
     { id: 8, kind: "index_record", attempts: 1, dead: false, last_error: "timeout", created_at: "2026-12-09T11:00:00Z", run_after: "2026-12-10T09:00:00Z" },
   ],
 };
+
+export const documents: DocumentRow[] = [
+  {
+    id: "doc:11111111-1111-4111-8111-111111111111", audience: "sales", local_only: false, state: "published",
+    source: "drive", source_ref: "file-1", source_url: "https://example.test/file-1", title: "Partner price list",
+    policy: "drive", authority: "reference", published_revision: 2, latest_revision: 2, revisions: 2, pending: 0,
+    renditions: 1, superseded_by: null, updated_at: "2026-12-09T09:00:00Z", withdrawn_at: null, purged_at: null,
+  },
+  {
+    id: "doc:22222222-2222-4222-8222-222222222222", audience: "all", local_only: false, state: "published",
+    source: "drive", source_ref: "file-2", source_url: "", title: "Onboarding guide",
+    policy: "drive", authority: "reference", published_revision: 1, latest_revision: 1, revisions: 1, pending: 0,
+    renditions: 1, superseded_by: null, updated_at: "2026-12-08T09:00:00Z", withdrawn_at: null, purged_at: null,
+  },
+];
+
+const PREVIEW_DIGEST = "a".repeat(64);
+const DIGEST_OPS = ["documents.withdraw", "documents.purge", "dataset.delete"];
 
 export const renditions: Rendition[] = [
   {
@@ -67,6 +86,10 @@ export const handlers = [
     const items = state ? renditions.filter((r) => r.state === state) : renditions;
     return HttpResponse.json({ items, next: null });
   }),
+  http.get("*/api/documents", ({ request }) => {
+    const state = new URL(request.url).searchParams.get("state") ?? "published";
+    return HttpResponse.json({ items: documents.filter((d) => d.state === state), next: null });
+  }),
   http.get("*/api/keys", () => HttpResponse.json({ items: keys })),
   http.post("*/api/ops", async ({ request }) => {
     const req = (await request.json()) as OpRequest;
@@ -92,6 +115,7 @@ export const handlers = [
       // A membership change is read at startup: the applied (not the dry) run announces the restart.
       restart_expected: entry.req.op === "member.add" && !entry.req.dry_run,
       output: done ? opOutput(entry.req) : "",
+      preview_digest: done && entry.req.dry_run && DIGEST_OPS.includes(entry.req.op) ? PREVIEW_DIGEST : null,
     };
     return HttpResponse.json(job);
   }),

@@ -1,7 +1,10 @@
 [
   "approver.add",
   "approver.remove",
+  "dataset.delete",
+  "documents.purge",
   "documents.reprocess",
+  "documents.withdraw",
   "group.add",
   "group.archive",
   "group.remove",
