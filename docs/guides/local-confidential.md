@@ -1,6 +1,6 @@
 # Local confidential consumer guide
 
-How to run an isolated Open WebUI that reads local-only knowledge from the private hub address and has no other way out. For the operator of the hub. The design is in [AI consumption](../architecture/ai-consumption.md), "Two trust zones"; the general Open WebUI steps are in the [Open WebUI guide](open-webui.md).
+How to run the local instance, which is the company's one portal, and an isolated Open WebUI that reads local-only knowledge from the private hub address and has no other way out. For the operator of the hub. The design is in [AI consumption](../architecture/ai-consumption.md), "Two trust zones"; the general Open WebUI steps are in the [Open WebUI guide](open-webui.md).
 
 ## What you get
 
@@ -22,7 +22,7 @@ The hub has no Open WebUI specific code. A local model that fails is an error: t
 3. **Start.** `docker compose --env-file env --env-file secrets.env up -d`. Point your private proxy at `127.0.0.1:${WEBUI_PORT}`.
 4. **Check the egress.** `bash check.sh` (see below). Do not continue until it prints `check: ok`.
 5. **Add the MCP server.** In Admin Settings, Integrations, add an MCP (Streamable HTTP) server with URL `https://<HUB_PRIVATE_HOST>/mcp` and authentication "OAuth 2.1 (static)": the `client_id` and `client_secret` of the file. Copy the callback URL Open WebUI shows and, if it differs from the one you registered, create a new client with it and revoke the first. In the same place turn off Direct Connections and user tool servers: direct connections are made by the person's **browser**, outside this network, so the environment setting alone is not enough.
-6. **Move n8n feeds.** Feeds of a local-only group use `http://knowledge-hub-local:8080`; the public `/mcp` refuses them.
+6. **Move n8n feeds.** Feeds of a local-only group use `http://knowledge-hub-local:8080` (its `local_hub.mcp` must stay `true`); the public `/mcp` refuses them.
 7. **Release gate ma4.** Before you mark real groups `local_only`, run the canary test (a synthetic group, the member finds the document in the local Open WebUI and the non-member does not, the public connector finds nothing, stopping Ollama makes the chat fail without sending anything elsewhere, and Ollama's cloud-backed models are off on the Ollama host). `check.sh` again after stopping Ollama.
 
 ## The two zones
@@ -30,25 +30,57 @@ The hub has no Open WebUI specific code. A local model that fails is an error: t
 Nothing changes until a group is marked. Set `groups.<g>.local_only: true` in `kh.yaml` and run `khctl setup`: the mark is written to the database in one transaction (a dataset that would mix local-only and other groups, or a `ref` column pointing from a non-local to a local-only dataset, fails the step and names the dataset). Every hub process has a trust zone, `KH_TRUST_ZONE=public` (default) or `local`, read once at start and never taken from a request:
 
 - The **public** instance gives a caller no local-only group: not in search, `get_doc`, `list_groups`, the browser application, the review queue or the read page. A person who holds only local-only groups cannot sign in or refresh there, and a hub key of such a group answers the same 401 as an unknown key. Postgres removes the groups again (`kh.zone_audiences`, `kh.zone_allows`; a missing zone counts as public), so a code mistake does not leak.
-- The **local** instance (`KH_TRUST_ZONE=local`, `KH_WORKERS=false`, `KH_OAUTH_DCR=false`, scope `kh:read` only) serves a local-only group to its members. It refuses to start unless dynamic registration is off and, outside dev and test, OAuth is configured. Its citations and links use `local.public_url`. It runs no indexing or processing worker: the public process indexes the text of local-only groups too, so a compromise of the public process still exposes everything (one database serves both).
+- The **local** instance (`KH_TRUST_ZONE=local`, `KH_WORKERS=false`, `KH_OAUTH_DCR=false`, scope `kh:read` only) serves a local-only group to its members. It refuses to start unless dynamic registration is off and, outside dev and test, OAuth is configured. Its citations and links use `local_hub.public_url`. It runs no indexing or processing worker: the public process indexes the text of local-only groups too, so a compromise of the public process still exposes everything (one database serves both).
 - Group, label and authority names and descriptions are company-wide: put no secrets in them.
 - Command-line tools (`kh move`, `kh records`, dataset import, `kh eval-search`) run as administrators in the local zone. Every tool audit line names `zone` and `withheld`.
 
-## The `local` block of `deployment.yaml`
+## The local instance is the portal
+
+People use one portal: the local instance (`local_hub`, `knowledge-hub-local`). It serves the browser application, the read page and MCP for the groups its members hold, shared and local-only alike, so approvers review there and see the Administration entry (`KH_ADMIN_URL`, when the panel is enabled with a public URL). The public instance is meant to serve only citation pages and MCP.
+
+```mermaid
+flowchart LR
+    people["People"] -->|"browser application, reviews, library"| local["Local instance (portal)"]
+    claude["Claude"] -->|"MCP endpoint, citation read pages"| pub["Public instance"]
+    owui["Open WebUI (isolated)"] -->|"MCP endpoint"| local
+    local --> db[("PostgreSQL, one database")]
+    pub --> db
+    local --> obj[("Object store")]
+    pub --> obj
+```
+
+**Marks and filter.** On the portal every document, record, dataset, search hit and review shows a gray badge `Shared` or a grape badge `Confidential – local only`, and the library has a filter `Confidentiality` (`All`, `Shared`, `Confidential – local only`; URL parameter `confidentiality`). They appear only when `GET /api/v1/me` answers `zone: local`: on the public instance a person sees no local-only row (Postgres returns none, so that filter gives an empty page) and no badge. The browser makes no access decision; the API fields (`local_only`) are added in the browser API only, and MCP answers do not change.
+
+**Turning the public application off.** Set `hub.web_app: false` and `hub.read_page: true` (and keep `hub.mcp: true`). Then the public instance has no application route: `/`, `/auth/`, `/api/v1/`, `/library` and `/reviews/…` answer 404, so old public review links no longer work (a redirect would publish the private address), an old `/doc/<uuid>` link redirects (307) to the citation page `/read/…`, and Claude's citations keep opening on the public `/read/` pages. The review links that workflow keys get from `sync_document` point to the portal (`KH_PORTAL_URL`, rendered from `local_hub.public_url` when `hub.web_app` is false).
+
+**What stays on the public side.** Citation pages and the MCP endpoint of the public hub; the admin panel (masking local-only text); the workers, the `/ingest/upload` endpoint, `/healthz`, `/readyz` and `/metrics`. Zones, row-level security, separate keys and cookies do not change: a session of one instance is refused by the other. Neither the public citation page nor the panel links to the portal, because that would publish the private host name; the portal address appears only in review links returned to workflow keys. The public container still has the review password file mounted when the application is off; it is unused.
+
+## The `local_hub` block of `deployment.yaml`
 
 ```yaml
-local:
+hub:
+  web_app: false
+  read_page: true      # null or absent: the value of web_app
+  mcp: true
+local_hub:
   enabled: false
   bind_address: 127.0.0.1     # loopback or a private address, never 0.0.0.0
   port: 8082
   public_url: https://kb-local.example.internal
   allowed_hosts: []
   embedding_is_local: false
+  web_app: true               # these three default to true
+  read_page: true
+  mcp: true
 ```
 
-`khctl config check` refuses: `local.enabled` without `hub.oidc`; an unspecified or public `bind_address` (`public_bind` does not relax it); a `port` equal to the hub or panel port; a `public_url` that is not https or whose host equals `hub.public_url` or `panel.public_url`. Rendering refuses a `kh.yaml` with a local-only group when `embedding.mode` is `external` and `local.embedding_is_local` is not `true`, whether or not local is enabled.
+The block was called `local` in earlier releases. The old name is refused, also next to `local_hub`: `local was renamed to local_hub: rename the block; to upgrade, write the new file as deployment.yaml.next and follow "Breaking configuration change" in the runbook`. See the [runbook](runbook.md), "Upgrade", for the steps.
 
-Enabled, it renders `generated/local.env` and the compose service `knowledge-hub-local` (profile `local`, same image, no migrator password), published on `KH_LOCAL_BIND_ADDRESS:KH_LOCAL_PORT`. It needs the secret `kh_local_session_key`, which `khctl setup` and `khctl upgrade` generate; an upgrade of an install without it succeeds, and its loss does not block an upgrade. `khctl status` expects `knowledge-hub-local` only when it is enabled. Setting `local.enabled: false` and running `khctl setup`, `up`, `restart` or `down` removes a running `knowledge-hub-local` container, so it stops serving local-only groups. Put your own TLS reverse proxy on the private network in front of `bind_address:port`, with a certificate for the private name, and register `<public_url>/oauth/callback`, `/auth/callback` and `/read/callback` at the identity provider. Only the consumer host and staff devices may reach that listener.
+`khctl config check` refuses: `local_hub.enabled` without `hub.oidc`; all three switches off; an unspecified or public `bind_address` (`public_bind` does not relax it); a `port` equal to the hub or panel port; a `public_url` that is not https or whose host equals `hub.public_url` or `panel.public_url`. Rendering refuses a `kh.yaml` with a local-only group when `embedding.mode` is `external` and `local_hub.embedding_is_local` is not `true`, whether or not local is enabled. `khctl status` checks (`capabilities`) that each instance runs the interfaces `deployment.yaml` configures, and warns when MCP is off on an enabled instance: **`mcp: false` stops every feed of that instance** (`sync_document`, `ingest_record` and `upsert_rows` go through `/mcp`; `/ingest/upload` stays up).
+
+Enabled, it renders `generated/local.env` and the compose service `knowledge-hub-local` (profile `local`, same image, no migrator password), published on `KH_LOCAL_BIND_ADDRESS:KH_LOCAL_PORT`. It needs the secret `kh_local_session_key`, which `khctl setup` and `khctl upgrade` generate; an upgrade of an install without it succeeds, and its loss does not block an upgrade. `khctl status` expects `knowledge-hub-local` only when it is enabled. Setting `local_hub.enabled: false` and running `khctl setup`, `up`, `restart` or `down` removes a running `knowledge-hub-local` container, so it stops serving local-only groups. Put your own TLS reverse proxy on the private network in front of `bind_address:port`, with a certificate for the private name. Only the consumer host and staff devices may reach that listener.
+
+**Redirect addresses.** Register these at the identity provider (Google: Authorized redirect URIs; Keycloak: Valid redirect URIs): `<hub.public_url>/oauth/callback`, `<hub.public_url>/read/callback`, `<local_hub.public_url>/oauth/callback`, `<local_hub.public_url>/auth/callback` and `<local_hub.public_url>/read/callback`. The portal's sign-in does not work until its three are saved.
 
 ## Registered clients
 
@@ -57,7 +89,7 @@ Only an administrator can register a client of the local instance, with the migr
 ## Feeds, review, BI and embeddings
 
 - **Feeds.** n8n workflows that feed a local-only group use `http://knowledge-hub-local:8080` (the hub key moves to the private address); the public `/mcp` refuses them. A workflow on an external Docker network cannot reach `knowledge-hub-local`, which joins none (open item): run it on the hub's own network or through the private name.
-- **Review.** Approvers of a local-only group review on the local instance's web application. The public queue, proposal view and decision never show a proposal of a local-only group, even to a public approver group, and a proposal whose document group is archived or missing from the configuration is not listed. A policy for a public group cannot name a local-only approver group.
+- **Review.** Approvers of a local-only group review on the portal, the local instance's web application. The public queue, proposal view and decision never show a proposal of a local-only group, even to a public approver group, and a proposal whose document group is archived or missing from the configuration is not listed. A policy for a public group cannot name a local-only approver group.
 - **BI.** A BI login (`kh_bi_*`) of a local-only group reads nothing.
 - **Panel.** The admin panel is public: it masks titles, dataset titles, descriptions, column labels, converter diagnostics, picture fingerprints (`described_images`) and job errors of local-only groups as `(local only)`, and shows counts, ids and settings. The Groups page marks `Local only` and `Not applied yet`. Without a loadable `kh.yaml` it masks every dataset text. Column choices and source names of local-only datasets are masked too, the `source_ref` in the audit detail of a local-only document is masked, and a local-only group is not offered as a dataset audience.
 - **Embeddings.** The HTTP embedding provider never embeds a group marked in `kh.yaml` or in the database (read once when the hub starts); those groups are found by full text there. The local instance never uses the HTTP provider: its searches and similar-item lookups stay on full text, because a chat can carry confidential text into a query. A managed Ollama is trusted.
@@ -73,7 +105,9 @@ Only an administrator can register a client of the local instance, with the migr
 
 ## Upgrade, migration and rollback
 
-The release adds migrations 0026 (zone functions, `kh.document_moves`) and 0027 (registered clients; the old OAuth functions stay for the previous release). An older image started by hand refuses both the key and the new migrations, and refuses a `kh.yaml` that has `local_only`. `khctl rollback` restores the pre-upgrade backup, which has no local-only handling: content ingested as local-only since then is lost with the restore, and what existed before is served publicly again. Take the groups out of `kh.yaml` before an older image starts.
+The release that added local-only groups added migrations 0026 (zone functions, `kh.document_moves`) and 0027 (registered clients; the old OAuth functions stay for the previous release). An older image started by hand refuses both the key and the new migrations, and refuses a `kh.yaml` that has `local_only`. `khctl rollback` restores the pre-upgrade backup, which has no local-only handling: content ingested as local-only since then is lost with the restore, and what existed before is served publicly again. Take the groups out of `kh.yaml` before an older image starts.
+
+The release that renamed `local` to `local_hub` (the portal release) adds no migration. Upgrade with `deployment.yaml.next` as the runbook says; `khctl rollback` restores the old `deployment.yaml` with the archive, because the old release refuses `local_hub`.
 
 ## Settings that are confirmed
 

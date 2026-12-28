@@ -91,7 +91,7 @@ A document is a text with a stable identity in its source: `source` (a name the 
 - `authority` is optional: empty means the policy's default; a value above the policy's `max_authority` is refused with `authority above the policy maximum`.
 - `source_revision` (a commit sha or a modified time) and `source_url` are stored for people to trace the text back; the hub does not read them.
 - `supersedes` and `derived_from` list `doc:` ids in the same group; an id the key cannot read is answered like a missing one.
-- With `upload` (an original, see the next section) `body` stays empty. The answer is `{"id", "revision", "number", "state", "unchanged", "review_url"}` (and `processing: true` for an upload). `state` is `published` or `pending`; `unchanged: true` means the content, metadata and authority equal the published (or newest pending) revision and nothing was stored, so a workflow may send every file on every run. `review_url` is the review page of a pending revision, or empty when nothing waits or the page is off (see the governance guide).
+- With `upload` (an original, see the next section) `body` stays empty. The answer is `{"id", "revision", "number", "state", "unchanged", "review_url"}` (and `processing: true` for an upload). `state` is `published` or `pending`; `unchanged: true` means the content, metadata and authority equal the published (or newest pending) revision and nothing was stored, so a workflow may send every file on every run. `review_url` is the review page of a pending revision: on the instance's own application when it has one, else on the portal (`KH_PORTAL_URL`, set by the product from `local_hub.public_url` when `hub.web_app` is false), or empty when nothing waits or neither is configured (see the governance guide). Only workflow keys get this field, so the portal address never reaches a cloud AI client.
 - Text must be UTF-8 without control characters other than tab and newline, bidirectional controls, HTML comments or tags (`text contains forbidden characters`), and at most `KH_MAX_RECORD_BYTES`.
 - A withdrawn document cannot be synced again (`the document was withdrawn; it cannot be synced again`): use a new `source_ref`.
 
@@ -136,6 +136,8 @@ A policy for this: `kind: document`, `sources: [git:<repo>]`, `publish: approval
 ## Feeding a local-only group
 
 A hub key of a `local_only` group is refused (401) at the public `/mcp`. Point the n8n workflow at the local instance, `http://knowledge-hub-local:8080/mcp` from the hub's own Docker network (or the private name), with the same key. A workflow on an external Docker network cannot reach `knowledge-hub-local`, which joins none: run it on the hub's network or through the private name. A document moved into a local-only group cannot be fed again by the old key's policy; the sync is refused as withdrawn. See [local confidential](local-confidential.md).
+
+**Every feed goes through `/mcp`.** `sync_document`, `ingest_record` and `upsert_rows` are MCP tools, so `hub.mcp: false` (or `local_hub.mcp: false`) stops every feed of that instance, although `/ingest/upload` stays up. `khctl status` warns about it (`capabilities`).
 
 ## Feeding records with `ingest_record`
 

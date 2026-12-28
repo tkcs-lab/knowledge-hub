@@ -133,6 +133,8 @@ backup:
   keep: 7
 ```
 
+This file runs one instance, so the hub serves the web application (`web_app: true`; `read_page` follows it and `mcp` is on by default). With a local instance as the portal, set `hub.web_app: false`, `hub.read_page: true` and add a `local_hub` block, as the [distribution reference](../reference/distribution.md) shows; the block was called `local` in earlier releases.
+
 Worst case at the limits, the product takes the hub 3 GB, PostgreSQL 2 GB, Garage 0.5 GB and the converter 7 GB (only while it converts), 12.5 GB of the 32 GB. These are starting values, not measurements. `resources.ollama_memory` is ignored in external mode. The secret `secrets/kh_oidc_client_secret` must exist before setup.
 
 ## Verify

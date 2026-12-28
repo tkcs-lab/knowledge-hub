@@ -116,7 +116,7 @@ Chunks and their vectors are in the database dump, so no command re-embeds anyth
 
 ## Local-only groups
 
-The HTTP provider never embeds a group marked `local_only` in `kh.yaml`; such groups are found by full text there. The bundle uses Ollama, which is trusted: with `embedding.mode: external`, `khctl` refuses a local-only group unless `local.embedding_is_local: true` states the Ollama host is private. See [local confidential](local-confidential.md).
+The HTTP provider never embeds a group marked `local_only` in `kh.yaml`; such groups are found by full text there. The bundle uses Ollama, which is trusted: with `embedding.mode: external`, `khctl` refuses a local-only group unless `local_hub.embedding_is_local: true` states the Ollama host is private. See [local confidential](local-confidential.md).
 
 ## Plain HTTP on the LAN
 

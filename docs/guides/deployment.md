@@ -7,7 +7,7 @@ Embeddings from your own Ollama are in the [embedding guide](embedding.md), a ho
 
 The release image `ghcr.io/tkcs-lab/knowledge-hub:X.Y.Z` carries the hub and a compose bundle with the host command `khctl`. One product version pins every component:
 
-- `knowledge-hub`: `kh serve`, the HTTP app (MCP, OAuth, the web application with its REST API when `hub.web_app` is on, `/healthz`) and the job worker.
+- `knowledge-hub`: `kh serve`, the HTTP app (MCP and OAuth unless `hub.mcp` is false, the web application with its REST API when `hub.web_app` is on, the citation read page when `hub.read_page` is on, `/healthz`) and the job worker.
 - `knowledge-hub-jobs`: `kh daily --every 86400`, the scheduled maintenance, so you need no timer for it.
 - `knowledge-hub-panel`: `kh panel serve`, the admin panel (`panel.enabled`).
 - `knowledge-hub-directory`: `kh directory sync --every 300`, the only container that holds a directory credential (on when `directory.provider` in `kh.yaml` is not `none`).
@@ -63,7 +63,7 @@ The first `khctl setup` finds no `deployment.yaml` and no `config/kh.yaml`, writ
 
 ## The two configuration files
 
-**`deployment.yaml`** holds host settings: the published address and ports, the public URLs and OIDC settings of the hub and the panel, whether the web application (`hub.web_app`), the metrics endpoint, the panel and the converter are on, resource limits and how many backups to keep. Every key and its default is in [distribution reference](../reference/distribution.md), "deployment.yaml"; `khctl config check` validates it and `config/kh.yaml` together and prints `config: ok`. Unknown keys are refused, so a typo is an error, not a silent default.
+**`deployment.yaml`** holds host settings: the published address and ports, the public URLs and OIDC settings of the hub and the panel, which interfaces each instance serves (the web application `hub.web_app`, the citation pages `hub.read_page` and `hub.mcp`; the same three for `local_hub`), the metrics endpoint, the panel and the converter are on, resource limits and how many backups to keep. Every key and its default is in [distribution reference](../reference/distribution.md), "deployment.yaml"; `khctl config check` validates it and `config/kh.yaml` together and prints `config: ok`. Unknown keys are refused, so a typo is an error, not a silent default.
 
 **`config/kh.yaml`** is the governance file of the [governance guide](governance.md): groups, people, authority categories and policies. Start from `kh.example.yaml` of the release (the same file as `deploy/kh.example.yaml`). The hub restarts itself within `KH_CONFIG_WATCH_SECONDS` after a valid change; the jobs service re-reads it at `khctl restart`.
 
@@ -86,7 +86,7 @@ For an external secret that is not needed, `khctl` creates an empty placeholder 
 
 **Who mounts what.** The PostgreSQL superuser password and the Garage admin token are mounted only into the one-off `kh-init` tool and their own component (PostgreSQL, Garage); the hub and the panel never see them. `kh-init` builds the superuser connection in memory, so no admin DSN file exists. The panel's `kh setup plan` uses the migrator password only.
 
-**The web application is one way on.** `hub.web_app: true` (renamed from `hub.review_page`, which is refused with `hub.review_page was renamed to hub.web_app`) needs `hub.public_url` and `hub.oidc`; it turns on `kh_session_key` and `pg_kh_review` for the hub, and `khctl setup` and `khctl upgrade` generate `secrets/kh_session_key` when it is missing. The old `kh_review_key` is not mounted any more; an existing file stays in `secrets/` and is harmless. Register `<hub.public_url>/auth/callback` at the identity provider by hand (see the [governance guide](governance.md), "Reviewing in the application"). The REST list of documents (`GET /api/v1/documents`) signs its paging cursors with `kh_cursor_key`, which the distribution always mounts into the hub.
+**The interfaces are separate switches.** `hub.web_app: true` (renamed from `hub.review_page`, which is refused with `hub.review_page was renamed to hub.web_app`) needs `hub.public_url` and `hub.oidc`; it turns on `KH_WEB_APP` and mounts `kh_session_key` and `pg_kh_review` into the hub (`hub.read_page: true` alone mounts only `kh_session_key`; `hub.read_page` follows `hub.web_app` when null; the secret is not what turns the application on), and `khctl setup` and `khctl upgrade` generate `secrets/kh_session_key` when it is missing. The old `kh_review_key` is not mounted any more; an existing file stays in `secrets/` and is harmless. Register `<hub.public_url>/auth/callback` at the identity provider by hand (see the [governance guide](governance.md), "Reviewing in the application"). The REST list of documents (`GET /api/v1/documents`) signs its paging cursors with `kh_cursor_key`, which the distribution always mounts into the hub. With `hub.mcp: false` the hub serves no `/mcp` and no OAuth endpoints, and every feed of it stops (`sync_document`, `ingest_record` and `upsert_rows` go through `/mcp`).
 
 **The admin host name.** The panel serves the admin application on `panel.public_url`. Publish it on a separate host name that only your VPN or an allowlist can reach; it must not share the hub's host name, because the public process never holds a key that can mint an administrator session. With the panel enabled the hub also gets `KH_ADMIN_URL` (rendered from `panel.public_url`), only to draw a link to it.
 
@@ -117,7 +117,7 @@ The hub and the panel are published on `hub.bind_address` at `hub.port` (default
 
 The paths that may be reachable from the internet are listed in the [identity runbook](runbook-identity.md), "Public paths". Do not copy that list into a proxy rule set from here.
 
-**Read page.** Citation links (`hub_url`) point to `<KH_PUBLIC_URL>/read/<id>`, so the proxy must also forward the path prefix `/read/` to the hub (the page, `/read/login`, `/read/callback` and its stylesheet), and the identity provider's client for the hub needs the redirect URI `<KH_PUBLIC_URL>/read/callback` next to `<KH_PUBLIC_URL>/auth/callback` (Keycloak: Clients, the hub client, Valid redirect URIs; Google: the OAuth client's Authorized redirect URIs). The page exists only while the web application is on and `KH_READ_PAGE` is not `false`. `/readyz` (readiness, used by the panel's `mcp` health check) stays internal like `/healthz` and `/metrics`: do not forward it; the hub answers 404 for it on the public name.
+**Read page.** Citation links (`hub_url`) point to `<KH_PUBLIC_URL>/read/<id>`, so the proxy must also forward the path prefix `/read/` to the hub (the page, `/read/login`, `/read/callback` and its stylesheet), and the identity provider's client for the hub needs the redirect URI `<KH_PUBLIC_URL>/read/callback` next to `<KH_PUBLIC_URL>/auth/callback` (Keycloak: Clients, the hub client, Valid redirect URIs; Google: the OAuth client's Authorized redirect URIs). The page exists while `hub.read_page` is on (`KH_READ_PAGE`), with or without the web application. `/readyz` (readiness, used by the panel's `mcp` health check) stays internal like `/healthz` and `/metrics`: do not forward it; the hub answers 404 for it on the public name.
 
 ### External networks for the hub
 
@@ -200,7 +200,7 @@ Exit codes: 0 done, 1 finished but the status is not ok (read the lines above it
 
 1. `khctl status` prints one line per check; every line must be `ok` (the `exposure` line is `warn` only when you published on a non-loopback address).
 2. Create the hub keys, `kh key create ... --policy P` for every workflow, as the [governance guide](governance.md) says.
-3. Set up sign-in, the directory and the keys as the [identity runbook](runbook-identity.md) says. For the web application also register `<hub.public_url>/auth/callback` at the identity provider. For the panel see [runbook](runbook.md), "Admin panel".
+3. Set up sign-in, the directory and the keys as the [identity runbook](runbook-identity.md) says. For the web application also register `<hub.public_url>/auth/callback` at the identity provider (on the portal, `<local_hub.public_url>/auth/callback`; the read page needs `/read/callback` on each instance that serves it). For the panel see [runbook](runbook.md), "Admin panel".
 
 ## Status
 
@@ -234,7 +234,7 @@ The search similarity floor is calibrated once after the first setup: see [runbo
 
 ## The local instance
 
-With `local.enabled: true` in `deployment.yaml`, `khctl setup` also starts `knowledge-hub-local`, a second hub in the local trust zone on a private address that serves groups marked `local_only` in `kh.yaml`. It needs `hub.oidc`, its own private name and port, and your own TLS proxy in front. The keys, the checks, the secret `kh_local_session_key` and the rules are in [local confidential](local-confidential.md) and the [distribution reference](../reference/distribution.md).
+With `local_hub.enabled: true` in `deployment.yaml` (the block was called `local` before; renaming it needs `deployment.yaml.next`, see the [runbook](runbook.md), "Upgrade"), `khctl setup` also starts `knowledge-hub-local`, a second hub in the local trust zone on a private address that serves groups marked `local_only` in `kh.yaml`; it is the portal, the one place people use the browser application (`hub.web_app: false` turns the application off on the public hub). It needs `hub.oidc`, its own private name and port, and your own TLS proxy in front. The keys, the checks, the secret `kh_local_session_key` and the rules are in [local confidential](local-confidential.md) and the [distribution reference](../reference/distribution.md).
 
 ## Upgrade
 
