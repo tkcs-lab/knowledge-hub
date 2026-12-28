@@ -87,6 +87,23 @@ def build_review_redirects() -> list[Route]:
     ]
 
 
+async def old_doc_link(request: Request) -> Response:
+    """An instance with the read page but no application: ``/doc/<uuid>`` links that MCP answers gave out
+    lead to the citation page, without a lookup (plan 151, 3.1)."""
+    ident = request.path_params["ident"]
+    try:
+        canonical = str(uuid.UUID(ident)) == ident
+    except ValueError:
+        canonical = False
+    if not canonical:
+        return Response(status_code=404)
+    return RedirectResponse(
+        f"/read/doc:{ident}",
+        status_code=307,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
 def allowed_hosts(settings: Settings) -> list[str]:
     return [h.strip() for h in settings.allowed_hosts.split(",") if h.strip()]
 
@@ -113,6 +130,9 @@ def make_readyz(settings: Settings, deps: Deps):
         checks["blobs"] = "ok" if deps.blobs is not None else "missing"
         checks["embedder"] = "ok" if deps.embedder is not None else "missing"
         checks["oauth"] = "on" if deps.oauth else "off"
+        checks["web"] = "on" if deps.web is not None else "off"
+        checks["read"] = "on" if deps.read is not None else "off"
+        checks["mcp"] = "on" if settings.mcp else "off"
         ready = checks["database"] == "ok"
         body = {
             "status": "ready" if ready else "not_ready",
@@ -158,17 +178,19 @@ def build_app(
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> Any:
     """Root app. The caller opens ``deps.app_pool`` before the first request."""
-    mcp = build_mcp(deps)
-    sdk_app = mcp.streamable_http_app(
-        stateless_http=True,
-        json_response=True,
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=allowed_hosts(settings),
-            allowed_origins=[],
-        ),
-    )
-    mcp_handler = next(r for r in sdk_app.routes if getattr(r, "path", None) == "/mcp").endpoint
+    mcp = mcp_handler = None
+    if settings.mcp:
+        mcp = build_mcp(deps)
+        sdk_app = mcp.streamable_http_app(
+            stateless_http=True,
+            json_response=True,
+            transport_security=TransportSecuritySettings(
+                enable_dns_rebinding_protection=True,
+                allowed_hosts=allowed_hosts(settings),
+                allowed_origins=[],
+            ),
+        )
+        mcp_handler = next(r for r in sdk_app.routes if getattr(r, "path", None) == "/mcp").endpoint
     holder: dict[str, Any] = {}
 
     class McpRoute:
@@ -187,9 +209,10 @@ def build_app(
 
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
-        holder["middleware"] = CallerMiddleware(
-            mcp_handler, deps.bearer, settings, config=deps.config, public_url=settings.public_url
-        )
+        if mcp is not None:
+            holder["middleware"] = CallerMiddleware(
+                mcp_handler, deps.bearer, settings, config=deps.config, public_url=settings.public_url
+            )
         refresher = None
         if deps.membership is not None:
             await deps.membership.refresh()
@@ -197,7 +220,10 @@ def build_app(
         workers = [w for w in (deps.worker, deps.processing_worker) if w is not None]
         tasks = [(w, asyncio.create_task(w.run_forever())) for w in workers]
         try:
-            async with mcp.session_manager.run():
+            if mcp is not None:
+                async with mcp.session_manager.run():
+                    yield
+            else:
                 yield
         finally:
             if refresher is not None:
@@ -214,7 +240,6 @@ def build_app(
                 await asyncio.gather(*(task for _, task in tasks), return_exceptions=True)
 
     routes = [
-        Route("/mcp", endpoint=McpRoute()),
         # internal only: not a public path, and the endpoint checks the Host header itself (plan 111, 3.6),
         # then the method; no methods= here, so a wrong host gets 404 before any 405 shows the route exists
         Route("/ingest/upload", endpoint=UploadEndpoint(settings, deps)),
@@ -223,10 +248,14 @@ def build_app(
     ]
     if settings.metrics_token_file is not None:
         routes.append(Route("/metrics", make_metrics_endpoint(settings, deps), methods=["GET"]))
-    if settings.oauth_enabled and deps.oauth:
+    if settings.mcp:
+        routes = [Route("/mcp", endpoint=McpRoute()), *routes]
+    if settings.mcp and settings.oauth_enabled and deps.oauth:
         routes = [*build_oauth_routes(settings, deps.oauth["provider"], deps.oauth["flow"]), *routes]
     if deps.web is not None:
         routes = [*build_review_redirects(), *build_web_routes(deps.web, deps, settings), *routes]
+    if deps.read is not None and deps.web is None:
+        routes = [Route("/doc/{ident}", old_doc_link, methods=["GET"]), *routes]
     if deps.read is not None:
         # Before the browser application's routes; none of them matches /read/... (no catch-all).
         routes = [*build_read_routes(deps.read, deps), *routes]

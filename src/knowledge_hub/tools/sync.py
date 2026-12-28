@@ -101,15 +101,15 @@ async def _document_policy(call: ToolCall, tool: str):
 
 
 def _review_url(deps: Deps, revision: str, state: str) -> str:
-    """The review page of a revision that waits; empty when nothing waits or the page is off."""
+    """The review page of a revision that waits; empty when nothing waits or no portal is known."""
     settings = deps.settings
     if state != "pending":
         return ""
     if settings.web_enabled and settings.public_url:
         return f"{settings.public_url.rstrip('/')}/reviews/{revision}"
-    if not settings.review_enabled:
-        return ""
-    return f"{settings.public_url.rstrip('/')}/review/{revision}"
+    if settings.portal_url:
+        return f"{settings.portal_url.rstrip('/')}/reviews/{revision}"
+    return ""
 
 
 async def sync_document(

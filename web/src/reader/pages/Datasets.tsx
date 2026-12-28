@@ -5,6 +5,7 @@ import { hubApi } from "../../shared/api/client";
 import { unwrap } from "../../shared/api/errors";
 import { queryKeys, staleTime } from "../../shared/api/queries";
 import StatusPage from "../../shared/components/StatusPage";
+import { ConfidentialityBadge } from "../components/ConfidentialityBadge";
 
 export default function Datasets() {
   const datasets = useQuery({
@@ -43,7 +44,8 @@ export default function Datasets() {
               <Table.Td>
                 <Anchor component={Link} to={`/datasets/${encodeURIComponent(d.name)}`}>
                   {d.title || d.name}
-                </Anchor>
+                </Anchor>{" "}
+                <ConfidentialityBadge localOnly={d.local_only} />
               </Table.Td>
               <Table.Td>{d.description}</Table.Td>
               <Table.Td>

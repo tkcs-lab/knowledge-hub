@@ -49,8 +49,9 @@ def _readyz_app(pool):
 
     from knowledge_hub.app import make_readyz
 
-    deps = SimpleNamespace(app_pool=pool, blobs=object(), embedder=None, oauth=None)
-    return Starlette(routes=[Route("/readyz", make_readyz(None, deps), methods=["GET"])])
+    deps = SimpleNamespace(app_pool=pool, blobs=object(), embedder=None, oauth=None, web=None, read=None)
+    settings = SimpleNamespace(mcp=True)
+    return Starlette(routes=[Route("/readyz", make_readyz(settings, deps), methods=["GET"])])
 
 
 def test_readyz_lists_the_four_checks_when_the_database_answers():
@@ -58,7 +59,10 @@ def test_readyz_lists_the_four_checks_when_the_database_answers():
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ready"
-    assert body["checks"] == {"database": "ok", "blobs": "ok", "embedder": "missing", "oauth": "off"}
+    assert body["checks"] == {
+        "database": "ok", "blobs": "ok", "embedder": "missing", "oauth": "off",
+        "web": "off", "read": "off", "mcp": "on",
+    }
     assert "directory_snapshot_age_seconds" in body
 
 

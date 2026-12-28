@@ -458,6 +458,8 @@ async def _boot(
         session_key = tmp_path / "session.key"
         session_key.write_bytes(secrets.token_bytes(48))
         update["session_key_file"] = session_key
+        update["web_app"] = True
+        update["read_page"] = True
     update.update(extra or {})
     settings = db_settings.model_copy(update=update)
     assert settings.oauth_enabled is oauth

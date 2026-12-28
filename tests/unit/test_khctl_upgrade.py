@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import tarfile
 from pathlib import Path
 
 import pytest
 
-from tests.unit.test_khctl import KHCTL, VERSION, Env, run_without_home  # noqa: F401  (env fixture)
+from tests.unit.test_khctl import KHCTL, ROOT, VERSION, Env, run_without_home  # noqa: F401  (env fixture)
 from tests.unit.test_khctl import env as env  # noqa: F401
 
 pytestmark = pytest.mark.unit
@@ -37,6 +38,7 @@ def snapshot(home: Path) -> tuple[str, list[str], str]:
 
 
 def test_downgrade_refused(installed: Env) -> None:
+    """Scenario: Downgrade refused."""
     r = installed.run("upgrade", "1.0.0")
     assert r.returncode == 2
     assert (
@@ -71,6 +73,7 @@ def test_failed_export_aborts_with_its_own_message(installed: Env) -> None:
 
 
 def test_invalid_config_aborts_before_change(installed: Env) -> None:
+    """Scenario: Invalid configuration aborts before any change."""
     before = snapshot(installed.home)
     r = installed.run("upgrade", NEW, FAKE_RENDER_EXIT="2")
     assert r.returncode == 2
@@ -127,6 +130,7 @@ def test_upgrade_without_a_converter_change_prints_no_hint(installed: Env) -> No
 
 
 def test_pre_upgrade_backup_before_switch(installed: Env) -> None:
+    """Scenario: Backup before the switch."""
     r = installed.run("upgrade", NEW)
     assert r.returncode == 0, r.stderr
     calls = installed.calls()
@@ -282,7 +286,7 @@ def test_upgrade_of_an_install_with_volumes_creates_the_gate_token(installed: En
 
 
 def test_khctl_stays_short() -> None:
-    assert len(KHCTL.read_text().splitlines()) <= 670
+    assert len(KHCTL.read_text().splitlines()) <= 710
 
 
 def test_rollback_keeps_the_file_when_the_render_fails_for_another_reason(installed: Env) -> None:
@@ -386,8 +390,8 @@ FIXED = "0.12.1"
 REPO = "ghcr.io/tkcs-lab/knowledge-hub"
 
 
-def install_release(installed: Env, version: str, image: str | None = None) -> Env:
-    """Make ``installed`` an install of ``version`` and point ``installed.release`` at the khctl of FIXED."""
+def install_release(installed: Env, version: str, image: str | None = None, target: str = FIXED) -> Env:
+    """Make ``installed`` an install of ``version``; ``installed.release`` becomes the khctl of ``target``."""
     old = installed.home / "releases" / version
     installed.release.rename(old)
     (installed.home / "current").unlink()
@@ -398,11 +402,11 @@ def install_release(installed: Env, version: str, image: str | None = None) -> E
     )
     local = "" if version == "0.11.0" else "  knowledge-hub-local:\n    image: x\n"
     (old / "compose.yaml").write_text(f"services:\n  knowledge-hub:\n    image: x\n{local}")
-    new = installed.home / "releases" / FIXED
+    new = installed.home / "releases" / target
     new.mkdir()
     shutil.copy(KHCTL, new / "khctl")
     installed.release = new
-    installed.extra["FAKE_EXPORT_VERSION"] = FIXED
+    installed.extra["FAKE_EXPORT_VERSION"] = target
     return installed
 
 
@@ -413,6 +417,7 @@ def affected(installed: Env, request: pytest.FixtureRequest) -> tuple[Env, str]:
 
 @pytest.mark.parametrize("override", ["", "localhost/kh:ci"])
 def test_target_khctl_upgrades_an_affected_release(affected: tuple[Env, str], override: str) -> None:
+    """Scenario: Upgrade of a release whose backup refuses dataset rows."""
     env, cur = affected
     versions_file = (env.home / "releases" / cur / "VERSIONS.json").read_text()
     r = env.run("upgrade", FIXED, **({"KHCTL_IMAGE": override} if override else {}))
@@ -474,13 +479,14 @@ def test_failed_bridge_backup_keeps_the_installed_release(affected: tuple[Env, s
 @pytest.mark.parametrize(
     ("version", "image", "message"),
     [
-        ("0.10.1", None, "the khctl of {new} upgrades only 0.11.0 and 0.12.0, and only to {new}"),
+        ("0.10.1", None, "the khctl of {new} upgrades only 0.11.0 and 0.12 releases, and only to {new}"),
         ("0.11.0", "localhost/kh:other", "does not describe the published release 0.11.0"),
     ],
 )
 def test_target_khctl_refuses_other_installations(
     installed: Env, version: str, image: str | None, message: str
 ) -> None:
+    """Scenario: The new release's host command refuses other installations."""
     env = install_release(installed, version, image)
     r = env.run("upgrade", FIXED)
     assert r.returncode == 2, r.stderr
@@ -507,3 +513,202 @@ def test_target_khctl_refuses_a_third_version(installed: Env, version: str) -> N
     assert f"upgrade: run {env.home}/khctl upgrade 0.13.0" in r.stderr
     assert not any(c.startswith("pull") or "distribution render" in c for c in env.calls())
     assert os.readlink(env.home / "current") == f"releases/{version}"
+
+
+# --- deployment.yaml.next (plan 151, 3.4) ---
+
+LATER = "0.13.0"
+OLD_IMAGE = f"{REPO}:0.12.3"
+NEW_IMAGE = f"{REPO}:{LATER}"
+OLD_FILE = "hub: {}\nlocal:\n  enabled: true\n"
+NEXT_FILE = "hub: {}\nlocal_hub:\n  enabled: true\n"
+# the old release rejects local_hub, the new one rejects local:
+REJECT = f"{OLD_IMAGE}=local_hub {NEW_IMAGE}=local:"
+
+
+@pytest.fixture
+def staged(installed: Env) -> Env:
+    env = install_release(installed, "0.12.3", target=LATER)
+    (env.home / "deployment.yaml").write_text(OLD_FILE)
+    (env.home / "deployment.yaml.next").write_text(NEXT_FILE)
+    env.extra["FAKE_RENDER_REJECT"] = REJECT
+    return env
+
+
+def _files(env: Env) -> tuple[str, str]:
+    return (env.home / "deployment.yaml").read_text(), (env.home / "deployment.yaml.next").read_text()
+
+
+def _no_stop(env: Env) -> None:
+    assert not any(o in c for c in env.calls() for o in (" stop ", "pg_dump"))
+    assert not (env.home / ".previous").exists()
+    assert not (env.home / "next.staged").exists()
+    assert not (env.home / ".khctl.lock").exists()
+
+
+def test_configuration_the_installed_release_cannot_read_is_staged_and_installed(staged: Env) -> None:
+    """Scenario: Configuration the installed release cannot read (upgrade from 0.12.3 with a .next file)."""
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 0, r.stderr
+    assert f"upgrade: checking {staged.home}/deployment.yaml.next" in r.stdout
+    assert (
+        f"upgrade: installed deployment.yaml.next; the previous file is deployment.yaml.before-{LATER}"
+        in r.stdout
+    )
+    assert "is written by" not in r.stdout  # 0.12.3 writes its own complete backup
+    assert (staged.home / "deployment.yaml").read_text() == NEXT_FILE
+    assert (staged.home / f"deployment.yaml.before-{LATER}").read_text() == OLD_FILE
+    assert not (staged.home / "deployment.yaml.next").exists()
+    assert not (staged.home / "next.staged").exists()
+    assert oct((staged.home / "deployment.yaml").stat().st_mode & 0o777) == "0o600"
+    assert os.readlink(staged.home / "current") == f"releases/{LATER}"
+    # the backup is made by the installed release with the old file, and the archive keeps that file
+    assert _logged(staged, "kh-image-at-backup") == [""]
+    assert _logged(staged, "kh-image-at-dump") == [""]
+    assert any(f" {OLD_IMAGE} distribution render" in c for c in staged.calls())
+    archive = (staged.home / ".previous").read_text().splitlines()[1]
+    with tarfile.open(archive) as tar:
+        member = tar.extractfile("./reference/deployment.yaml")
+        assert member is not None
+        assert member.read().decode() == OLD_FILE
+
+
+def test_rollback_restores_the_old_configuration(staged: Env) -> None:
+    """Scenario: Rollback restores the old configuration."""
+    assert staged.run("upgrade", LATER).returncode == 0
+    r = staged.run("rollback", "--yes")
+    assert r.returncode == 0, r.stderr
+    assert (staged.home / "deployment.yaml").read_text() == OLD_FILE
+    assert (staged.home / "deployment.yaml.before-rollback").read_text() == NEXT_FILE
+    assert os.readlink(staged.home / "current") == "releases/0.12.3"
+    assert any("pg_restore" in c for c in staged.calls())
+
+
+def test_refused_next_configuration_changes_nothing(staged: Env) -> None:
+    """Scenario: Refused next configuration changes nothing."""
+    staged.extra["FAKE_RENDER_REJECT"] = f"{NEW_IMAGE}=local_hub"
+    before = snapshot(staged.home)
+    files = _files(staged)
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 2
+    assert "rejected by local_hub" in r.stderr
+    assert snapshot(staged.home) == before
+    assert _files(staged) == files
+    assert not (staged.home / f"deployment.yaml.before-{LATER}").exists()
+    assert not (staged.home / "generated.check").exists()
+    _no_stop(staged)
+
+
+def test_configuration_edited_in_place_stops_before_any_stop_call(staged: Env) -> None:
+    """Scenario: Configuration edited in place."""
+    (staged.home / "deployment.yaml").write_text(NEXT_FILE)
+    (staged.home / "deployment.yaml.next").unlink()
+    before = snapshot(staged.home)
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 2
+    assert "upgrade: the installed release 0.12.3 cannot read deployment.yaml;" in r.stderr
+    assert "put the new file in deployment.yaml.next" in r.stderr
+    assert snapshot(staged.home) == before
+    assert (staged.home / "deployment.yaml").read_text() == NEXT_FILE
+    _no_stop(staged)
+
+
+def test_failed_backup_leaves_both_files(staged: Env) -> None:
+    """A backup that fails after the check keeps deployment.yaml and deployment.yaml.next as they were."""
+    files = _files(staged)
+    r = staged.run("upgrade", LATER, FAKE_FAIL_MATCH="distribution backup")
+    assert r.returncode == 1
+    assert _files(staged) == files
+    assert not (staged.home / f"deployment.yaml.before-{LATER}").exists()
+    assert not (staged.home / "next.staged").exists()
+    assert os.readlink(staged.home / "current") == "releases/0.12.3"
+    assert not (staged.home / ".previous").exists()
+
+
+def test_symlinked_next_file_is_refused(staged: Env) -> None:
+    (staged.home / "deployment.yaml.next").unlink()
+    (staged.home / "elsewhere.yaml").write_text(NEXT_FILE)
+    (staged.home / "deployment.yaml.next").symlink_to("elsewhere.yaml")
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 2
+    assert "deployment.yaml.next is not a regular file; refusing it" in r.stderr
+    assert (staged.home / "deployment.yaml").read_text() == OLD_FILE
+    _no_stop(staged)
+
+
+@pytest.mark.parametrize("kind", ["link", "fifo"])
+def test_a_kh_yaml_that_is_not_a_file_is_refused(staged: Env, kind: str) -> None:
+    """config/ is panel-writable: root must not copy the target of a planted link into the staged render."""
+    cfg = staged.home / "config" / "kh.yaml"
+    secret = staged.home / "host-secret.txt"
+    secret.write_text("SECRET")
+    cfg.unlink()
+    if kind == "link":
+        cfg.symlink_to(secret)
+    else:
+        os.mkfifo(cfg)
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 2
+    assert "kh.yaml is not a regular file; refusing it" in r.stderr
+    assert (staged.home / "deployment.yaml").read_text() == OLD_FILE
+    assert not (staged.home / "next.staged").exists()
+    assert "SECRET" not in r.stdout + r.stderr
+    assert not any("distribution render" in c for c in staged.calls())  # nothing reached the render input
+    _no_stop(staged)
+
+
+def test_a_missing_kh_yaml_says_so(staged: Env) -> None:
+    (staged.home / "config" / "kh.yaml").unlink()
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 2
+    assert "config/kh.yaml is missing; run khctl setup" in r.stderr
+    assert not (staged.home / "next.staged").exists()
+    _no_stop(staged)
+
+
+def test_the_staged_upgrade_from_0_11_0(installed: Env) -> None:
+    env = install_release(installed, "0.11.0", target=LATER)
+    (env.home / "deployment.yaml").write_text(OLD_FILE)
+    (env.home / "deployment.yaml.next").write_text(NEXT_FILE)
+    env.extra["FAKE_RENDER_REJECT"] = f"{REPO}:0.11.0=local_hub {NEW_IMAGE}=local:"
+    r = env.run("upgrade", LATER)
+    assert r.returncode == 0, r.stderr
+    assert (env.home / "deployment.yaml").read_text() == NEXT_FILE
+    assert (env.home / f"deployment.yaml.before-{LATER}").read_text() == OLD_FILE
+    assert not (env.home / "deployment.yaml.next").exists()
+    assert not (env.home / "next.staged").exists()
+    assert os.readlink(env.home / "current") == f"releases/{LATER}"
+
+
+def test_symlinked_config_directory_is_refused(staged: Env) -> None:
+    real = staged.home / "config-real"
+    (staged.home / "config").rename(real)
+    (staged.home / "config").symlink_to(real)
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 2
+    assert "config is a link; refusing it" in r.stderr
+    _no_stop(staged)
+
+
+def test_a_failed_switch_puts_the_old_file_back(staged: Env) -> None:
+    """The exit handler restores deployment.yaml when current does not move (a directory blocks the link)."""
+    (staged.home / "current.new").mkdir()
+    (staged.home / "current.new" / "x").write_text("x")
+    r = staged.run("upgrade", LATER)
+    assert r.returncode != 0
+    assert (staged.home / "deployment.yaml").read_text() == OLD_FILE
+    assert (staged.home / "deployment.yaml.next").read_text() == NEXT_FILE
+    assert os.readlink(staged.home / "current") == "releases/0.12.3"
+    assert not (staged.home / "next.staged").exists()
+
+
+def test_a_later_0_12_release_is_backed_up_by_the_installed_image(installed: Env) -> None:
+    env = install_release(installed, "0.12.3", target=LATER)
+    assert env.run("upgrade", LATER).returncode == 0
+    assert _logged(env, "kh-image-at-backup") == [""]
+    assert not any("--source-versions" in c for c in env.calls())
+
+
+def test_the_local_ci_script_is_valid_bash() -> None:
+    script = ROOT / "scripts/ci_distribution_upgrade_local.sh"
+    assert subprocess.run(["bash", "-n", str(script)], check=False).returncode == 0

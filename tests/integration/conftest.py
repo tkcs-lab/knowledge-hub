@@ -78,6 +78,8 @@ def web_settings(db_settings, tmp_path):
             "oidc_client_secret_file": secret,
             "oidc_allowed_domains": "example.test",
             "session_key_file": key,
+            "web_app": True,
+            "read_page": True,
             "cursor_key_file": cursor,
             "rate_limit_per_min": 100000,
         }

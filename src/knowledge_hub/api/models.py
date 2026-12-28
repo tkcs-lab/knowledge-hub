@@ -61,6 +61,7 @@ class Me(Answer):
     csrf: str
     datasets: list[str]
     session_expires_at: str
+    zone: Literal["public", "local"]
 
 
 class UiFacetConfig(Answer):
@@ -139,6 +140,7 @@ class DocumentListParams(Request):
     updated_before: str | None = Field(None, description="Date, YYYY-MM-DD")
     q_title: str | None = Field(None, max_length=100)
     sort: DocumentSort = "updated_desc"
+    confidentiality: Literal["shared", "local_only"] | None = None
 
 
 class DocumentRow(Answer):
@@ -160,6 +162,7 @@ class DocumentRow(Answer):
     updated_at: str
     superseded_by: str | None
     url: str | None
+    local_only: bool
 
 
 class DocumentPage(Answer):
@@ -216,6 +219,7 @@ class DocumentDetail(Answer):
     lifecycle: Literal["current", "stale", "superseded", "outdated"]
     updated_at: str
     citation: str
+    local_only: bool
 
 
 class RevisionRow(Answer):
@@ -297,6 +301,7 @@ class SearchHit(Answer):
     published_at: str
     updated_at: str
     citation: str
+    local_only: bool
 
 
 class SearchAnswer(Answer):
@@ -331,6 +336,7 @@ class RecordDetail(Answer):
     authority_rank: int | None
     lifecycle: Literal["current", "stale", "superseded", "outdated"]
     citation: str
+    local_only: bool
 
 
 # --- datasets ----------------------------------------------------------------------------------------
@@ -368,6 +374,7 @@ class DatasetInfo(Answer):
     columns: list[DatasetColumn]
     watermark: str
     last_syncs: list[DatasetSync]
+    local_only: bool
     rows: int | None = None  # only when one dataset is asked for
     rows_capped: bool | None = None  # only when one dataset is asked for
 
@@ -415,6 +422,7 @@ class ReviewRow(Answer):
     submitter: str
     content_type: str
     extraction: Extraction | None
+    local_only: bool
 
 
 class ReviewList(Answer):
@@ -469,6 +477,7 @@ class ReviewDetail(Answer):
     decisions: list[DecisionValue]
     authorities: list[str]
     digest: str
+    local_only: bool
 
 
 class DecisionRequest(Request):

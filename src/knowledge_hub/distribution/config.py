@@ -87,6 +87,8 @@ class HubConfig(BaseModel):
     oauth_redirect_uris: list[str] = []
     oauth_scopes: list[Literal["kh:read", "kh:write"]] = ["kh:read", "kh:write"]
     web_app: bool = False
+    read_page: bool | None = None  # null or absent: the value of web_app
+    mcp: bool = True
     metrics: bool = False
     networks: list[HubNetwork] = Field([], max_length=NETWORKS_MAX)
 
@@ -96,6 +98,10 @@ class HubConfig(BaseModel):
         if isinstance(data, dict) and "review_page" in data:
             raise ValueError("hub.review_page was renamed to hub.web_app")
         return data
+
+    @property
+    def read_page_on(self) -> bool:
+        return self.web_app if self.read_page is None else self.read_page
 
     @field_validator("bind_address")
     @classmethod
@@ -116,6 +122,8 @@ class HubConfig(BaseModel):
         errors = []
         if self.web_app and not (self.public_url and self.oidc):
             errors.append("hub.web_app needs hub.public_url and hub.oidc")
+        if self.read_page and not self.web_app and not (self.public_url and self.oidc):
+            errors.append("hub.read_page needs hub.public_url and hub.oidc")
         errors += _oidc_errors(self.oidc, "hub")
         if "kh:read" not in self.oauth_scopes:
             errors.append("hub.oauth_scopes must include kh:read")
@@ -190,7 +198,7 @@ class PanelConfig(BaseModel):
         return self
 
 
-class LocalConfig(BaseModel):
+class LocalHubConfig(BaseModel):
     model_config = _strict()
     enabled: bool = False
     bind_address: str = "127.0.0.1"
@@ -198,6 +206,9 @@ class LocalConfig(BaseModel):
     public_url: str | None = None
     allowed_hosts: list[str] = []
     embedding_is_local: bool = False
+    web_app: bool = True
+    read_page: bool = True
+    mcp: bool = True
 
     @field_validator("bind_address")
     @classmethod
@@ -205,15 +216,15 @@ class LocalConfig(BaseModel):
         try:
             ip = ipaddress.ip_address(value)
         except ValueError as exc:
-            raise ValueError(f"local.bind_address {value} is not an IPv4 or IPv6 address") from exc
+            raise ValueError(f"local_hub.bind_address {value} is not an IPv4 or IPv6 address") from exc
         if ip.is_unspecified or not (ip.is_loopback or ip.is_private):
-            raise ValueError(f"local.bind_address {value} must be a loopback or private address")
+            raise ValueError(f"local_hub.bind_address {value} must be a loopback or private address")
         return value
 
     @field_validator("public_url")
     @classmethod
     def _url(cls, value: str | None) -> str | None:
-        return _public_url(value, "local")
+        return _public_url(value, "local_hub")
 
 
 class DirectorySettings(BaseModel):
@@ -398,18 +409,31 @@ class BackupConfig(BaseModel):
     keep: int = Field(7, ge=1, le=365)
 
 
+LOCAL_RENAMED = (
+    "local was renamed to local_hub: rename the block; to upgrade, write the new file as "
+    'deployment.yaml.next and follow "Breaking configuration change" in the runbook'
+)
+
+
 class DeploymentConfig(BaseModel):
     model_config = _strict()
     version: Literal[1]
     hub: HubConfig = HubConfig()
     panel: PanelConfig = PanelConfig()
-    local: LocalConfig = LocalConfig()
+    local_hub: LocalHubConfig = LocalHubConfig()
     public_bind: bool = False
     directory: DirectorySettings = DirectorySettings()
     converter: ConverterConfig = ConverterConfig()
     embedding: EmbeddingConfig = EmbeddingConfig()
     resources: ResourcesConfig = ResourcesConfig()
     backup: BackupConfig = BackupConfig()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _renamed(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "local" in data:
+            raise ValueError(LOCAL_RENAMED)
+        return data
 
     @model_validator(mode="after")
     def _loopback(self) -> DeploymentConfig:
@@ -422,23 +446,25 @@ class DeploymentConfig(BaseModel):
 
     @model_validator(mode="after")
     def _local(self) -> DeploymentConfig:
-        local = self.local
+        local = self.local_hub
         if not local.enabled:
             return self
         errors = []
         if self.hub.oidc is None:
-            errors.append("local.enabled needs hub.oidc")
+            errors.append("local_hub.enabled needs hub.oidc")
+        if not (local.web_app or local.read_page or local.mcp):
+            errors.append("local_hub.enabled needs at least one of web_app, read_page and mcp")
         if local.port == self.hub.port:
-            errors.append("local.port must differ from hub.port")
+            errors.append("local_hub.port must differ from hub.port")
         if local.port == self.panel.port:
-            errors.append("local.port must differ from panel.port")
+            errors.append("local_hub.port must differ from panel.port")
         if not local.public_url:
-            errors.append("local.public_url is required with local.enabled")
+            errors.append("local_hub.public_url is required with local_hub.enabled")
         else:
             host = (urlsplit(local.public_url).hostname or "").lower()
             for name, other in (("hub", self.hub.public_url), ("panel", self.panel.public_url)):
                 if other and host == (urlsplit(other).hostname or "").lower():
-                    errors.append(f"local.public_url host must differ from {name}.public_url")
+                    errors.append(f"local_hub.public_url host must differ from {name}.public_url")
         if errors:
             raise ValueError("\n".join(errors))
         return self

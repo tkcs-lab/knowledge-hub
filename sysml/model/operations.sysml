@@ -8,7 +8,7 @@ package Operations {
         doc /* Command line tools that edit the configuration file, provision the database, the governance tables, the blob store and the embedding service, and administer authority, keys, reindexing and the audit trail. */
     }
     part def Distribution {
-        doc /* The product distribution: the compose bundle and the khctl host command shipped in the hub image, the deployment configuration and its rendering, generated internal secrets, the object store bootstrap, full backup and restore, upgrade, the consolidated status and the optional second hub service of the local zone. */
+        doc /* The product distribution: the compose bundle and the khctl host command shipped in the hub image, the deployment configuration and its rendering, generated internal secrets, the object store bootstrap, full backup and restore, upgrade, the consolidated status and the optional second hub service of the local zone, with separate switches per instance for the browser application, the read page and the MCP endpoint. */
     }
 
     part def LocalConsumer {

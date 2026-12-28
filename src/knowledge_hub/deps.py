@@ -165,15 +165,16 @@ async def build_deps(
                 membership=membership,
                 blobs=blobs,
             )
-            if settings.read_enabled:
-                # The read page behind citation links: its own redirect URI and cookies, the same key.
-                read = ReadContext(
-                    settings=settings,
-                    config=config,
-                    signer=Signer(web_key),
-                    upstream=upstream_for("/read/callback"),
-                    membership=membership,
-                )
+        if settings.read_enabled:
+            # The read page behind citation links: its own redirect URI and cookies, the same key.
+            read_key = settings.read_session_key()
+            read = ReadContext(
+                settings=settings,
+                config=config,
+                signer=Signer(read_key),
+                upstream=upstream_for("/read/callback"),
+                membership=membership,
+            )
     resource_url = settings.resource_url if provider is not None else None
     bearer = BearerResolver(
         app_pool, config, provider, membership, resource_url, settings.oauth_scopes_tuple,

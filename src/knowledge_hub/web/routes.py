@@ -70,6 +70,7 @@ def build_web_routes(web: WebContext, deps: Any, settings: Any) -> list[Route]:
             "csrf": csrf_token(web.key, user.iat, user.email),
             "datasets": [d.name for d in datasets],
             "session_expires_at": _iso_utc(user.iat + web.session_ttl),
+            "zone": user.zone,
         }
 
     async def documents(call: ToolCall, request: Request, user: WebUser) -> dict[str, Any]:

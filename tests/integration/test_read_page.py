@@ -185,6 +185,30 @@ async def test_read_page_off_has_no_route(db_settings, fresh_db, seeded_db, tmp_
         await teardown()
 
 
+async def test_read_page_without_the_application(db_settings, fresh_db, seeded_db, tmp_path):
+    """Scenario "Read page without the application" (and "Page without the application"): KH_READ_PAGE on,
+    KH_WEB_APP off, built through ``build_deps``."""
+    s, teardown = await _boot(
+        db_settings, fresh_db, seeded_db, tmp_path, oauth=True, read=True, extra={"web_app": False}
+    )
+    try:
+        assert s.settings.read_enabled and not s.settings.web_enabled
+        assert s.deps.read is not None and s.deps.web is None
+        await s.sync()
+        item = s.doc("all")
+        called = await read_sign_in(s, ALICE, item)
+        assert called.status_code == 200, called.text
+        page = await s.hub.get(f"/read/{item}")
+        assert page.status_code == 200 and "Body all" in page.text
+        for path in ("/", "/library", "/auth/login", "/assets/x", "/api/v1/me", "/api/v1/documents",
+                     "/api/v1/search", "/reviews", f"/reviews/{uuid.uuid4()}"):
+            assert (await s.hub.get(path)).status_code == 404, path
+        old = await s.hub.get(f"/doc/{s.docs['all']}")
+        assert old.status_code == 307 and old.headers["location"] == f"/read/{item}"
+    finally:
+        await teardown()
+
+
 async def test_a_page_read_leaves_one_audit_line(read_stack, caplog):
     s = read_stack
     await signed_in(s)

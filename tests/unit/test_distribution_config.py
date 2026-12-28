@@ -300,7 +300,7 @@ LOCAL_HUB = f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n"
 
 
 def local(body: str, extra: str = LOCAL_HUB) -> str:
-    return f"version: 1\n{extra}local: {{{body}}}\n"
+    return f"version: 1\n{extra}local_hub: {{{body}}}\n"
 
 
 GOOD_LOCAL = "enabled: true, public_url: 'https://kb-local.example.internal'"
@@ -308,60 +308,66 @@ GOOD_LOCAL = "enabled: true, public_url: 'https://kb-local.example.internal'"
 
 def test_local_defaults_off():
     cfg = load_deployment("version: 1\n")
-    assert cfg.local.model_dump() == {
+    assert cfg.local_hub.model_dump() == {
         "enabled": False,
         "bind_address": "127.0.0.1",
         "port": 8082,
         "public_url": None,
         "allowed_hosts": [],
         "embedding_is_local": False,
+        "web_app": True,
+        "read_page": True,
+        "mcp": True,
     }
 
 
 def test_local_enabled_valid_with_private_bind():
     cfg = load_deployment(local(GOOD_LOCAL + ", bind_address: 10.1.2.3"))
-    assert cfg.local.enabled and cfg.local.bind_address == "10.1.2.3"
+    assert cfg.local_hub.enabled and cfg.local_hub.bind_address == "10.1.2.3"
 
 
 def test_local_unknown_key_refused():
-    assert err(local("colour: red")) == ["deployment.yaml: local.colour: Extra inputs are not permitted"]
+    assert err(local("colour: red")) == ["deployment.yaml: local_hub.colour: Extra inputs are not permitted"]
 
 
 def test_local_needs_hub_oidc():
     lines = err(local(GOOD_LOCAL, extra=""))
-    assert "deployment.yaml: local.enabled needs hub.oidc" in lines
+    assert "deployment.yaml: local_hub.enabled needs hub.oidc" in lines
 
 
 @pytest.mark.parametrize("address", ["0.0.0.0", "::", "8.8.8.8", "kb.internal"])
 def test_local_bind_refused(address):
+    """Scenario: Unsafe local settings refused."""
     lines = err(local(f"{GOOD_LOCAL}, bind_address: '{address}'"))
-    assert any(line.startswith("deployment.yaml: local.bind_address") for line in lines)
+    assert any(line.startswith("deployment.yaml: local_hub.bind_address") for line in lines)
 
 
 def test_local_public_bind_does_not_relax_bind():
     text = "public_bind: true\n" + LOCAL_HUB
     lines = err(local(f"{GOOD_LOCAL}, bind_address: 0.0.0.0", text))
-    assert any("local.bind_address" in line for line in lines)
+    assert any("local_hub.bind_address" in line for line in lines)
 
 
 def test_local_port_differs_from_hub_and_panel():
     hub = err(local(f"{GOOD_LOCAL}, port: 8080"))
-    assert "deployment.yaml: local.port must differ from hub.port" in hub
+    assert "deployment.yaml: local_hub.port must differ from hub.port" in hub
     panel = err(local(f"{GOOD_LOCAL}, port: 8081"))
-    assert "deployment.yaml: local.port must differ from panel.port" in panel
+    assert "deployment.yaml: local_hub.port must differ from panel.port" in panel
 
 
 def test_local_public_url_rules():
+    """Scenario: Unsafe local settings refused (the host equals the public one)."""
     assert any(
-        line.startswith("deployment.yaml: local.public_url")
+        line.startswith("deployment.yaml: local_hub.public_url")
         for line in err(local("enabled: true, public_url: 'http://kb.example.internal'"))
     )
-    assert "deployment.yaml: local.public_url is required with local.enabled" in err(local("enabled: true"))
+    required = "deployment.yaml: local_hub.public_url is required with local_hub.enabled"
+    assert required in err(local("enabled: true"))
     same = "enabled: true, public_url: 'https://KH.example.com'"
-    assert "deployment.yaml: local.public_url host must differ from hub.public_url" in err(local(same))
+    assert "deployment.yaml: local_hub.public_url host must differ from hub.public_url" in err(local(same))
     panel_cfg = f"enabled: true, public_url: 'https://kb-local.example.internal', oidc: {OIDC}"
     panel = LOCAL_HUB + f"panel: {{{panel_cfg}}}\n"
-    assert "deployment.yaml: local.public_url host must differ from panel.public_url" in err(
+    assert "deployment.yaml: local_hub.public_url host must differ from panel.public_url" in err(
         local(GOOD_LOCAL, extra=panel)
     )
 
@@ -525,3 +531,71 @@ def test_networks_local_service_name_is_reserved():
     with pytest.raises(DeploymentError) as exc:
         load_deployment("version: 1\n" + _nets("{name: n, aliases: [knowledge-hub-local]}"))
     assert "hub.networks[0].aliases: knowledge-hub-local is reserved" in str(exc.value)
+
+
+def test_read_page_follows_web_app_unless_set():
+    base = f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}"
+    assert not load_deployment("version: 1\n").hub.read_page_on
+    assert load_deployment(f"version: 1\n{base}, web_app: true}}\n").hub.read_page_on
+    assert not load_deployment(f"version: 1\n{base}, web_app: true, read_page: false}}\n").hub.read_page_on
+    assert load_deployment(f"version: 1\n{base}, read_page: true}}\n").hub.read_page_on
+    assert load_deployment("version: 1\nhub: {read_page: null}\n").hub.mcp is True
+
+
+def test_read_page_without_sign_in_settings():
+    """Scenario: Read page without sign-in settings."""
+    assert err("version: 1\nhub: {read_page: true}\n") == [
+        "deployment.yaml: hub.read_page needs hub.public_url and hub.oidc"
+    ]
+    only_url = "version: 1\nhub: {read_page: true, public_url: 'https://kh.example.com'}\n"
+    assert err(only_url) == ["deployment.yaml: hub.read_page needs hub.public_url and hub.oidc"]
+    # the application's own message stays and is not doubled by the page it implies
+    assert err("version: 1\nhub: {web_app: true}\n") == [
+        "deployment.yaml: hub.web_app needs hub.public_url and hub.oidc"
+    ]
+
+
+def test_citation_pages_and_mcp_only_is_valid():
+    """Scenario: Citation pages and MCP only (the configuration side)."""
+    ok = (
+        "version: 1\nhub: {read_page: true, mcp: true, public_url: 'https://kh.example.com', "
+        f"oidc: {OIDC}}}\n"
+    )
+    hub = load_deployment(ok).hub
+    assert (hub.web_app, hub.read_page_on, hub.mcp) == (False, True, True)
+
+
+RENAMED = (
+    "deployment.yaml: local was renamed to local_hub: rename the block; to upgrade, write the new file "
+    'as deployment.yaml.next and follow "Breaking configuration change" in the runbook'
+)
+
+
+def test_old_name_local_is_refused():
+    """Scenario: Old name."""
+    assert err("version: 1\nlocal: {enabled: false}\n") == [RENAMED]
+    assert err("version: 1\nlocal: {}\n") == [RENAMED]
+
+
+def test_both_names_local_and_local_hub_are_refused():
+    """Scenario: Both names."""
+    text = f"version: 1\n{LOCAL_HUB}local: {{enabled: true}}\nlocal_hub: {{{GOOD_LOCAL}}}\n"
+    assert err(text) == [RENAMED]
+
+
+def test_local_hub_needs_one_interface():
+    off = err(local(f"{GOOD_LOCAL}, web_app: false, read_page: false, mcp: false"))
+    assert "deployment.yaml: local_hub.enabled needs at least one of web_app, read_page and mcp" in off
+    for one in ("web_app: true", "read_page: true", "mcp: true"):
+        switches = {"web_app": "false", "read_page": "false", "mcp": "false"}
+        switches[one.split(":")[0]] = "true"
+        body = ", ".join(f"{k}: {v}" for k, v in switches.items())
+        assert load_deployment(local(f"{GOOD_LOCAL}, {body}")).local_hub.enabled
+    # a disabled block is not judged
+    disabled = local("enabled: false, web_app: false, read_page: false, mcp: false")
+    assert not load_deployment(disabled).local_hub.enabled
+
+
+def test_local_hub_messages_name_local_hub_never_local():
+    lines = err(local(f"{GOOD_LOCAL}, port: 8080, bind_address: 0.0.0.0", LOCAL_HUB))
+    assert lines and all("local." not in line for line in lines)

@@ -1,4 +1,4 @@
-import { Anchor, Breadcrumbs, Button, Grid, Group, Menu, MultiSelect, Stack, Switch, TextInput, Title } from "@mantine/core";
+import { Anchor, Breadcrumbs, Button, Grid, Group, Menu, MultiSelect, Select, Stack, Switch, TextInput, Title } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
@@ -7,6 +7,7 @@ import { unwrap } from "../../shared/api/errors";
 import { queryKeys, staleTime } from "../../shared/api/queries";
 import StatusPage from "../../shared/components/StatusPage";
 import { useBranding } from "../../shared/theme/BrandingProvider";
+import { useIsLocalZone } from "../components/ConfidentialityBadge";
 import DocumentPanel from "../components/DocumentPanel";
 import DocumentTable, { type DocumentRow } from "../components/DocumentTable";
 import FacetTree from "../components/FacetTree";
@@ -46,12 +47,18 @@ export const SORTS = [
   { value: "title_desc", label: "Title, Z to A" },
   { value: "review_by_asc", label: "Review by, soonest first" },
 ] as const;
+const CONFIDENTIALITY_OPTIONS = [
+  { value: "all", label: "All" },
+  { value: "shared", label: "Shared" },
+  { value: "local_only", label: "Confidential – local only" },
+];
 type SortValue = (typeof SORTS)[number]["value"];
 
 export default function Library() {
   const splat = useParams()["*"];
   const scope = parseLibraryPath(splat);
   const config = useBranding();
+  const local = useIsLocalZone();
   const [search, setSearch] = useSearchParams();
 
   const authority = search.getAll("authority");
@@ -59,6 +66,7 @@ export default function Library() {
   const superseded = search.get("superseded") === "1";
   const after = search.get("after") ?? "";
   const before = search.get("before") ?? "";
+  const confidentiality = ["shared", "local_only"].includes(search.get("confidentiality") ?? "") ? search.get("confidentiality") : null;
   const qParam = search.get("q") ?? "";
   const sort = (SORTS.find((s) => s.value === search.get("sort"))?.value ?? "updated_desc") as SortValue;
   const selected = search.get("doc");
@@ -97,8 +105,9 @@ export default function Library() {
     if (after) p.updated_after = after;
     if (before) p.updated_before = before;
     if (qParam) p.q_title = qParam;
+    if (local && confidentiality) p.confidentiality = confidentiality;
     return p;
-  }, [splat, sort, authority.join("|"), stale, superseded, after, before, qParam]);
+  }, [splat, sort, authority.join("|"), stale, superseded, after, before, qParam, local, confidentiality]);
   const filterKey = JSON.stringify(params);
   const cursor = paging.key === filterKey ? paging.cursor : null;
 
@@ -168,6 +177,15 @@ export default function Library() {
               }
               clearable
             />
+            {local ? (
+              <Select
+                label="Confidentiality"
+                data={CONFIDENTIALITY_OPTIONS}
+                value={confidentiality ?? "all"}
+                allowDeselect={false}
+                onChange={(v) => update((p) => setOrDelete(p, "confidentiality", v && v !== "all" ? v : ""))}
+              />
+            ) : null}
             <TextInput label="Title" value={q} onChange={(e) => setQ(e.currentTarget.value)} maxLength={100} />
             <TextInput
               label="Updated after"

@@ -102,7 +102,11 @@ async def run_checks(
         except httpx.HTTPError as exc:
             return _check("mcp", "fail", f"{type(exc).__name__}: {str(exc)[:MESSAGE_CHARS]}")
         if resp.status_code == 200:
-            return _check("mcp", "ok")
+            try:
+                off = resp.json()["checks"]["mcp"] == "off"
+            except (ValueError, KeyError, TypeError, AttributeError):
+                off = False
+            return _check("mcp", "ok", "off") if off else _check("mcp", "ok")
         if resp.status_code == 503:
             try:
                 checks = resp.json()["checks"]

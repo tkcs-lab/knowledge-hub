@@ -6,6 +6,7 @@ import { unwrap } from "../../shared/api/errors";
 import { queryKeys, staleTime } from "../../shared/api/queries";
 import AuthorityBadge from "../../shared/components/AuthorityBadge";
 import { useBranding } from "../../shared/theme/BrandingProvider";
+import ConfidentialityBadge from "../components/ConfidentialityBadge";
 import type { DocumentRow } from "../components/DocumentTable";
 
 function useDocuments(params: Record<string, unknown>) {
@@ -33,6 +34,7 @@ function DocumentList({ title, rows, date }: { title: string; rows: DocumentRow[
                   {d.title}
                 </Anchor>
                 <AuthorityBadge name={d.authority} />
+                <ConfidentialityBadge localOnly={d.local_only} />
                 <Text size="sm" c="dimmed">
                   {date(d)}
                 </Text>

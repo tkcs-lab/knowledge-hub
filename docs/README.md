@@ -28,7 +28,7 @@ One row per doc. Open the rows that match your task, nothing else. Plans under `
 
 - [Knowledge hub configuration](reference/configuration.md) - every `KH_*` variable (including `KH_TRUST_ZONE`), every `kh.yaml` key including `ui` and `local_only`, the `kh` commands including `kh api openapi`, and `kh setup`; read when you add or look up a setting.
 - [Changelog archive](reference/changelog-archive.md) - release notes of 0.5.1 and older, moved out of CHANGELOG.md; read when you need the history of an early version.
-- [Distribution reference](reference/distribution.md) - the deployment.yaml keys (including `hub.web_app`, `hub.networks` and `local`), the kh distribution commands, kh daily --every and the khctl commands; read when you configure or operate the self-contained distribution.
+- [Distribution reference](reference/distribution.md) - the deployment.yaml keys (including `hub.web_app`, `hub.networks` and `local_hub`), the kh distribution commands, kh daily --every and the khctl commands; read when you configure or operate the self-contained distribution.
 
 ## Plan hand-offs
 

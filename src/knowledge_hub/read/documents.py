@@ -13,6 +13,7 @@ from knowledge_hub.api.models import DocumentListParams
 from knowledge_hub.links import doc_url
 from knowledge_hub.mcp.errors import KhError, ToolCall
 from knowledge_hub.web.cursor import decode_list_cursor, encode_list_cursor
+from knowledge_hub.zones import local_only_groups
 
 BAD_LABEL = "labels: unknown label"
 BAD_DATE = "{name}: must be a date, YYYY-MM-DD"
@@ -44,6 +45,8 @@ def canonical_filters(params: DocumentListParams) -> str:
         pairs.append(("stale", str(params.stale).lower()))
     if params.include_superseded:
         pairs.append(("include_superseded", "true"))
+    if params.confidentiality:
+        pairs.append(("confidentiality", params.confidentiality))
     return urlencode(sorted(pairs))
 
 
@@ -58,7 +61,9 @@ def _date(name: str, value: str) -> dt.date:
         raise KhError("bad_request", BAD_DATE.format(name=name)) from None
 
 
-def _where(call: ToolCall, params: DocumentListParams) -> tuple[list[str], list[Any]]:
+def _where(
+    call: ToolCall, params: DocumentListParams, local: frozenset[str]
+) -> tuple[list[str], list[Any]]:
     cfg = call.deps.config
     where = ["d.state = 'published'"]
     args: list[Any] = []
@@ -98,6 +103,11 @@ def _where(call: ToolCall, params: DocumentListParams) -> tuple[list[str], list[
         day = _date("updated_before", params.updated_before) + dt.timedelta(days=1)
         where.append("d.updated_at < %s")
         args.append(dt.datetime.combine(day, dt.time(), dt.UTC))
+    if params.confidentiality:
+        # an empty group list makes ``= ANY`` false, so "local_only" gives an empty page and "shared" all rows
+        negate = "" if params.confidentiality == "local_only" else "NOT "
+        where.append(f"{negate}d.audience = ANY(%s)")
+        args.append(sorted(local))
     if params.q_title:
         where.append("(d.title ILIKE %s OR d.source_ref ILIKE %s)")
         args += [_like(params.q_title)] * 2
@@ -157,7 +167,8 @@ async def list_documents(
     """One page of published, readable documents: ``{"items": [DocumentRow], "next_cursor": str | None}``."""
     sort = params.sort
     filters = canonical_filters(params)
-    where, args = _where(call, params)
+    local = await local_only_groups(call.conn, call.deps.config)
+    where, args = _where(call, params, local)
     if params.cursor:
         last, ident = decode_list_cursor(cursor_key, email, sort, filters, params.cursor)
         cond, more = _keyset(sort, last, ident)
@@ -197,6 +208,7 @@ async def list_documents(
                 "updated_at": row["updated_at"].isoformat(),
                 "superseded_by": f"doc:{row['superseded_by']}" if row["superseded_by"] is not None else None,
                 "url": doc_url(call.deps.settings, row["id"]),
+                "local_only": row["audience"] in local,
             }
         )
     next_cursor = None

@@ -334,6 +334,8 @@ export interface components {
             history: boolean;
             /** Last Syncs */
             last_syncs: components["schemas"]["DatasetSync"][];
+            /** Local Only */
+            local_only: boolean;
             /** Name */
             name: string;
             /**
@@ -503,6 +505,8 @@ export interface components {
              * @enum {string}
              */
             lifecycle: "current" | "stale" | "superseded" | "outdated";
+            /** Local Only */
+            local_only: boolean;
             /**
              * Original Sha256
              * @default null
@@ -565,6 +569,11 @@ export interface components {
              * @default []
              */
             authority: string[];
+            /**
+             * Confidentiality
+             * @default null
+             */
+            confidentiality: ("shared" | "local_only") | null;
             /**
              * Cursor
              * @default null
@@ -655,6 +664,8 @@ export interface components {
             id: string;
             /** Labels */
             labels: string[];
+            /** Local Only */
+            local_only: boolean;
             /** Review By */
             review_by: string | null;
             /** Revision */
@@ -769,6 +780,11 @@ export interface components {
             groups: string[];
             /** Session Expires At */
             session_expires_at: string;
+            /**
+             * Zone
+             * @enum {string}
+             */
+            zone: "public" | "local";
         };
         /** MetaRow */
         MetaRow: {
@@ -807,6 +823,8 @@ export interface components {
              * @enum {string}
              */
             lifecycle: "current" | "stale" | "superseded" | "outdated";
+            /** Local Only */
+            local_only: boolean;
             /** Note */
             note: string | null;
             /** Occurred At */
@@ -871,6 +889,8 @@ export interface components {
             extraction: components["schemas"]["ExtractionState"] | null;
             /** Group */
             group: string;
+            /** Local Only */
+            local_only: boolean;
             /** Meta */
             meta: components["schemas"]["MetaRow"][];
             /** Number */
@@ -915,6 +935,8 @@ export interface components {
             extraction: ("passed" | "degraded") | null;
             /** Group */
             group: string;
+            /** Local Only */
+            local_only: boolean;
             /** Number */
             number: number;
             /** Policy */
@@ -1020,6 +1042,8 @@ export interface components {
              * @enum {string}
              */
             lifecycle: "current" | "stale" | "superseded" | "outdated";
+            /** Local Only */
+            local_only: boolean;
             /** Occurred At */
             occurred_at: string;
             /** Outdated */
@@ -1233,6 +1257,7 @@ export interface operations {
                 updated_before?: string | null;
                 q_title?: string | null;
                 sort?: "updated_desc" | "updated_asc" | "title_asc" | "title_desc" | "review_by_asc";
+                confidentiality?: ("shared" | "local_only") | null;
             };
             header?: never;
             path?: never;

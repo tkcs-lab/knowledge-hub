@@ -113,6 +113,7 @@ async def test_items_carry_the_application_link_when_it_is_on(mcp_client, stale_
     secret.write_text("s")
     deps.settings = deps.settings.model_copy(update={
         "public_url": "https://hub.example.test", "oidc_issuer": "https://idp.example.test",
-        "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session})
+        "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session,
+        "web_app": True, "read_page": True})
     docs = (await mcp_client.call(alice_all, "list_stale", {})).data["documents"]
     assert docs[0]["url"] == f"https://hub.example.test/doc/{docs[0]['id'].removeprefix('doc:')}"

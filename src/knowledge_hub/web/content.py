@@ -30,6 +30,7 @@ from knowledge_hub.usage import UsageEvent
 from knowledge_hub.web.guard import error_response
 from knowledge_hub.web.people import WebUser
 from knowledge_hub.web.reads import parse_uuid
+from knowledge_hub.zones import local_only_groups
 
 MAX_CONTENT_BYTES = 1024 * 1024
 DOWNLOAD_BUSY = "too many downloads in progress, try again shortly"
@@ -215,7 +216,11 @@ async def _title(call: ToolCall, key: uuid.UUID, rev: dict[str, Any]) -> str:
 
 
 async def datasets_list(call: ToolCall, request: Request, user: WebUser) -> dict[str, Any]:
-    return await list_datasets(call)
+    answer = await list_datasets(call)
+    local = await local_only_groups(call.conn, call.deps.config)
+    for dataset in answer["datasets"]:
+        dataset["local_only"] = bool(local.intersection(dataset["audiences"]))
+    return answer
 
 
 async def dataset_rows(call: ToolCall, request: Request, user: WebUser) -> dict[str, Any]:

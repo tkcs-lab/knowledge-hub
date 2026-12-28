@@ -146,7 +146,11 @@ The system SHALL, in each `kh daily` run, delete withdrawn documents older than 
 - **THEN** its rows and S3 objects are gone and a record that named it as replacement has an empty replaced_by
 
 ### Requirement: Review page for approvers
-The system SHALL let approvers review in the unified application at `/reviews` (pending revisions of the groups the signed-in person approves) and `/reviews/<revision uuid>` (escaped text and metadata diff, digest, extraction state and decision form), signed in with the application session, re-checking approver rights on every request. The old `/review` and `/review/<revision uuid>` addresses SHALL redirect to the new ones.
+Where the application is on, the system SHALL let approvers review in the unified application at `/reviews` and `/reviews/<revision uuid>`, signed in with the application session, re-checking approver rights on every request. The old `/review` and `/review/<revision uuid>` addresses SHALL redirect to the new ones there; where the application is off, all of these addresses answer 404.
+
+#### Scenario: Review detail content
+- **WHEN** an approver opens /reviews/<revision uuid>
+- **THEN** the page shows the escaped text and metadata diff, the digest, the extraction state and the decision form
 
 #### Scenario: Review page requires sign-in
 - **WHEN** a request without the session cookie opens /reviews
@@ -172,6 +176,10 @@ The system SHALL let approvers review in the unified application at `/reviews` (
 - **WHEN** a decision arrives from another origin, without the session's CSRF token, or with a digest other than the revision's
 - **THEN** the hub refuses it and records no decision
 
+#### Scenario: No review page without the application
+- **WHEN** a browser opens /reviews or /review/<revision uuid> on an instance whose application is off
+- **THEN** the hub answers 404
+
 ### Requirement: Processed revisions publish with a usable rendition
 The system SHALL publish a revision whose content is processed only together with a rendition of its content that passed the quality check or that the approver accepted as degraded, and SHALL record that rendition in the audit event.
 
@@ -182,3 +190,14 @@ The system SHALL publish a revision whose content is processed only together wit
 #### Scenario: Approver accepts a degraded rendition
 - **WHEN** an approver chooses accept degraded for a processed revision whose rendition is degraded
 - **THEN** the revision is published with that rendition and the audit event records the rendition and the accepted quality
+
+### Requirement: Review links lead to a portal that is on
+The system SHALL return with a pending revision a link to its review on the same instance when that instance serves the browser application, else on the portal named by KH_PORTAL_URL, else no link. The portal address SHALL appear in no other answer of the public instance, because only workflow keys submit revisions.
+
+#### Scenario: Public instance without the application
+- **WHEN** a workflow submits a revision that waits for approval to an instance without the application and KH_PORTAL_URL is set
+- **THEN** the review link leads to that revision's review page on the portal
+
+#### Scenario: No portal
+- **WHEN** neither the application nor KH_PORTAL_URL is set
+- **THEN** the review link is empty

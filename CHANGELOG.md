@@ -4,6 +4,18 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Changed
+
+- BREAKING (plan 151): the `local` block of deployment.yaml is now `local_hub`. Upgrade with `deployment.yaml.next`: copy the file, edit it, export the new release and run `releases/X.Y.Z/khctl upgrade X.Y.Z` from the new release; the installed khctl does not know `deployment.yaml.next`.
+- BREAKING: `KH_WEB_APP` must be set together with a session key; the application no longer turns on because the session key is set.
+- BREAKING: `KH_READ_PAGE` defaults to false; the read page is off until you enable it. A deployment without the bundle that sets `KH_WEB_APP=true` but not `KH_READ_PAGE=true` loses the read page, and citation links answer 404; set `KH_READ_PAGE=true` to keep it.
+
+### Added
+
+- The switches `hub.read_page` and `hub.mcp` and the `local_hub` block in deployment.yaml, and the variables `KH_MCP` and `KH_PORTAL_URL`.
+- Confidentiality marks on home, library, search, document, record, datasets, dataset and both review pages (local instance only), and a confidentiality filter in the library.
+- Status check capabilities: `capabilities` compares the web, read and mcp interfaces each instance reports as running (from `/readyz`) with deployment.yaml, fails on a difference or when an instance does not answer, and warns when MCP is off.
+
 ## [0.12.4] - 2026-12-27
 
 ### Fixed

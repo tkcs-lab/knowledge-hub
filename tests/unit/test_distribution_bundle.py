@@ -147,6 +147,7 @@ def test_session_key_replaces_the_review_key():
 
 
 def test_local_service_mounts_no_migrator_password():
+    """Scenario: Local service starts only when enabled (profile local, which local_hub.enabled sets)."""
     services = _compose()["services"]
     hub, local = services["knowledge-hub"], services["knowledge-hub-local"]
     assert local["profiles"] == ["local"]
@@ -181,6 +182,26 @@ def test_deployment_example_loads():
     from knowledge_hub.distribution.config import load_deployment
 
     load_deployment((BUNDLE / "deployment.example.yaml").read_text())
+
+
+def test_deployment_example_names_local_hub_and_the_interface_switches():
+    """The example holds no ``local`` block, active or commented; the commented ``local_hub`` block loads."""
+    from knowledge_hub.distribution.config import load_deployment
+
+    text = (BUNDLE / "deployment.example.yaml").read_text()
+    assert not re.search(r"^#? ?local:", text, re.M)
+    assert "# local_hub:" in text
+    cfg = load_deployment(text)
+    assert (cfg.hub.web_app, cfg.hub.read_page, cfg.hub.mcp) == (False, None, True)
+    block = text[text.index("# local_hub:") : text.index("\npublic_bind:")]
+    uncommented = "\n".join(line.removeprefix("# ").removeprefix("#") for line in block.splitlines())
+    local = yaml.safe_load(uncommented)["local_hub"]
+    assert {k: local[k] for k in ("web_app", "read_page", "mcp")} == {
+        "web_app": True,
+        "read_page": True,
+        "mcp": True,
+    }
+    assert "local_hub.enabled" in (BUNDLE / "compose.yaml").read_text()
 
 
 def test_bundle_is_package_data():

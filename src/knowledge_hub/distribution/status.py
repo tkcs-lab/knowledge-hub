@@ -25,6 +25,8 @@ HTTP_TIMEOUT = 5.0
 MESSAGE_CHARS = 200
 HUB_URL = "http://knowledge-hub:8080"
 PANEL_URL = "http://knowledge-hub-panel:8081"
+LOCAL_URL = "http://knowledge-hub-local:8080"
+INTERFACES = ("web", "read", "mcp")
 CORE_SERVICES = ("postgres", "garage", "knowledge-hub", "knowledge-hub-jobs")
 KH_SERVICES = (
     "knowledge-hub",
@@ -37,6 +39,20 @@ KH_SERVICES = (
 
 Check = dict[str, str]
 CheckFn = Callable[[], Awaitable[Check]]
+
+
+def _interfaces(raw: str | None) -> dict[str, str]:
+    """``web=on,read=off,mcp=on`` (``KH_DISTRIBUTION_INTERFACES``) as a mapping."""
+    out: dict[str, str] = {}
+    for part in (raw or "").split(","):
+        key, _, value = part.partition("=")
+        if key in INTERFACES:
+            out[key] = value
+    return out
+
+
+def _describe(values: Mapping[str, str | None]) -> str:
+    return " ".join(f"{k}={values.get(k) or '?'}" for k in INTERFACES)
 
 
 def _check(id_: str, status: str, detail: str = "") -> Check:
@@ -276,6 +292,44 @@ async def run_status(
             return _check("panel", "ok", "disabled")
         return await _healthz("panel", PANEL_URL)
 
+    async def _running(url: str) -> dict[str, str] | None:
+        """The ``web``, ``read``, ``mcp`` entries of ``/readyz`` (any HTTP status), or ``None``."""
+        try:
+            response = await client.get(f"{url}/readyz")
+            checks = response.json().get("checks")
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+        if not isinstance(checks, dict):
+            return None
+        return {k: str(checks.get(k)) for k in INTERFACES}
+
+    async def capabilities() -> Check:
+        instances = [("hub", HUB_URL, env.get("KH_DISTRIBUTION_INTERFACES"))]
+        if env.get("KH_DISTRIBUTION_LOCAL") == "true":
+            instances.append(("local_hub", LOCAL_URL, env.get("KH_DISTRIBUTION_LOCAL_INTERFACES")))
+        failures: list[str] = []
+        warnings: list[str] = []
+        summary: list[str] = []
+        for name, url, raw in instances:
+            configured = _interfaces(raw)
+            running = await _running(url)
+            if running is None:
+                failures.append(f"{name} does not answer /readyz")
+                continue
+            if running != configured:
+                failures.append(
+                    f"{name} runs {_describe(running)}, configured {_describe(configured)}"
+                )
+                continue
+            if configured.get("mcp") == "off":
+                warnings.append(f"MCP is off on {name}: workflows write through /mcp")
+            summary.append(f"{name}: {_describe(configured)}")
+        if failures:
+            return _check("capabilities", "fail", "; ".join(failures))
+        if warnings:
+            return _check("capabilities", "warn", "; ".join(warnings))
+        return _check("capabilities", "ok", "; ".join(summary))
+
     async def exposure() -> Check:
         if env.get("KH_DISTRIBUTION_PUBLIC_BIND") == "true":
             return _check("exposure", "warn", "ports are published on a non-loopback address")
@@ -292,6 +346,7 @@ async def run_status(
         ("garage", garage_check),
         ("hub", hub),
         ("panel", panel),
+        ("capabilities", capabilities),
         ("exposure", exposure),
     ]
     try:

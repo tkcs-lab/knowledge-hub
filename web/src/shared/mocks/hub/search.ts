@@ -27,6 +27,7 @@ export const records: Record_[] = [
     authority_rank: 1,
     lifecycle: "current",
     citation: "record",
+    local_only: false,
   },
   {
     id: "rec:00000000-0000-4000-9000-000000000002",
@@ -49,6 +50,7 @@ export const records: Record_[] = [
     authority_rank: 1,
     lifecycle: "current",
     citation: "record",
+    local_only: true,
   },
 ];
 
@@ -84,6 +86,7 @@ function documentHit(d: (typeof catalogDocuments)[number], i: number): Hit {
     updated_at: "",
     citation: d.title,
     ai_generated: false,
+    local_only: d.local_only,
   };
 }
 
@@ -104,6 +107,7 @@ function recordHit(r: Record_, i: number): Hit {
     page_to: null,
     heading_path: [],
     url: `/rec/${r.id.slice(4)}`,
+    local_only: r.local_only,
   };
 }
 

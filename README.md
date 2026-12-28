@@ -18,7 +18,7 @@ An administrator writes **ingestion policies** in `kh.yaml` (which group, which 
 
 ## The browser application
 
-People who do not use Claude read the same knowledge in a browser at the hub's public address: Home, Library (with facets from the `ui` section of `kh.yaml`), Search, documents with a preview of the original, the stored text (as Markdown source or formatted), history and processing details, datasets, and Reviews for approvers. It signs in with the same company account (`/auth/callback`), reads through a REST API under `/api/v1/` as the signed-in person, so row-level security applies, and carries the name, colours and logo of your organisation (`ui.branding`). It is on when `KH_SESSION_KEY_FILE` is set (`hub.web_app: true` in the product). Administrators use the admin application the panel serves on its own host name. See the [deployment guide](docs/guides/deployment.md), the [governance guide](docs/guides/governance.md) and [design](docs/architecture/design.md).
+People who do not use Claude read the same knowledge in a browser in the portal, which in the recommended set-up is the local instance (`local_hub`; with no local instance, the hub's public address): Home, Library (with facets from the `ui` section of `kh.yaml`), Search, documents with a preview of the original, the stored text (as Markdown source or formatted), history and processing details, datasets, and Reviews for approvers. It signs in with the same company account (`/auth/callback`), reads through a REST API under `/api/v1/` as the signed-in person, so row-level security applies, and carries the name, colours and logo of your organisation (`ui.branding`). It is on when `KH_WEB_APP` is true, OAuth is configured and the session key `KH_SESSION_KEY_FILE` is set (`hub.web_app: true` in the product); the key alone turns nothing on, and a key without `KH_WEB_APP` stops start-up. Administrators use the admin application the panel serves on its own host name. See the [deployment guide](docs/guides/deployment.md), the [governance guide](docs/guides/governance.md) and [design](docs/architecture/design.md).
 
 ## Groups
 
@@ -65,7 +65,7 @@ The `ci` workflow (`.github/workflows/ci.yml`) runs on every pull request and ev
 
 | Command | Use |
 |---|---|
-| `kh serve` | Run the HTTP app (`/mcp`, the OAuth paths, the web application and its REST API when it is configured, the read page `/read/<id>` behind citation links, `/healthz`, `/readyz` (internal) and `/metrics` when `KH_METRICS_TOKEN_FILE` is set) and the job worker. |
+| `kh serve` | Run the HTTP app (the web application and its REST API when `KH_WEB_APP` is on, the read page `/read/<id>` behind citation links when `KH_READ_PAGE` is on, `/mcp` and the OAuth paths unless `KH_MCP` is off, `/healthz`, `/readyz` (internal) and `/metrics` when `KH_METRICS_TOKEN_FILE` is set) and the job worker. |
 | `kh panel serve` | Run the admin panel and its admin application (sign-in with `admins` in `kh.yaml`; labels, groups, people, datasets, pipeline and health, plus the Processing, Hub keys, Audit and Usage views). |
 | `kh migrate` | Apply the pending SQL migrations as `kh_migrator`. |
 | `kh setup plan` / `kh setup apply` | Check or build the environment from `kh.yaml`: Postgres roles and tables, labels, the authority categories, policies and approvers, the Ollama model, S3. |

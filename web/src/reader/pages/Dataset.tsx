@@ -7,6 +7,7 @@ import { ApiError, unwrap } from "../../shared/api/errors";
 import { queryKeys, staleTime } from "../../shared/api/queries";
 import { type DataColumn, DataTable, type Sort } from "../../shared/components/DataTable";
 import StatusPage from "../../shared/components/StatusPage";
+import { ConfidentialityBadge } from "../components/ConfidentialityBadge";
 
 const OPS = [
   { value: "eq", label: "is" },
@@ -70,9 +71,12 @@ export default function Dataset() {
       <Anchor component={Link} to="/datasets" size="sm">
         Datasets
       </Anchor>
-      <Title order={1} size="h2">
-        {info?.title || name}
-      </Title>
+      <Group gap="xs">
+        <Title order={1} size="h2">
+          {info?.title || name}
+        </Title>
+        {info ? <ConfidentialityBadge localOnly={info.local_only} /> : null}
+      </Group>
       {info?.description ? <Text>{info.description}</Text> : null}
       <Group align="flex-end">
         <Select

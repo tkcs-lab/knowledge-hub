@@ -20,6 +20,7 @@ from knowledge_hub.mcp.errors import KhError, ToolCall
 from knowledge_hub.tools.docs import get_doc
 from knowledge_hub.tools.search import search
 from knowledge_hub.web.people import WebUser
+from knowledge_hub.zones import local_only_groups
 
 
 def parse_uuid(raw: str) -> uuid.UUID:
@@ -59,6 +60,7 @@ async def document_detail(call: ToolCall, request: Request, user: WebUser) -> di
     answer["url"] = doc_url(call.deps.settings, key)
     answer["superseded_by_title"] = await _superseded_title(call, answer["superseded_by"])
     answer["history_count"] = len(await _history(call, key))
+    answer["local_only"] = answer["audience"] in await local_only_groups(call.conn, call.deps.config)
     return answer
 
 
@@ -78,7 +80,9 @@ async def document_revisions(call: ToolCall, request: Request, user: WebUser) ->
 
 async def record_detail(call: ToolCall, request: Request, user: WebUser) -> dict[str, Any]:
     key = parse_uuid(request.path_params["id"])
-    return await get_doc(call, f"rec:{key}")
+    answer = await get_doc(call, f"rec:{key}")
+    answer["local_only"] = answer["audience"] in await local_only_groups(call.conn, call.deps.config)
+    return answer
 
 
 async def search_hits(call: ToolCall, request: Request, user: WebUser) -> dict[str, Any]:
@@ -96,7 +100,9 @@ async def search_hits(call: ToolCall, request: Request, user: WebUser) -> dict[s
         cursor=params.cursor or "",
         include_outdated=params.include_outdated,
     )
+    local = await local_only_groups(call.conn, call.deps.config)
     for hit in answer["hits"]:
+        hit["local_only"] = hit["audience"] in local
         is_doc = hit["id"].startswith("doc:")
         hit["url"] = doc_url(call.deps.settings, hit["id"][4:], page=hit["page_from"]) if is_doc else None
     answer["next_cursor"] = answer["next_cursor"] or None

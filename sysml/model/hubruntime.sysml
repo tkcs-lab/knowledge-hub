@@ -3,7 +3,7 @@ package HubRuntime {
     doc /* The process that answers callers: the web app, the MCP tools, the browser session and REST API of the unified application, the review API, the read page behind citation links, authentication, knowledge governance and the dataset service. */
 
     part def AppWiring {
-        doc /* Builds the web application and its lifespan, wires pools and clients into one dependency object, and hosts the command line entry point. */
+        doc /* Builds the web application and its lifespan, wires pools and clients into one dependency object, registers only the interfaces the settings turn on (the MCP endpoint, the browser application and the read page), and hosts the command line entry point. */
     }
     part def McpTools {
         doc /* The MCP server and its guarded tool implementations: search, documents, source sync, records, datasets and usage reporting. */
@@ -18,16 +18,16 @@ package HubRuntime {
         doc /* Authority categories, ingestion policies and their database copy, the immutable revision store with publication and withdrawal, and the audit trail. */
     }
     part def ReviewPage {
-        doc /* The review API of the unified application on the public host: the list and diff of pending revisions with the extracted text of processed originals, and approve, reject, request-changes and accept-degraded decisions through the review database role; the old review addresses redirect to the application. */
+        doc /* The review API of the unified application, on every instance that serves the application: the list and diff of pending revisions with the extracted text of processed originals, and approve, reject, request-changes and accept-degraded decisions through the review database role; the old review addresses redirect to the application. */
     }
     part def WebSession {
         doc /* Browser sign-in through the upstream OIDC provider, the signed session cookie, the per-request resolution of a person's groups, approver groups and administrator flag, and the CSRF token. */
     }
     part def WebApi {
-        doc /* The REST API under /api/v1 for people: capabilities, branding, facets, document lists, details, revision history, content, original downloads and search, each inside a caller transaction under row-level security; it also serves the built browser application with its security headers. */
+        doc /* The REST API under /api/v1 for people: capabilities, branding, facets, document lists, details, revision history, content, original downloads and search, with the confidentiality of each item, each inside a caller transaction under row-level security; it also serves the built browser application with its security headers. */
     }
     part def ReaderPage {
-        doc /* The read-only document page on the public host, on only with the browser application: its own sign-in built from the shared browser sign-in and the application's session key, for any person who holds a group, and one document or record shown under that person's own groups, so a citation link opens only what the person may read. */
+        doc /* The read-only document page behind citation links, switched on by its own setting and independent of the browser application: its own sign-in built from the shared browser sign-in and the browser session key, for any person who holds a group, and one document or record shown under that person's own groups, so a citation link opens only what the person may read. */
     }
     part def UploadIngress {
         doc /* The upload endpoint for hub keys: checks the key's policy, size and file type, streams one original to the blob store and records a single-use upload that sync_document consumes. */

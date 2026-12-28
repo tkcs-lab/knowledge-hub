@@ -26,6 +26,7 @@ from knowledge_hub.web.guard import FORBIDDEN, NOT_FOUND, error_response, rest_g
 from knowledge_hub.web.people import WebUser
 from knowledge_hub.web.reads import parse_uuid
 from knowledge_hub.web.session import WebContext
+from knowledge_hub.zones import local_only_groups
 
 REAUTH = "sign in again to decide"
 CHANGED = "This proposal changed since you opened it. Reload to see the new version."
@@ -146,16 +147,19 @@ def build_review_handlers(web: WebContext, settings: Any) -> dict[str, Any]:
         if not user.approver_groups:
             return _forbidden()
         items = await service.pending_for(ctx, user.email)
-        return {"items": [_row(i) for i in items]}
+        local = await local_only_groups(call.conn, call.deps.config)
+        return {"items": [{**_row(i), "local_only": i.group in local} for i in items]}
 
     async def detail(call: ToolCall, request: Request, user: WebUser) -> Any:
         if not user.approver_groups:
             return _forbidden()
         rev = str(parse_uuid(request.path_params["rev"]))
         try:
-            return _detail(await service.proposal(ctx, user.email, rev))
+            answer = _detail(await service.proposal(ctx, user.email, rev))
         except service.ReviewError as exc:
             return _failure(exc)
+        answer["local_only"] = answer["group"] in await local_only_groups(call.conn, call.deps.config)
+        return answer
 
     async def decision(call: ToolCall, request: Request, user: WebUser) -> Any:
         try:
