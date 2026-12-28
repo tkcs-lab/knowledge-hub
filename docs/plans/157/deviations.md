@@ -26,7 +26,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-panel-api
 
-- pending
+- worker: The output cap test uses a 63 character group name, the longest a group name may be; the brief said 64.
 
 ## p6-web
 
