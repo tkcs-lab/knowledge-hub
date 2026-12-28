@@ -9,7 +9,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-list-and-withdraw
 
-- pending
+- worker: kh document withdraw refuses more than 500 ids with its own message (exit 2), a text the plan does not give.
+- worker: The withdrawn audit event carries the document policy name, which the plan does not name.
+- worker: kh document list without --json prints only the item lines, not the next cursor.
 
 ## p3-purge
 
