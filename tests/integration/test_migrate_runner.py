@@ -36,6 +36,7 @@ TRUST_ZONE = "0026_trust_zone.sql"
 LOCAL_CLIENTS = "0027_oauth_local_clients.sql"
 TEXT_CHECK = "0028_text_check.sql"
 OBJECT_DELETIONS = "0029_object_deletions.sql"
+ADMIN_WITHDRAW = "0030_admin_withdraw.sql"
 
 
 def _empty_db(cluster, name: str) -> str:
@@ -53,7 +54,7 @@ def test_eight_migrations_are_shipped():
              AUTHORITY, GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY, KEY_POLICY, ADMIN_DEFINERS,
             DROP_GIT, JOB_LANES, RENDITIONS, SUBMIT_PROCESSING, RENDITION_DEFINERS,
             RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE, LOCAL_CLIENTS,
-            TEXT_CHECK, OBJECT_DELETIONS]
+            TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW]
 
 
 def test_apply_twice_is_noop(fresh_db):
@@ -70,7 +71,7 @@ def test_schema_migrations_lists_all_migrations(fresh_db):
                  GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY, KEY_POLICY, ADMIN_DEFINERS,
                  DROP_GIT, JOB_LANES, RENDITIONS, SUBMIT_PROCESSING, RENDITION_DEFINERS,
                  RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE,
-                 LOCAL_CLIENTS, TEXT_CHECK, OBJECT_DELETIONS):
+                 LOCAL_CLIENTS, TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW):
         text = resources.files("knowledge_hub").joinpath(f"migrations/{name}").read_text()
         want.append((name, hashlib.sha256(text.encode()).hexdigest()))
     assert rows == want
@@ -90,7 +91,7 @@ def test_missing_schema_migrations_means_nothing_applied(migrated_db):
              AUTHORITY, GOVERNANCE, REVISIONS, SUBMIT, PUBLISH, USAGE_AUTHORITY, KEY_POLICY, ADMIN_DEFINERS,
             DROP_GIT, JOB_LANES, RENDITIONS, SUBMIT_PROCESSING, RENDITION_DEFINERS,
             RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE, LOCAL_CLIENTS,
-            TEXT_CHECK, OBJECT_DELETIONS]
+            TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW]
 
 
 def test_foreign_schema_migrations_name_is_refused(fresh_db):

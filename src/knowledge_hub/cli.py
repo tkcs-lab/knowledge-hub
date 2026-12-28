@@ -252,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "api":
         return _api(argv[1:])
     admin_commands = (
-        *("label", "group", "person", "repo", "move", "records", "authority"),
+        *("label", "group", "person", "repo", "move", "records", "authority", "document"),
         *("reindex", "reprocess", "renditions", "bench-processing", "eval-search"),
     )
     if argv and argv[0] in admin_commands:
