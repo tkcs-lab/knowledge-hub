@@ -570,7 +570,8 @@ cmd_upgrade() {
     # config/ is writable by the panel: tar archives a link as a link, never reads through it (no check-then-use gap)
     [ ! -L "$H/config" ] || die 2 "upgrade: $H/config is a link; refusing it"
     (umask 077 && cp "$H/deployment.yaml.next" "$H/next.staged/deployment.yaml" &&
-      tar -C "$H" -cf - config/kh.yaml | tar -x --no-same-owner -C "$H/next.staged") ||
+      tar -C "$H" -cf "$H/next.staged/kh.tar" config/kh.yaml &&
+      tar -x --no-same-owner -C "$H/next.staged" -f "$H/next.staged/kh.tar" && rm -f "$H/next.staged/kh.tar") ||
       die 1 "upgrade: staging deployment.yaml.next failed"
     $CHOWN -R 0:0 "$H/next.staged"
     [ -f "$H/next.staged/config/kh.yaml" ] && [ ! -L "$H/next.staged/config/kh.yaml" ] ||
