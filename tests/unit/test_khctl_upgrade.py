@@ -636,6 +636,30 @@ def test_symlinked_next_file_is_refused(staged: Env) -> None:
     _no_stop(staged)
 
 
+def test_symlinked_kh_yaml_is_refused(staged: Env) -> None:
+    """config/ is panel-writable: root must not copy the target of a planted link into the staged render."""
+    cfg = staged.home / "config" / "kh.yaml"
+    secret = staged.home / "host-secret.txt"
+    secret.write_text("SECRET")
+    cfg.unlink()
+    cfg.symlink_to(secret)
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 2
+    assert "kh.yaml is not a regular file; refusing it" in r.stderr
+    assert (staged.home / "deployment.yaml").read_text() == OLD_FILE
+    _no_stop(staged)
+
+
+def test_symlinked_config_directory_is_refused(staged: Env) -> None:
+    real = staged.home / "config-real"
+    (staged.home / "config").rename(real)
+    (staged.home / "config").symlink_to(real)
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 2
+    assert "config is a link; refusing it" in r.stderr
+    _no_stop(staged)
+
+
 def test_a_failed_switch_puts_the_old_file_back(staged: Env) -> None:
     """The exit handler restores deployment.yaml when current does not move (a directory blocks the link)."""
     (staged.home / "current.new").mkdir()
