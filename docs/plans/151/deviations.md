@@ -45,4 +45,5 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: Scope: no phase changed a path outside its list. The fix for finding F11 is in CHANGELOG.md, where the finding asked for it, not in the file it named.
+- final: fix round: 13 fixed, 1 declined
