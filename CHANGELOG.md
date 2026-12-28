@@ -6,7 +6,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Changed
 
-- BREAKING (plan 151): the `local` block of deployment.yaml is now `local_hub`. Upgrade with `deployment.yaml.next`: copy the file, edit it, export the new release and run `khctl upgrade`.
+- BREAKING (plan 151): the `local` block of deployment.yaml is now `local_hub`. Upgrade with `deployment.yaml.next`: copy the file, edit it, export the new release and run `releases/X.Y.Z/khctl upgrade X.Y.Z` from the new release; the installed khctl does not know `deployment.yaml.next`.
 - BREAKING: `KH_WEB_APP` must be set together with a session key; the application no longer turns on because the session key is set.
 - BREAKING: `KH_READ_PAGE` defaults to false; the read page is off until you enable it.
 
