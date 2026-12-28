@@ -657,6 +657,15 @@ def test_a_kh_yaml_that_is_not_a_file_is_refused(staged: Env, kind: str) -> None
     _no_stop(staged)
 
 
+def test_a_missing_kh_yaml_says_so(staged: Env) -> None:
+    (staged.home / "config" / "kh.yaml").unlink()
+    r = staged.run("upgrade", LATER)
+    assert r.returncode == 2
+    assert "config/kh.yaml is missing; run khctl setup" in r.stderr
+    assert not (staged.home / "next.staged").exists()
+    _no_stop(staged)
+
+
 def test_symlinked_config_directory_is_refused(staged: Env) -> None:
     real = staged.home / "config-real"
     (staged.home / "config").rename(real)
