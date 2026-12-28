@@ -79,11 +79,17 @@ _TAG_OPEN = re.compile(r"<(?=/?[A-Za-z])")
 _DATE = re.compile(r"^(?:\d{4}[-./]\s?\d{1,2}[-./]\s?\d{1,2}\.?|\d{1,2}[-./]\d{1,2}[-./]\d{2,4})$")
 _NUMBER = re.compile(r"^[-+(]?\s?(?:[$€£]\s?)?\d[\d\s.,']*\)?\s?(?:%|[A-Za-z]{2,3}|[$€£])?$")
 _YEAR = re.compile(r"^(?:19|20)\d{2}\.?$")
+_UNIT = re.compile(r"^[$€£]|(?:[A-Za-z]{2,3}|[%$€£])$")
+
+
+def escape_tags(text: str) -> str:
+    """A tag opener written as ``&lt;``, or the hub would strip it with all that follows up to a ``>``."""
+    return _TAG_OPEN.sub("&lt;", text)
 
 
 def escape(cell: str) -> str:
     """A cell as Markdown table text; a tag opener is escaped, or the hub would strip it with what follows."""
-    return _TAG_OPEN.sub("&lt;", " ".join(cell.split("\n")).replace("|", "&#124;"))
+    return escape_tags(" ".join(cell.split("\n")).replace("|", "&#124;"))
 
 
 def kind(cell: str) -> str:
@@ -112,14 +118,22 @@ def looks_like_data(first: list[str], body: list[list[str]]) -> bool:
     if [c.strip().rstrip(".") for c in first] == [str(i) for i in range(1, len(first) + 1)]:
         return False  # a row of column numbers
     same = 0
-    for cell, column in zip(first, column_kinds(body), strict=True):
+    for cell, column, below in zip(first, column_kinds(body), zip(*body, strict=True), strict=True):
         if column in ("number", "date"):
             own = kind(cell)
             if own == column:
+                unit = _unit(cell)
+                if unit and unit not in map(_unit, below):
+                    return False  # "10 kV" over plain numbers is a heading
                 same += 1
             elif own != "blank":
                 return False
     return same > 0
+
+
+def _unit(cell: str) -> str:
+    found = _UNIT.search(cell.strip())
+    return found.group().casefold() if found else ""
 
 
 def compatible(above: list[list[str]], below: list[list[str]]) -> bool:
@@ -224,7 +238,7 @@ def rewritten(text: str, view: View) -> str:
     for (row, column), mark in view.marks.items():
         if 0 <= row - view.first_row < len(rows) and column < len(headings):
             rows[row - view.first_row][column] = mark
-    safe = [[_TAG_OPEN.sub("&lt;", c) for c in r] for r in [headings, *rows]]
+    safe = [[escape_tags(c) for c in r] for r in [headings, *rows]]
     if not view.note and not view.marks and safe == [headings, *rows]:
         return text
     return "\n\n".join(t for t in (before, view.note, render(safe[0], safe[1:]), after) if t)
@@ -380,8 +394,8 @@ def _split(cells: list[str], count: Callable[[str], int], room: int) -> list[lis
 ```
 
 - `pack` puts whole rows into chunks. A table is cut by columns only when its headings take more than half of the room or the row at the 80th percentile does not fit; each part repeats the first column. One long row goes on in the next chunk and loses no word.
-- A heading row may take half of the chunk; longer headings, and text before a table over 200 characters, are cut in each chunk and written out once in pieces of their own, so no word is lost and no chunk is over the budget by more than the headings it must carry.
-- `escape` writes a tag opener as `&lt;`, so the hub's normalisation leaves `<LOQ` alone. The hub's rule is not changed: it is a security rule for all text.
+- A heading row may take half of the chunk; longer headings, and text before a table over 200 characters, are cut in each chunk and written out once in pieces of their own, so no word is lost; a chunk can be over a small budget by the headings it must carry.
+- `escape` writes a tag opener as `&lt;`, so the hub's normalisation leaves `<LOQ` alone. Docling does not escape the text of a chunk, so `map_chunk` does it for the whole chunk (3.3): an introduction with `<LOQ` above a `>10` cell would otherwise lose everything between them. The hub's rule is not changed: it is a security rule for all text.
 - Rejected: Docling's Markdown table text through its public option (no group rows, a row cut by columns loses its name, false headings stay); a sentence for each row (longer, and blanks have to be put in words).
 
 ### 3.2 Continued tables
@@ -396,7 +410,7 @@ def _split(cells: list[str], count: Callable[[str], int], room: int) -> list[lis
 | Numbers or dates where the columns below hold them, and column kinds that fit the table above | `carried`: headings from above, the row becomes data, note `[Table continued from page 12; column headings repeated from there]` |
 | Anything else | `unclear`: the text stays, note `[The first row of this table may be data, not column headings]` |
 
-A table above that has headings and no rows does not speak against the column kinds. A table that does not follow another one but whose first row looks like data is `unclear` too. The rules run for PDF and image files only; Office files and HTML have no pages to continue on. A clean table whose headings look like numbers (`10 kV`) can get the note; its text and headings stay.
+A table above that has headings and no rows does not speak against the column kinds. A table that does not follow another one but whose first row looks like data is `unclear` too. The rules run for PDF and image files only; Office files and HTML have no pages to continue on. A number with a unit that the column below never has is not evidence, so headings such as `10 kV` stay. Headings that are plain numbers (`18`, `65`) can get the note on a single page, or be read as data right under a page break (section 4).
 
 Rejected: blanking doubtful headings (it would destroy real headings such as `10 kV`), and guessing continuation from equal words.
 
@@ -623,7 +637,7 @@ def figures(views: dict[str, View], marks: dict[str, int]) -> dict[str, Any] | N
 
 Changes in existing files:
 
-- `chunks.py`: import `from kh_convert import table_chunks` and `from kh_convert.tables import View`. `make_chunker(artifacts_path, max_tokens, views: dict[str, View] | None = None)` ends with `return table_chunks.make_chunker(tokenizer, views or {})` and no longer imports `HybridChunker`. `chunk_document(document, artifacts_path, max_tokens, views: dict[str, View] | None = None)` passes `views` on.
+- `chunks.py`: import `from kh_convert import table_chunks` and `from kh_convert.tables import View`. `make_chunker(artifacts_path, max_tokens, views: dict[str, View] | None = None)` ends with `return table_chunks.make_chunker(tokenizer, views or {})` and no longer imports `HybridChunker`. `chunk_document(document, artifacts_path, max_tokens, views: dict[str, View] | None = None)` passes `views` on. `map_chunk` passes `text`, `embed_text` and every heading through `tables.escape_tags`; `chunks.py` imports `tables` too.
 - `worker.py`, in `convert`: replace `markdown = document.export_to_markdown()` by `views = table_chunks.build_views(document, content_type)` and `markdown = table_chunks.export_markdown(document, views)`; pass `views` to `chunk_document` and to `_described` (new last parameter `views: dict[str, Any]`). After the `text_repair` lines: `figures = table_chunks.figures(views, marks)` and, when it is not None, `answer["tables"] = figures`. `marks` is `{}` until 3.4 sets it.
 - `describe.py`: `describe_document` gets the last keyword `export: Callable[[Any], str] = lambda document: document.export_to_markdown()` and uses `export(document)` where it exports today. `_described` passes `export=lambda d: table_chunks.export_markdown(d, views)`.
 - `__init__.py`: version `0.4.0`.
@@ -954,7 +968,7 @@ def _around(row: str, asked: set[str], limit: int) -> str:
 
 ### 3.7 The self-test
 
-New `scripts/make_tables_pdf.py` writes `src/kh_convert/selftest-tables.pdf`, 15 pages; its sha256 is `b50c243b2c405dbe8dd6d8fa39763b6da0c6fe140f6f65a2c2ad6f470f12506f`. The scan of the same pages is made at run time, so no renderer output is committed.
+New `scripts/make_tables_pdf.py` writes `src/kh_convert/selftest-tables.pdf`, 15 pages; its sha256 is `78665d9808af09dc0661b0f98ffdfcba9e607e7dedaffd30310aa1488b3014b7`. The scan of the same pages is made at run time, so no renderer output is committed.
 
 ```python
 """Write the table self-test PDF (plan 154, 3.7): 15 sound pages with the table layouts of issue 154.
@@ -1117,7 +1131,8 @@ def limits() -> bytes:
         ["Zinc", "7", ">10"],
         ["Iron", "12", "40"],
     ]
-    return title("Laboratory limits") + table(rows, [120, 100, 100])
+    intro = base.text_op(LEFT, 740, 11, "Values <LOQ are left blank.")
+    return title("Laboratory limits") + intro + table(rows, [120, 100, 100])
 
 
 def fees(first: bool, repeat: bool) -> bytes:
@@ -1240,6 +1255,10 @@ def tables_problem(result: dict[str, Any], scanned: bool) -> str | None:
             wrong = {h: row.get(h) for h, v in values.items() if row.get(h) != v}
             if wrong:
                 return f"page {page}, row {name}: {wrong}, expected {values}"
+    for chunk in result["chunks"]:
+        for text in (chunk["text"], chunk["embed_text"]):
+            if tables.escape_tags(text) != text:
+                return f"a chunk of page {chunk['page_from']} holds a tag opener the hub would strip"
     for chunk in chunks:
         if tables.parse(chunk["text"]) is None:
             return f"a chunk of {chunk['table']} on page {chunk['page_from']} has no headings"
@@ -1304,7 +1323,7 @@ def check_tables(artifacts: Path) -> str | None:
 
 CI job `convert-image` already runs the self-test on both architectures for every pull request, so no workflow changes.
 
-(pending RESULTS)
+Run on the code above in the released converter image (2026-12-28): `selftest: ok`, every other check of the self-test included. The table file printed 20 chunks of 9,362 characters as text and 9,348 as a scan, with a peak of 2,020 MB each and 75 and 91 seconds.
 
 ### 3.8 Specs
 
@@ -1454,7 +1473,7 @@ phases:
          a. pack: 200 rows of 3 columns and 200 rows of 40 columns, each at budgets 128 and 512: every value is found under its own heading and row, and no piece is over the budget.
          b. pack: a row with cells of 600 and 300 different words among short rows: every word is in a piece, no piece is over 128, and the short rows stay in one piece of all columns.
          c. pack: blanks stay blank; a piece that starts inside a group repeats the group row; a row with an empty first cell gets the row that names it; the note and the context come before the headings; a context over 200 characters is cut with "…"; a table without rows gives its headings.
-         d. looks_like_data: False for Item, 2024, 2025 and for 1, 2, 3 and for Item, Prior, New over number columns; True for C030, 1210 over number columns and for a date over dates.
+         d. looks_like_data: False for Item, 2024, 2025 and for 1, 2, 3 and for Item, Prior, New over number columns; True for C030, 1210 over number columns, for a date over dates and for "5 Ft" over values in Ft; False for Type, 10 kV, 20 kV over plain numbers.
          e. continued: numbers give carried with the headings and page of the table above and the old headings as first row; equal headings (another case of letters too) stay marked and take the open group row; words over words give unclear; two heading rows change nothing; a table above that is unclear makes it unclear; a lower table without body rows is unclear unless its headings repeat; a table above without body rows and numbers below give carried.
          h. pack at budget 512 with a heading of 400 words, a cell of 400 words, ten cells of 300 words and a text before the table of 300 words: every word is in a piece and no piece counts more than 512.
          f. rewritten: the same string object's text when nothing applies; a carried view, a mark at its grid cell, and "<LOQ" next to ">10" written as "&lt;LOQ"; the text after the table stays.
@@ -1476,6 +1495,7 @@ phases:
       - src/kh_convert/__init__.py
       - tests/unit/test_kh_convert_table_chunks.py
       - tests/unit/test_kh_convert_describe.py
+      - tests/unit/test_kh_convert_chunks.py
     edit:
       - src/kh_convert/table_chunks.py
       - src/kh_convert/chunks.py
@@ -1484,9 +1504,10 @@ phases:
       - src/kh_convert/__init__.py
       - tests/unit/test_kh_convert_table_chunks.py
       - tests/unit/test_kh_convert_describe.py
+      - tests/unit/test_kh_convert_chunks.py
     read:
       - src/kh_convert/tables.py
-      - tests/unit/test_kh_convert_chunks.py
+      - src/knowledge_hub/processing/normalize.py
       - src/knowledge_hub/processing/contract.py
     verify:
       - run: .venv/bin/python -m ruff check .
@@ -1497,6 +1518,7 @@ phases:
       2. Change chunks.py, worker.py, describe.py and __init__.py as the list in section 3.3 says. In worker.py set marks: dict[str, int] = {} right after views. Do not import docling, docling_core or table_chunks' inner classes at module level.
       3. tests/unit/test_kh_convert_table_chunks.py (pytestmark unit, no Docling): with SimpleNamespace items as test_kh_convert_chunks.py makes them, test _view (header_rows is passed in: two heading rows joined with " - ", zero heading rows give empty headings, a merged heading cell taken once, a row_section cell and a full-width cell as group rows, an empty grid) and _follows (true for matching tables; false for another page distance, column count, an item after the table above, an item before the one below, an edge 4% of the page width apart, no prov). Test figures: None for clean views; counts and sorted pages for carried, unclear and empty views and for a view with an unclear mark; ConvertResponse accepts the result.
       4. test_kh_convert_describe.py: describe_document uses the given export for the Markdown when a picture was described, and does not call it otherwise.
+      5. test_kh_convert_chunks.py: map_chunk of a chunk whose text is an introduction "Values <LOQ are left blank." above a table with a ">10" cell, with a heading "<LOQ": after normalize_extracted the text, embed_text and heading still hold every word and every cell.
     acceptance:
       - "The cases of steps 3 and 4 pass"
       - "grep -n '0.4.0' src/kh_convert/__init__.py prints one line"
@@ -1525,7 +1547,7 @@ phases:
       2. worker.py: import table_marks inside convert next to table_chunks and replace the empty marks by the line of section 3.4.
       3. tests/unit/test_kh_convert_table_marks.py (pytestmark unit, no numpy): settle gives the mark for OCR signs such as "L]" and "Xx"; "Yes [x]" for a word beside its box; "4 [unclear mark]" for a digit on a scan; the mark for a digit OCR invented on a page that has a text layer; "abc [unclear mark]" for an unclear box with text; "[unclear mark]" without text. _spans takes the extent of single cells and ignores spanning cells and cells without a box.
     acceptance:
-      - "The settle cases, with "Yes" kept beside its box, prove the spec scenario Box that cannot be judged"
+      - "The settle cases, with 'Yes' kept beside its box, prove the spec scenario Box that cannot be judged"
       - ".venv/bin/python -c 'import kh_convert.table_marks' works in .venv, which has no numpy"
   - id: p6-selftest
     title: The self-test proves every table layout in the text layer and by OCR
@@ -1555,7 +1577,7 @@ phases:
       1. Write scripts/make_tables_pdf.py exactly as section 3.7 and run .venv/bin/python scripts/make_tables_pdf.py. The sha256 of src/kh_convert/selftest-tables.pdf must be the one in section 3.7; otherwise stop with status=blocked.
       2. Add the block of section 3.7 to selftest.py, the imports, and the call in run().
       3. test_selftest_pdf.py: the committed file equals a fresh run, and it has 15 pages, as the symbols file's two tests do.
-      4. tests/unit/test_selftest_tables.py (pytestmark unit): build a good answer for tables_problem from EXPECTED with kh_convert.tables.render (one chunk per page, the notes, the figures and "&lt;LOQ" in the Markdown) and assert None. Then one wrong thing at a time gives a message: a value under another heading, a value in a blank cell, a missing row, a chunk without headings, page 13 without its note, other figures, a failed status, and table text that is more than twice the Markdown.
+      4. tests/unit/test_selftest_tables.py (pytestmark unit): build a good answer for tables_problem from EXPECTED with kh_convert.tables.render (one chunk per page, the notes, the figures and "&lt;LOQ" in the Markdown) and assert None. Then one wrong thing at a time gives a message: a value under another heading, a value in a blank cell, a missing row, a chunk without headings, a tag opener in a chunk, page 13 without its note, other figures, a failed status, and table text that is more than twice the Markdown.
       5. Dockerfile.convert copies src/kh_convert as a whole; when it lists files instead, stop with status=blocked.
     acceptance:
       - "The unit tests of steps 3 and 4 pass"

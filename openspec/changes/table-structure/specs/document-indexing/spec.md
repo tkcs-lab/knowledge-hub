@@ -16,7 +16,7 @@ The system SHALL store for every chunk of a rendition its rendition, its first a
 - **THEN** the stored text and the chunks hold no value in those cells
 
 #### Scenario: Value with a less-than sign
-- **WHEN** a table cell holds a value such as `<LOQ`
+- **WHEN** a table cell, or the text beside a table, holds a value such as `<LOQ`
 - **THEN** the stored text and the chunks hold that value, its less-than sign written as `&lt;`, and the cells after it
 
 #### Scenario: Group row is repeated
