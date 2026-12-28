@@ -1,5 +1,6 @@
-import { Badge, Group, Paper, Stack, Table, Text, Title } from "@mantine/core";
+import { Badge, Checkbox, Group, Paper, Stack, Table, Text, Title } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { adminApi } from "../../shared/api/client";
 import { unwrap } from "../../shared/api/errors";
 import { queryKeys } from "../../shared/api/queries";
@@ -8,6 +9,23 @@ import QueryState from "../components/QueryState";
 
 const FLAGS = ["filterable", "embed", "sensitive", "indexed"] as const;
 const show = (v: unknown) => (v === null || v === undefined ? "default" : String(v));
+
+function DeleteDataset({ name, onApplied }: { name: string; onApplied: () => void }) {
+  const [withQueries, setWithQueries] = useState(false);
+  return (
+    <Stack gap="xs">
+      <Checkbox label="Also delete saved queries" checked={withQueries} onChange={(e) => setWithQueries(e.currentTarget.checked)} />
+      <OpForm
+        op="dataset.delete"
+        fixed={{ dataset: name, delete_saved_queries: withQueries }}
+        alwaysConfirm
+        confirmText={`Delete ${name} with its rows, history and mirrored records? This cannot be undone.`}
+        submitLabel="Delete dataset"
+        onApplied={onApplied}
+      />
+    </Stack>
+  );
+}
 
 export default function Datasets() {
   const qc = useQueryClient();
@@ -106,6 +124,8 @@ export default function Datasets() {
                     )))}
                   </Group>
                   <OpForm op="dataset.drop_column" fixed={{ dataset: d.name, confirm: true }} confirmText={`Drop this column of ${d.name}? Its values are deleted and cannot be restored.`} fields={[{ name: "column", label: "Column to drop" }]} submitLabel="Drop column" onApplied={refresh} />
+                  <Title order={3} size="h4">Delete</Title>
+                  <DeleteDataset name={d.name} onApplied={refresh} />
                 </Stack>
               </Paper>
             ))}
