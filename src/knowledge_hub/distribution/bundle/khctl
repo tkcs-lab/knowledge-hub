@@ -86,7 +86,9 @@ cleanup() {
   fi
   [ -z "${WORK:-}" ] || rm -rf "$WORK"
   [ -z "${PARTIAL:-}" ] || rm -f "$PARTIAL"
-  [ -z "${NEW_REL:-}" ] || rm -rf "$NEW_REL" "$NEW_REL.tar" "$H/generated.check" "$H/current.new"
+  [ -z "${NEW_REL:-}" ] || rm -rf "$NEW_REL" "$NEW_REL.tar" "$H/generated.check" "$H/current.new" "$H/next.staged"
+  # the switch to the staged file did not complete: the old file comes back (upgrade step 4)
+  [ -z "${RESTORE_OLD:-}" ] || mv -f "$H/deployment.yaml.before-$RESTORE_OLD" "$H/deployment.yaml"
   rm -rf "$H/.khctl.lock"
   exit "$rc"
 }
@@ -149,14 +151,15 @@ preconditions() {
   esac
 }
 
-# render_try <directory>: renders deployment.yaml and config/kh.yaml into <directory> (plan 3.6); returns the render container's exit code on failure (2: the configuration is invalid).
+# render_try <directory>: renders deployment.yaml and config/kh.yaml of ${RENDER_ROOT:-$H} into <directory> (plan 3.6); returns the render container's exit code on failure (2: the configuration is invalid).
 render_try() {
-  [ -f "$H/deployment.yaml" ] && [ -f "$H/config/kh.yaml" ] ||
-    { echo "khctl: $H/deployment.yaml or $H/config/kh.yaml is missing; run khctl setup" >&2; return 2; }
+  src="${RENDER_ROOT:-$H}"
+  [ -f "$src/deployment.yaml" ] && [ -f "$src/config/kh.yaml" ] ||
+    { echo "khctl: $src/deployment.yaml or $src/config/kh.yaml is missing; run khctl setup" >&2; return 2; }
   rm -rf "$1" "$1.tar"
   mkdir -m 700 "$1"
   rc=0
-  tar -C "$H" -cf - deployment.yaml config/kh.yaml |
+  tar -C "$src" -cf - deployment.yaml config/kh.yaml |
     docker run --rm -i --network none "$(release_image)" distribution render \
       ${KHCTL_IMAGE:+--image "$KHCTL_IMAGE"} >"$1.tar" || rc=$?
   if [ "$rc" != 0 ]; then
@@ -296,6 +299,7 @@ write_example() {
 }
 
 DECLASSIFY=""
+RESTORE_OLD="" # the target version while deployment.yaml is replaced by the staged file (cmd_upgrade)
 BACKUP_IMAGE="" # set by backup_with_target only, never taken from the caller's environment
 # setup_tail: steps 9 to 12 of setup (bootstrap, migrations and governance, start, status).
 setup_tail() {
@@ -522,10 +526,10 @@ cmd_restore() {
   setup_tail
 }
 
-# backup_with_target <installed> <image>: the pre-upgrade backup of 0.11.0 and 0.12.0 (issue 136). Only the step
-# `distribution backup` runs in the target image; render, dump, services and restarts stay those of the installed release.
+# backup_with_target <installed> <image>: the pre-upgrade backup of a bridged upgrade (issue 136). The installed release
+# renders and backs up; <image> (0.11.0 and 0.12.0 only, else empty) runs just the step `distribution backup`.
 backup_with_target() {
-  echo "upgrade: the pre-upgrade backup of $1 is written by $2"
+  [ -z "$2" ] || echo "upgrade: the pre-upgrade backup of $1 is written by $2"
   override="${KHCTL_IMAGE:-}"
   KHCTL_IMAGE="" UPGRADE_IMAGE="ghcr.io/tkcs-lab/knowledge-hub:$1" BACKUP_IMAGE="$2"
   do_backup -pre-upgrade
@@ -544,7 +548,7 @@ cmd_upgrade() {
   bridge=0
   if [ "$SELF_DIR" != "$(cd -P "$H/current" && pwd)" ]; then # a khctl of a release that is not in use
     self="$(basename "$SELF_DIR")"
-    case "$self/$cur" in "$target/0.11.0" | "$target/0.12.0") bridge=1 ;; *) die 2 "upgrade: run $H/khctl upgrade $target; the khctl of $self upgrades only 0.11.0 and 0.12.0, and only to $self" ;; esac
+    case "$self/$cur" in "$target/0.11.0" | "$target/0.12."*) bridge=1 ;; *) die 2 "upgrade: run $H/khctl upgrade $target; the khctl of $self upgrades only 0.11.0 and 0.12 releases, and only to $self" ;; esac
     [ "$(version_key "$H/current/VERSIONS.json" hub_image)" = "ghcr.io/tkcs-lab/knowledge-hub:$cur" ] ||
       die 2 "upgrade: $H/current/VERSIONS.json does not describe the published release $cur"
   fi
@@ -557,8 +561,25 @@ cmd_upgrade() {
   docker run --rm --network none "$UPGRADE_IMAGE" distribution export >"$NEW_REL.tar" ||
     die 1 "upgrade: exporting the release from $UPGRADE_IMAGE failed"
   tar -x -C "$NEW_REL" -f "$NEW_REL.tar"; rm -f "$NEW_REL.tar"
+  RENDER_ROOT=""
+  if [ -e "$H/deployment.yaml.next" ] || [ -L "$H/deployment.yaml.next" ]; then
+    [ -f "$H/deployment.yaml.next" ] && [ ! -L "$H/deployment.yaml.next" ] ||
+      die 2 "upgrade: $H/deployment.yaml.next is not a regular file; refusing it"
+    rm -rf "$H/next.staged"
+    mkdir -m 700 "$H/next.staged" "$H/next.staged/config"
+    (umask 077 && cp "$H/deployment.yaml.next" "$H/next.staged/deployment.yaml" && cp "$H/config/kh.yaml" "$H/next.staged/config/kh.yaml") ||
+      die 1 "upgrade: staging deployment.yaml.next failed"
+    $CHOWN -R 0:0 "$H/next.staged"
+    echo "upgrade: checking $H/deployment.yaml.next"
+    RENDER_ROOT="$H/next.staged"
+  fi
   render_to "$H/generated.check"
+  RENDER_ROOT=""
   preflight_networks "$H/generated.check" || exit 2
+  if [ "$bridge" = 1 ]; then # the installed release renders the unchanged file, before any service stops
+    (KHCTL_IMAGE="" UPGRADE_IMAGE="ghcr.io/tkcs-lab/knowledge-hub:$cur"; render_try "$H/generated.check") ||
+      die 2 "upgrade: the installed release $cur cannot read deployment.yaml; restore it and put the new file in deployment.yaml.next"
+  fi
   a="$(version_key "$H/current/VERSIONS.json" postgres_major)"
   b="$(version_key "$NEW_REL/releases/$target/VERSIONS.json" postgres_major)"
   [ "$a" = "$b" ] ||
@@ -573,9 +594,20 @@ cmd_upgrade() {
   rm -rf "$H/releases/$target"; mv "$NEW_REL/releases/$target" "$H/releases/$target"; mv "$NEW_REL/khctl" "$H/khctl"
   rm -rf "$NEW_REL" "$H/generated.check"
   img="$UPGRADE_IMAGE"; UPGRADE_IMAGE=""
+  case "$cur" in 0.11.0 | 0.12.0) ;; *) img="" ;; esac # later releases write a complete backup themselves
   if [ "$bridge" = 1 ]; then backup_with_target "$cur" "$img"; else do_backup -pre-upgrade; fi
   printf '%s\n%s\n' "$cur" "$H/backups/$name.tar.gz" >"$H/.previous"
+  if [ -d "$H/next.staged" ]; then
+    cp -p "$H/deployment.yaml" "$H/deployment.yaml.before-$target"
+    RESTORE_OLD="$target"
+    mv -f "$H/next.staged/deployment.yaml" "$H/deployment.yaml"
+  fi
   ln -s "releases/$target" "$H/current.new"; mv -T "$H/current.new" "$H/current"
+  if [ -n "$RESTORE_OLD" ]; then
+    RESTORE_OLD=""
+    rm -rf "$H/next.staged"; rm -f "$H/deployment.yaml.next"
+    echo "upgrade: installed deployment.yaml.next; the previous file is deployment.yaml.before-$target"
+  fi
   unlock; export KHCTL_HOME="$H"
   exec "$H/current/khctl" setup
 }

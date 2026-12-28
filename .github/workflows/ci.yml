@@ -235,6 +235,11 @@ jobs:
           set -euo pipefail
           bash scripts/ci_distribution_upgrade.sh
 
+      - name: Upgrade the published 0.12.3 to this tree with deployment.yaml.next (local to local_hub) and roll back
+        run: |
+          set -euo pipefail
+          bash scripts/ci_distribution_upgrade_local.sh
+
   distribution-external:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
