@@ -61,46 +61,48 @@ export function HistoryTab({ id }: Props) {
 
   return (
     <Stack>
-      <Table aria-label="Revisions">
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Compare</Table.Th>
-            <Table.Th>Revision</Table.Th>
-            <Table.Th>State</Table.Th>
-            <Table.Th>Authority</Table.Th>
-            <Table.Th>Approved by</Table.Th>
-            <Table.Th>Published</Table.Th>
-            <Table.Th>Summary</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {revisions.data.items.map((r) => (
-            <Table.Tr key={r.number}>
-              <Table.Td>
-                <Checkbox
-                  aria-label={`Compare revision ${r.number}`}
-                  checked={picked.includes(r.number)}
-                  onChange={(e) => toggle(r.number, e.currentTarget.checked)}
-                />
-              </Table.Td>
-              <Table.Td>
-                <Anchor component={Link} to={`/doc/${id}/v/${r.number}`}>
-                  Revision {r.number}
-                </Anchor>
-              </Table.Td>
-              <Table.Td>
-                <LifecycleBadge state={r.state} />
-              </Table.Td>
-              <Table.Td>
-                <AuthorityBadge name={r.published_authority ?? r.authority} />
-              </Table.Td>
-              <Table.Td>{r.approved_by ?? ""}</Table.Td>
-              <Table.Td>{r.published_at ?? ""}</Table.Td>
-              <Table.Td>{r.summary}</Table.Td>
+      <Table.ScrollContainer minWidth={0} type="native" tabIndex={0} role="region" aria-label="Revisions">
+        <Table aria-label="Revisions">
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Compare</Table.Th>
+              <Table.Th>Revision</Table.Th>
+              <Table.Th>State</Table.Th>
+              <Table.Th>Authority</Table.Th>
+              <Table.Th>Approved by</Table.Th>
+              <Table.Th>Published</Table.Th>
+              <Table.Th>Summary</Table.Th>
             </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
+          </Table.Thead>
+          <Table.Tbody>
+            {revisions.data.items.map((r) => (
+              <Table.Tr key={r.number}>
+                <Table.Td>
+                  <Checkbox
+                    aria-label={`Compare revision ${r.number}`}
+                    checked={picked.includes(r.number)}
+                    onChange={(e) => toggle(r.number, e.currentTarget.checked)}
+                  />
+                </Table.Td>
+                <Table.Td>
+                  <Anchor component={Link} to={`/doc/${id}/v/${r.number}`}>
+                    Revision {r.number}
+                  </Anchor>
+                </Table.Td>
+                <Table.Td>
+                  <LifecycleBadge state={r.state} />
+                </Table.Td>
+                <Table.Td>
+                  <AuthorityBadge name={r.published_authority ?? r.authority} />
+                </Table.Td>
+                <Table.Td>{r.approved_by ?? ""}</Table.Td>
+                <Table.Td>{r.published_at ?? ""}</Table.Td>
+                <Table.Td>{r.summary}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
       <Group>
         <Button disabled={picked.length !== 2} onClick={() => setCompare([older, newer])}>
           Compare selected

@@ -57,4 +57,13 @@ describe("DataTable", () => {
     fireEvent.click(await screen.findByLabelText("Id"));
     expect(screen.queryByText("Id", { selector: "th" })).toBeNull();
   });
+
+  it("scrolls inside a named region and keeps a nowrap column on one line", () => {
+    const [title, id] = columns as [DataColumn<Row>, DataColumn<Row>];
+    renderTable({ caption: "Things", columns: [title, { ...id, nowrap: true, minWidth: 90 }] });
+    expect(screen.getByRole("region", { name: "Things" }).contains(screen.getByRole("table"))).toBe(true);
+    expect(screen.getByRole("columnheader", { name: "Id" }).style.whiteSpace).toBe("nowrap");
+    expect(screen.getByRole("cell", { name: "1" }).style.minWidth).toBe("90px");
+    expect(screen.getByRole("cell", { name: "First" }).style.whiteSpace).toBe("");
+  });
 });
