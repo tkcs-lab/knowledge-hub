@@ -33,6 +33,7 @@ export const queryKeys = {
     datasets: ["admin", "datasets"] as const,
     authority: ["admin", "authority"] as const,
     pipeline: ["admin", "pipeline"] as const,
+    documents: (params?: Params) => ["admin", "documents", params ?? {}] as const,
     renditions: (params?: Params) => ["admin", "renditions", params ?? {}] as const,
     rendition: (id: string) => ["admin", "renditions", id] as const,
     keys: ["admin", "keys"] as const,

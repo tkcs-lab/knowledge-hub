@@ -40,6 +40,10 @@ interface Props {
   summary?: string;
   /** Asked before an operation without a preview applies; a default lists the arguments. */
   confirmText?: string;
+  /** Ask `confirmText` also when a preview came first. */
+  alwaysConfirm?: boolean;
+  /** Disables the Preview and the apply button. */
+  disabled?: boolean;
   submitLabel?: string;
   pollMs?: number;
   onApplied?: (job: OpJob) => void;
@@ -75,6 +79,15 @@ function fieldError(f: OpField, value: string): string {
   return bad ? (f.errorText ?? "Not valid.") : "";
 }
 
+/** Output that is one JSON value is shown indented; anything else as it is. */
+function pretty(output: string): string {
+  try {
+    return JSON.stringify(JSON.parse(output), null, 2);
+  } catch {
+    return output;
+  }
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function OpForm({
@@ -83,6 +96,8 @@ export function OpForm({
   fixed,
   summary,
   confirmText,
+  alwaysConfirm = false,
+  disabled = false,
   submitLabel = "Apply",
   pollMs = 1000,
   onApplied,
@@ -96,6 +111,7 @@ export function OpForm({
   const ready = me.data !== undefined;
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [previewed, setPreviewed] = useState<string | null>(null);
+  const [digest, setDigest] = useState<string | null>(null);
   const busyRef = useRef(false);
 
   const args = (): Record<string, unknown> => {
@@ -119,16 +135,16 @@ export function OpForm({
   const invalid = fields.some((f) =>
     f.options ? f.required !== false && (picked[f.name] ?? []).length === 0 : fieldError(f, values[f.name] ?? "") !== "",
   );
-  const canApply = !busy && ready && !invalid && (!previewable || previewed === key);
+  const canApply = !busy && !disabled && ready && !invalid && (!previewable || previewed === key);
 
   async function run(dryRun: boolean) {
     if (busyRef.current) return;
     const body = args();
-    if (!dryRun && !previewable && !window.confirm(confirmText ?? defaultConfirm(submitLabel, body))) return;
+    if (!dryRun && (!previewable || alwaysConfirm) && !window.confirm(confirmText ?? defaultConfirm(submitLabel, body))) return;
     busyRef.current = true;
     setPhase({ kind: "busy", text: dryRun ? "Previewing…" : "Applying…" });
     try {
-      const started = await adminApi.POST("/api/ops", { body: { op, args: body, dry_run: dryRun, config_sha256: null, preview_digest: null } });
+      const started = await adminApi.POST("/api/ops", { body: { op, args: body, dry_run: dryRun, config_sha256: null, preview_digest: dryRun ? null : digest } });
       if (started.data === undefined) throw new Error(errorText(started.error, started.response.status));
       let job: OpJob;
       for (;;) {
@@ -141,14 +157,17 @@ export function OpForm({
       const ok = job.exit_code === 0 && job.ok !== false;
       if (dryRun) {
         setPreviewed(ok ? JSON.stringify(body) : null);
+        setDigest(ok ? (job.preview_digest ?? null) : null);
         setPhase({ kind: "preview", ok, output: job.output });
         return;
       }
       setPreviewed(null);
+      setDigest(null);
       setPhase({ kind: "applied", ok, output: job.output, exitCode: job.exit_code, restart: job.restart_expected });
       if (ok) onApplied?.(job);
     } catch (err) {
       setPreviewed(null);
+      setDigest(null);
       setPhase({ kind: "error", message: err instanceof Error ? err.message : "Request failed" });
     } finally {
       busyRef.current = false;
@@ -201,7 +220,7 @@ export function OpForm({
         )}
         <Group gap="xs">
           {previewable || !ready ? (
-            <Button type="button" variant="default" disabled={busy || !ready} onClick={() => void run(true)}>
+            <Button type="button" variant="default" disabled={busy || disabled || !ready} onClick={() => void run(true)}>
               Preview
             </Button>
           ) : null}
@@ -220,7 +239,7 @@ export function OpForm({
           {phase.kind === "preview" ? (
             <Stack gap={4}>
               <Text c={phase.ok ? "green" : "red"}>{phase.ok ? "Preview succeeded" : "Preview failed"}</Text>
-              <Code block>{phase.output}</Code>
+              <Code block>{pretty(phase.output)}</Code>
             </Stack>
           ) : null}
           {phase.kind === "applied" ? (
@@ -229,7 +248,7 @@ export function OpForm({
                 {phase.ok ? "Applied" : "Apply failed"} (exit code {phase.exitCode ?? "?"})
               </Text>
               {phase.restart ? <Text c="orange">kh serve restarts within about 20 seconds.</Text> : null}
-              <Code block>{phase.output}</Code>
+              <Code block>{pretty(phase.output)}</Code>
             </Stack>
           ) : null}
         </div>
