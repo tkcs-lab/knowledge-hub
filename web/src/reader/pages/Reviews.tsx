@@ -10,6 +10,7 @@ import type { components } from "../../shared/api/schema";
 import { DataTable, type DataColumn } from "../../shared/components/DataTable";
 import { ExtractionBadge } from "../../shared/components/ExtractionBadge";
 import StatusPage from "../../shared/components/StatusPage";
+import { ConfidentialityBadge } from "../components/ConfidentialityBadge";
 
 type ReviewRow = components["schemas"]["ReviewRow"];
 
@@ -18,9 +19,12 @@ const columns: DataColumn<ReviewRow>[] = [
     id: "title",
     header: "Title",
     cell: (r) => (
-      <Anchor component={Link} to={`/reviews/${r.revision}`}>
-        {r.title}
-      </Anchor>
+      <>
+        <Anchor component={Link} to={`/reviews/${r.revision}`}>
+          {r.title}
+        </Anchor>{" "}
+        <ConfidentialityBadge localOnly={r.local_only} />
+      </>
     ),
   },
   { id: "group", header: "Group", cell: (r) => r.group },

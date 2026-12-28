@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "../../shared/api/client";
 import { http, HttpResponse } from "msw";
+import { people } from "../../shared/mocks/hub/session";
 import { reviewDetail } from "../../shared/mocks/hub/reviews";
 import { server } from "../../shared/mocks/server";
 import Review from "./Review";
@@ -105,5 +106,14 @@ describe("Review", () => {
     fireEvent.click(screen.getByLabelText("Show formatted"));
     expect(await screen.findByRole("heading", { name: "Discounts" })).toBeTruthy();
     expect(container.querySelector("script")).toBeNull();
+  });
+
+  it("marks the review in the local zone", async () => {
+    server.use(http.get("*/api/v1/me", () => HttpResponse.json({ ...people.reader, zone: "local" })));
+    server.use(
+      http.get("*/api/v1/reviews/:rev", ({ params }) => HttpResponse.json({ ...reviewDetail(String(params.rev))!, local_only: true })),
+    );
+    renderReview();
+    expect(await screen.findByText("Confidential – local only")).toBeTruthy();
   });
 });

@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { uiConfig } from "../../shared/mocks/hub/session";
+import { people, uiConfig } from "../../shared/mocks/hub/session";
 import { searchAnswer } from "../../shared/mocks/hub/search";
 import { server } from "../../shared/mocks/server";
 import { BrandingProvider } from "../../shared/theme/BrandingProvider";
@@ -92,5 +92,19 @@ describe("Search", () => {
     await waitFor(() =>
       expect(requests.some((u) => u.pathname === "/api/v1/search" && u.searchParams.get("include_outdated") === "true")).toBe(true),
     );
+  });
+
+  it("marks hits as confidential in the local zone only", async () => {
+    server.use(http.get("*/api/v1/me", () => HttpResponse.json({ ...people.reader, zone: "local" })));
+    renderSearch("/search?q=onboarding");
+    await screen.findByText("Onboarding checklist");
+    expect((await screen.findAllByText("Confidential – local only")).length).toBeGreaterThan(0);
+  });
+
+  it("shows no confidentiality marks in the public zone", async () => {
+    renderSearch("/search?q=onboarding");
+    await screen.findByText("Onboarding checklist");
+    expect(screen.queryByText("Confidential – local only")).toBeNull();
+    expect(screen.queryByText("Shared")).toBeNull();
   });
 });

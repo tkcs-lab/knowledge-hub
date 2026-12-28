@@ -15,6 +15,7 @@ import { DiffView } from "../components/DiffView";
 import { MarkdownView } from "../components/MarkdownView";
 import { reasonText } from "../components/reasons";
 import { TextFigures } from "../components/TextFigures";
+import { ConfidentialityBadge } from "../components/ConfidentialityBadge";
 
 export default function Review() {
   const { rev = "" } = useParams();
@@ -57,9 +58,12 @@ export default function Review() {
   return (
     <Stack>
       <Notifications />
-      <Title order={1} size="h2">
-        {r.title}
-      </Title>
+      <Group gap="xs">
+        <Title order={1} size="h2">
+          {r.title}
+        </Title>
+        <ConfidentialityBadge localOnly={r.local_only} />
+      </Group>
       <Table aria-label="Facts" withRowBorders={false}>
         <Table.Tbody>
           {facts.map(([k, v]) => (

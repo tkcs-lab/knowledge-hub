@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "../../shared/api/client";
 import { http, HttpResponse } from "msw";
+import { people } from "../../shared/mocks/hub/session";
 import { details, FINANCE_ID, markdownDoc, pdfDoc, supersededDoc } from "../../shared/mocks/hub/document";
 import { server } from "../../shared/mocks/server";
 import Document from "./Document";
@@ -154,5 +155,21 @@ describe("Document", () => {
       await openTab(`/doc/${pdfDoc.uuid}`);
       expect(await screen.findByText("The text could not be loaded.", undefined, { timeout: 5000 })).toBeTruthy();
     });
+  });
+
+  it("marks the document as confidential in the local zone and keeps local_only out of Details", async () => {
+    server.use(http.get("*/api/v1/me", () => HttpResponse.json({ ...people.reader, zone: "local" })));
+    server.use(http.get("*/api/v1/documents/:id", () => HttpResponse.json({ ...details[markdownDoc.uuid], local_only: true })));
+    renderAt(`/doc/${markdownDoc.uuid}`);
+    expect(await screen.findByText("Confidential – local only")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Details" }));
+    expect(screen.queryByText("local_only")).toBeNull();
+  });
+
+  it("shows no confidentiality mark in the public zone", async () => {
+    server.use(http.get("*/api/v1/documents/:id", () => HttpResponse.json({ ...details[markdownDoc.uuid], local_only: true })));
+    renderAt(`/doc/${markdownDoc.uuid}`);
+    await screen.findByText("Document text");
+    expect(screen.queryByText("Confidential – local only")).toBeNull();
   });
 });

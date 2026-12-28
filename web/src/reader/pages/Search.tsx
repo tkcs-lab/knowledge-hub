@@ -23,6 +23,7 @@ import type { components } from "../../shared/api/schema";
 import { AiBadge } from "../../shared/components/AiBadge";
 import { AuthorityBadge } from "../../shared/components/AuthorityBadge";
 import { slug } from "../components/MarkdownView";
+import { ConfidentialityBadge } from "../components/ConfidentialityBadge";
 
 type Hit = components["schemas"]["SearchHit"];
 
@@ -189,6 +190,7 @@ export default function Search() {
                   {d.title}
                 </Anchor>
                 <AuthorityBadge name={d.authority} />
+                <ConfidentialityBadge localOnly={d.local_only} />
               </Group>
               <Text size="sm" c="dimmed">
                 {d.source_ref} · {d.group}
@@ -221,6 +223,7 @@ function HitView({ hit, highlight }: { hit: Hit; highlight: string[] }) {
           <Text fw={600}>{hit.title}</Text>
         )}
         <AuthorityBadge name={hit.authority} />
+        <ConfidentialityBadge localOnly={hit.local_only} />
         {hit.outdated ? <Badge color="gray">history</Badge> : null}
         {hit.stale ? <Badge color="yellow">stale</Badge> : null}
         {hit.ai_generated ? <AiBadge /> : null}
