@@ -80,7 +80,7 @@ async def _read_on(deps, tmp_path):
     deps.settings = deps.settings.model_copy(update={
         "public_url": "https://hub.example.test/", "oidc_issuer": "https://idp.example.test",
         "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session,
-        "read_page": True})
+        "web_app": True, "read_page": True})
     assert deps.settings.read_enabled
 
 

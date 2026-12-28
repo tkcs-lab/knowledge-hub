@@ -108,7 +108,10 @@ class Settings(BaseSettings):
     oauth_authorize_per_min: int = Field(600, ge=1, le=100000)
 
     review_session_minutes: int = Field(60, ge=5, le=60)
-    read_page: bool = True
+    web_app: bool = False
+    read_page: bool = False
+    mcp: bool = True
+    portal_url: str | None = None
 
     session_key_file: Path | None = None
     session_minutes: int = Field(480, ge=15, le=720)
@@ -188,8 +191,24 @@ class Settings(BaseSettings):
             self.admin_url = None
         if self.session_key_file is not None and self.session_key_file.is_file():
             self.read_session_key()
+        if self.session_key_file is not None and "web_app" not in self.model_fields_set:
+            raise ValueError("KH_SESSION_KEY_FILE is set: set KH_WEB_APP to true or false")
+        if self.session_key_file is not None and not self.web_app and not self.read_page:
+            raise ValueError("KH_SESSION_KEY_FILE is set but KH_WEB_APP and KH_READ_PAGE are false")
+        if (self.web_app or self.read_page) and not self.oauth_enabled:
+            raise ValueError("KH_WEB_APP and KH_READ_PAGE need KH_PUBLIC_URL and the KH_OIDC_ settings")
+        if (self.web_app or self.read_page) and self.session_key_file is None:
+            raise ValueError("KH_SESSION_KEY_FILE is required when KH_WEB_APP or KH_READ_PAGE is true")
         if self.web_enabled and self.cursor_key_file is None:
             raise ValueError("KH_CURSOR_KEY_FILE is required when the web application is on")
+        if self.portal_url == "":
+            self.portal_url = None
+        if self.portal_url is not None:
+            check_public_url(self.portal_url, self.env, "KH_PORTAL_URL")
+            if self.trust_zone == "local":
+                raise ValueError("KH_PORTAL_URL is only for the public zone")
+            if self.portal_url == self.public_url:
+                raise ValueError("KH_PORTAL_URL must differ from KH_PUBLIC_URL")
         if self.converter_url == "":
             self.converter_url = None
         if (self.converter_url is None) != (self.converter_token_file is None):
@@ -232,11 +251,11 @@ class Settings(BaseSettings):
 
     @property
     def read_enabled(self) -> bool:
-        return self.web_enabled and self.read_page
+        return self.oauth_enabled and self.read_page and self.session_key_file is not None
 
     @property
     def web_enabled(self) -> bool:
-        return self.oauth_enabled and self.session_key_file is not None
+        return self.oauth_enabled and self.web_app and self.session_key_file is not None
 
     def read_session_key(self) -> bytes:
         """The browser session key: ``KH_SESSION_KEY_FILE``, at least 32 bytes after stripping whitespace."""

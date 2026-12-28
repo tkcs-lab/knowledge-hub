@@ -291,7 +291,8 @@ async def test_get_doc_carries_the_application_link(
     secret.write_text("s")
     deps.settings = deps.settings.model_copy(update={
         "public_url": "https://hub.example.test/", "oidc_issuer": "https://idp.example.test",
-        "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session})
+        "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session,
+        "web_app": True, "read_page": True})
     got = (await mcp_client.call(alice_all, "get_doc", {"id": ident})).data
     assert got["url"] == f"https://hub.example.test/doc/{res.document_id}"
 
@@ -344,7 +345,8 @@ async def test_get_doc_answers_carry_the_citation_fields(mcp_client, seeded_db, 
     secret.write_text("s")
     deps.settings = deps.settings.model_copy(update={
         "public_url": "https://hub.example.test", "oidc_issuer": "https://idp.example.test",
-        "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session})
+        "oidc_client_id": "cid", "oidc_client_secret_file": secret, "session_key_file": session,
+        "web_app": True, "read_page": True})
     key = seeded_db["documents"]["all"]
     got = (await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{key}"})).data
     assert got["hub_url"] == f"https://hub.example.test/read/doc:{key}"

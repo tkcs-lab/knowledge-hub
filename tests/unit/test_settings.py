@@ -331,6 +331,7 @@ def test_review_enabled_and_session_minutes(monkeypatch, tmp_path):
     key = tmp_path / "session.key"
     key.write_bytes(b"s" * 48)
     monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    monkeypatch.setenv("KH_WEB_APP", "true")
     monkeypatch.setenv("KH_CURSOR_KEY_FILE", str(f))
     assert Settings().web_enabled is True and Settings().review_enabled is True
     monkeypatch.delenv("KH_DB_REVIEW_PASSWORD_FILE")
@@ -423,6 +424,13 @@ def test_short_session_key(monkeypatch, tmp_path):
     with pytest.raises(ValidationError, match="KH_SESSION_KEY_FILE must hold at least 32 bytes"):
         Settings()
     key.write_bytes(b"k" * 32 + b"\n")
+    monkeypatch.setenv("KH_WEB_APP", "false")
+    monkeypatch.setenv("KH_READ_PAGE", "true")
+    monkeypatch.setenv("KH_PUBLIC_URL", "https://hub.example.test")
+    monkeypatch.setenv("KH_OIDC_ISSUER", "https://idp.example.test")
+    monkeypatch.setenv("KH_OIDC_CLIENT_ID", "id")
+    monkeypatch.setenv("KH_OIDC_CLIENT_SECRET_FILE", str(key))
+    monkeypatch.setenv("KH_OIDC_ALLOWED_DOMAINS", "example.test")
     assert Settings().read_session_key() == b"k" * 32
 
 
@@ -432,7 +440,19 @@ def test_web_enabled_needs_oauth_and_key(monkeypatch, tmp_path):
     secret = tmp_path / "secret"
     secret.write_text("s")
     monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    monkeypatch.setenv("KH_WEB_APP", "false")
+    monkeypatch.setenv("KH_READ_PAGE", "true")
+    with pytest.raises(ValidationError, match="need KH_PUBLIC_URL and the KH_OIDC_ settings"):
+        Settings()
+    monkeypatch.setenv("KH_READ_PAGE", "false")
+    with pytest.raises(ValidationError, match="KH_WEB_APP and KH_READ_PAGE are false"):
+        Settings()
+    monkeypatch.delenv("KH_WEB_APP")
+    monkeypatch.delenv("KH_READ_PAGE")
+    monkeypatch.delenv("KH_SESSION_KEY_FILE")
     assert Settings().web_enabled is False
+    monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    monkeypatch.setenv("KH_WEB_APP", "true")
     monkeypatch.setenv("KH_PUBLIC_URL", "https://hub.example.test")
     monkeypatch.setenv("KH_OIDC_ISSUER", "https://idp.example.test")
     monkeypatch.setenv("KH_OIDC_CLIENT_ID", "id")
@@ -441,6 +461,9 @@ def test_web_enabled_needs_oauth_and_key(monkeypatch, tmp_path):
     monkeypatch.setenv("KH_CURSOR_KEY_FILE", str(secret))
     assert Settings().web_enabled is True
     monkeypatch.delenv("KH_SESSION_KEY_FILE")
+    with pytest.raises(ValidationError, match="KH_SESSION_KEY_FILE is required"):
+        Settings()
+    monkeypatch.setenv("KH_WEB_APP", "false")
     assert Settings().web_enabled is False
 
 
@@ -470,6 +493,7 @@ def test_web_application_needs_the_cursor_key(monkeypatch, tmp_path):
     cursor.write_bytes(b"c" * 32)
     _oauth(monkeypatch)
     monkeypatch.setenv("KH_SESSION_KEY_FILE", str(key))
+    monkeypatch.setenv("KH_WEB_APP", "true")
     monkeypatch.delenv("KH_CURSOR_KEY_FILE", raising=False)
     with pytest.raises(ValidationError, match="KH_CURSOR_KEY_FILE is required"):
         Settings()
@@ -486,7 +510,8 @@ def test_mcp_audit_log_defaults_to_true(monkeypatch):
 def test_retrieval_limit_defaults_and_read_page_needs_the_session_key():
     s = load_settings()
     assert (s.mcp_max_hits, s.mcp_max_body_bytes, s.mcp_opens_per_hour) == (50, 1048576, 300)
-    assert s.read_page is True and s.read_enabled is False
+    assert s.read_page is False and s.read_enabled is False
+    assert s.web_app is False and s.mcp is True and s.portal_url is None
 
 
 def test_zone_defaults():
