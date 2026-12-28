@@ -14,7 +14,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 - The switches `hub.read_page` and `hub.mcp` and the `local_hub` block in deployment.yaml, and the variables `KH_MCP` and `KH_PORTAL_URL`.
 - Confidentiality marks on home, library, search, document, record, datasets, dataset and both review pages (local instance only), and a confidentiality filter in the library.
-- Status check capabilities: the status check reports which portal capabilities are on.
+- Status check capabilities: `capabilities` compares the web, read and mcp interfaces each instance reports as running (from `/readyz`) with deployment.yaml, fails on a difference or when an instance does not answer, and warns when MCP is off.
 
 ## [0.12.4] - 2026-12-27
 
