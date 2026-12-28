@@ -22,15 +22,15 @@ The process that answers callers: the web app, the MCP tools, the browser sessio
 
 | Part def | Ports | Description |
 | --- | --- | --- |
-| `AppWiring` |  | Builds the web application and its lifespan, wires pools and clients into one dependency object, and hosts the command line entry point. |
+| `AppWiring` |  | Builds the web application and its lifespan, wires pools and clients into one dependency object, registers only the interfaces the settings turn on \(the MCP endpoint, the browser application and the read page\), and hosts the command line entry point. |
 | `McpTools` |  | The MCP server and its guarded tool implementations: search, documents, source sync, records, datasets and usage reporting. |
 | `AuthOAuth` |  | Verifies caller credentials and runs the built-in OAuth authorization server, with administrator-registered confidential clients in the local zone, including rate limits and the upstream login flow. |
 | `TrustZone` |  | The trust zone of a process, public or local, fixed at start: which local-only groups a caller may hold, set on every transaction and checked again by the database. |
 | `Governance` |  | Authority categories, ingestion policies and their database copy, the immutable revision store with publication and withdrawal, and the audit trail. |
-| `ReviewPage` |  | The review API of the unified application on the public host: the list and diff of pending revisions with the extracted text of processed originals, and approve, reject, request-changes and accept-degraded decisions through the review database role; the old review addresses redirect to the application. |
+| `ReviewPage` |  | The review API of the unified application, on every instance that serves the application: the list and diff of pending revisions with the extracted text of processed originals, and approve, reject, request-changes and accept-degraded decisions through the review database role; the old review addresses redirect to the application. |
 | `WebSession` |  | Browser sign-in through the upstream OIDC provider, the signed session cookie, the per-request resolution of a person's groups, approver groups and administrator flag, and the CSRF token. |
-| `WebApi` |  | The REST API under /api/v1 for people: capabilities, branding, facets, document lists, details, revision history, content, original downloads and search, each inside a caller transaction under row-level security; it also serves the built browser application with its security headers. |
-| `ReaderPage` |  | The read-only document page on the public host, on only with the browser application: its own sign-in built from the shared browser sign-in and the application's session key, for any person who holds a group, and one document or record shown under that person's own groups, so a citation link opens only what the person may read. |
+| `WebApi` |  | The REST API under /api/v1 for people: capabilities, branding, facets, document lists, details, revision history, content, original downloads and search, with the confidentiality of each item, each inside a caller transaction under row-level security; it also serves the built browser application with its security headers. |
+| `ReaderPage` |  | The read-only document page behind citation links, switched on by its own setting and independent of the browser application: its own sign-in built from the shared browser sign-in and the browser session key, for any person who holds a group, and one document or record shown under that person's own groups, so a citation link opens only what the person may read. |
 | `UploadIngress` |  | The upload endpoint for hub keys: checks the key's policy, size and file type, streams one original to the blob store and records a single-use upload that sync\_document consumes. |
 | `Datasets` |  | Tabular datasets: table definitions, row upserts, queries, saved queries and read-only database roles for reporting. |
 
@@ -54,7 +54,7 @@ Components for administrators: the web panel and the command line tools.
 | --- | --- | --- |
 | `AdminPanel` |  | The administration build of the unified application and its API, served as a separate process on its own address with its own sign-in, for groups, labels, datasets, authority categories, policies, processing, hub keys, audit, usage counts and pipeline operations, each operation audited. |
 | `AdminSetup` |  | Command line tools that edit the configuration file, provision the database, the governance tables, the blob store and the embedding service, and administer authority, keys, reindexing and the audit trail. |
-| `Distribution` |  | The product distribution: the compose bundle and the khctl host command shipped in the hub image, the deployment configuration and its rendering, generated internal secrets, the object store bootstrap, full backup and restore, upgrade, the consolidated status and the optional second hub service of the local zone. |
+| `Distribution` |  | The product distribution: the compose bundle and the khctl host command shipped in the hub image, the deployment configuration and its rendering, generated internal secrets, the object store bootstrap, full backup and restore, upgrade, the consolidated status and the optional second hub service of the local zone, with separate switches per instance for the browser application, the read page and the MCP endpoint. |
 | `LocalConsumer` |  | The isolated Open WebUI deployment profile: a pinned chat frontend on a network whose only way out is a gateway to the model host and the private hub, with an egress check. |
 
 ## WebClient
