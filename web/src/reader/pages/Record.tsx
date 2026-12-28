@@ -7,6 +7,7 @@ import { queryKeys, staleTime } from "../../shared/api/queries";
 import { AuthorityBadge } from "../../shared/components/AuthorityBadge";
 import StatusPage from "../../shared/components/StatusPage";
 import { isHttpUrl } from "../../shared/security/safeUrl";
+import { ConfidentialityBadge } from "../components/ConfidentialityBadge";
 
 /** The read-only view of a record (`rec:`): title, body as text, source (3.7). */
 export default function Record() {
@@ -33,6 +34,7 @@ export default function Record() {
       </Title>
       <Group gap="xs">
         <AuthorityBadge name={r.authority} />
+        <ConfidentialityBadge localOnly={r.local_only} />
         {r.outdated ? <Text size="sm" c="dimmed">Outdated</Text> : null}
         <Text size="sm" c="dimmed">
           {r.labels.join(", ")}

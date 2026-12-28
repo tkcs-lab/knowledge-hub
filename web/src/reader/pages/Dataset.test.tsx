@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { uiConfig } from "../../shared/mocks/hub/session";
+import { http, HttpResponse } from "msw";
+import { people, uiConfig } from "../../shared/mocks/hub/session";
 import { server } from "../../shared/mocks/server";
 import { BrandingProvider } from "../../shared/theme/BrandingProvider";
 
@@ -73,5 +74,11 @@ describe("Dataset", () => {
     const requests = renderAt("/datasets/sales_pipeline?as_of=2026-11-30");
     await screen.findByText("Acme renewal");
     expect(requests[0].searchParams.get("as_of")).toBe("2026-11-30");
+  });
+
+  it("marks a confidential dataset in the local zone", async () => {
+    server.use(http.get("*/api/v1/me", () => HttpResponse.json({ ...people.reader, zone: "local" })));
+    renderAt("/datasets/headcount");
+    expect(await screen.findByText("Confidential – local only")).toBeTruthy();
   });
 });

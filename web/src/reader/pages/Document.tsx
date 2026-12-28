@@ -18,6 +18,7 @@ import PdfPreview from "../components/PdfPreview";
 import ProcessingTab from "../components/ProcessingTab";
 import { qualityReasons, reasonText } from "../components/reasons";
 import StoredTextTab from "../components/StoredTextTab";
+import { ConfidentialityBadge } from "../components/ConfidentialityBadge";
 
 type Detail = components["schemas"]["DocumentDetail"];
 
@@ -99,7 +100,9 @@ function Preview({ doc, id, revision, hash }: { doc: Detail; id: string; revisio
 }
 
 function Details({ doc }: { doc: Detail }) {
-  const rows = Object.entries(doc).map(([k, v]): [string, string] => [
+  const rows = Object.entries(doc)
+    .filter(([k]) => k !== "local_only")
+    .map(([k, v]): [string, string] => [
     k,
     v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v),
   ]);
@@ -150,6 +153,7 @@ export default function Document() {
       </Title>
       <Group>
         <AuthorityBadge name={d.authority} />
+        <ConfidentialityBadge localOnly={d.local_only} />
         <LifecycleBadge state={d.state} />
         {d.stale ? <LifecycleBadge state="stale" /> : null}
         {revision !== undefined ? <Text size="sm">Revision {revision}</Text> : null}
