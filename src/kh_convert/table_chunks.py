@@ -176,7 +176,7 @@ def make_chunker(tokenizer: Any, views: dict[str, View]) -> Any:
             except tables.CannotSplit:
                 view.whole = True  # by lines, each piece flagged and saying so
                 rest = doc_chunk.text.replace(view.note.replace(tables.NOTE_WHOLE, "").strip(), "")
-                parts = tables.by_lines(rest, count, room - count(view.note) - 2)
+                parts = tables.by_lines(rest, count, max(room - count(view.note) - 2, 32))
                 texts = [f"{view.note}\n\n{p}" for p in parts]
             self._rows_written += len(texts)
             return [DocChunk(text=t, meta=doc_chunk.meta) for t in texts]
