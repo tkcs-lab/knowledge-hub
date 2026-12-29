@@ -114,7 +114,7 @@ Column headings are **confirmed** only when the page itself shows them. Nothing 
 | `[Some checkboxes of this table may not have been read]` | a drawn box was given to no cell, or the box search stopped (below) |
 | `[This table was not split by rows within the limits; a part may lack its headings or row labels]` | a table over a limit, cut by lines and words |
 
-Every note is part of the stored text, so a consumer that ignores the field still reads it.
+Every note except the two about a cut is part of the stored text, so a consumer that ignores the field still reads it. The two about a cut (`Split by columns` and `not split by rows`) belong to the chunks only: the stored Markdown keeps each table whole, and the chunk figures (`not_split`, the table's uncertainty flag) carry the same fact.
 
 ### Drawn boxes
 
