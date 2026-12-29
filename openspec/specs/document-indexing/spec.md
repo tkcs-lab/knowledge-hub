@@ -106,7 +106,7 @@ The system SHALL provide `kh reprocess`, which queues a conversion with the curr
 - **THEN** the new rendition is failed, and the active rendition and its chunks are unchanged
 
 ### Requirement: Chunks of processed documents carry source locations
-The system SHALL store for every chunk of a rendition its rendition, its first and last page, its heading path and, when the converter reports them, the table identifier and the bounding boxes. Every chunk of a table SHALL hold whole rows under the column headings of that table, with several heading rows joined into one; a row that does not fit one chunk SHALL go on in the next chunk under the same headings without losing a word. Only a cell that spans the full width of its table SHALL be treated as a group row, and a chunk SHALL repeat the group row its first row belongs to. Empty cells and neighbouring rows SHALL give no row a label. An empty cell SHALL stay empty. A chunk of a split table SHALL say which rows and columns it holds, and which part of a row. A table split by columns SHALL NOT place the identifier of one side-by-side list beside the values of another; when the headings do not show which column identifies which, every piece SHALL say so and the table SHALL be marked as not confirmed. No chunk of a table SHALL exceed the token budget: a table that cannot keep it by rows SHALL be split by lines, marked and counted. A heading that is cut SHALL be marked as cut.
+The system SHALL store for every chunk of a rendition its rendition, its first and last page, its heading path and, when the converter reports them, the table identifier and the bounding boxes. Every chunk of a table SHALL hold whole rows under the column headings of that table and say which part of a split table it is. No chunk SHALL exceed the token budget, and no word or cell SHALL be lost or invented.
 
 #### Scenario: Table chunk keeps its header
 - **WHEN** a PDF with a table longer than one chunk is processed
@@ -147,6 +147,22 @@ The system SHALL store for every chunk of a rendition its rendition, its first a
 #### Scenario: Table too large to split by rows
 - **WHEN** a table is over the cell or chunk limit
 - **THEN** its chunks are marked as not split by rows and as uncertain, and no row is dropped
+
+#### Scenario: Several heading rows
+- **WHEN** a table has several heading rows
+- **THEN** they are joined into one heading above every chunk of the table
+
+#### Scenario: Only full-width cells are group rows
+- **WHEN** a cell spans the full width of its table
+- **THEN** it is a group row, and no empty cell or neighbouring row gives any row a label
+
+#### Scenario: Split table says what it holds
+- **WHEN** a table is split by rows or columns
+- **THEN** each chunk says which rows and columns it holds and which part of a row
+
+#### Scenario: Cut heading
+- **WHEN** a heading is cut to fit
+- **THEN** it is marked as cut
 
 ### Requirement: Embedding outages do not exhaust jobs
 The system SHALL treat an unreachable embedding service, a timeout, a server error, a missing model and a rate limit as a temporary condition: the index job returns to the queue without using one of its attempts and runs again after a short delay, so the queue drains when the service returns. A wrong embedding size or an unreadable answer SHALL stay a permanent failure that uses attempts.
