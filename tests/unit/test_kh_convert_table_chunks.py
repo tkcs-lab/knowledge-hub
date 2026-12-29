@@ -74,7 +74,7 @@ def sheet(n: int) -> list[list[str]]:
 def test_rows_stay_whole_and_every_row_is_found_once() -> None:
     doc = document((sheet(60), 1))
     views, found = chunks(doc, 128)
-    assert len(found) > 1 and not views['#/tables/0'].whole
+    assert len(found) > 1 and not views["#/tables/0"].whole
     texts = [c.text for c in found]
     assert all("Code" in t for t in texts)  # the headings repeat in every piece
     for i in range(60):
@@ -101,3 +101,9 @@ def test_the_line_fallback_budget_never_reaches_zero() -> None:
     assert views["#/tables/0"].whole
     assert 0 < len(found) < 20
     assert all(c.text.startswith(tables.NOTE_WHOLE[:20]) for c in found)
+
+
+def test_fallback_pieces_count_against_the_chunk_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tables, "MAX_PIECES", 1)
+    views, found = chunks(document((sheet(6), 1)), 20)
+    assert views["#/tables/0"].whole and len(found) == 1
