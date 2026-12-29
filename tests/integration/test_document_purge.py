@@ -353,7 +353,8 @@ async def test_a_purge_leaves_the_queue_of_other_documents_to_the_daily_drain(db
     doc = await make_rich(db, blobs)
     await blobs.put("docs/elsewhere/1/sha", b"x", "text/plain")
     db.execute(
-        "INSERT INTO kh.object_deletions (kind, value, document_id) VALUES ('key', 'docs/elsewhere/1/sha', %s)",
+        "INSERT INTO kh.object_deletions (kind, value, document_id)"
+        " VALUES ('key', 'docs/elsewhere/1/sha', %s)",
         (uuid.uuid4(),),
     )
     db.commit()
