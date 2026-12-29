@@ -59,3 +59,20 @@ def test_symbols_pdf_shape() -> None:
     data = SYMBOLS.read_bytes()
     assert data.startswith(b"%PDF-")
     assert data.count(b"/Type /Page ") == 4
+
+
+def test_committed_tables_pdf_equals_a_fresh_run(tmp_path: Path) -> None:
+    fresh = tmp_path / "fresh.pdf"
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "make_tables_pdf.py"), str(fresh)], check=True)
+    committed = (ROOT / "src" / "kh_convert" / "selftest-tables.pdf").read_bytes()
+    assert committed == fresh.read_bytes()
+    assert committed.count(b"/Type /Page ") == 18
+
+
+def test_committed_wide_pdf_equals_a_fresh_run(tmp_path: Path) -> None:
+    script = str(ROOT / "scripts" / "make_tables_pdf.py")
+    wide = tmp_path / "wide.pdf"
+    subprocess.run([sys.executable, script, str(tmp_path / "tables.pdf"), str(wide)], check=True)
+    committed = (ROOT / "src" / "kh_convert" / "selftest-wide.pdf").read_bytes()
+    assert committed == wide.read_bytes()
+    assert committed.count(b"/Type /Page ") == 5

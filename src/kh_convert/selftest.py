@@ -11,15 +11,27 @@ import gzip
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
-from kh_convert import server, worker
+from kh_convert import server, table_chunks, tables, worker
 from kh_convert.chunks import tokenizer_dir
+from kh_convert.selftest_expected import (
+    TABLES,
+    WIDE_CODES,
+    WIDE_SIDE,
+    WIDE_TERMS,
+    WIDE_TOKENS,
+    WIDE_WORD,
+    WIDE_WORDS,
+    Cell,
+)
 from kh_convert.settings import DEFAULT_ARTIFACTS_PATH, DescribeSettings, load_describe
 
 PDF = Path(__file__).with_name("selftest.pdf")
@@ -288,6 +300,424 @@ def check_symbols(artifacts: Path) -> str | None:
     return None
 
 
+def box_rules_problem() -> str | None:
+    """Plan 154, 3.4: the checkbox rules on drawn pictures, for the cases no synthetic page holds: adjacent
+    cells, a box between two columns, boxed numbers, text beside a box, a solid square, a merged cell and a
+    table that could not be read to its end."""
+    import time
+    from types import SimpleNamespace as NS
+
+    import numpy as np
+
+    from kh_convert import table_marks
+    from kh_convert.tables import View
+
+    S = table_marks.SCALE
+
+    class Box:
+        def __init__(s, *edges):
+            s.l, s.t, s.r, s.b = edges
+
+        def to_top_left_origin(s, h):
+            return s
+
+    def cell(r, c, text, box):
+        return NS(
+            start_row_offset_idx=r,
+            end_row_offset_idx=r + 1,
+            start_col_offset_idx=c,
+            end_col_offset_idx=c + 1,
+            text=text,
+            bbox=Box(*box) if box else None,
+            model_copy=lambda update=None, _a=(r, c, text, box): cell(*_a[:3], _a[3]),
+        )
+
+    def page(typed=""):
+        return NS(get_height=lambda: 800, get_textpage=lambda: NS(get_text_bounded=lambda **k: typed))
+
+    def draw(ink, x, y, fill=""):
+        a, b, d = int(x * S), int(y * S), int(11 * S)
+        ink[b : b + d, a : a + 2] = ink[b : b + d, a + d - 2 : a + d] = True
+        ink[b : b + 2, a : a + d] = ink[b + d - 2 : b + d, a : a + d] = True
+        if fill == "cross":
+            for i in range(d):
+                ink[b + i, a + i : min(a + i + 3, a + d)] = True
+                ink[b + i, max(a, a + d - i - 3) : a + d - i] = True
+
+    def item(cells):
+        grid = [
+            [
+                next(c for c in cells if (c.start_row_offset_idx, c.start_col_offset_idx) == (r, k))
+                for k in range(3)
+            ]
+            for r in range(3)
+        ]
+        return NS(
+            data=NS(table_cells=cells, num_cols=3, num_rows=3, grid=grid),
+            prov=[NS(page_no=1, bbox=Box(10, 10, 310, 100))],
+        )
+
+    def cells(second=""):
+        return [
+            cell(0, 0, "Item", (20, 15, 60, 25)),
+            cell(0, 1, "First", (120, 15, 160, 25)),
+            cell(0, 2, "Second", (220, 15, 270, 25)),
+            cell(1, 0, "a", (20, 40, 60, 50)),
+            cell(1, 1, second, None),
+            cell(1, 2, "", None),
+            cell(2, 0, "b", (20, 70, 60, 80)),
+            cell(2, 1, "", None),
+            cell(2, 2, "", None),
+        ]
+
+    def run(ink, cs, typed="", budget=100, deadline=None, found=None):
+        view = View("t", 1, ["Item", "First", "Second"], [["a", "", ""], ["b", "", ""]])
+        ok = table_marks._table(
+            item(cs),
+            view,
+            page(typed),
+            ink,
+            [budget],
+            deadline or time.monotonic() + 5,
+            [] if found is None else found,
+        )
+        return ok, view.marks
+
+    ink = np.zeros((400, 1000), bool)
+    # adjacent cells: each box to its own column
+    draw(ink, 125, 40, "cross")
+    draw(ink, 225, 40)
+    assert run(ink, cells()) == (True, {(1, 1): "[x]", (1, 2): "[ ]"}), run(ink, cells())
+    # a box between two columns is given to neither
+    ink = np.zeros((400, 1000), bool)
+    draw(ink, 190, 40, "cross")
+    assert run(ink, cells()) == (False, {})
+    # a boxed number typed in the file is left alone; read by OCR it is kept beside an unclear mark
+    ink = np.zeros((400, 1000), bool)
+    draw(ink, 125, 40)
+    assert run(ink, cells("7"), typed="7") == (True, {})
+    ink[int(43 * S) : int(48 * S), int(129 * S) : int(131 * S)] = True
+    assert run(ink, cells("7"))[1] == {(1, 1): "7 [unclear mark]"}
+    # mixed native and OCR: text beside the box, not from it, is kept
+    ink = np.zeros((400, 1000), bool)
+    draw(ink, 125, 40)
+    assert run(ink, cells("Yes"))[1] == {(1, 1): "Yes [ ]"}
+    # partially processed table: the limit is an error, so read_marks drops every mark and says so
+    ink = np.zeros((400, 1000), bool)
+    draw(ink, 125, 40)
+    draw(ink, 225, 40)
+    for kw in (dict(budget=1), dict(deadline=time.monotonic() - 1)):
+        try:
+            run(ink, cells(), **kw)
+            raise AssertionError("no stop")
+        except table_marks.Incomplete:
+            pass
+    # a number read from the square itself is never replaced, whatever the square looks like
+    assert (
+        table_marks.settle("[x]", "25", True) == "25 [unclear mark]"
+        and table_marks.settle("[ ]", "7", True) == "7 [unclear mark]"
+        and table_marks.settle("[x]", "4", True) == "[x]"
+    )
+    assert (
+        table_marks.settle("[x]", "4", False) == "4 [unclear mark]"
+        and table_marks.settle("[unclear mark]", "4", True) == "4 [unclear mark]"
+    )
+    assert (
+        table_marks.settle("[x]", "AB", True) == "AB [x]"
+        and table_marks.settle("[ ]", "A", True) == "A [ ]"
+        and table_marks.settle("[ ]", "L]", True) == "[ ]"
+        and table_marks.settle("[x]", "Xx", True) == "[x]"
+    )
+    # a solid square may be white signs on a dark field
+    ink = np.zeros((400, 1000), bool)
+    x, y, d = int(125 * S), int(40 * S), int(11 * S)
+    ink[y : y + d, x : x + d] = True
+    ink[y + 10 : y + 22, x + 14 : x + 18] = False
+    assert run(ink, cells())[1] == {(1, 1): "[unclear mark]"}, run(ink, cells())
+    # a merged cell shows its mark in every row it covers
+    cs = cells()
+    tall = cs[4]
+    tall.end_row_offset_idx = 3
+    cs = [c for c in cs if (c.start_row_offset_idx, c.start_col_offset_idx) != (2, 1)]
+
+    def spanning(cs):
+        grid = [
+            [
+                next(
+                    (
+                        c
+                        for c in cs
+                        if c.start_row_offset_idx <= r < c.end_row_offset_idx and c.start_col_offset_idx == k
+                    ),
+                    None,
+                )
+                for k in range(3)
+            ]
+            for r in range(3)
+        ]
+        return NS(
+            data=NS(table_cells=cs, num_cols=3, num_rows=3, grid=grid),
+            prov=[NS(page_no=1, bbox=Box(10, 10, 310, 100))],
+        )
+
+    ink = np.zeros((400, 1000), bool)
+    draw(ink, 125, 40, "cross")
+    view = View("t", 1, ["Item", "First", "Second"], [["a", "", ""], ["b", "", ""]])
+    found = []
+    for c in cs:
+        c.model_copy = lambda update=None, _c=c: _c
+    assert (
+        table_marks._table(spanning(cs), view, page(), ink, [10], time.monotonic() + 5, found)
+        and view.marks == {(1, 1): "[x]", (2, 1): "[x]"}
+        and found == ["[x]"]
+    ), (view.marks, found)
+    return None
+
+
+TABLES_PDF = Path(__file__).with_name("selftest-tables.pdf")
+WIDE_PDF = Path(__file__).with_name("selftest-wide.pdf")
+SCANNED_DPI_SCALE = 200 / 72
+
+
+def _scanned(data: bytes) -> bytes:
+    """The pages of a PDF as pictures without a text layer, made at run time so none is stored."""
+    import pypdfium2
+
+    source = pypdfium2.PdfDocument(data)
+    images = [page.render(scale=SCANNED_DPI_SCALE).to_pil().convert("L") for page in source]
+    out = io.BytesIO()
+    images[0].save(out, format="PDF", save_all=True, append_images=images[1:], resolution=200)
+    return out.getvalue()
+
+
+def _tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
+    """Every Markdown table of a text: its headings and rows without blanks."""
+    out = []
+    rest = text
+    while (found := tables.parse(rest)) is not None:
+        headings = [_squeezed(h) for h in found[1]]
+        out.append((headings, [[_squeezed(c) for c in r] for r in found[2]]))
+        rest = found[3]
+    return out
+
+
+def _cells(rows: list[list[Cell]], got: list[list[str]], scanned: bool) -> list[list[str]]:
+    """The expected cells of one mode; a pattern takes the cell it matches."""
+    out = [[c[scanned] if isinstance(c, tuple) else c for c in r] for r in rows]
+    for i, row in enumerate(out):
+        for j, want in enumerate(row):
+            if isinstance(want, re.Pattern):
+                read = got[i][j] if i < len(got) and j < len(got[i]) else ""
+                row[j] = read if want.fullmatch(read) else want.pattern
+    return out
+
+
+def tables_problem(result: dict[str, Any], scanned: bool) -> str | None:
+    """Plan 154, 3.7: what is wrong with the answer for the table file, or None. Every table is compared
+    cell by cell in document order, in the Markdown and in its chunks."""
+    if result.get("status") != "success":
+        return f"status {result.get('status')!r}: {result.get('errors')}"
+    written = _tables(result["markdown"])
+    if len(written) != len(TABLES):
+        return f"the markdown holds {len(written)} tables, expected {len(TABLES)}"
+    refs: list[str] = list(dict.fromkeys(c["table"] for c in result["chunks"] if c.get("table")))
+    if len(refs) != len(TABLES):
+        return f"the chunks name {len(refs)} tables, expected {len(TABLES)}"
+    for number, ((page, headings, rows, uncertain), got, ref) in enumerate(
+        zip(TABLES, written, refs, strict=True)
+    ):
+        where = f"table {number} (page {page})"
+        expected = _cells(rows, got[1], scanned)
+        headings = _cells([headings], [got[0]], scanned)[0]
+        if got[0] != headings:
+            return f"{where}: headings {got[0]}, expected {headings}"
+        if got[1] != expected:
+            wrong = [(i, g, e) for i, (g, e) in enumerate(zip(got[1], expected, strict=False)) if g != e]
+            return f"{where}: {len(got[1])} rows for {len(expected)}, first difference {wrong[:2]}"
+        seen: list[list[str]] = []
+        for chunk in (c for c in result["chunks"] if c.get("table") == ref):
+            if chunk["page_from"] != page:
+                return f"{where}: a chunk says page {chunk['page_from']}"
+            if bool(chunk.get("table_uncertain")) != uncertain:
+                return f"{where}: a chunk says table_uncertain={chunk.get('table_uncertain')}"
+            for part_headings, part_rows in _tables(chunk["text"])[:1]:
+                if part_headings != headings:
+                    return f"{where}: a chunk has the headings {part_headings}"
+                seen.extend(r for r in part_rows if r not in seen)
+        if sorted(seen) != sorted(expected if number not in (14, 15) else _unique(expected)):
+            return f"{where}: the chunks hold other rows than the table"
+    for chunk in result["chunks"]:
+        for text in (chunk["text"], chunk["embed_text"]):
+            if tables.escape_tags(text) != text:
+                return f"a chunk of page {chunk['page_from']} holds a tag opener the hub would strip"
+    figures = result.get("tables") or {}
+    wanted = {
+        "unclear": 5,
+        "skipped": 1,
+        "failures": 0,
+        "not_split": 0,
+        "unclear_pages": [13, 15, 16, 17, 18],
+    }
+    wrong = {k: figures.get(k) for k, v in wanted.items() if figures.get(k) != v}
+    if wrong:
+        return f"the table figures are {figures}, expected {wanted}"
+    return None
+
+
+def _unique(rows: list[list[str]]) -> list[list[str]]:
+    return [r for i, r in enumerate(rows) if r not in rows[:i]]
+
+
+def clean_markdown_problem(result: dict[str, Any]) -> str | None:
+    """Plan 154, 3.3: a document with clear tables keeps the Markdown of Docling's own export."""
+    from docling_core.types.doc import DoclingDocument
+
+    raw = gzip.decompress(base64.b64decode(result["document_gz_b64"]))
+    plain = DoclingDocument.model_validate(json.loads(raw)).export_to_markdown()
+    return None if plain == result["markdown"] else "the markdown of clear tables differs from Docling's"
+
+
+_PART = re.compile(
+    r"^\[Table on page (\d+); rows ([\d, -]+) of (\d+)(?:; columns ([\d, -]+) of (\d+))?"
+    r"(?:; part (\d+) of (\d+) of this row)?\]"
+)
+
+
+def _numbers(said: str) -> list[int]:
+    """ "1, 4-6" as [1, 4, 5, 6]."""
+    out: list[int] = []
+    for run in said.split(", "):
+        first, _, last = run.partition("-")
+        out.extend(range(int(first), int(last or first) + 1))
+    return out
+
+
+def wide_problem(
+    result: dict[str, Any], scanned: bool, count: Callable[[str], int] | None = None
+) -> str | None:
+    """Plan 154, 3.1: what is wrong with the answer for the wide tables, or None. Each piece is checked by
+    the rows and columns its label names; ``count`` also checks the token budget."""
+    if result.get("status") != "success":
+        return f"status {result.get('status')!r}: {result.get('errors')}"
+    pieces: dict[int, list[dict[str, Any]]] = {}
+    for chunk in result["chunks"]:
+        if count and count(chunk["embed_text"]) > WIDE_TOKENS:
+            return f"a chunk of page {chunk['page_from']} has more than {WIDE_TOKENS} tokens"
+        if chunk.get("table"):
+            pieces.setdefault(chunk["page_from"], []).append(chunk)
+    if sorted(pieces) != [1, 2, 3, 4, 5]:
+        return f"tables on pages {sorted(pieces)}"
+
+    def flags(page: int) -> set[bool]:
+        return {bool(c.get("table_uncertain")) for c in pieces[page]}
+
+    for page in (1, 3):  # lists side by side: recognised on page 1, not on page 3
+        seen: set[tuple[int, int]] = set()
+        marked = page == 3
+        if flags(page) != {marked}:
+            return f"page {page}: table_uncertain {flags(page)}"
+        for chunk in pieces[page]:
+            said, found = _PART.match(chunk["text"]), _tables(chunk["text"])
+            if not said or not said[4] or len(found) != 1:
+                return f"page {page}: a piece without its rows and columns: {chunk['text'][:80]!r}"
+            rows, columns = _numbers(said[2]), _numbers(said[4])
+            if (tables.NOTE_COLUMNS in chunk["text"]) != marked:
+                return f"page {page}: the note about the columns is {'missing' if marked else 'there'}"
+            if not marked and columns not in ([1, 2], [3, 4], [5, 6]):
+                return f"page {page}: a piece mixes the lists: columns {columns}"
+            want = [[WIDE_SIDE[r - 1][c - 1] for c in columns] for r in rows]
+            if found[0][1] != want:
+                return f"page {page}: rows {rows} columns {columns} hold {found[0][1]}"
+            seen.update((r, c) for r in rows for c in columns)
+        if len(seen) != len(WIDE_SIDE) * 6:
+            return f"page {page}: cells are missing"
+    text = "".join(c["text"] for c in pieces[2])
+    for chunk in pieces[2]:
+        if "|" in chunk["text"] and not _PART.match(chunk["text"]):
+            return "page 2: a piece without its rows"
+    if flags(2) == {False}:  # headings detected: the long one is cut, marked and written out once
+        full = [c["text"] for c in pieces[2] if "full heading of column 2 of 2]" in c["text"]]
+        if _squeezed("".join(t.split("\n", 1)[1] for t in full)) != WIDE_CODES:
+            return "page 2: the full heading is not written out"
+        if any(not _tables(c["text"])[0][0][1].endswith("…") for c in pieces[2] if "| - |" in c["text"]):
+            return "page 2: a cut heading is not marked"
+    elif tables.NOTE_NO_HEADINGS not in text or flags(2) != {True}:
+        return "page 2: neither headings nor the note that none were detected"
+    rows = [r for c in pieces[2] for _h, part in _tables(c["text"]) for r in part]
+    if any(term not in rows for term in WIDE_TERMS):
+        return "page 2: a row is missing"
+    words: list[str] = []
+    for chunk in pieces[4]:
+        said, found = _PART.match(chunk["text"]), _tables(chunk["text"])
+        if not said:
+            return "page 4: a piece without its rows"
+        for row in re.findall(r"^\| L1 \| (.*) \|$", chunk["text"], re.M):
+            if not said[6]:
+                return "page 4: a partial row is not labelled"
+            words.extend(row.split())
+    if len(words) != WIDE_WORDS or not all(WIDE_WORD.fullmatch(w) for w in words):
+        return f"page 4: {len(words)} words of the long row, expected {WIDE_WORDS}"
+    if not scanned and words != [f"condition{i:02d}" for i in range(1, WIDE_WORDS + 1)]:
+        return "page 4: the words of the long row are out of order"
+    if flags(4) != {False}:
+        return "page 4: a partial row alone makes no table uncertain"
+    if flags(5) != {True} or any(tables.NOTE_NO_HEADINGS not in c["text"] for c in pieces[5]):
+        return "page 5: a table without detected headings is not marked"
+    return None
+
+
+def check_wide_tables(artifacts: Path) -> str | None:
+    """Plan 154: wide tables and long rows, cut at the smallest chunk budget, text layer and OCR."""
+    from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
+
+    from kh_convert.chunks import tokenizer_dir
+
+    folder = tokenizer_dir(artifacts)
+    tokenizer = HuggingFaceTokenizer.from_pretrained(folder, max_tokens=WIDE_TOKENS, local_files_only=True)
+    data = WIDE_PDF.read_bytes()
+    for name, file, scanned in (("wide text", data, False), ("wide scan", _scanned(data), True)):
+        options = {**OPTIONS, "max_tokens": WIDE_TOKENS}
+        result = server.run_child(
+            worker.convert, (file, "application/pdf", options, str(artifacts)), MEMORY_BYTES, 630
+        )
+        problem = wide_problem(result, scanned, tokenizer.count_tokens)
+        if problem:
+            return f"{name}: {problem}"
+    return None
+
+
+def check_tables(artifacts: Path) -> str | None:
+    """Plan 154: every value keeps its row and headings, in the text layer and by OCR."""
+    from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
+    from docling_core.transforms.serializer import markdown as serializer
+
+    missing = [name for name in table_chunks.HOOKS if not hasattr(HybridChunker, name)]
+    if not hasattr(serializer, "_count_header_rows"):
+        missing.append("_count_header_rows")
+    if missing:
+        return f"docling-core no longer has {missing}"
+    data = TABLES_PDF.read_bytes()
+    for name, file, scanned in (("text", data, False), ("scan", _scanned(data), True)):
+        options = {**OPTIONS, "max_pages": 20}
+        result = server.run_child(
+            worker.convert, (file, "application/pdf", options, str(artifacts)), MEMORY_BYTES, 630
+        )
+        problem = tables_problem(result, scanned)
+        if problem:
+            return f"{name}: {problem}"
+        stats, chunks = result["stats"], result["chunks"]
+        figures = {
+            "tables": name,
+            "seconds": stats["seconds"],
+            "peak_rss_bytes": stats["peak_rss_bytes"],
+            "chunks": len(chunks),
+            "chunk_chars": sum(len(c["text"]) for c in chunks),
+            "largest_chunk_chars": max(len(c["text"]) for c in chunks),
+        }
+        print(json.dumps(figures, sort_keys=True))
+    return None
+
+
 def check_repair_failure() -> str | None:
     """Plan 144: a repair that raises leaves the page's text as it was and is counted (no models needed)."""
     from docling.datamodel.base_models import InputFormat
@@ -404,12 +834,18 @@ def run() -> int:
         return fail(f"the ordinary file has replaced pages: {result['pages']['ocr_replaced']}")
     if "text_repair" in result:
         return fail(f"the healthy file reports a repair: {result['text_repair']}")
+    problem = clean_markdown_problem(result)
+    if problem:
+        return fail(problem)
     problem = check_broken_font(artifacts)
     if problem:
         return fail(f"broken font: {problem}")
     problem = check_symbols(artifacts)
     if problem:
         return fail(f"symbols: {problem}")
+    problem = box_rules_problem() or check_tables(artifacts) or check_wide_tables(artifacts)
+    if problem:
+        return fail(f"tables: {problem}")
     problem = check_repair_failure()
     if problem:
         return fail(f"repair failure: {problem}")
