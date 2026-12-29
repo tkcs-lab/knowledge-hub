@@ -39,3 +39,23 @@ def test_snippet_never_exceeds_its_limit_and_says_why() -> None:
             got = snippet(text, query)
             assert len(got) <= 1200, len(got)
             assert t.NOTE_NO_HEADINGS in got and ("…" in got or "too wide" in got or "too long" in got)
+
+
+def test_snippet_cost_does_not_grow_with_the_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    from knowledge_hub.search import snippet as mod
+
+    rows = [[f"row{i}", f"cell{i}"] for i in range(20)]
+    text = t.render(["a", "b"], rows)
+    seen: list[str] = []
+    real = mod._words
+    monkeypatch.setattr(mod, "_words", lambda x: (seen.append(x), real(x))[1])
+    snippet(text, " ".join(f"q{i}" for i in range(500)) + " row19")
+    row_calls = [x for x in seen if x.startswith("| row")]
+    assert len(row_calls) == len(rows) == len(set(row_calls))  # each row's words are computed once
+
+    # words past the cap are not used, whatever the query length
+    late = " ".join(f"q{i}" for i in range(mod.QUERY_WORDS)) + " row19"
+    assert "row19" not in snippet(text, late)
+    assert "| row19 |" in snippet(text, "row19 " + late)
+    far = "x" * mod.QUERY_CHARS + " row19"
+    assert "| row19 |" not in snippet(text, far)

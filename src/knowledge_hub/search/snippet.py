@@ -7,6 +7,8 @@ import re
 CHARS = 400
 TABLE_CHARS = 1200  # the most a table snippet holds
 GAP = "…"
+QUERY_CHARS = 1000  # the part of a query that is read
+QUERY_WORDS = 32  # the most distinct query words matched, so the cost per hit does not grow with the query
 # the lines the converter writes about a table (kh_convert.tables); they qualify its rows
 NOTES = (
     "[Column headings",
@@ -25,6 +27,12 @@ GROUP_ROW = "| [group] "  # the converter writes it for a row that one cell span
 
 def _words(text: str) -> set[str]:
     return {w for w in _WORD.findall(text.casefold()) if len(w) > 1}
+
+
+def _asked(query: str) -> set[str]:
+    """The first ``QUERY_WORDS`` distinct words of the first ``QUERY_CHARS`` characters of the query."""
+    words = dict.fromkeys(w for w in _WORD.findall(query[:QUERY_CHARS].casefold()) if len(w) > 1)
+    return set(list(words)[:QUERY_WORDS])
 
 
 def _matches(word: str, words: set[str]) -> bool:
@@ -83,7 +91,7 @@ def snippet(text: str, query: str, *, context: bool = True) -> str:
     notes = [x for x in before if x.startswith(NOTES) and x.endswith("]") and len(x) <= 300]
     prose = "\n".join(x for x in before if x not in notes).strip()[:CHARS] if context else ""
     notes = list(dict.fromkeys(notes))[:4]
-    asked = _words(query)
+    asked = _asked(query)
     heading = _cut(lines[at - 1], asked, TABLE_CHARS // 2)
     top = "\n".join([*notes, prose]).strip()
     if len(heading) > TABLE_CHARS // 2:
@@ -91,7 +99,8 @@ def snippet(text: str, query: str, *, context: bool = True) -> str:
     head = (top + "\n\n" if top else "") + heading + "\n" + lines[at]
     if not rows:
         return head if len(head) <= TABLE_CHARS else "\n".join([*notes, TOO_WIDE])
-    scores = [sum(_matches(w, _words(r)) for w in asked) for r in rows]
+    row_words = [_words(r) for r in rows]  # once per row
+    scores = [sum(_matches(w, found) for w in asked) for found in row_words]
     best = max(scores)
     order = [i for i in sorted(range(len(rows)), key=lambda i: (-scores[i], i)) if scores[i]]
     limit = max((TABLE_CHARS if best else CHARS) - 2, len(head) + 100)
