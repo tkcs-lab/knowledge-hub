@@ -115,7 +115,7 @@ def _snippet(text: str, query: str, *, context: bool = True) -> str:
         wanted = [k for k in dict.fromkeys([group, i] if best else [i]) if k is not None and k not in shown]
         cost = sum(len(rows[k]) + 3 for k in wanted)
         if used + cost > limit:
-            if shown or not best:
+            if shown:
                 break
             share = (limit - used) // len(wanted) - 3  # one long row, with its group row
             for k in wanted:

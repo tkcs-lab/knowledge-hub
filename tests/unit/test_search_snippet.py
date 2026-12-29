@@ -67,3 +67,10 @@ def test_long_notes_do_not_push_the_snippet_past_its_limit() -> None:
     for query in ("word", "r5", "nothing"):
         got = snippet(notes + "\n\n" + t.render(["a", "b"], rows), query)
         assert len(got) <= 1200, len(got)
+
+
+def test_a_long_heading_still_shows_the_first_row_when_no_row_matches() -> None:
+    heading = ["a" * 300, "b" * 300, "c"]
+    rows = [["first " + "w" * 200, "second " + "w" * 200, "third"], ["x", "y", "z"]]
+    got = snippet(t.render(heading, rows), "nothing")
+    assert "first" in got and len(got) <= 1200, got
