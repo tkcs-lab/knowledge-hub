@@ -4,6 +4,8 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-29
+
 ### Added
 
 - `table_uncertain` on search hits, section reads and document reads (true, false or null), the rendition reason `table_unclear` (a mark that holds nothing) and the figures `table_structure` (plan 154, issue #154).
