@@ -32,6 +32,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## Final review
 
 - final: a very long search query made the new snippet code block the hub, because the query words were unbounded and row words were recounted per word; fixed in fix-1
+- final: fix-1: only the first 32 distinct words of the first 1000 characters of a query choose the snippet rows; no maximum query length was added, because that would change which requests the API accepts
 
 ## Finishing
 
