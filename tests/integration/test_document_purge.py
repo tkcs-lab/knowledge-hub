@@ -346,3 +346,17 @@ async def test_a_worker_that_claims_a_job_of_a_withdrawn_document_creates_no_ren
     for table in ("renditions", "chunks"):
         query = f"SELECT count(*) FROM kh.{table} WHERE document_id = %s"
         assert admin.execute(query, (doc,)).fetchone() == (0,)
+
+
+async def test_a_purge_leaves_the_queue_of_other_documents_to_the_daily_drain(db, db_settings, indexer_pool):
+    blobs = MemoryBlobStore()
+    doc = await make_rich(db, blobs)
+    await blobs.put("docs/elsewhere/1/sha", b"x", "text/plain")
+    db.execute(
+        "INSERT INTO kh.object_deletions (kind, value, document_id) VALUES ('key', 'docs/elsewhere/1/sha', %s)",
+        (uuid.uuid4(),),
+    )
+    db.commit()
+    out = await apply(db_settings, indexer_pool, blobs, [doc])
+    assert (out["objects_deleted"], out["objects_pending"]) == (3, 1)
+    assert "docs/elsewhere/1/sha" in blobs.objects

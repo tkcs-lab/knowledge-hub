@@ -212,15 +212,15 @@ async def do_purge(
         "already_purged": len(items) - purged,
     }
     if not dry_run:
-        out.update(await _drain(pool, blobs))
+        out.update(await _drain(pool, blobs, [str(i) for i in ids]))
     days = settings.document_purge_days
     out["warnings"] = list(PURGE_WARNINGS)
     out["items"] = [_purge_item(item, days) for item in items]
     return out
 
 
-async def _drain(pool: Any, blobs: Any) -> dict[str, int]:
-    result = await object_queue.drain(pool, blobs)
+async def _drain(pool: Any, blobs: Any, documents: list[str] | None = None) -> dict[str, int]:
+    result = await object_queue.drain(pool, blobs, documents)
     return {"objects_deleted": result.deleted, "objects_pending": await object_queue.pending(pool)}
 
 
