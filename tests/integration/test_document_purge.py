@@ -228,6 +228,27 @@ async def test_a_live_conversion_blocks_the_purge_and_an_expired_lease_does_not(
     db.commit()
 
 
+async def test_a_conversion_that_starts_after_the_check_is_refused_by_the_definer(
+    db, db_settings, indexer_pool, monkeypatch
+):
+    blobs = MemoryBlobStore()
+    doc = await make_rich(db, blobs)
+    rev = db.execute("SELECT id FROM kh.document_revisions WHERE document_id = %s AND number = 2", (doc,)
+                     ).fetchone()[0]
+    db.execute("INSERT INTO kh.index_jobs (kind, payload, state, attempts, lease_until)"
+               " VALUES ('process_revision', %s::jsonb, 'running', 1, now() + interval '10 minutes')",
+               (json.dumps({"revision_id": str(rev)}),))
+    db.commit()
+    async def idle(conn, ids):  # the check sees no job: the job starts before the delete
+        return []
+    monkeypatch.setattr(lifecycle, "converting", idle)
+    digest = (await purge(db_settings, indexer_pool, blobs, [doc]))["digest"]
+    with pytest.raises(DocumentError) as exc:
+        await purge(db_settings, indexer_pool, blobs, [doc], digest)
+    assert str(exc.value) == "a document is being converted; try again when the job ends"
+    assert left(db, doc)["revisions"] == 2
+
+
 async def test_the_row_stays_and_the_source_stays_blocked_until_retention(
     db, db_settings, indexer_pool, mcp_client, deps
 ):
