@@ -28,7 +28,7 @@ The system SHALL require choice columns to carry between 1 and 100 choices and n
 - **THEN** it is refused with the message about choices being for choice columns only
 
 ### Requirement: kh dataset administers datasets
-The system SHALL provide kh dataset with create, add-column, rename, drop-column, alter, set, import, list, show and bi-role commands, SHALL require every changing command to carry --by naming an administrator listed in the configuration, SHALL print "dataset: <email> is not an administrator" with exit code 1 otherwise, and SHALL print "dataset: --config or KH_CONFIG_FILE is required" with exit code 2 when no configuration file is given.
+The system SHALL provide kh dataset with create, add-column, rename, drop-column, alter, set, import, list, show, delete and bi-role commands, SHALL require every changing command to carry --by naming an administrator listed in the configuration, SHALL print "dataset: <email> is not an administrator" with exit code 1 otherwise, and SHALL print "dataset: --config or KH_CONFIG_FILE is required" with exit code 2 when no configuration file is given.
 
 #### Scenario: Non-admin
 - **WHEN** a changing kh dataset command is run with --by naming an e-mail that is not an administrator
@@ -37,6 +37,10 @@ The system SHALL provide kh dataset with create, add-column, rename, drop-column
 #### Scenario: List as JSON
 - **WHEN** kh dataset list --json is run
 - **THEN** the datasets are printed as a JSON array
+
+#### Scenario: Delete a dataset is a kh dataset command
+- **WHEN** kh dataset delete is run without --dry-run or --confirm
+- **THEN** it changes nothing and exits 2
 
 ### Requirement: Row-writing tools are for hub keys of a held group
 The system SHALL allow upsert_rows, delete_rows and finish_sync only for workflow (hub key) callers, answering "this tool is available to workflows only" to any other caller, "audience is not held by this caller or not configured" when the audience is not held by the caller or is archived, and "unknown dataset" when the dataset does not exist or does not list the audience.
@@ -203,3 +207,22 @@ The system SHALL, when BI roles are enabled, let an administrator manage read-on
 #### Scenario: Group-limited reads
 - **WHEN** a BI login created for one group queries the dataset tables
 - **THEN** it sees only that group's rows
+
+### Requirement: Administrators delete a dataset
+The system SHALL provide kh dataset delete for one named dataset, which previews counts, references and a digest, and with a matching digest removes in one transaction the rows, history, columns, sync records, mirrored records with their chunks and queued jobs, and records an audit event. It SHALL refuse while a column of another dataset references it, while saved queries use it unless their deletion is asked for, or while a refresh of it runs, and SHALL change no other dataset, group or login.
+
+#### Scenario: Delete an unreferenced dataset
+- **WHEN** an administrator confirms the deletion of a dataset nothing references
+- **THEN** it and its mirrored records are gone, other datasets are unchanged and a group used only by it can be removed
+
+#### Scenario: Referenced dataset is refused
+- **WHEN** a column of another dataset references the dataset
+- **THEN** nothing is deleted and the column is named
+
+#### Scenario: Saved queries need an explicit choice
+- **WHEN** saved queries use the dataset and --delete-saved-queries is not given
+- **THEN** nothing is deleted and the queries are listed
+
+#### Scenario: Dataset changed since the preview
+- **WHEN** rows changed after the preview
+- **THEN** the command with the old digest changes nothing
