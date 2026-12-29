@@ -49,6 +49,7 @@ export default function Reviews() {
         Reviews
       </Title>
       <DataTable
+        label="Reviews"
         columns={columns}
         data={reviews.data?.items ?? []}
         loading={reviews.isPending}

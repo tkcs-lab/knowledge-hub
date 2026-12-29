@@ -4,7 +4,6 @@ import { hubApi } from "../shared/api/client";
 import { unwrap } from "../shared/api/errors";
 import { queryKeys, staleTime } from "../shared/api/queries";
 import AppFrame from "../shared/components/AppFrame";
-import { useBranding } from "../shared/theme/BrandingProvider";
 import { NavList } from "./components/NavList";
 import { readerNav } from "./nav";
 import Dataset from "./pages/Dataset";
@@ -21,14 +20,19 @@ import Search from "./pages/Search";
 import SignIn from "./pages/SignIn";
 
 function Shell({ children }: { children: React.ReactNode }) {
-  const config = useBranding();
   const me = useQuery({
     queryKey: queryKeys.me,
     staleTime: staleTime.me,
     queryFn: async () => unwrap(await hubApi.GET("/api/v1/me")),
   });
+  const facets = useQuery({
+    queryKey: queryKeys.facets,
+    staleTime: staleTime.facets,
+    enabled: me.data !== undefined,
+    queryFn: async () => unwrap(await hubApi.GET("/api/v1/facets")),
+  });
   return (
-    <AppFrame navbar={me.data ? <NavList entries={readerNav(me.data, config)} /> : undefined}>{children}</AppFrame>
+    <AppFrame navbar={me.data ? <NavList entries={readerNav(me.data, facets.data)} /> : undefined}>{children}</AppFrame>
   );
 }
 

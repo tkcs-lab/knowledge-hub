@@ -54,7 +54,16 @@ export function currentPerson(): MockPerson {
   return "reader";
 }
 
+/** `kh-mock-zone` = `local` shows the local instance (confidentiality marks and filter). */
+export function currentZone(): Me["zone"] {
+  try {
+    return localStorage.getItem("kh-mock-zone") === "local" ? "local" : "public";
+  } catch {
+    return "public";
+  }
+}
+
 export const handlers = [
-  http.get("*/api/v1/me", () => HttpResponse.json(people[currentPerson()])),
+  http.get("*/api/v1/me", () => HttpResponse.json({ ...people[currentPerson()], zone: currentZone() })),
   http.get("*/api/v1/ui/config", () => HttpResponse.json(uiConfig)),
 ];

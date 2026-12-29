@@ -17,9 +17,10 @@ test.describe("journey 1: employee finds a policy", () => {
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Library" }).click();
     await expectHeading(page, "Library");
 
-    const facets = page.getByRole("navigation", { name: "Library facets" });
-    await facets.getByRole("treeitem").filter({ hasText: "Topics" }).click();
-    await facets.getByRole("button", { name: /^hr \(/ }).click();
+    await openNavigation(page);
+    const main = page.getByRole("navigation", { name: "Main" });
+    await main.getByRole("button", { name: "Topics" }).click();
+    await main.getByRole("link", { name: /^hr \(/ }).click();
     await expectHeading(page, "topic:hr");
 
     await page.getByRole("button", { name: /^Sort:/ }).click();
