@@ -23,12 +23,14 @@ class FakeRunner:
     def __init__(self):
         self.busy = False
         self.submitted = []
+        self.digests = []
         self.jobs = {"abc": {"id": "abc", "op": "label.add", "state": "done", "ok": True}}
 
     async def submit(self, valid, email):
         if self.busy:
             raise ApiBusy("busy")
         self.submitted.append((valid.name, dict(valid.args), valid.dry_run, email))
+        self.digests.append(valid.preview_digest)
         return "abc"
 
     def get(self, job_id):
@@ -128,3 +130,45 @@ def test_non_json_body_is_400(env, monkeypatch):
     with _client(env, monkeypatch) as client:
         r = client.post("/api/ops", headers=HEADERS, content=b"{not json")
     assert r.status_code == 400
+
+
+DOC = "doc:11111111-1111-4111-8111-111111111111"
+DIGEST = "f" * 64
+
+
+def test_the_extra_key_is_still_refused_next_to_preview_digest(env, monkeypatch):
+    body = {"op": "documents.withdraw", "args": {"docs": [DOC]}, "dry_run": True, "preview_digest": None,
+            "digest": DIGEST}
+    with _client(env, monkeypatch) as client:
+        r = client.post("/api/ops", headers=HEADERS, json=body)
+    assert r.status_code == 400 and r.json() == {"error": "bad_args", "detail": "unexpected key: digest"}
+    assert env[1].submitted == []
+
+
+def test_apply_without_the_preview_digest_is_400(env, monkeypatch):
+    with _client(env, monkeypatch) as client:
+        for body in (
+            {"op": "documents.purge", "args": {"docs": [DOC]}},
+            {"op": "documents.purge", "args": {"docs": [DOC]}, "preview_digest": None},
+        ):
+            r = client.post("/api/ops", headers=HEADERS, json=body)
+            assert r.status_code == 400
+            assert r.json() == {"error": "bad_args", "detail": "preview_digest is required: preview first"}
+    assert env[1].submitted == []
+
+
+def test_apply_with_the_digest_is_accepted(env, monkeypatch):
+    body = {"op": "documents.withdraw", "args": {"docs": [DOC]}, "preview_digest": DIGEST}
+    with _client(env, monkeypatch) as client:
+        r = client.post("/api/ops", headers=HEADERS, json=body)
+    assert r.status_code == 202
+    assert env[1].submitted == [("documents.withdraw", {"docs": [DOC]}, False, "a@example.test")]
+    assert env[1].digests == [DIGEST]
+
+
+def test_a_digest_on_another_operation_is_400(env, monkeypatch):
+    body = {"op": "jobs.reclaim", "args": {}, "preview_digest": DIGEST}
+    with _client(env, monkeypatch) as client:
+        r = client.post("/api/ops", headers=HEADERS, json=body)
+    assert r.status_code == 400
+    assert r.json()["detail"] == "preview_digest is not available for this operation"

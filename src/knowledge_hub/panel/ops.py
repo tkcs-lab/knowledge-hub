@@ -15,6 +15,7 @@ from typing import Any
 from knowledge_hub.config import GROUP_RE, LABEL_RE, LOGIN_RE
 from knowledge_hub.datasets.model import COLUMN_RE, COLUMN_TYPES, MAX_TEXT, DatasetError, check_dataset_name
 from knowledge_hub.processing.formats import PROCESSED_TYPES
+from knowledge_hub.revisions import lifecycle
 
 MAX_LIST = 50
 MAX_IDS = 100
@@ -29,6 +30,8 @@ SHA256_RE = re.compile(r"[0-9a-f]{64}")
 DOC_ID_RE = re.compile(r"doc:[0-9a-f-]{36}")
 KEY_ID_RE = re.compile(r"[a-z2-7]{10}")
 MAX_REPROCESS_LIMIT = 10000
+MAX_DOCS = 40  # plan 157, 3.5: the panel takes fewer documents than the command
+DATASET_DELETE_MAX_ROWS = 100000
 
 
 class OpError(ValueError):
@@ -49,6 +52,7 @@ class Op:
     config_op: bool = True
     needs_by: bool = False
     native_dry_run: bool = False  # the command has its own ``--dry-run`` (not the config-edit one)
+    needs_digest: bool = False  # applies only with the ``preview_digest`` of a dry run (plan 157, 3.5)
 
     @property
     def is_config_op(self) -> bool:
@@ -65,6 +69,7 @@ class ValidatedOp:
     args: dict[str, Any]
     dry_run: bool = False
     config_sha256: str | None = None
+    preview_digest: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -207,6 +212,19 @@ def _reprocess_limit(value: Any) -> int:
     return value
 
 
+def _docs(value: Any) -> list[str]:
+    if not isinstance(value, list) or not value:
+        raise OpError("docs must be a non-empty list")
+    if len(value) > MAX_DOCS:
+        raise OpError(f"docs has more than {MAX_DOCS} items")
+    for v in value:
+        try:
+            lifecycle.parse_id(v)
+        except (lifecycle.BadDocumentId, TypeError):
+            raise OpError("docs must be document ids") from None
+    return list(value)
+
+
 _key_id = _pattern("key id", KEY_ID_RE)
 DATASET_NAME_MESSAGE = (
     "dataset name is not valid: use lower case letters, digits and single underscores, "
@@ -260,6 +278,8 @@ RULES: dict[str, Callable[[Any], Any]] = {
     "indexed": _bool,
     "history": _bool,
     "doc": _pattern("document id", DOC_ID_RE),
+    "docs": _docs,
+    "delete_saved_queries": _bool,
     "content_type": _content_type,
     "all": _bool,
     "limit": _reprocess_limit,
@@ -357,6 +377,15 @@ def _set_choices(a: dict[str, Any]) -> list[str]:
     return ["dataset", "set-choices", CFG, BY, "--", a["dataset"], a["column"], _csv(a["choices"])]
 
 
+def _documents_cmd(sub: str) -> Callable[[dict[str, Any]], list[str]]:
+    return lambda a: ["document", sub, CFG, BY, "--", *a["docs"]]
+
+
+def _dataset_delete(a: dict[str, Any]) -> list[str]:
+    out = ["dataset", "delete", CFG, *_flag(a, "delete_saved_queries", "--delete-saved-queries")]
+    return [*out, f"--max-rows={DATASET_DELETE_MAX_ROWS}", BY, "--", a["dataset"]]
+
+
 def _reprocess_cmd(args: dict[str, Any]) -> list[str]:
     out = ["reprocess", CFG]
     out += _opt(args, "doc") + _opt(args, "content_type", "content-type")
@@ -385,8 +414,9 @@ def _cli(
     config_op: bool = True,
     needs_by: bool = False,
     native_dry_run: bool = False,
+    needs_digest: bool = False,
 ) -> Op:
-    return Op(name, "cli", keys, optional, build, config_op, needs_by, native_dry_run)
+    return Op(name, "cli", keys, optional, build, config_op, needs_by, native_dry_run, needs_digest)
 
 
 def _in(name: str, optional: tuple[str, ...] = ()) -> Op:
@@ -549,6 +579,34 @@ def _build_ops() -> dict[str, Op]:
             native_dry_run=True,
         ),
         _cli(
+            "documents.withdraw",
+            ("docs",),
+            _documents_cmd("withdraw"),
+            config_op=False,
+            needs_by=True,
+            native_dry_run=True,
+            needs_digest=True,
+        ),
+        _cli(
+            "documents.purge",
+            ("docs",),
+            _documents_cmd("purge"),
+            config_op=False,
+            needs_by=True,
+            native_dry_run=True,
+            needs_digest=True,
+        ),
+        _cli(
+            "dataset.delete",
+            ("dataset",),
+            _dataset_delete,
+            optional=("delete_saved_queries",),
+            config_op=False,
+            needs_by=True,
+            native_dry_run=True,
+            needs_digest=True,
+        ),
+        _cli(
             "key.revoke",
             ("id", "confirm"),
             lambda a: ["key", "revoke", "--", a["id"]],
@@ -578,7 +636,9 @@ _NAME_KIND = {
 }
 
 
-def validate(op: str, args: object, dry_run: object, config_sha256: object) -> ValidatedOp:
+def validate(
+    op: str, args: object, dry_run: object, config_sha256: object, preview_digest: object = None
+) -> ValidatedOp:
     spec = OPS.get(op) if isinstance(op, str) else None
     if spec is None:
         raise OpError("unknown operation")
@@ -615,7 +675,24 @@ def validate(op: str, args: object, dry_run: object, config_sha256: object) -> V
         if not isinstance(config_sha256, str) or not SHA256_RE.fullmatch(config_sha256):
             raise OpError("config_sha256 must be 64 lower case hex digits")
         sha = config_sha256
-    return ValidatedOp(spec, clean, dry_run, sha)
+    digest = _check_digest(spec, dry_run, preview_digest)
+    return ValidatedOp(spec, clean, dry_run, sha, digest)
+
+
+def _check_digest(spec: Op, dry_run: bool, value: object) -> str | None:
+    if not spec.needs_digest:
+        if value is not None:
+            raise OpError("preview_digest is not available for this operation")
+        return None
+    if dry_run:
+        if value is not None:
+            raise OpError("preview_digest is not available with a dry run")
+        return None
+    if value is None:
+        raise OpError("preview_digest is required: preview first")
+    if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+        raise OpError("preview_digest must be 64 lower case hex digits")
+    return value
 
 
 def _check_reprocess(args: dict[str, Any], dry_run: bool) -> None:
@@ -645,6 +722,8 @@ def argv(valid: ValidatedOp, config_file: str, by: str | None = None) -> list[st
             common.append(f"--if-sha256={valid.config_sha256}")
     if valid.op.native_dry_run and valid.dry_run:
         common.append("--dry-run")
+    if valid.preview_digest is not None:
+        common.append(f"--confirm={valid.preview_digest}")
     if CFG not in built:
         return built
     i = built.index(CFG)

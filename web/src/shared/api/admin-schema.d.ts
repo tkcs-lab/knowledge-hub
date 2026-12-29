@@ -55,6 +55,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Documents with state */
+        get: operations["get_api_documents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/groups": {
         parameters: {
             query?: never;
@@ -280,6 +297,97 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AdminDocumentPage
+         * @description ``GET /api/documents``: keyset on ``id``.
+         */
+        AdminDocumentPage: {
+            /** Items */
+            items: components["schemas"]["AdminDocumentRow"][];
+            /** Next */
+            next: string | null;
+        };
+        /** AdminDocumentParams */
+        AdminDocumentParams: {
+            /**
+             * After
+             * @default null
+             */
+            after: string | null;
+            /**
+             * Audience
+             * @default null
+             */
+            audience: string | null;
+            /**
+             * Limit
+             * @default 40
+             */
+            limit: number;
+            /**
+             * Policy
+             * @default null
+             */
+            policy: string | null;
+            /**
+             * Source
+             * @default null
+             */
+            source: string | null;
+            /**
+             * State
+             * @default published
+             * @enum {string}
+             */
+            state: "published" | "draft" | "withdrawn";
+        };
+        /**
+         * AdminDocumentRow
+         * @description One document of ``GET /api/documents``; no body or excerpt. Local-only rows mask the three texts.
+         */
+        AdminDocumentRow: {
+            /** Audience */
+            audience: string;
+            /** Authority */
+            authority: string;
+            /** Id */
+            id: string;
+            /** Latest Revision */
+            latest_revision: number | null;
+            /** Local Only */
+            local_only: boolean;
+            /** Pending */
+            pending: number;
+            /** Policy */
+            policy: string;
+            /** Published Revision */
+            published_revision: number | null;
+            /** Purged At */
+            purged_at: string | null;
+            /** Renditions */
+            renditions: number;
+            /** Revisions */
+            revisions: number;
+            /** Source */
+            source: string;
+            /** Source Ref */
+            source_ref: string;
+            /** Source Url */
+            source_url: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "published" | "draft" | "withdrawn";
+            /** Superseded By */
+            superseded_by: string | null;
+            /** Title */
+            title: string;
+            /** Updated At */
+            updated_at: string | null;
+            /** Withdrawn At */
+            withdrawn_at: string | null;
+        };
         /**
          * AdminMe
          * @description ``GET /api/me``.
@@ -637,6 +745,8 @@ export interface components {
             op: string;
             /** Output */
             output: string;
+            /** Preview Digest */
+            preview_digest: string | null;
             /** Restart Expected */
             restart_expected: boolean;
             /** Started At */
@@ -668,6 +778,11 @@ export interface components {
             dry_run: boolean;
             /** Op */
             op: string;
+            /**
+             * Preview Digest
+             * @default null
+             */
+            preview_digest: string | null;
         };
         /** PersonRow */
         PersonRow: {
@@ -1018,6 +1133,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatasetAdminList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorAnswer"];
+                };
+            };
+        };
+    };
+    get_api_documents: {
+        parameters: {
+            query?: {
+                audience?: string | null;
+                source?: string | null;
+                policy?: string | null;
+                state?: "published" | "draft" | "withdrawn";
+                limit?: number;
+                after?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminDocumentPage"];
                 };
             };
             /** @description Error */

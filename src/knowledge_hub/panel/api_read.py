@@ -24,6 +24,7 @@ from knowledge_hub.datasets.model import COLUMN_RE, DATASET_NAME_MAX, DATASET_NA
 from knowledge_hub.panel import masking, stats
 from knowledge_hub.panel.context import PanelContext
 from knowledge_hub.panel.ops import MAX_DESCRIPTION, PREVIEWABLE_OPS
+from knowledge_hub.revisions import lifecycle
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ MAX_DAYS = 180
 DEFAULT_DAYS = 30
 TOP_DOCUMENTS = 10
 FILTER_CHARS = 100
+DOCUMENT_LIMIT = 40
 
 
 class BadQuery(ValueError):
@@ -187,6 +189,35 @@ async def get_rendition(
         cur = await conn.execute(f"{_RENDITION_SELECT} WHERE r.id = %s", (rendition,))  # noqa: S608
         row = await cur.fetchone()
     return None if row is None else _rendition(row, local)
+
+
+async def list_admin_documents(
+    pool: Any,
+    local: frozenset[str],
+    *,
+    audience: str | None,
+    source: str | None,
+    policy: str | None,
+    state: str,
+    limit: int,
+    after: uuid.UUID | None,
+) -> dict[str, Any]:
+    """One page of ``kh.documents``; title, source reference and link of a local-only group are masked."""
+    async with stats._read(pool) as conn:
+        items, nxt = await lifecycle.list_documents(
+            conn,
+            local_groups=local,
+            audience=audience,
+            source=source,
+            policy=policy,
+            states=(state,),
+            limit=limit,
+            after=after,
+        )
+    for item in items:
+        for key in ("title", "source_ref", "source_url"):
+            item[key] = masking.mask(item[key], item["audience"], local)
+    return {"items": items, "next": nxt}
 
 
 async def _local_documents(pool: Any, targets: list[str], local: frozenset[str]) -> set[str]:
@@ -506,6 +537,34 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
         found = await get_rendition(ctx.pool, rid, await masking.local_groups(ctx.pool, config))
         return _error(404, "not_found") if found is None else JSONResponse(found)
 
+    async def documents(request: Request) -> Response:
+        q = request.query_params
+        state = q.get("state", "published")
+        if state not in lifecycle.STATES:
+            raise BadQuery("state is not valid")
+        raw = q.get("limit")
+        limit = DOCUMENT_LIMIT
+        if raw is not None:
+            if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= DOCUMENT_LIMIT:
+                raise BadQuery(f"limit must be 1 to {DOCUMENT_LIMIT}")
+            limit = int(raw)
+        after = None
+        if q.get("after"):
+            try:
+                after = lifecycle.parse_id(q["after"])
+            except lifecycle.BadDocumentId as exc:
+                raise BadQuery("after is not valid") from exc
+        filters = {k: q.get(k) or None for k in ("audience", "source", "policy")}
+        if any(v is not None and len(v) > FILTER_CHARS for v in filters.values()):
+            raise BadQuery("filter is too long")
+        config = _load(ctx)
+        if isinstance(config, JSONResponse):
+            return config
+        local = await masking.local_groups(ctx.pool, config)
+        return JSONResponse(
+            await list_admin_documents(ctx.pool, local, state=state, limit=limit, after=after, **filters)
+        )
+
     async def keys(request: Request) -> Response:
         answer = await list_keys(ctx)
         if answer is None:
@@ -551,6 +610,7 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
     return [
         Route("/api/renditions", guarded(renditions), methods=["GET"]),
         Route("/api/renditions/{id}", guarded(rendition), methods=["GET"]),
+        Route("/api/documents", guarded(documents), methods=["GET"]),
         Route("/api/keys", guarded(keys), methods=["GET"]),
         Route("/api/audit", guarded(audit_events), methods=["GET"]),
         Route("/api/usage", guarded(usage_counts), methods=["GET"]),

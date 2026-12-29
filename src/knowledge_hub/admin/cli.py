@@ -22,6 +22,7 @@ COMMAND_MODULES = (
     "move_cmd",
     "records_cmd",
     "authority_cmd",
+    "document_cmd",
     "reindex_cmd",
     "reprocess_cmd",
     "renditions_cmd",

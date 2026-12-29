@@ -46,7 +46,7 @@ def _sign_in(client: TestClient, email: str) -> None:
 def test_administrator_opens_the_admin_application(tmp_path):
     client = _client(tmp_path)
     _sign_in(client, "admin@example.test")
-    for path in ("/", "/groups", "/pipeline", "/usage"):
+    for path in ("/", "/groups", "/documents", "/pipeline", "/usage"):
         r = client.get(path)
         assert r.status_code == 200, path
         assert "<title>Example Knowledge</title>" in r.text

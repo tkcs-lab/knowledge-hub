@@ -4,12 +4,17 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- `kh document list`, `kh document withdraw` and `kh document purge` (with `--resume`) and `kh dataset delete`: an administrator can list documents, withdraw them whatever their policy says, purge withdrawn documents before retention ends and delete a dataset, each after a preview and its digest, and the admin application has a Documents page and dataset deletion (issue #157).
+
 ### Changed
 
 - The library facets, sources and groups open in the left navigation, under Library, with their counts; the separate panel is gone and the documents use its width (issue #155).
 
 ### Fixed
 
+- A failed file delete after a document purge is retried, no longer orphaning the file, and `kh group remove` now deletes the files of the group's documents (issue #157).
 - Badges in the tables show their whole text instead of being cut to "auth…"; a table wider than the page scrolls sideways in its own frame (issue #155).
 
 ## [0.13.0] - 2026-12-28
