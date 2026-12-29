@@ -7,6 +7,7 @@ import re
 CHARS = 400
 TABLE_CHARS = 1200  # the most a table snippet holds
 GAP = "…"
+WINDOW = 240  # characters of text after a table shown around a match
 QUERY_CHARS = 1000  # the part of a query that is read
 QUERY_WORDS = 32  # the most distinct query words matched, so the cost per hit does not grow with the query
 # the lines the converter writes about a table (kh_convert.tables); they qualify its rows
@@ -71,6 +72,19 @@ def _cut(row: str, asked: set[str], limit: int) -> str:
     return row
 
 
+def _window(text: str, asked: set[str]) -> str:
+    """Some text around the first matching word of ``text``; empty when no word matches."""
+    hit = next((m.start() for m in _WORD.finditer(text) if _matches(m.group().casefold(), asked)), None)
+    if hit is None:
+        return ""
+    start = max(0, min(hit - WINDOW // 3, len(text) - WINDOW))
+    return (
+        (GAP if start else "")
+        + text[start : start + WINDOW].strip()
+        + (GAP if start + WINDOW < len(text) else "")
+    )
+
+
 def snippet(text: str, query: str, *, context: bool = True) -> str:
     """The snippet, never longer than ``TABLE_CHARS``: a last cut holds it, whatever the notes add."""
     return _snippet(text, query, context=context)[:TABLE_CHARS]
@@ -129,8 +143,11 @@ def _snippet(text: str, query: str, *, context: bool = True) -> str:
             out.append(GAP)
         out.append(shown[i])
         last = i
-    if last < len(rows) - 1 or any(x.strip() for x in lines[end:]):
+    after = "\n".join(lines[end:]).strip()
+    if last < len(rows) - 1 or after:
         out.append(GAP)
+    if after and not best and (found := _window(after, asked)):
+        out.append(found)  # no row matches but the text after the table does
     result = "\n".join(out)
     if len(result) <= TABLE_CHARS:
         return result

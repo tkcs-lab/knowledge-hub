@@ -74,3 +74,10 @@ def test_a_long_heading_still_shows_the_first_row_when_no_row_matches() -> None:
     rows = [["first " + "w" * 200, "second " + "w" * 200, "third"], ["x", "y", "z"]]
     got = snippet(t.render(heading, rows), "nothing")
     assert "first" in got and len(got) <= 1200, got
+
+
+def test_a_match_only_in_the_text_after_the_table_is_shown() -> None:
+    text = t.render(["a", "b"], [["x", "1"], ["y", "2"]]) + "\n\nSee the footnote about zirconium implants."
+    got = snippet(text, "zirconium")
+    assert "zirconium" in got and "| x |" in got and len(got) <= 1200
+    assert "zirconium" not in snippet(text, "nothing")
