@@ -31,6 +31,7 @@ function detail(doc: (typeof catalogDocuments)[number], extra: Partial<DocumentD
   return {
     id: doc.id,
     ai_generated_content: null,
+    table_uncertain: null,
     authority: doc.authority,
     state: "published",
     audience: doc.group,

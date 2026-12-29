@@ -116,6 +116,13 @@ async def test_an_answer_with_invalid_text_is_recorded_as_invalid_encoding(corpu
     assert pdf["state"] == "failed" and pdf["reasons"] == ["invalid_encoding"]
 
 
+async def test_the_record_carries_the_table_figures(corpus):
+    lines = await bench_cmd.bench(corpus, FakeConverter("tables").client(), CFG)
+    pdf = next(f for f in lines[:-1] if f["type"] == "application/pdf")
+    assert pdf["state"] == "passed" and pdf["reasons"] == ["table_unclear"]
+    assert pdf["table_structure"]["unclear"] == 1 and pdf["table_structure"]["unclear_pages"] == [3]
+
+
 async def test_the_record_has_the_figures_and_no_text(corpus):
     lines = await bench_cmd.bench(corpus, FakeConverter("repaired").client(), CFG)
     pdf = next(f for f in lines[:-1] if f["type"] == "application/pdf")

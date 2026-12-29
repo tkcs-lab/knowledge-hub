@@ -42,9 +42,10 @@ def test_normalize_response_normalizes_markdown_and_every_chunk_text():
     from knowledge_hub.processing.normalize import normalize_response
 
     chunk = NS(text="a\x00b <b>c</b>", embed_text="H\n<!-- image -->", headings=["x\u200by"],
-               page_from=1, page_to=2, table="#/tables/0", boxes=[(1, 2.0, 3.0, 4.0, 5.0)], ai=False)
+               page_from=1, page_to=2, table="#/tables/0", boxes=[(1, 2.0, 3.0, 4.0, 5.0)], ai=False,
+               table_uncertain=None)
     ai = NS(text="t", embed_text="e", headings=[], page_from=None, page_to=None, table=None, boxes=[],
-            ai=True)
+            ai=True, table_uncertain=None)
     resp = NS(markdown="# T\x07itle <i>x</i>\n", chunks=[chunk, ai])
     markdown, chunks = normalize_response(resp)
     assert markdown == "# Title x\n"

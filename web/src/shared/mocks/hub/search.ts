@@ -86,6 +86,7 @@ function documentHit(d: (typeof catalogDocuments)[number], i: number): Hit {
     updated_at: "",
     citation: d.title,
     ai_generated: false,
+    table_uncertain: null,
     local_only: d.local_only,
   };
 }

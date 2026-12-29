@@ -134,6 +134,8 @@ async def _index_rendition(
             locator: dict[str, Any] = {"table": c["table"], "boxes": c["boxes"][:20]}
             if c.get("ai"):
                 locator["ai"] = True  # old artifacts lack the key
+            if "table_uncertain" in c:
+                locator["table_uncertain"] = bool(c["table_uncertain"])
             await conn.execute(
                 "INSERT INTO kh.chunks (document_id, revision_id, rendition_id, ordinal, heading_path, text,"
                 " content_sha, embedding, embedding_model, page_from, page_to, locator,"

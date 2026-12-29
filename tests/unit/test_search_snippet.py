@@ -1,0 +1,41 @@
+"""Edge cases of the search snippet of a table hit (plan 154)."""
+
+from __future__ import annotations
+
+import pytest
+
+from kh_convert import tables as t
+from knowledge_hub.search.snippet import snippet
+
+pytestmark = pytest.mark.unit
+
+
+def test_snippet_is_bounded_and_keeps_the_association() -> None:
+    H = ["Name"] + [f"H{i}" for i in range(1, 13)]
+    R = [[f"r{r}"] + [f"v{r}_{i}" for i in range(1, 13)] for r in range(30)]
+    long = " ".join(f"w{i}" for i in range(500))
+    # snippet: bounded, notes kept, columns kept, too wide said
+    note = t.NOTE_UNCLEAR
+    s = snippet(note + "\n\n" + t.render(H, R), "r17")
+    assert note in s and "| r17 |" in s and len(s) <= 1300 and s.count("|") > 13, len(s)
+    s = snippet(t.render(["a", "b"], [["x", long], ["y", "z"]]), "w300")
+    assert "w300" in s and len(s) <= 1200 and s.splitlines()[-2].count("|") == 3, s[-200:]
+    w = [f"column{i}" for i in range(150)]
+    assert "too wide" in snippet(t.render(w, [w]), "column3")
+    # a name-only row is never context or a group
+    s = snippet(t.render(["Benefit", "Sum"], [["Dental", ""], ["Travel", "9"]]), "travel")
+    assert "Dental" not in s
+    assert len(snippet("[" + "z" * 9000 + "]\n\n" + t.render(["a"], [["q"]]), "q")) <= 1300
+    s = snippet(t.render(["a", "b"], [["[group] " + "long words " * 300, ""], ["q", "1"]]), "words")
+    assert "| [group] " in s, s[:200]
+
+
+def test_snippet_never_exceeds_its_limit_and_says_why() -> None:
+    notes = "\n".join([t.NOTE_NO_HEADINGS, t.NOTE_UNREAD, t.NOTE_WHOLE, t.NOTE_COLUMNS])
+    rows = [["[group] " + "g " * 900, "", ""], *[[f"r{i} " + "word " * 300, "x", "1"] for i in range(9)]]
+    for heading in (["a", "b", "c"], [" ".join(f"h{i}" for i in range(400)), "b", "c"], ["a"] * 90):
+        text = "intro " * 200 + "\n\n" + notes + "\n\n" + t.render(heading, [r[:3] for r in rows])
+        for query in ("word r5", "nothing", "g"):
+            got = snippet(text, query)
+            assert len(got) <= 1200, len(got)
+            assert t.NOTE_NO_HEADINGS in got and ("…" in got or "too wide" in got or "too long" in got)

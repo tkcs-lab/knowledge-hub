@@ -93,7 +93,7 @@ class ExtractionUnusable(ReviewError):
 # --- data --------------------------------------------------------------------------------------------
 
 
-_FIGURE_KEYS = ("text_integrity", "text_repair", "converter_document_chars")
+_FIGURE_KEYS = ("text_integrity", "text_repair", "table_structure", "converter_document_chars")
 
 
 @dataclass(frozen=True)

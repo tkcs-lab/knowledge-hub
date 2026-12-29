@@ -105,7 +105,8 @@ async def _processed(
     quality = assess(resp, content_type, integrity=measure(markdown, chunks))
     m = quality.metrics
     ocr = len(resp.pages.ocr)
-    figures = {k: m[k] for k in ("text_integrity", "text_repair", "converter_document_chars") if k in m}
+    keys = ("text_integrity", "text_repair", "table_structure", "converter_document_chars")
+    figures = {k: m[k] for k in keys if k in m}
     return {
         "pages": m["pages"],
         "chars": m["chars"],
