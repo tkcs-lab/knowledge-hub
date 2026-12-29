@@ -48,4 +48,6 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: kh document purge now deletes only the queued files of the documents it purges (plan 3.1 and 3.3 drain the whole queue); other entries wait for --resume or kh daily, and objects_pending still counts the whole queue.
+- final: No scope drift: every phase stayed inside its touches.
+- final: fix round: 9 fixed, 3 declined
