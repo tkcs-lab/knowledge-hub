@@ -10,7 +10,9 @@ Issue #162: the extraction of PDF tables and forms can still give a wrong statem
 - Words the page shows and no stored text holds are stored as lines with a note.
 - An option of a form is selected or not selected only on evidence for that option; otherwise it is unclear.
 - Answers say when the options or labels of a form are not confirmed, apart from tables.
-- An extraction with a known loss that no stored text can show waits for an approver.
+- A number read by OCR is read twice and, when in doubt, stated as not confirmed.
+- An extraction with missing content or a possibly wrong binding waits for an approver.
+- The change builds on the form evidence of issue #161.
 
 ## Capabilities
 

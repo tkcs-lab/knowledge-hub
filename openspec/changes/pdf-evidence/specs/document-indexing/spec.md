@@ -74,16 +74,38 @@ The system SHALL store an option of a form as selected or not selected only when
 - **WHEN** a line holds a label ending in a colon and one value
 - **THEN** both are stored in one line in that order
 
-### Requirement: A loss that no text can show is held
-The system SHALL hold a rendition for an approver when its extraction lost content that no stored text can say, or when the check of its layout failed. A loss that the stored text shows SHALL only mark the rendition. The figures of the layout check SHALL hold counts and page numbers and no document text.
+### Requirement: Content that is missing or may be bound wrongly is held
+The system SHALL hold a rendition for an approver when its extraction misses content, when a value, a group or a table may be bound wrongly, or when a check of the layout failed. A doubt that the stored text expresses without asserting any doubtful value or pairing SHALL only mark the rendition. The figures of the layout check SHALL hold counts and page numbers and no document text.
 
-#### Scenario: Loss without a place
-- **WHEN** a part of a page could not be read and no stored text can carry the note
+#### Scenario: Missing content
+- **WHEN** a cell, an area or a control of a page could not be read
 - **THEN** the rendition is degraded and the published text stays as it was
 
-#### Scenario: Loss that the text shows
-- **WHEN** every loss is said in the stored text
+#### Scenario: Doubtful row
+- **WHEN** a value may belong to another row
+- **THEN** the rendition is degraded and the published text stays as it was
+
+#### Scenario: Doubt that asserts nothing
+- **WHEN** the only findings are unclear options or values with two readings
 - **THEN** the rendition is passed with its mark
+
+### Requirement: Numbers read by OCR are confirmed by a second reading
+The system SHALL read every number of a table cell or a paired value that came from OCR a second time, and SHALL store it as not confirmed, with the readings, when they differ, when it mixes digits with letters that look like digits, or when a mark beside it was not read. It SHALL never choose between readings, and SHALL say when a limit left numbers unchecked.
+
+#### Scenario: Readings that differ
+- **WHEN** one reading of a scanned cell gives 79 and another 7%
+- **THEN** the cell states neither as confirmed and shows both
+
+#### Scenario: Sign that every reading drops
+- **WHEN** a minus sign beside a scanned number is read by no reading
+- **THEN** the number is stored as not confirmed
+
+### Requirement: Form field values stand with their labels
+The system SHALL store the value of a visible form field beside the label the page shows for it, with its page, SHALL never show the value of a hidden field, and SHALL keep the printed order with a note when the label cannot be told.
+
+#### Scenario: Filled field
+- **WHEN** a filled text field stands beside its label
+- **THEN** search and get_doc show the label and that value together with the page
 
 ## MODIFIED Requirements
 

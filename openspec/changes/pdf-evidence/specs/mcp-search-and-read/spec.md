@@ -10,3 +10,10 @@ A search hit, a section read and a whole read of a processed document SHALL carr
 #### Scenario: Extraction from before the form check
 - **WHEN** the active extraction was made without the form check
 - **THEN** `form_uncertain` is null
+
+### Requirement: Doubt survives retrieval
+A sign that qualifies a value SHALL stand before it, and every search snippet, section read, cut body and piece of a split table that holds the value SHALL keep the sign or the note, or carry the flag as true.
+
+#### Scenario: Long cell and small pieces
+- **WHEN** a marked value stands in a long cell of a table split into pieces
+- **THEN** each snippet and piece that shows the value shows its sign
