@@ -107,3 +107,14 @@ def test_fallback_pieces_count_against_the_chunk_limit(monkeypatch: pytest.Monke
     monkeypatch.setattr(tables, "MAX_PIECES", 1)
     views, found = chunks(document((sheet(6), 1)), 20)
     assert views["#/tables/0"].whole and len(found) == 1
+
+
+@pytest.mark.parametrize("error", [IndexError, ValueError])
+def test_a_ragged_row_takes_the_flagged_fallback(monkeypatch: pytest.MonkeyPatch, error: type) -> None:
+    def ragged(*_a: Any, **_k: Any) -> list[str]:
+        raise error("ragged")
+
+    monkeypatch.setattr(tables, "pack", ragged)
+    views, found = chunks(document((sheet(6), 1)), 128)
+    assert views["#/tables/0"].whole and found
+    assert all(c.text.startswith(tables.NOTE_WHOLE[:20]) for c in found)

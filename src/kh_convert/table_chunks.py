@@ -173,7 +173,7 @@ def make_chunker(tokenizer: Any, views: dict[str, View]) -> Any:
                 texts = tables.pack(shown, before, count, room, left)
                 texts += tables.by_lines(after, count, room)
                 view.split_columns = view.split_columns or shown.split_columns
-            except tables.CannotSplit:
+            except (tables.CannotSplit, IndexError, ValueError):  # a ragged parsed row too
                 view.whole = True  # by lines, each piece flagged and saying so
                 rest = doc_chunk.text.replace(view.note.replace(tables.NOTE_WHOLE, "").strip(), "")
                 parts = tables.by_lines(rest, count, max(room - count(view.note) - 2, 32))
