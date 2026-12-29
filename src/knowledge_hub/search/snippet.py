@@ -72,6 +72,11 @@ def _cut(row: str, asked: set[str], limit: int) -> str:
 
 
 def snippet(text: str, query: str, *, context: bool = True) -> str:
+    """The snippet, never longer than ``TABLE_CHARS``: a last cut holds it, whatever the notes add."""
+    return _snippet(text, query, context=context)[:TABLE_CHARS]
+
+
+def _snippet(text: str, query: str, *, context: bool = True) -> str:
     lines = text.split("\n")
     at = next(
         (
@@ -129,4 +134,4 @@ def snippet(text: str, query: str, *, context: bool = True) -> str:
     result = "\n".join(out)
     if len(result) <= TABLE_CHARS:
         return result
-    return snippet(text, query, context=False) if prose else "\n".join([*notes, TOO_LONG])
+    return _snippet(text, query, context=False) if prose else "\n".join([*notes, TOO_LONG])

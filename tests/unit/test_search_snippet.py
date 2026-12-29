@@ -59,3 +59,11 @@ def test_snippet_cost_does_not_grow_with_the_query(monkeypatch: pytest.MonkeyPat
     assert "| row19 |" in snippet(text, "row19 " + late)
     far = "x" * mod.QUERY_CHARS + " row19"
     assert "| row19 |" not in snippet(text, far)
+
+
+def test_long_notes_do_not_push_the_snippet_past_its_limit() -> None:
+    notes = "\n".join(f"[Column headings {i} " + "n" * 270 + "]" for i in range(4))
+    rows = [[f"r{i}", "word " * 80] for i in range(9)]
+    for query in ("word", "r5", "nothing"):
+        got = snippet(notes + "\n\n" + t.render(["a", "b"], rows), query)
+        assert len(got) <= 1200, len(got)
