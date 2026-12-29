@@ -1,5 +1,5 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index fc2d8e4..439aaa0 100644
+index fc2d8e40..fbf1344d 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
 @@ -4,6 +4,19 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge
@@ -8,7 +8,7 @@ index fc2d8e4..439aaa0 100644
  
 +### Added
 +
-+- Checkboxes and radio buttons of a PDF form are stored as `[x]` or `[ ]` beside their label, and `text_recovery.by_page` shows counts and reason codes for each page read by OCR, also in `kh bench-processing` (plan 161, issue #161).
++- Checkboxes and radio buttons of a PDF form are stored as `[x]` or `[ ]` beside their label, or `[unclear mark]` when the file contradicts itself; a page read by OCR that may have lost a character of a number is held (`numbers_lost`); and `text_recovery.by_page` shows counts and reason codes for each page read by OCR, also in `kh bench-processing` (plan 161, issue #161).
 +
 +### Changed
 +
@@ -23,7 +23,7 @@ index fc2d8e4..439aaa0 100644
  
  ### Added
 diff --git a/docs/architecture/design.md b/docs/architecture/design.md
-index 6abb68b..77ae9bb 100644
+index 6abb68bd..77ae9bb6 100644
 --- a/docs/architecture/design.md
 +++ b/docs/architecture/design.md
 @@ -185,7 +185,7 @@ Binary originals (PDF, Office, HTML, images) enter as documents through an uploa
@@ -36,7 +36,7 @@ index 6abb68b..77ae9bb 100644
  - **Chunks and search.** Processed documents use Docling's `HybridChunker` with the bge-m3 tokenizer (`KH_PROCESSING_MAX_TOKENS`, default 512), with table chunks written by the converter itself (whole rows under their headings, labelled when split, notes where headings are not confirmed; see [document processing](../guides/document-processing.md#tables)); authored Markdown and plain text keep the heading chunker. The search statement is unchanged apart from the citation fields. Full-text search stays `english`.
  - **Roles.** `kh_app` reads renditions only through readable documents and inserts its own uploads; `kh_indexer` writes renditions and calls `kh.rendition_ready`; `kh_review` reaches renditions through definers only.
 diff --git a/docs/guides/document-processing.md b/docs/guides/document-processing.md
-index 34044be..ea31c26 100644
+index 34044be0..8f204b3d 100644
 --- a/docs/guides/document-processing.md
 +++ b/docs/guides/document-processing.md
 @@ -41,7 +41,8 @@ The first rule that fits decides.
@@ -45,11 +45,11 @@ index 34044be..ea31c26 100644
  | degraded | a little of the text is unreadable (limits below) | `some_unreadable_text` |
 -| degraded | a page read by OCR has far less text than the layer it replaced | `recovery_incomplete` |
 +| degraded | a page read by OCR lost words, a field value or a sign of the layer it replaced | `recovery_incomplete` |
-+| degraded | a button or sign of a form has no sure place in the text, or was left out | `signs_unplaced` |
++| degraded | a button of a form has no certain state, a sign has no sure place, or a limit left a page out | `signs_unplaced` |
  | passed | otherwise | none |
  
  The hub checks the normalized Markdown and every chunk for unreadable characters: U+FFFD and private-use characters. A lone sign between spaces at the start of a line (a bullet or an icon) is ignored. The share is the unreadable characters divided by the non-whitespace characters, and the worst scope decides. A small scope never fails a whole document: one formula in a symbol font is only held, and an approver can accept it.
-@@ -60,24 +61,57 @@ A rendition that is not failed also carries the mark `text_recovered` when pages
+@@ -60,24 +61,59 @@ A rendition that is not failed also carries the mark `text_recovered` when pages
  
  ## Unreadable text and OCR recovery
  
@@ -84,6 +84,7 @@ index 34044be..ea31c26 100644
 +| `words_lost` | a word lost two or more characters, or more than 1% of the words are lost single characters, or more than 1% of the characters are lost |
 +| `field_lost` | a character of a form field was not read |
 +| `signs_unknown` | a sign of a symbol font could not be named |
++| `numbers_lost` | a character of a number, a date, a percentage or a sign of a number may be missing; no share of a page is tolerated. A digit read as another character is not found |
 +| `text_in_picture` | more than 1% of the text is inside a picture |
 +| `few_characters` | the OCR returned less than 0.7 of the characters it had to read |
 +| `nothing_read`, `layer_unknown` | the OCR returned nothing; the count of the layer is zero or unknown |
@@ -93,9 +94,10 @@ index 34044be..ea31c26 100644
 +## Forms
 +
 +- **Field values.** On a page read by OCR the second renderer draws the fields, so their values are read with the page. On a sound page they come from the text layer. The original is never changed and no script of the file runs.
-+- **Checkboxes and radio buttons** of a form are written `[x]` or `[ ]` beside their label, on sound pages and on pages read by OCR. The state is the appearance the file selects, and it must agree with what the renderer shows as checked. A button without a state, or with one that disagrees, is left out and holds the document (`signs_unplaced`). Push buttons and hidden fields, with their values, are left out; where a hidden field lies on a visible one, the visible one is kept and the document is held.
++- **Checkboxes and radio buttons** of a form are written `[x]` or `[ ]` beside their label, on sound pages and on pages read by OCR. A state is written only when the field's value, the appearance the file selects and what the renderer shows as checked agree. Otherwise (a missing, malformed or contradicting state) the button is written `[unclear mark]` and the document is held (`signs_unplaced`). The renderer alone is not enough: it reads the appearance and ignores the value. Push buttons and hidden fields, with their values, are left out; where a hidden field lies on a visible one, the visible one is kept and the document is held.
 +- **Boxes typed in a symbol font.** Wingdings, Wingdings 2, Wingdings 3 and Webdings without a character map used to come out as letters (`£`, `T`, `R` for `□`, `☒`, `☑`). The font names the sign (see Repaired characters).
-+- **Not covered.** A value typed over a dotted line is often misread, so such a page stays held. A lost mark of punctuation that is not flat (a colon, a plus) right beside read text is not seen. Text read into a page header or footer is not stored. A value without an appearance in the file is missing from the text of a sound page. Labels and values in two columns can be stored column after column, and on a page read by OCR the values can follow the other text as a block, so the text does not say which label a value belongs to. A form table that the layout model takes for a picture has no text; on a page read by OCR this is held, on a sound page nothing says so. A code whose map names it as an ordinary letter stays that letter. XFA forms show only their static page.
++- **Limits.** A page with more than 20,000 characters, or a document that passes 200,000 on pages read by OCR, is not compared with its text layer or its fields, and a page with more than 1,000 form fields gets none; each holds the document (`signs_unplaced`).
++- **Not covered.** Which label a field value belongs to is not established. A digit read as another digit (`7%` as `79%`) is not detected. A value typed over a dotted line is often misread, so such a page stays held. A lost mark of punctuation that is not flat (a colon, a plus) right beside read text is not seen. Text read into a page header or footer is not stored. A value without an appearance in the file is missing from the text of a sound page. Labels and values in two columns can be stored column after column, and on a page read by OCR the values can follow the other text as a block, so the text does not say which label a value belongs to. A form table that the layout model takes for a picture has no text; on a page read by OCR this is held, on a sound page nothing says so. A code whose map names it as an ordinary letter stays that letter. XFA forms show only their static page.
 +
  ## Repaired characters
  
@@ -110,7 +112,7 @@ index 34044be..ea31c26 100644
  - **The mark.** A rendition with at least one repaired character carries `text_repaired`; the state does not change. Under a policy that publishes by itself, a repaired text publishes and a reprocessed one replaces the published text with no new approval, so compare names and amounts of an important document with the original. `kh renditions show`, the Review page (for a held file) and the Processing tab (for a published one) show the figures.
  - **Benchmark.** `docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest --benchmark` converts a 48-page file with symbols twice, without and with the repair, and prints one JSON line for each (no text): the repaired run must not take more than 1.25 times the other plus 30 seconds, and must leave fewer unreadable characters. CI runs it for the amd64 image.
  
-@@ -90,7 +124,8 @@ A confidential original must not leave its host, so only its owner can check tha
+@@ -90,7 +126,8 @@ A confidential original must not leave its host, so only its owner can check tha
  3. Run `kh renditions list --doc doc:<uuid>` until the newest row is `passed`, `degraded` or `failed`. It prints counts and reasons, no text.
  4. `failed`: the review page offers only Reject and Request changes; the recovery does not cover this file.
  5. `passed` or `degraded`: open the review page next to the original and compare five sentences, every amount, every date and every table.
@@ -120,7 +122,7 @@ index 34044be..ea31c26 100644
  
  ## Tables
  
-@@ -167,7 +202,7 @@ A new converter, new models or a changed `KH_PROCESSING_*` setting changes the c
+@@ -167,7 +204,7 @@ A new converter, new models or a changed `KH_PROCESSING_*` setting changes the c
  
  Upgrade order:
  
@@ -129,7 +131,7 @@ index 34044be..ea31c26 100644
  2. `kh reprocess --all --dry-run` prints `would queue N` and queues nothing.
  3. `kh reprocess --all --limit 200`, repeated in batches. The conversions run one at a time; the `index_document` jobs of the new renditions embed in the main lane and can delay records for a while after a large batch.
  4. `kh renditions list --state failed` and `--state degraded` show what needs attention; `kh reprocess --all --retry-failed` queues the failed ones again. `kh reprocess --cancel-queued` drops what is still queued.
-@@ -180,7 +215,7 @@ With picture descriptions on, `kh reprocess --all --retry-incomplete` queues aga
+@@ -180,7 +217,7 @@ With picture descriptions on, `kh reprocess --all --retry-incomplete` queues aga
  
  Before go-live, run the converter on a private corpus (40 to 60 files of the kinds you hold, at least 5 of each: Markdown, DOCX, manuals, technical PDFs with tables, scans, multi-page tables, Hungarian and English, documents from before 2015, badly formatted files), and 30 queries, half of them Hungarian. Keep it outside the repository.
  
@@ -139,7 +141,7 @@ index 34044be..ea31c26 100644
  
  Go-live thresholds:
 diff --git a/docs/guides/runbook.md b/docs/guides/runbook.md
-index 030b56b..ad7b978 100644
+index 030b56ba..ad7b9782 100644
 --- a/docs/guides/runbook.md
 +++ b/docs/guides/runbook.md
 @@ -183,17 +183,17 @@ The guide is [document processing](document-processing.md); setup is in the [dep
@@ -164,7 +166,7 @@ index 030b56b..ad7b978 100644
  **A stuck conversion.** A job holds a lease and a heartbeat extends it; when the hub stops mid-conversion another claim takes the job after `KH_PROCESSING_LEASE_SECONDS`. No admin action is needed; Reclaim in the panel is for older rows only.
  
 diff --git a/docs/reference/configuration.md b/docs/reference/configuration.md
-index f92f512..cebe501 100644
+index f92f5121..cebe501c 100644
 --- a/docs/reference/configuration.md
 +++ b/docs/reference/configuration.md
 @@ -243,7 +243,7 @@ Uploads and the converter ([document processing](../guides/document-processing.m
@@ -178,7 +180,7 @@ index f92f512..cebe501 100644
  Exit 2 means a settings or config error. Exit 75 of `kh serve` and `kh directory sync --every` is not an error: `kh.yaml` changed validly and the process leaves so that the container restarts it with the new file. The comparison ignores comments, formatting and `admins`, and a change must be seen on two polls in a row. Without a restart policy (`restart: unless-stopped` in the product bundle) the process stays down.
 diff --git a/scripts/make_form_pdf.py b/scripts/make_form_pdf.py
 new file mode 100644
-index 0000000..ccc1796
+index 00000000..ccc1796f
 --- /dev/null
 +++ b/scripts/make_form_pdf.py
 @@ -0,0 +1,191 @@
@@ -374,7 +376,7 @@ index 0000000..ccc1796
 +if __name__ == "__main__":
 +    raise SystemExit(main(sys.argv))
 diff --git a/src/kh_convert/__init__.py b/src/kh_convert/__init__.py
-index 165ef8a..ea36306 100644
+index 165ef8a5..ea363061 100644
 --- a/src/kh_convert/__init__.py
 +++ b/src/kh_convert/__init__.py
 @@ -4,4 +4,4 @@ It is a separate top-level package with its own image and pinned requirements. I
@@ -383,11 +385,154 @@ index 165ef8a..ea36306 100644
  
 -__version__ = "0.4.0"
 +__version__ = "0.5.0"
+diff --git a/src/kh_convert/form_evidence.py b/src/kh_convert/form_evidence.py
+new file mode 100644
+index 00000000..ef7d2224
+--- /dev/null
++++ b/src/kh_convert/form_evidence.py
+@@ -0,0 +1,137 @@
++"""What a PDF form says about its widgets: the one place that decides it (plan 161, 3.3).
++
++PDFium gives the place of each widget and what it shows as checked, but takes the state of a button from its
++appearance alone and never reads ``/V``. The field value comes from the parser. A state is definite only when
++the value, the appearance and PDFium agree; anything else is ``unclear``, never a selection.
++"""
++
++from __future__ import annotations
++
++import ctypes
++from collections.abc import Sequence
++from dataclasses import dataclass
++from typing import Any
++
++from kh_convert import recovery
++
++WIDGET = 20  # FPDF_ANNOT_WIDGET
++UNSEEN = 1 | 2 | 32  # annotation flags invisible, hidden and no view
++RADIO = 1 << 15
++# What PDFium names as the "on" state of a button whose appearance is one drawing and not a set of states:
++# a key of that drawing. Such a button shows the same whatever its state.
++DRAWING = frozenset(
++    "BBox Type Subtype Length Filter DecodeParms Resources Matrix FormType Group Name".split()
++)
++SIGN_OF = {"selected": "[x]", "empty": "[ ]", "unclear": "[unclear mark]"}
++
++
++@dataclass(frozen=True)
++class Shown:
++    """One widget as PDFium has it."""
++
++    box: recovery.Box  # from the top left corner of the shown page
++    hidden: bool
++    checked: bool
++    export: str  # the value of its own "on" state
++    valued: bool = False  # the widget has a /V key, readable or not
++
++
++@dataclass(frozen=True)
++class Widget:
++    box: recovery.Box
++    kind: str  # checkbox, radio, text, choice or other
++    hidden: bool
++    state: str | None = None  # of a checkbox or radio button: selected, empty or unclear
++
++
++def _kind(field_type: str | None, flags: int) -> str:
++    if field_type == "/Btn":
++        if flags & recovery.PUSH_BUTTON:
++            return "other"
++        return "radio" if flags & RADIO else "checkbox"
++    return {"/Tx": "text", "/Ch": "choice"}.get(field_type or "", "other")
++
++
++def _name(value: str | None) -> str:
++    return (value or "").removeprefix("/")
++
++
++def _same_place(a: recovery.Box, b: recovery.Box) -> bool:
++    return all(abs(x - y) <= 1 for x, y in zip(a, b, strict=True))
++
++
++def judge(parsed: Sequence[Any], boxes: Sequence[recovery.Box], shown: Sequence[Shown]) -> list[Widget]:
++    """``parsed`` are the parser's widgets and ``boxes`` their places. A button is compared with the widget
++    PDFium has at its place; without one, its state is unclear."""
++    states = [_name(w.widget_appearance_state) for w in parsed]
++    chosen: dict[str, set[str]] = {}  # field name -> appearance states of its widgets
++    for w, state in zip(parsed, states, strict=True):
++        chosen.setdefault(w.widget_field_name or "", set()).add(state)
++    found = []
++    for w, box, state in zip(parsed, boxes, states, strict=True):
++        at = [s for s in shown if _same_place(s.box, box)]
++        hidden = bool(at) and all(s.hidden for s in at)
++        kind = _kind(w.widget_field_type, w.widget_field_flags)
++        if kind not in ("checkbox", "radio"):
++            found.append(Widget(box, kind, hidden))
++            continue
++        value = _name(w.widget_text) or "Off"
++        on = state not in ("", "Off")
++        own = [s for s in at if not s.hidden] or at
++        agrees = len(own) == 1 and own[0].checked == on
++        export = _name(own[0].export) if agrees else ""
++        unread = w.widget_text is None and agrees and own[0].valued  # a /V the parser cannot read
++        if not state or not agrees or unread or not export or export in DRAWING:
++            judged = "unclear"
++        elif on:
++            judged = "selected" if value == state else "unclear"
++        elif value == "Off":
++            judged = "empty"
++        else:  # off, but the value names a state: fine only for another button of the same group
++            name = w.widget_field_name or ""  # buttons without a name are no group
++            other = bool(name) and value != export and value in chosen[name]
++            judged = "empty" if other else "unclear"
++        found.append(Widget(box, kind, hidden, judged))
++    return found
++
++
++def read(page: Any, form: Any) -> list[Shown]:
++    """The widgets of a pypdfium2 page. PDFium is asked for the places, so a turned or cropped page needs no
++    rule of its own. ``form`` is the raw handle of an initialised form environment, or None."""
++    import pypdfium2.raw as raw
++
++    def export(annotation: Any) -> str:
++        size = raw.FPDFAnnot_GetFormFieldExportValue(form, annotation, None, 0)
++        if size <= 2:
++            return ""
++        buffer = ctypes.create_string_buffer(size)
++        pointer = ctypes.cast(buffer, ctypes.POINTER(raw.FPDF_WCHAR))
++        raw.FPDFAnnot_GetFormFieldExportValue(form, annotation, pointer, size)
++        return buffer.raw[: size - 2].decode("utf-16-le", "replace")
++
++    width, height = page.get_size()
++    found = []
++    for i in range(raw.FPDFPage_GetAnnotCount(page)):
++        annotation = raw.FPDFPage_GetAnnot(page, i)
++        if not annotation:
++            continue
++        try:
++            rect = raw.FS_RECTF()
++            if raw.FPDFAnnot_GetSubtype(annotation) != WIDGET or not raw.FPDFAnnot_GetRect(annotation, rect):
++                continue
++            points = []
++            for x, y in ((rect.left, rect.bottom), (rect.right, rect.top)):
++                px, py = ctypes.c_int(), ctypes.c_int()
++                raw.FPDF_PageToDevice(page, 0, 0, int(width * 10), int(height * 10), 0, x, y, px, py)
++                points.append((px.value / 10, py.value / 10))
++            (x0, y0), (x1, y1) = points
++            found.append(Shown(
++                (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)),
++                bool(raw.FPDFAnnot_GetFlags(annotation) & UNSEEN),
++                form is not None and bool(raw.FPDFAnnot_IsChecked(form, annotation)),
++                "" if form is None else export(annotation),
++                bool(raw.FPDFAnnot_HasKey(annotation, b"V")),
++            ))  # fmt: skip
++        finally:
++            raw.FPDFPage_CloseAnnot(annotation)
++    return found
 diff --git a/src/kh_convert/pdf_backend.py b/src/kh_convert/pdf_backend.py
-index 6723dce..ab7a880 100644
+index 6723dce4..3a2cda00 100644
 --- a/src/kh_convert/pdf_backend.py
 +++ b/src/kh_convert/pdf_backend.py
-@@ -8,11 +8,16 @@ font itself. Other pages are drawn as before. Their text is repaired by ``text_r
+@@ -8,6 +8,10 @@ font itself. Other pages are drawn as before. Their text is repaired by ``text_r
  private-use glyph decides its character, and a lost or soft hyphen comes back when pypdfium2 draws a hyphen
  at its place.
  
@@ -398,20 +543,7 @@ index 6723dce..ab7a880 100644
  Imported only inside ``worker.convert``, so the server and the unit tests do not need Docling.
  """
  
- from __future__ import annotations
- 
-+import ctypes
- import logging
- import threading
- from bisect import bisect_left, bisect_right
-@@ -22,19 +27,22 @@ from io import BytesIO
- from typing import Any
- 
- import pypdfium2 as pdfium
-+import pypdfium2.raw as raw
- from docling.backend.docling_parse_backend import (
-     ThreadedDoclingParseDocumentBackend,
-     ThreadedDoclingParsePageBackend,
+@@ -28,13 +32,15 @@ from docling.backend.docling_parse_backend import (
      _visible_text_cells,
  )
  from docling.backend.pypdfium2_backend import PyPdfiumPageBackend
@@ -425,21 +557,21 @@ index 6723dce..ab7a880 100644
  from PIL.Image import Image
  
 -from kh_convert import text_repair
-+from kh_convert import recovery, text_repair
++from kh_convert import form_evidence, recovery, text_repair
  
  MAX_GLYPHS = 2000  # damaged glyphs of one page; a page with more is left as it is
  MAX_CELLS = 1000  # damaged cells (lines and words) of one page; a page with more is left as it is
-@@ -42,6 +50,9 @@ MAX_SHAPES = 200  # glyphs of one document whose shape is looked at
+@@ -42,6 +48,9 @@ MAX_SHAPES = 200  # glyphs of one document whose shape is looked at
  SHAPE_SCALE = 8.0  # pixels for a point of a glyph picture
  MAX_BOX = 72.0  # points; a larger glyph box is not looked at
  DARK = 128
 +OCR_SCALE = 3.0  # the scale Docling asks for when it reads a page by OCR
-+WIDGET = 20  # FPDF_ANNOT_WIDGET
-+UNSEEN = 1 | 2 | 32  # annotation flags invisible, hidden and no view
++MAX_PAGE_GLYPHS = 20_000  # native glyphs of a page that is compared with its OCR or with its fields
++MAX_DOC_GLYPHS = 200_000  # native glyphs one document keeps for that comparison
  
  log = logging.getLogger(__name__)
  
-@@ -88,6 +99,209 @@ def _within(box: BoundingBox, left: float, top: float, right: float, bottom: flo
+@@ -88,6 +97,180 @@ def _within(box: BoundingBox, left: float, top: float, right: float, bottom: flo
      return box.l <= (left + right) / 2 <= box.r and box.t <= (top + bottom) / 2 <= box.b
  
  
@@ -559,9 +691,13 @@ index 6723dce..ab7a880 100644
 +    is visible text. Returns the number of lines that stay although a hidden field wrote in them, or may have:
 +    the caller holds the document for those."""
 +
++    ordered = sorted(glyphs)  # by x, so a cell is not compared with every glyph of the page
++    across = [x for x, _ in ordered]
++
 +    def said(c: Any) -> list[str | None]:
 +        box = _edges(c)
-+        points = [p for p in glyphs if recovery.holds(box, p)] or [recovery.middle(box)]
++        near = ordered[bisect_left(across, box[0]) : bisect_right(across, box[2])]
++        points = [p for p in near if recovery.holds(box, p)] or [recovery.middle(box)]
 +        return ["button" if any(recovery.holds(b, p) for b in buttons) else _place(p, places) for p in points]
 +
 +    def drop(c: Any) -> bool:
@@ -601,39 +737,6 @@ index 6723dce..ab7a880 100644
 +    return changed
 +
 +
-+def _widgets(page: pdfium.PdfPage, form: Any) -> list[tuple[recovery.Box, bool, bool]]:
-+    """The box of each form widget, whether the file hides it and whether PDFium shows it as checked.
-+
-+    Asks PDFium itself for the places, so a turned or cropped page needs no rule of its own."""
-+    width, height = page.get_size()
-+    found = []
-+    for i in range(raw.FPDFPage_GetAnnotCount(page)):
-+        annotation = raw.FPDFPage_GetAnnot(page, i)
-+        if not annotation:
-+            continue
-+        try:
-+            rect = raw.FS_RECTF()
-+            if raw.FPDFAnnot_GetSubtype(annotation) != WIDGET or not raw.FPDFAnnot_GetRect(annotation, rect):
-+                continue
-+            points = []
-+            for x, y in ((rect.left, rect.bottom), (rect.right, rect.top)):
-+                px, py = ctypes.c_int(), ctypes.c_int()
-+                raw.FPDF_PageToDevice(page, 0, 0, int(width * 10), int(height * 10), 0, x, y, px, py)
-+                points.append((px.value / 10, py.value / 10))
-+            (x0, y0), (x1, y1) = points
-+            box = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
-+            unseen = bool(raw.FPDFAnnot_GetFlags(annotation) & UNSEEN)
-+            checked = form is not None and bool(raw.FPDFAnnot_IsChecked(form, annotation))
-+            found.append((box, unseen, checked))
-+        finally:
-+            raw.FPDFPage_CloseAnnot(annotation)
-+    return found
-+
-+
-+def _same_place(a: recovery.Box, b: recovery.Box) -> bool:
-+    return all(abs(x - y) <= 1 for x, y in zip(a, b, strict=True))
-+
-+
 +Places = tuple[list[recovery.Box], list[recovery.Box]]  # of the hidden widgets, of the visible ones
 +
 +
@@ -649,7 +752,7 @@ index 6723dce..ab7a880 100644
  class PageBackend(ThreadedDoclingParsePageBackend):
      """docling-parse text, repaired; a page with a broken text layer is drawn by pypdfium2."""
  
-@@ -97,6 +311,7 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+@@ -97,6 +280,7 @@ class PageBackend(ThreadedDoclingParsePageBackend):
          self._repaired = False
          # None: not decided; False: docling-parse draws; else the pypdfium2 page
          self._drawn: PyPdfiumPageBackend | bool | None = None
@@ -657,7 +760,7 @@ index 6723dce..ab7a880 100644
  
      def unload(self) -> None:
          if self._drawn:
-@@ -113,9 +328,205 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+@@ -113,9 +297,212 @@ class PageBackend(ThreadedDoclingParsePageBackend):
          except Exception as exc:  # a repair never fails a page
              self._owner.count("failures", 1, None)
              log.warning("a page was not repaired: %s", type(exc).__name__)  # never its text
@@ -691,6 +794,9 @@ index 6723dce..ab7a880 100644
 +                for c in self._result._require_page_decoder().get_char_cells()
 +                if c.widget and c.text.strip()
 +            ]
++            if not self._owner.keep(len(written)):  # the limit of the page and of the document
++                self._owner.lost_signs(len(written), self.page_no)
++                return
 +            shared = _drop_fields(page, boxes, places, written)
 +            if shared:
 +                self._owner.lost_signs(shared, self.page_no)
@@ -710,37 +816,37 @@ index 6723dce..ab7a880 100644
 +
 +    def _buttons(self, page: SegmentedPdfPage) -> tuple[list[recovery.Sign], list[recovery.Box], Places]:
 +        """The signs of the checkboxes and radio buttons the page shows, the boxes of all buttons, and the
-+        places of the hidden and of the visible widgets.
-+
-+        A state is written only when the field's appearance state and what PDFium shows as checked agree.
++        places of the hidden and of the visible widgets. ``form_evidence`` decides each state; a button that
++        is unclear is written as such and holds the document.
 +        """
-+        height = page.dimension.height
 +        if len(page.widgets) > recovery.MAX_SIGNS:
 +            self._owner.lost_signs(len(page.widgets), self.page_no)
 +            return [], [], ([], [])
-+        widgets = self._owner.widgets(self.page_no) if page.widgets else []
-+        hidden = [box for box, unseen, _ in widgets if unseen]
-+        seen = [box for box, unseen, _ in widgets if not unseen]
-+        checked = [box for box, unseen, on in widgets if on and not unseen]
++        if not page.widgets:
++            return [], [], ([], [])
++        height = page.dimension.height
++        places = []
++        for w in page.widgets:
++            b = w.rect.to_top_left_origin(height).to_bounding_box()
++            places.append((b.l, b.t, b.r, b.b))
++        there = self._owner.widgets(self.page_no)
++        hidden = [s.box for s in there if s.hidden]
++        seen = [s.box for s in there if not s.hidden]
 +        shown: list[recovery.Sign] = []
 +        boxes: list[recovery.Box] = []
-+        unsure = 0
-+        for w in page.widgets:
-+            if w.widget_field_type != "/Btn" or w.widget_field_flags & recovery.PUSH_BUTTON:
++        unclear = 0
++        for widget in form_evidence.judge(page.widgets, places, there):
++            if widget.state is None:
 +                continue
-+            b = w.rect.to_top_left_origin(height).to_bounding_box()
-+            box = (b.l, b.t, b.r, b.b)
-+            boxes.append(box)
-+            if any(_same_place(box, h) for h in hidden) and not any(_same_place(box, v) for v in seen):
++            boxes.append(widget.box)
++            if widget.hidden:
 +                continue
-+            text = recovery.button_sign(w.widget_field_type, w.widget_field_flags, w.widget_appearance_state)
-+            on = any(recovery.holds(c, recovery.middle(box)) for c in checked)
-+            if text is None or (text == "[x]") != on:
-+                unsure += 1
-+            else:
-+                shown.append(recovery.Sign(text, box))
-+        if unsure:
-+            self._owner.lost_signs(unsure, self.page_no)
++            # only a button that writes a sign speaks for the square drawn at its place
++            self._owner.button_boxes.setdefault(self.page_no, []).append(widget.box)
++            unclear += widget.state == "unclear"
++            shown.append(recovery.Sign(form_evidence.SIGN_OF[widget.state], widget.box))
++        if unclear:
++            self._owner.lost_signs(unclear, self.page_no)
 +        return shown, boxes, (hidden, seen)
 +
 +    def place(self, page: SegmentedPdfPage, signs: list[recovery.Sign]) -> None:
@@ -783,6 +889,10 @@ index 6723dce..ab7a880 100644
 +            return
 +        if len(page.widgets) > recovery.MAX_SIGNS:
 +            self._owner.lost_signs(len(page.widgets), self.page_no)
++            return
++        native = sum(1 for _ in self._result._require_page_decoder().get_char_cells())
++        if not self._owner.keep(native):  # a page that is not compared must not pass
++            self._owner.lost_signs(native, self.page_no)
 +            return
 +        height = page.dimension.height
 +        glyphs: list[recovery.Glyph] = []
@@ -863,7 +973,7 @@ index 6723dce..ab7a880 100644
      def _glyphs(self, height: float) -> list[Glyph]:
          found = []
          # the native cells: a line cell names only its first font
-@@ -252,8 +663,23 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+@@ -252,8 +639,23 @@ class PageBackend(ThreadedDoclingParsePageBackend):
                  count = sum(len(w) for c in cells for w in c.text.split())
                  self._owner.broken_chars[self.page_no] = count
              self._drawn = self._owner.pdfium_page(self.page_no) if broken else False
@@ -888,7 +998,7 @@ index 6723dce..ab7a880 100644
          return super().get_page_image(scale, cropbox)
  
  
-@@ -264,7 +690,11 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+@@ -264,9 +666,16 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
      def __init__(self, *args: Any, **kwargs: Any) -> None:
          super().__init__(*args, **kwargs)
          self.broken_chars: dict[int, int] = {}  # page number -> characters of the dropped text layer
@@ -897,11 +1007,16 @@ index 6723dce..ab7a880 100644
 +            ("symbols", "hyphens", "soft_hyphens", "skipped", "failures", "buttons", "unplaced"), 0
 +        )
 +        self.parts: dict[tuple[int, recovery.Box], list[tuple[recovery.Box, int]]] = {}  # of joined cells
++        # page number -> where its buttons are: a square drawn there is not read as a box of its own
++        self.button_boxes: dict[int, list[recovery.Box]] = {}
 +        self.studies: dict[int, recovery.Study] = {}  # page number -> what its OCR had to read
          self.repaired_pages: set[int] = set()
          self._shapes = 0
++        self._kept = 0  # glyphs held in ``studies``
          self._lock = threading.Lock()
-@@ -284,17 +714,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+ 
+     def unload(self) -> None:
+@@ -284,17 +693,40 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
          with pypdfium2_lock:
              if self._pdfium is None:
                  source = self.path_or_stream
@@ -913,13 +1028,13 @@ index 6723dce..ab7a880 100644
 +                self._pdfium = document
              return PyPdfiumPageBackend(self._pdfium, self.document_hash, page_no - 1)
  
-+    def widgets(self, page_no: int) -> list[tuple[recovery.Box, bool, bool]]:
-+        """The form widgets of a page: box from the top left corner, hidden, checked."""
++    def widgets(self, page_no: int) -> list[form_evidence.Shown]:
++        """The form widgets of a page as PDFium has them."""
 +        page = self.pdfium_page(page_no)
 +        try:
 +            with pypdfium2_lock:
 +                form = self._pdfium.formenv if self._pdfium is not None else None
-+                return _widgets(page._ppage, None if form is None else form.raw)
++                return form_evidence.read(page._ppage, None if form is None else form.raw)
 +        finally:
 +            page.unload()
 +
@@ -934,10 +1049,18 @@ index 6723dce..ab7a880 100644
 +        self.count("skipped", number, None)
 +        self.count("unplaced", number, page_no)
 +
++    def keep(self, glyphs: int) -> bool:
++        """Whether a page's glyphs fit the limits of the page and of the document; counts them if so."""
++        with self._lock:
++            if glyphs > MAX_PAGE_GLYPHS or self._kept + glyphs > MAX_DOC_GLYPHS:
++                return False
++            self._kept += glyphs
++            return True
++
      def shapes_left(self) -> bool:
          """Whether the document's budget of glyph shapes is not spent."""
          with self._lock:
-@@ -317,6 +762,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+@@ -317,6 +749,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
          return text_repair.is_hyphen_shaped(measure_ink(picture))
  
  
@@ -972,10 +1095,10 @@ index 6723dce..ab7a880 100644
      mask = picture.point(lambda value: 255 if value < DARK else 0)
 diff --git a/src/kh_convert/recovery.py b/src/kh_convert/recovery.py
 new file mode 100644
-index 0000000..94f8923
+index 00000000..9f8484cf
 --- /dev/null
 +++ b/src/kh_convert/recovery.py
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,436 @@
 +"""What the OCR of a page with a broken text layer kept of it, by place (plan 161, 3.2; pure).
 +
 +The text layer of such a page has wrong characters but right places. Each glyph of it is compared with the
@@ -986,7 +1109,8 @@ index 0000000..94f8923
 +
 +from __future__ import annotations
 +
-+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
++from bisect import bisect_left, bisect_right
++from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 +from dataclasses import dataclass, field
 +from typing import Any
 +
@@ -1003,11 +1127,12 @@ index 0000000..94f8923
 +MAX_SIGNS = 1000  # signs or form fields of one page; a page with more keeps none and is held
 +
 +TEXT, FILL, REST, SIGN, HIDDEN = "text", "fill", "rest", "sign", "hidden"
++NUMERIC_SIGNS = "%‰+-−–±"  # what changes a number when it is lost
 +RAW_CODES = (range(0x21, 0x7F), range(0xA1, 0x100))  # what WinAnsi calls the codes of a symbol font
 +PUSH_BUTTON = 1 << 16
 +FIGURES = (
 +    *("text", "lost", "words", "lost_words", "lost_single", "fill"),
-+    *("field", "field_lost", "field_hidden", "pictured", "signs", "signs_unknown"),
++    *("field", "field_lost", "field_hidden", "pictured", "signs", "signs_unknown", "lost_numbers"),
 +)
 +
 +Box = tuple[float, float, float, float]  # left, top, right, bottom from the top left corner
@@ -1056,19 +1181,23 @@ index 0000000..94f8923
 +    return encoding == "/WinAnsiEncoding" and len(text) == 1 and any(ord(text) in r for r in RAW_CODES)
 +
 +
-+def button_sign(kind: str | None, flags: int, state: str | None) -> str | None:
-+    """The sign of a checkbox or radio button by the appearance the file selects; None for other fields."""
-+    if kind != "/Btn" or flags & PUSH_BUTTON or not state:
-+        return None
-+    return "[ ]" if state == "/Off" else "[x]"
-+
-+
 +def _beside(a: Box, b: Box, gap: float) -> bool:
 +    """``b`` follows ``a`` on the same line, at most ``gap`` glyph heights away."""
 +    return abs(middle(a)[1] - middle(b)[1]) < 1 and -1 <= b[0] - a[2] <= gap * (b[3] - b[1])
 +
 +
-+def mark_fill(glyphs: Sequence[Glyph], flat: Callable[[Box], bool]) -> None:
++def _alike(a: Any, b: Any) -> bool:
++    """Whether two flat inks are the same mark: a dot of a leader is not a minus."""
++    if isinstance(a, tuple) and isinstance(b, tuple):
++        return all(abs(x - y) <= 1.5 for x, y in zip(a, b, strict=True))
++    return a == b
++
++
++def _touching(a: Glyph, b: Glyph) -> bool:
++    return _beside(a.box, b.box, WORD_GAP)
++
++
++def mark_fill(glyphs: Sequence[Glyph], flat: Callable[[Box], Any]) -> None:
 +    """Mark runs of ``RUN`` or more equal flat glyphs. ``flat`` looks at the picture, so it is asked only for
 +    glyphs of a long enough run. A damaged map gives letters and dots the same character, so a run is cut
 +    where a glyph is not flat. A form field's characters are values, never fill. What a value's ink leaves of
@@ -1087,37 +1216,69 @@ index 0000000..94f8923
 +    def same(a: Glyph, b: Glyph) -> bool:
 +        return a.text == b.text and (a.kind, a.field) == (b.kind, b.field) and _beside(a.box, b.box, GAP)
 +
++    order = {id(g): n for n, g in enumerate(glyphs)}
++
++    def of_the_value(g: Glyph, leader: Any, pitch: float) -> bool:
++        """Whether a mark with the ink of the leader belongs to what stands beside it: a point inside a
++        number, or a point or minus that opens or closes a value and stands off from the leader."""
++        at = order[id(g)]
++        sides = []  # for each side: whether another mark touches it, and the gap there
++        for step in (-1, 1):
++            other = glyphs[at + step] if 0 <= at + step < len(glyphs) else None
++            a, b = (other, g) if step < 0 else (g, other)
++            if other is None or not _beside(a.box, b.box, GAP):
++                sides.append((False, float("inf")))
++                continue
++            touches = _touching(a, b) and not _alike(flat(other.box), leader)
++            sides.append((touches, b.box[0] - a.box[2]))
++        (left, before), (right, after) = sides
++        off = pitch + 0.1 * (g.box[3] - g.box[1])
++        return (left and right) or (left and after > off) or (right and before > off)
++
 +    for run in runs(glyphs, same):
 +        if len(run) < RUN or run[0].kind != TEXT or run[0].field:
 +            continue
-+        shapes = {id(g): flat(g.box) for g in run}
-+        parts = list(runs(run, lambda a, b, shapes=shapes: shapes[id(a)] == shapes[id(b)]))
-+        if not any(len(part) >= RUN and shapes[id(part[0])] for part in parts):
++        inks = [flat(g.box) for g in run]
++        parts = list(runs(range(len(run)), lambda i, j, inks=inks: _alike(inks[i], inks[j])))
++        leader = next((inks[part[0]] for part in parts if len(part) >= RUN and inks[part[0]]), None)
++        if leader is None:
 +            continue
++        gaps = sorted(
++            run[j].box[0] - run[i].box[2]
++            for part in parts
++            if len(part) >= RUN and _alike(inks[part[0]], leader)
++            for i, j in zip(part, part[1:], strict=False)
++        )
++        pitch = gaps[len(gaps) // 2]
 +        for part in parts:
-+            if shapes[id(part[0])]:
-+                for g in part:
-+                    g.kind = FILL if len(part) >= RUN else REST
++            if not _alike(inks[part[0]], leader):
++                continue  # another mark in the run, a minus or a comma, stays text
++            for i in part:
++                if not of_the_value(run[i], leader, pitch):
++                    run[i].kind = FILL if len(part) >= RUN else REST
 +
 +
-+def flat_in(picture: Any, scale: float) -> Callable[[Box], bool]:
-+    """Whether the ink of a box in a PIL picture is flat."""
++def flat_in(picture: Any, scale: float) -> Callable[[Box], tuple[int, int, int] | None]:
++    """For a box of a PIL picture whose ink is flat: the width, height and height of place of that ink, in
++    pixels; None for other ink and for no ink."""
 +    grey = picture.convert("L").point(lambda value: 255 if value < DARK else 0)
 +
-+    def flat(box: Box) -> bool:
++    def flat(box: Box) -> tuple[int, int, int] | None:
 +        left, top = max(0, int(box[0] * scale)), max(0, int(box[1] * scale))
 +        right, bottom = min(grey.width, int(box[2] * scale) + 1), min(grey.height, int(box[3] * scale) + 1)
 +        if right <= left or bottom <= top:
-+            return False
++            return None
 +        ink = grey.crop((left, top, right, bottom)).getbbox()
-+        return ink is not None and ink[3] - ink[1] <= FLAT * (bottom - top)
++        if ink is None or ink[3] - ink[1] > FLAT * (bottom - top):
++            return None
++        return ink[2] - ink[0], ink[3] - ink[1], ink[1]
 +
 +    return flat
 +
 +
-+def mark_flat(glyphs: Sequence[Glyph], flat: Callable[[Box], bool]) -> None:
++def mark_flat(glyphs: Sequence[Glyph], flat: Callable[[Box], Any]) -> None:
 +    for g in glyphs:
-+        g.flat = g.kind == TEXT and flat(g.box)
++        g.flat = g.kind == TEXT and bool(flat(g.box))
 +
 +
 +def number_words(glyphs: Sequence[Glyph]) -> None:
@@ -1164,15 +1325,101 @@ index 0000000..94f8923
 +    return [b for b in boxes if b not in chars or covered(b) <= 2 * chars[b] + 2]
 +
 +
++def _number_sign(text: str) -> bool:
++    return text.isdigit() or (len(text) == 1 and text in NUMERIC_SIGNS)
++
++
++def _unreadable(text: str) -> bool:
++    return any(ch == "\ufffd" or "\ue000" <= ch <= "\uf8ff" for ch in text)
++
++
++def _lost_numbers(
++    study: Study,
++    read: Sequence[Box],
++    pictured: Sequence[Box],
++    chars: Mapping[Box, int],
++    numeric: Collection[Box],
++) -> int:
++    """Characters of numbers that may be missing. No share of a page is allowed to go.
++
++    A box that returned a digit, or that covers a glyph which is a digit or a sign of a number, must return as
++    many characters as it covers glyphs. A glyph no box covers counts when it stands beside a box with a
++    digit, is itself a digit or such a sign, or is an unreadable character on its own that is no bullet. What
++    was read inside a picture is not in the text, so its numbers count whole. A box covers a glyph here only
++    closely: at a small size the margin of the word count would take in the next digit. A character read as
++    another one is not found.
++    """
++    bands: dict[int, list[Box]] = {}
++    for b in (*read, *pictured):
++        if b in chars:
++            for band in range(int((b[1] - GROW) // BAND), int((b[3] + GROW) // BAND) + 1):
++                bands.setdefault(band, []).append(b)
++    covered: dict[Box, list[tuple[float, float]]] = {}
++    signed: set[Box] = set()  # boxes over a digit or a number sign
++    missed: list[Glyph] = []
++    words: dict[int, int] = {}
++    for g in study.glyphs:
++        if g.kind not in (TEXT, REST) or g.symbol:
++            continue
++        x, y = middle(g.box)
++        side = min(SIDE if g.flat else GROW, 0.15 * (g.box[3] - g.box[1]))
++        own = [
++            b
++            for b in bands.get(int(y // BAND), ())
++            if b[0] - side <= x <= b[2] + side and b[1] - GROW <= y <= b[3] + GROW
++        ]
++        if g.kind == TEXT:
++            words[g.word] = words.get(g.word, 0) + 1
++        if not own:
++            if g.kind == TEXT:
++                missed.append(g)
++            continue
++        box = min(own, key=lambda b: (not holds(b, (x, y)), (b[2] - b[0]) * (b[3] - b[1])))
++        places = covered.setdefault(box, [])
++        # text printed twice at almost one place counts once; a leftover of a leader is no character to return
++        if g.kind == TEXT and not any(abs(x - px) < 0.8 and abs(y - py) < 0.8 for px, py in places):
++            places.append((x, y))
++            if _number_sign(g.text):
++                signed.add(box)
++    out_of_text = set(pictured)
++    short = 0
++    for b, places in covered.items():
++        if b in out_of_text:
++            short += len(places) if b in numeric or b in signed else 0
++        elif b in numeric or b in signed:
++            short += max(0, len(places) - chars[b])
++    for g in missed:
++        x, y = middle(g.box)
++        beside = any(
++            b in numeric and b[1] <= y <= b[3] and max(b[0] - x, x - b[2], 0.0) <= b[3] - b[1]
++            for b in bands.get(int(y // BAND), ())
++        )
++        alone = words[g.word] == 1 and _unreadable(g.text) and not _bullet(g, study.glyphs)
++        short += beside or alone or _number_sign(g.text)
++    return short
++
++
++def _bullet(mark: Glyph, glyphs: Sequence[Glyph]) -> bool:
++    """A single mark that starts its line and has text after it."""
++    y = middle(mark.box)[1]
++    line = [g for g in glyphs if g is not mark and abs(middle(g.box)[1] - y) < 1]
++    return bool(line) and all(g.box[0] >= mark.box[2] - 1 for g in line)
++
++
 +def coverage(
-+    study: Study, read: Sequence[Box], pictured: Sequence[Box] = (), chars: Mapping[Box, int] | None = None
++    study: Study,
++    read: Sequence[Box],
++    pictured: Sequence[Box] = (),
++    chars: Mapping[Box, int] | None = None,
++    numeric: Collection[Box] = (),
 +) -> dict[str, int]:
 +    """Counts of what the OCR boxes cover.
 +
 +    ``text`` holds the characters the OCR had to read, ``lost`` those not in the output, ``lost_words`` the
 +    words with two or more lost characters and ``lost_single`` the lost one-character words. ``pictured`` are
 +    the OCR boxes inside a picture: their text is not in the output, so it is lost, and counted as such too.
-+    ``chars`` says how many characters a box returned. A filled field without a glyph in the layer counts as
++    ``chars`` says how many characters a box returned and
++    ``numeric`` which boxes returned a digit. A filled field without a glyph in the layer counts as
 +    one lost character when no OCR box lies in it. A box that holds more field characters than it returned
 +    lost the rest, wherever they stand: a box that takes in the rule under a value covers its minus.
 +    """
@@ -1200,15 +1447,20 @@ index 0000000..94f8923
 +        word = words.setdefault(g.word, [0, 0])
 +        word[0] += 1
 +        word[1] += lost
-+    fields = [middle(g.box) for g in study.glyphs if g.kind == TEXT and g.field and not g.symbol]
++    fields = sorted(  # by height, so a box is not compared with every field character of the page
++        middle(g.box)[::-1] for g in study.glyphs if g.kind == TEXT and g.field and not g.symbol
++    )
++    heights = [y for y, _ in fields]
 +    for box in read:
 +        length = (chars or {}).get(box)
 +        if length is not None:
-+            short = max(0, sum(holds(box, point) for point in fields) - length)
++            near = fields[bisect_left(heights, box[1]) : bisect_right(heights, box[3])]
++            short = max(0, sum(holds(box, (x, y)) for y, x in near) - length)
 +            out["field_lost"] += short
 +            out["lost"] += short
 +    for value in study.values:  # drawn from the field alone: how many characters it has is not compared
 +        out["field_lost"] += not any(holds(value, middle(box)) for box in read)
++    out["lost_numbers"] = _lost_numbers(study, read, pictured, chars or {}, set(numeric))
 +    out["words"] = len(words)
 +    out["lost_words"] = sum(1 for size, lost in words.values() if lost >= 2)
 +    out["lost_single"] = sum(1 for size, lost in words.values() if size == lost == 1)
@@ -1284,7 +1536,7 @@ index 0000000..94f8923
 +        return max(line, key=lambda i: boxes[i][2]) + 1, False
 +    return next((i for i, b in enumerate(boxes) if b[1] > y), len(boxes)), False
 diff --git a/src/kh_convert/selftest.py b/src/kh_convert/selftest.py
-index 09c6705..a2cd8ba 100644
+index 09c67052..792fc772 100644
 --- a/src/kh_convert/selftest.py
 +++ b/src/kh_convert/selftest.py
 @@ -37,6 +37,14 @@ from kh_convert.settings import DEFAULT_ARTIFACTS_PATH, DescribeSettings, load_d
@@ -1302,18 +1554,7 @@ index 09c6705..a2cd8ba 100644
  OPTIONS = {"timeout": 600, "max_pages": 10, "max_tokens": 512, "ocr_lang": "eng+hun"}
  MEMORY_BYTES = 6442450944
  PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-@@ -136,9 +144,7 @@ def _convert(
-     if describe is not None:
-         options["describe"] = True
-     args = (data, content_type, options, str(artifacts))
--    return server.run_child(
--        worker.convert, args, MEMORY_BYTES, OPTIONS["timeout"] + 30, describe=describe
--    )
-+    return server.run_child(worker.convert, args, MEMORY_BYTES, OPTIONS["timeout"] + 30, describe=describe)
- 
- 
- def check_descriptions(artifacts: Path) -> str | None:
-@@ -249,6 +255,50 @@ def check_broken_font(artifacts: Path) -> str | None:
+@@ -249,6 +257,73 @@ def check_broken_font(artifacts: Path) -> str | None:
      return None
  
  
@@ -1337,8 +1578,12 @@ index 09c6705..a2cd8ba 100644
 +    for value in FORM_VALUES:
 +        if value not in markdown or value not in chunks:
 +            return f"the field value {value!r} is missing"
-+    if "998877" in markdown:
-+        return "the value of the hidden field is in the markdown"
++    if "998877" in markdown or "998877" in chunks:
++        return "the value of the hidden field is in the text"
++    on_page = _texts_by_page(result)
++    for value in FORM_VALUES:  # the labels of page 1 stand apart from their values: plan 162 pairs them
++        if value not in on_page.get(1, ""):
++            return f"the field value {value!r} is not in a chunk of page 1"
 +    choices = (
 +        *("[x] Accident insurance", "[ ] Travel insurance", "[x] Dental insurance"),
 +        *("Smoker [x] Yes [ ] No", "Earlier claim [ ] Yes [x] No", "Lives abroad [ ] Yes [x] No"),
@@ -1358,13 +1603,32 @@ index 09c6705..a2cd8ba 100644
 +    repair = result.get("text_repair") or {}
 +    if (repair.get("symbols"), repair.get("buttons"), repair.get("unplaced")) != (3, 13, 0):
 +        return f"the repair counts are {repair}, expected 3 symbols, 13 buttons and none unplaced"
++    return _contradicted_button_problem(artifacts)
++
++
++def _texts_by_page(result: dict[str, Any]) -> dict[int, str]:
++    pages: dict[int, list[str]] = {}
++    for chunk in result.get("chunks") or []:
++        pages.setdefault(chunk.get("page_from"), []).append(chunk.get("text", ""))
++    return {page: " ".join(" ".join(texts).split()) for page, texts in pages.items()}
++
++
++def _contradicted_button_problem(artifacts: Path) -> str | None:
++    """A button whose value says off and whose appearance says on is neither: unclear, and the page held."""
++    data = FORM_PDF.read_bytes().replace(b"/V /Yes /AS /Yes", b"/V /Off /AS /Yes", 1)  # the same length
++    result = _convert(data, "application/pdf", artifacts, None)
++    markdown = " ".join(result.get("markdown", "").split())
++    if "[unclear mark] Accident insurance" not in markdown or "[x] Accident insurance" in markdown:
++        return f"the contradicted button is not unclear: {markdown!r}"
++    if (result.get("text_repair") or {}).get("unplaced") != 1:
++        return f"the contradicted button does not hold the document: {result.get('text_repair')}"
 +    return None
 +
 +
  def check_symbols(artifacts: Path) -> str | None:
      """Plan 144, 3.5: symbol-font codes of sound pages come out as the signs their fonts draw."""
      result = _convert(SYMBOLS_PDF.read_bytes(), "application/pdf", artifacts, None)
-@@ -840,6 +890,9 @@ def run() -> int:
+@@ -840,6 +915,9 @@ def run() -> int:
      problem = check_broken_font(artifacts)
      if problem:
          return fail(f"broken font: {problem}")
@@ -1374,49 +1638,87 @@ index 09c6705..a2cd8ba 100644
      problem = check_symbols(artifacts)
      if problem:
          return fail(f"symbols: {problem}")
-diff --git a/src/kh_convert/selftest_expected.py b/src/kh_convert/selftest_expected.py
-index 57b4577..2f9577a 100644
---- a/src/kh_convert/selftest_expected.py
-+++ b/src/kh_convert/selftest_expected.py
-@@ -149,8 +149,8 @@ WIDE_SIDE = [
-     for i, work in enumerate(_WORK)
- ]
- # page 2: the second heading is too long for a chunk; page 5: no heading row is detected
--WIDE_CODES = (
--    "K7Q9-Z2X4 V8J3-W5P1 M6R2-T9B8 H4N7-C3D5 F1G6-Y8L2 S9A3-E7U4 Q2W8-R5I6 B1D9-K3J7".replace(" ", "")
-+WIDE_CODES = "K7Q9-Z2X4 V8J3-W5P1 M6R2-T9B8 H4N7-C3D5 F1G6-Y8L2 S9A3-E7U4 Q2W8-R5I6 B1D9-K3J7".replace(
-+    " ", ""
- )
- WIDE_TERMS = [["T1", "standard"], ["T2", "extended"], ["T3", "reduced"], ["T4", "waived"]]
- # page 4: one cell of 60 words; the scan may misread a digit of a word
-diff --git a/src/kh_convert/server.py b/src/kh_convert/server.py
-index 92f726d..cad0876 100644
---- a/src/kh_convert/server.py
-+++ b/src/kh_convert/server.py
-@@ -267,9 +267,7 @@ def _dist_version(*names: str) -> str:
+diff --git a/src/kh_convert/table_marks.py b/src/kh_convert/table_marks.py
+index 8ccd8c66..528dc0d5 100644
+--- a/src/kh_convert/table_marks.py
++++ b/src/kh_convert/table_marks.py
+@@ -4,6 +4,7 @@ from __future__ import annotations
  
- def _tesseract(*args: str) -> list[str]:
-     try:
--        out = subprocess.run(
--            ["tesseract", *args], capture_output=True, text=True, timeout=30, check=False
--        )
-+        out = subprocess.run(["tesseract", *args], capture_output=True, text=True, timeout=30, check=False)
-     except (OSError, subprocess.TimeoutExpired):
-         return []
-     # Older releases print --version to stderr.
-@@ -289,9 +287,7 @@ def build_info(artifacts_path: Path, describe: DescribeSettings | None = None) -
-     tesseract = "missing"
-     if version_lines and len(version_lines[0].split()) >= 2:
-         tesseract = version_lines[0].split()[1]
--    langs = sorted(
--        line.strip() for line in _tesseract("--list-langs")[1:] if OCR_LANG.match(line.strip())
--    )
-+    langs = sorted(line.strip() for line in _tesseract("--list-langs")[1:] if OCR_LANG.match(line.strip()))
-     info: dict[str, Any] = {
-         "contract": worker.CONTRACT,
-         "kh_convert": __version__,
+ import logging
+ import time
++from collections.abc import Sequence
+ from typing import Any
+ 
+ from kh_convert.tables import View, escape
+@@ -86,6 +87,10 @@ def inside(text_box: tuple[float, ...], box: tuple[float, ...], grow: float = 2.
+     return area > 0 and across * down >= 0.8 * area
+ 
+ 
++def _overlap(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
++    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
++
++
+ def settle(mark: str, text: str, from_square: bool) -> str:
+     """The cell's text beside a drawn square. Text gives way only when it was read from the square itself
+     and the pixels of that square say what it is: a cross (both diagonals, not solid) takes one sign, and a
+@@ -121,7 +126,14 @@ def _spans(cells: list[Any], count: int, axis: str) -> list[tuple[float, float]
+ 
+ 
+ def _table(
+-    item: Any, view: View, page: Any, ink: Any, budget: list[int], deadline: float, found_marks: list[str]
++    item: Any,
++    view: View,
++    page: Any,
++    ink: Any,
++    budget: list[int],
++    deadline: float,
++    found_marks: list[str],
++    buttons: Sequence[tuple[float, ...]] = (),
+ ) -> bool:
+     """Fill ``view.marks``, in every position a merged cell covers, and add one mark per cell to
+     ``found_marks``; False when a square could not be attributed to one cell."""
+@@ -144,6 +156,8 @@ def _table(
+     complete = True
+     for (t, left, b, r), kind in found:
+         box = ((left + x) / SCALE, (t + y) / SCALE, (r + x) / SCALE, (b + y) / SCALE)
++        if any(_overlap(box, button) for button in buttons):
++            continue  # the file says what a button holds (plan 161): the picture does not
+         column = place((box[0] + box[2]) / 2, columns)
+         row = place((box[1] + box[3]) / 2, rows)
+         if column is None or row is None:
+@@ -173,6 +187,9 @@ def _table(
+             raise Incomplete
+         cell = by_place.get(key)
+         text = (cell.text or "") if cell else ""
++        if any(sign in text for sign in (SELECTED, EMPTY, UNCLEAR)):
++            complete = False  # a sign from the file stands there, and this drawn square is another box
++            continue
+         box, kind = inked[0]
+         if len(inked) > 1:
+             put(key, settle(UNCLEAR, text, False))
+@@ -191,7 +208,9 @@ def _table(
+     return complete
+ 
+ 
+-def read_marks(data: bytes, document: Any, views: dict[str, View]) -> dict[str, int]:
++def read_marks(
++    data: bytes, document: Any, views: dict[str, View], buttons: dict[int, list] | None = None
++) -> dict[str, int]:
+     """Fill ``View.marks`` from the pages of a PDF. A failure or a limit never fails the conversion: the
+     table is left without marks and says that they were not read."""
+     import numpy as np
+@@ -227,7 +246,8 @@ def read_marks(data: bytes, document: Any, views: dict[str, View]) -> dict[str,
+             if picture[0] != number:
+                 picture = (number, np.asarray(page.render(scale=SCALE).to_pil().convert("L")) < 128)
+             mine: list[str] = []
+-            complete = _table(item, view, page, picture[1], budget, deadline, mine)
++            on_page = (buttons or {}).get(item.prov[0].page_no, [])
++            complete = _table(item, view, page, picture[1], budget, deadline, mine, on_page)
+             found_marks += mine
+             if not complete:
+                 view.unread = True
 diff --git a/src/kh_convert/worker.py b/src/kh_convert/worker.py
-index 7e22998..5fe9edb 100644
+index 7e22998b..0420a59f 100644
 --- a/src/kh_convert/worker.py
 +++ b/src/kh_convert/worker.py
 @@ -17,6 +17,8 @@ import time
@@ -1457,7 +1759,7 @@ index 7e22998..5fe9edb 100644
      for page in getattr(result, "pages", None) or []:
          number = int(page.page_no)  # Page.page_no starts at 1, like the provenance
          elements = getattr(getattr(page, "assembled", None), "elements", None) or []
-@@ -162,16 +164,45 @@ def _page_numbers(
+@@ -162,16 +164,55 @@ def _page_numbers(
          if cells:
              ocr.add(number)
          if getattr(page, "_broken_text_layer", False):
@@ -1475,6 +1777,7 @@ index 7e22998..5fe9edb 100644
 +                }
 +                read: dict[bool, list[recovery.Box]] = {True: [], False: []}
 +                chars: dict[recovery.Box, int] = {}
++                numeric: set[recovery.Box] = set()
 +                for key, cell in cells.items():
 +                    b = cell.rect.to_bounding_box()
 +                    box = (b.l, b.t, b.r, b.b)
@@ -1482,12 +1785,16 @@ index 7e22998..5fe9edb 100644
 +                    for part, length in backend.parts.get((number, box), [own]):
 +                        read[key in drawn].append(part)
 +                        chars[part] = length
-+                replaced[number]["figures"] = recovery.coverage(study, read[False], read[True], chars)
++                        if any(ch.isdigit() for ch in str(cell.orig)):
++                            numeric.add(part)
++                figures = recovery.coverage(study, read[False], read[True], chars, numeric)
++                replaced[number]["figures"] = figures
++                del studies[number]  # the glyphs of a page are not kept longer than needed
      without_text = [n for n in numbers if n not in with_text]
      return count, without_text, sorted(ocr), [replaced[n] for n in sorted(replaced)]
  
  
-+SIGNS = ("[x]", "[ ]", "\u25a1", "\u2610", "\u2611", "\u2612")
++SIGNS = ("[x]", "[ ]", "[unclear mark]", "\u25a1", "\u2610", "\u2611", "\u2612")
 +
 +
 +def _settle_checkboxes(document: Any) -> None:
@@ -1501,10 +1808,15 @@ index 7e22998..5fe9edb 100644
 +                item.label = DocItemLabel.TEXT
 +
 +
++def _button_boxes(result: Any) -> dict[int, list[Any]]:
++    backend = getattr(getattr(result, "input", None), "_backend", None)
++    return getattr(backend, "button_boxes", {})
++
++
  def _status(result: Any) -> str:
      status = _enum_value(getattr(result, "status", ""))
      if status in ("success", "partial_success"):
-@@ -223,7 +254,7 @@ def convert(
+@@ -223,7 +264,7 @@ def convert(
  
      from kh_convert import table_chunks, table_marks
      from kh_convert.chunks import chunk_document
@@ -1513,7 +1825,7 @@ index 7e22998..5fe9edb 100644
  
      timeout = int(options["timeout"])
      describing = bool(options.get("describe")) and content_type in DESCRIBED_TYPES and emit is not None
-@@ -255,7 +286,9 @@ def convert(
+@@ -255,7 +296,9 @@ def convert(
          ],
          format_options={
              InputFormat.PDF: PdfFormatOption(
@@ -1524,17 +1836,22 @@ index 7e22998..5fe9edb 100644
              ),
              InputFormat.IMAGE: ImageFormatOption(pipeline_options=pdf_options),
              InputFormat.HTML: HTMLFormatOption(backend_options=HTMLBackendOptions(**backend["html"])),
-@@ -279,6 +312,8 @@ def convert(
+@@ -279,8 +322,12 @@ def convert(
          answer["stats"]["peak_rss_bytes"] = own_peak_rss_bytes()
          return answer
  
 +    if content_type == "application/pdf":
 +        _settle_checkboxes(document)
      views = table_chunks.build_views(document, content_type)
-     marks = table_marks.read_marks(data, document, views) if content_type == "application/pdf" else {}
+-    marks = table_marks.read_marks(data, document, views) if content_type == "application/pdf" else {}
++    marks = {}
++    if content_type == "application/pdf":
++        marks = table_marks.read_marks(data, document, views, _button_boxes(result))
      markdown = table_chunks.export_markdown(document, views)
+     count, without_text, ocr, replaced = _page_numbers(result, document)
+     tables = sum(1 for item, _ in document.iterate_items() if isinstance(item, TableItem))
 diff --git a/src/knowledge_hub/admin/bench_cmd.py b/src/knowledge_hub/admin/bench_cmd.py
-index 79e588b..83a1d9b 100644
+index 79e588b2..83a1d9bd 100644
 --- a/src/knowledge_hub/admin/bench_cmd.py
 +++ b/src/knowledge_hub/admin/bench_cmd.py
 @@ -105,7 +105,7 @@ async def _processed(
@@ -1547,10 +1864,10 @@ index 79e588b..83a1d9b 100644
      return {
          "pages": m["pages"],
 diff --git a/src/knowledge_hub/processing/contract.py b/src/knowledge_hub/processing/contract.py
-index 71ba374..dc33db5 100644
+index 71ba3741..d9a07be2 100644
 --- a/src/knowledge_hub/processing/contract.py
 +++ b/src/knowledge_hub/processing/contract.py
-@@ -49,10 +49,29 @@ class ConvertError(_Strict):
+@@ -49,10 +49,30 @@ class ConvertError(_Strict):
      message: str = Field(max_length=500)
  
  
@@ -1569,6 +1886,7 @@ index 71ba374..dc33db5 100644
 +    pictured: int = Field(ge=0)
 +    signs: int = Field(ge=0)
 +    signs_unknown: int = Field(ge=0)
++    lost_numbers: int = Field(ge=0)
 +
 +
  class ReplacedPage(_Strict):
@@ -1580,7 +1898,7 @@ index 71ba374..dc33db5 100644
  
  
  class ConvertPages(_Strict):
-@@ -82,6 +101,9 @@ class TextRepair(_Strict):
+@@ -82,6 +102,9 @@ class TextRepair(_Strict):
      soft_hyphens: int = Field(default=0, ge=0)
      skipped: int = Field(default=0, ge=0)
      failures: int = Field(default=0, ge=0)
@@ -1591,10 +1909,10 @@ index 71ba374..dc33db5 100644
  
  
 diff --git a/src/knowledge_hub/processing/quality.py b/src/knowledge_hub/processing/quality.py
-index 0508de3..c9c18b3 100644
+index 0508de3d..189381fd 100644
 --- a/src/knowledge_hub/processing/quality.py
 +++ b/src/knowledge_hub/processing/quality.py
-@@ -15,6 +15,20 @@ FAILURE_CATEGORIES = (
+@@ -15,6 +15,21 @@ FAILURE_CATEGORIES = (
      "too_many_pages",
      "timeout_total",
  )
@@ -1611,11 +1929,12 @@ index 0508de3..c9c18b3 100644
 +    "pictured",
 +    "signs",
 +    "signs_unknown",
++    "lost_numbers",
 +)
  
  
  class ConvertResult(Protocol):
-@@ -70,24 +84,53 @@ def enrichment_incomplete(q: Quality, enrichment: Any, earlier_images: list[str]
+@@ -70,24 +85,55 @@ def enrichment_incomplete(q: Quality, enrichment: Any, earlier_images: list[str]
      return Quality("degraded", [*q.reasons, "enrichment_incomplete"], q.metrics)
  
  
@@ -1640,6 +1959,8 @@ index 0508de3..c9c18b3 100644
 +        few = counts["lost_single"] * 100 <= counts["words"] and counts["lost"] * 100 <= counts["text"]
 +        if counts["lost_words"] > 0 or not few:
 +            reasons.append("words_lost")
++        if counts["lost_numbers"] > 0:  # no share of a page's numbers may go missing
++            reasons.append("numbers_lost")
 +        if counts["field_lost"] > 0:
 +            reasons.append("field_lost")
 +        if counts["signs_unknown"] > 0:
@@ -1678,7 +1999,7 @@ index 0508de3..c9c18b3 100644
          "outcome": "recovered" if not incomplete and verdict == "ok" else "not_recovered",
      }
  
-@@ -130,6 +173,8 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
+@@ -130,6 +176,8 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
              "soft_hyphens": _get(repair, "soft_hyphens"),
              "skipped": _get(repair, "skipped"),
              "failures": _get(repair, "failures"),
@@ -1687,7 +2008,7 @@ index 0508de3..c9c18b3 100644
              "pages": list(repair_pages[:20]),
              "page_count": len(repair_pages),
          }
-@@ -178,6 +223,8 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
+@@ -178,6 +226,8 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
          reasons.append("some_unreadable_text")
      if recovery is not None and recovery["incomplete_pages"]:
          reasons.append("recovery_incomplete")
@@ -1696,8 +2017,24 @@ index 0508de3..c9c18b3 100644
      state: Literal["passed", "degraded"] = "degraded" if reasons else "passed"
      if recovery is not None and recovery["outcome"] == "recovered":
          reasons.append("text_recovered")  # a mark for the review page; it does not change the state
+diff --git a/tests/fixtures/form/complete.json b/tests/fixtures/form/complete.json
+new file mode 100644
+index 00000000..7586c4cc
+--- /dev/null
++++ b/tests/fixtures/form/complete.json
+@@ -0,0 +1 @@
++{"contract": 1, "status": "success", "errors": [], "pages": {"count": 2, "without_text": [], "ocr": [1], "ocr_replaced": [{"page": 1, "chars_before": 627, "chars_after": 334, "figures": {"text": 334, "lost": 0, "words": 64, "lost_words": 0, "lost_single": 0, "fill": 270, "field": 69, "field_lost": 0, "field_hidden": 18, "pictured": 0, "signs": 6, "signs_unknown": 0, "lost_numbers": 0}}]}, "stats": {"chars": 530, "tables": 0, "pictures": 0, "table_errors": 0, "seconds": 12.699, "peak_rss_bytes": 1674407936}, "markdown": "## Claim form\n\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [x] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft\n\n## Questions about the insured person\n\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\n\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "document_gz_b64": "H4sIAAAAAAAC/+1XwXLbNhD9FQzbo0QDJEWKvsVxMp3GTdKJLx2PhwOSkIgxCXAAUDXj0Ue0h06v/bV8SRcQVVGK3ChuJ82huJh8u8vdfVg8Qw+eLirW0EzQhnnn3qUsai6W8KdrmDDexFsxpbkUYCM+CX0M0OArFV9yQWtANo/e+YPX8IaZvrV22rY1L6iB6LO2XIBbDu6qzyqqK++chGkSzJI5jpM4DeMIw9PEW/CaHXzft8FrMHVKcNMpZvNoVi8yxRbg983ZzjLxiorXpWJQzM0tvElhoI+spj1T4Dv2HNJkSkqTwXtNc1YD0AndsoIvOCtt2lyW/UcZHbiX7MH7dms07N7oMwzBH4HkGBgcA8NjYOStjzQ1FHNiP0slu1Zv6HFfdcXvdbdtYOK1VNkxOB9V4rKtP0X0UNO2Bs0KOwdZxWgJdviwkiuXuKVLlgkJ8wBU5/Le5oKIJPDj8UqgWEBTsg9PPEhGZtE+CnAOzkl66FxIqcpsO63exZvr6zc/XL14eb1piCrdUtsQnhB8a6m2ruD4vKa8QQupGm9D2iFWs5Xtk9g9O0Il+RepdOlPIhBvOIsSPxytyHEWpnNrB5rCKPQPmD6dpghHY55ewwgiuUCmYogLDeesRC0IiBTokhpnyrkyFaICDDUtGHorQSR6JLomZ2obaylQtDDogoo7RItCdsJYrp21pb0VJ/SscfA2xu3Hzf0telYUvLQOrgQqIMsNukXXisImjUHwvQQ/OgY//PYHumLGQDF5j1qpDfrw+68jCNSS14D9gp7LtkdGuuywCZDwHV8KauXFNVjalp8MvZIrWmj0PRVSI5LO8RQHU5Kgi66kLYOyXl1MAxzEU4yjhBBESILtmpIgjGZxMkcEBTOMAEIvzW5u/9+jr3aPHlGP4MsKcfCIjoD2RvP5Rj2i2E8C/Nci0aC4sR9bl9MFJNzTjx87IA3K04jmsjNHZnQ3xyf5fkKXwy+hy8HjukwGOsPAh4vQboUbOnHqp+HnsDnb+6/1rpF3cB7sEfqJaXe+Xkv0gqqaAzycRTQY761xx+4TYh/hOPoPOY5hZv+e4ygN/WD2WTeDaD4m+YqvmB1BJWl5wAh6S3tt5Qh0UuiFpXPf/h2FSCFhchWomNPYA8L/idLtNvMrrtEy2fLCyur2Tkrzevt8x/psReuOZdywZgDtlWv8bodA250n7prO37sfCD/z0sCvjFk6s7NQMb6sgIp5BKOxnowuTfASPCEuWK/XfwKjRA0RPQ0AAA==", "chunks": [{"text": "Name of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [x] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "embed_text": "Claim form\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [x] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "headings": ["Claim form"], "page_from": 1, "page_to": 1, "table": null, "boxes": [[1, 72.0, 747.3333333333334, 398.0, 343.6666666666667]]}, {"text": "Smoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "embed_text": "Questions about the insured person\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "headings": ["Questions about the insured person"], "page_from": 2, "page_to": 2, "table": null, "boxes": [[2, 72.0, 747.18, 332.78000000000003, 709.93], [2, 72.0, 691.18, 332.78000000000003, 493.25]]}], "text_repair": {"symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 200, "failures": 0, "buttons": 13, "unplaced": 0, "pages": [2]}}
+\ No newline at end of file
+diff --git a/tests/fixtures/form/contradicted.json b/tests/fixtures/form/contradicted.json
+new file mode 100644
+index 00000000..2b943a94
+--- /dev/null
++++ b/tests/fixtures/form/contradicted.json
+@@ -0,0 +1 @@
++{"contract": 1, "status": "success", "errors": [], "pages": {"count": 2, "without_text": [], "ocr": [1], "ocr_replaced": [{"page": 1, "chars_before": 627, "chars_after": 334, "figures": {"text": 334, "lost": 0, "words": 64, "lost_words": 0, "lost_single": 0, "fill": 270, "field": 69, "field_lost": 0, "field_hidden": 18, "pictured": 0, "signs": 6, "signs_unknown": 0, "lost_numbers": 0}}]}, "stats": {"chars": 540, "tables": 0, "pictures": 0, "table_errors": 0, "seconds": 13.059, "peak_rss_bytes": 1673940992}, "markdown": "## Claim form\n\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [unclear mark] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft\n\n## Questions about the insured person\n\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\n\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "document_gz_b64": "H4sIAAAAAAAC/+1XwY7bNhD9FULt0daKEmXZvmWzCYpmm6TIXoqFIYwk2iJWIgWKcldZ+CPaQ9Frfy1f0qEs17LjbZxtkbZAdbH0ZkYz8zh8ph6cOs15CbGEkjtz50qlhZAr/GlKLo0zctZc10JJtFGXBq6HUO+rtFgJCQUi21tn/uCUouSmrawdqqoQKRiMvqiyJbol6K7bOIc6d+YTj0aUhYwF1Jv4HpsF/shZioIfvd61sRs0NVoK02hu09S8WMaaL9Hvq4u9ZeSkuSgyzbGW2wU+KWmwjbiAlmv0HXr2aWKtlInxuYCEFwg0sq54KpaCZzZtorL2o4wdeJDswfl6ZzT83tQXHgZ/BNJToH8KDE6BzNmcaKov5sx+Vlo1Vb2lp3trV/xBd7sGRk4F2k7BfFBJl23zKaL7mnY11Dy1YxDnHDK044u1WneJK1jxWCpnTpHqRN3bXBgR+e5keEVYLKIzegiPHExGQ3aIIpygczQ7dk6V0lm8G1bn8s3NzZvvrl+8vNk2BLquwDbkjai3sFRbV3R8XoAoyVLp0tmSdowVfG37pHbNTlBJ/0Yqu/RnEehtOWORGwwu1nEWzKbWjjQFLHCPmD6fJkbDIU+vcQSJWhKTcyJkjfssIxXqh5LkCkxnSoQ2OQGJhgJSTt4q1IiWyKZMuN7FWgo0pIZcgrwjkKaqkcZy3VkraK02kWdlB+9iuvW4bWRacNCkBH23IM/SVGTWt6sGJCa8JQtyowHXawjeL8gV+sEQ/PDLb+SaG4N1JS2pVG3Ih19/HkCom6JA7CfyXFUtMaorBNcDE74TKwlWabpeM9v9k6FXag1pTb4FqWpCZ1Nv7PljGpHLJoOKY1mvLse+50/GnsciSgmlkWevMfUDFk6iKaHEDz2CEHlp9iP8/3L9F5brEU3xv6w8+4+oCyoym063msImbuR7f1yU9To8cSfW5XxZCdhQVb5vkDQsryaQqMacGNf9SJ/l+wm1Dr6EWvuPqzXt6Qx8N5ru6fSCLZ3ezJ0Fn8NmePBf9q5Ud7gf7Bb6gdfd/nqtyAvQhUC435akN95b457dJ8Q+wjH7Bzme4Mz+Ocd4FnX98LPOC2w6JPlarLkdQa0gO2KEvIW2tnKEkinrpaXz0P4NYKRUOLkaVayT2yPC/4rS7RfzX1yjZbISqZXV3UkVkmJ3f8fbeA1Fw2NheNmD9iA2fLZDUNuVp93hXbzvPht+FJnBT49wFtpZyLlY5UjFlOFobEaDoxQ++E+I8zebze8c6g0JUg0AAA==", "chunks": [{"text": "Name of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [unclear mark] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "embed_text": "Claim form\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [unclear mark] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "headings": ["Claim form"], "page_from": 1, "page_to": 1, "table": null, "boxes": [[1, 72.0, 747.3333333333334, 398.0, 343.6666666666667]]}, {"text": "Smoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "embed_text": "Questions about the insured person\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "headings": ["Questions about the insured person"], "page_from": 2, "page_to": 2, "table": null, "boxes": [[2, 72.0, 747.18, 332.78000000000003, 709.93], [2, 72.0, 691.18, 332.78000000000003, 493.25]]}], "text_repair": {"symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 201, "failures": 0, "buttons": 13, "unplaced": 1, "pages": [1, 2]}}
+\ No newline at end of file
 diff --git a/tests/integration/test_bench_cmd.py b/tests/integration/test_bench_cmd.py
-index 7960b38..9c69575 100644
+index 7960b385..9c69575b 100644
 --- a/tests/integration/test_bench_cmd.py
 +++ b/tests/integration/test_bench_cmd.py
 @@ -129,6 +129,7 @@ async def test_the_record_has_the_figures_and_no_text(corpus):
@@ -1708,8 +2045,71 @@ index 7960b38..9c69575 100644
          "pages": [1], "page_count": 1,
      }
      assert pdf["text_integrity"]["gate"] == 1 and pdf["text_integrity"]["unreadable_pages"] == []
+diff --git a/tests/integration/test_form_retrieval.py b/tests/integration/test_form_retrieval.py
+new file mode 100644
+index 00000000..f4b073ce
+--- /dev/null
++++ b/tests/integration/test_form_retrieval.py
+@@ -0,0 +1,57 @@
++"""Plan 161: recorded converter answers for the synthetic form, through the hub to MCP search and get_doc.
++
++The answers are the converter's own for the first two pages of ``selftest-form.pdf``, the second with one
++checkbox whose value says off and whose appearance says on.
++"""
++
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from tests.integration import test_process_revision as base
++from tests.integration.test_table_structure import Recorded
++from tests.support.principals import alice_all
++
++pytestmark = pytest.mark.integration
++admin, policies, blobs, deps = base.admin, base.policies, base.blobs, base.deps
++FIXTURES = Path(__file__).parent.parent / "fixtures" / "form"
++
++
++def answer_of(name: str) -> dict:
++    return json.loads((FIXTURES / f"{name}.json").read_text())
++
++
++async def test_values_choices_and_pages_reach_search_and_get_doc_and_a_contradicted_button_never_does(
++    admin, fresh_db, policies, blobs, indexer_pool, mcp_client
++):
++    first = await base.publish(
++        admin, fresh_db, blobs, indexer_pool, Recorded(answer_of("complete")), data=b"%PDF-1.7 form complete"
++    )
++    doc = first["document_id"]
++    assert base.revision_state(admin, first["revision_id"]) == "published"
++
++    async def read() -> tuple[str, str]:
++        whole = (await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{doc}"})).data
++        query = {"query": "KB-2026-004711 accident insurance"}
++        hits = (await mcp_client.call(alice_all, "search", query)).data
++        return json.dumps(whole, default=str), json.dumps(hits, default=str)
++
++    whole, hits = await read()
++    for value in ("Kovacs Janos", "KB-2026-004711", "11700000-12345678", "1 250 000 Ft"):
++        assert value in whole
++    for choice in ("[x] Accident insurance", "[ ] Travel insurance", "Smoker [x] Yes [ ] No"):
++        assert choice in whole
++    assert "KB-2026-004711" in hits and "998877" not in whole + hits
++    chunks = base.chunk_rows(admin, doc)
++
++    second = await base.publish(
++        admin, fresh_db, blobs, indexer_pool, Recorded(answer_of("contradicted")), data=b"%PDF-1.7 form other"
++    )
++    state, quality, _job = base.renditions(admin, doc)[1]
++    assert state == "degraded" and "signs_unplaced" in quality["reasons"]
++    assert base.revision_state(admin, second["revision_id"]) == "pending"
++    assert base.chunk_rows(admin, doc) == chunks
++    assert "[unclear mark]" not in "".join(await read())
 diff --git a/tests/integration/test_process_revision.py b/tests/integration/test_process_revision.py
-index 848af1a..0303138 100644
+index 848af1a6..03031387 100644
 --- a/tests/integration/test_process_revision.py
 +++ b/tests/integration/test_process_revision.py
 @@ -697,6 +697,7 @@ async def test_a_repaired_text_is_recorded_and_publishes_with_the_mark(
@@ -1763,7 +2163,7 @@ index 848af1a..0303138 100644
      admin, fresh_db, policies, blobs, indexer_pool
  ):
 diff --git a/tests/support/fake_converter.py b/tests/support/fake_converter.py
-index 67f3827..7c6c19d 100644
+index 67f38277..c43cbb6e 100644
 --- a/tests/support/fake_converter.py
 +++ b/tests/support/fake_converter.py
 @@ -93,6 +93,19 @@ def _some_unreadable(resp: dict[str, Any]) -> None:
@@ -1773,7 +2173,7 @@ index 67f3827..7c6c19d 100644
 +# what converter 0.5.0 answers for page 1 and page 3 of selftest-form.pdf (plan 161, 3.5)
 +FORM_PAGE = dict(
 +    text=334, lost=0, words=64, lost_words=0, lost_single=0, fill=270, field=69, field_lost=0,
-+    field_hidden=18, pictured=0, signs=6, signs_unknown=0,
++    field_hidden=18, pictured=0, signs=6, signs_unknown=0, lost_numbers=0,
 +)  # fmt: skip
 +PALE_PAGE = {**dict.fromkeys(FORM_PAGE, 0), "text": 274, "lost": 45, "words": 58, "lost_words": 11}
 +
@@ -1807,8 +2207,99 @@ index 67f3827..7c6c19d 100644
          elif self.mode == "repaired":
              resp["text_repair"] = {"symbols": 3, "pages": [1]}
          elif self.mode == "tables":
+diff --git a/tests/unit/test_form_evidence.py b/tests/unit/test_form_evidence.py
+new file mode 100644
+index 00000000..d3787cf1
+--- /dev/null
++++ b/tests/unit/test_form_evidence.py
+@@ -0,0 +1,85 @@
++"""A button's state is definite only when the file's value, its appearance and PDFium agree (plan 161)."""
++
++from types import SimpleNamespace
++
++import pytest
++
++from kh_convert import form_evidence
++
++pytestmark = pytest.mark.unit
++
++BOX = (10.0, 10.0, 22.0, 22.0)
++
++
++def parsed(value, state, *, flags=0, name="a", kind="/Btn"):
++    return SimpleNamespace(
++        widget_field_type=kind,
++        widget_field_flags=flags,
++        widget_field_name=name,
++        widget_text=value,
++        widget_appearance_state=state,
++    )
++
++
++def shown(checked, *, box=BOX, hidden=False, export="Yes"):
++    return form_evidence.Shown(box, hidden, checked, export)
++
++
++@pytest.mark.parametrize(
++    ("value", "state", "checked", "expected"),
++    [
++        ("/Yes", "/Yes", True, "selected"),
++        ("/Off", "/Off", False, "empty"),
++        (None, "/Off", False, "empty"),
++        ("/Off", "/Yes", True, "unclear"),  # PDFium calls this checked
++        (None, "/Yes", True, "unclear"),
++        ("/Yes", "/Off", False, "unclear"),
++        ("/Yex", "/Yes", True, "unclear"),
++        ("/Yes", "/Yex", False, "unclear"),
++        ("/Yes", None, False, "unclear"),
++        ("/Other", "/Off", False, "unclear"),
++        ("/Yes", "/Yes", False, "unclear"),
++    ],
++)
++def test_state_needs_agreement(value, state, checked, expected) -> None:
++    (widget,) = form_evidence.judge([parsed(value, state)], [BOX], [shown(checked)])
++    assert (widget.kind, widget.state) == ("checkbox", expected)
++
++
++def test_radio_group_with_one_choice_and_with_none_that_has_the_value() -> None:
++    other = (40.0, 10.0, 52.0, 22.0)
++    there = [shown(False, export="A"), shown(True, box=other, export="B")]
++    radios = [parsed("/B", "/Off", flags=1 << 15), parsed("/B", "/B", flags=1 << 15)]
++    assert [w.state for w in form_evidence.judge(radios, [BOX, other], there)] == ["empty", "selected"]
++    lost = [parsed("/C", "/Off", flags=1 << 15), parsed("/C", "/Off", flags=1 << 15)]
++    off = [shown(False, export="A"), shown(False, box=other, export="B")]
++    assert [w.state for w in form_evidence.judge(lost, [BOX, other], off)] == ["unclear", "unclear"]
++
++
++def test_a_button_pdfium_does_not_have_is_unclear_and_a_hidden_one_is_marked() -> None:
++    assert form_evidence.judge([parsed("/Yes", "/Yes")], [BOX], [])[0].state == "unclear"
++    assert form_evidence.judge([parsed("/Yes", "/Yes")], [BOX], [shown(True, hidden=True)])[0].hidden
++    text = form_evidence.judge([parsed("x", None, kind="/Tx")], [BOX], [])[0]
++    assert (text.kind, text.state) == ("text", None)
++
++
++@pytest.mark.parametrize(
++    ("value", "valued", "export", "expected"),
++    [
++        (None, False, "Yes", "empty"),
++        (None, True, "Yes", "unclear"),  # a /V the parser cannot read
++        ("/Off", True, "Yes", "empty"),
++        ("/Off", True, "BBox", "unclear"),  # one drawing for every state
++        ("/Off", True, "", "unclear"),
++    ],
++)
++def test_a_malformed_value_or_appearance_is_unclear(value, valued, export, expected) -> None:
++    there = [form_evidence.Shown(BOX, False, False, export, valued)]
++    assert form_evidence.judge([parsed(value, "/Off")], [BOX], there)[0].state == expected
++
++
++def test_buttons_without_a_name_are_no_group() -> None:
++    other = (40.0, 10.0, 52.0, 22.0)
++    two = [parsed("/Yes", "/Off", name=""), parsed("/Yes", "/Yes", name="")]
++    there = [shown(False, export="B"), shown(True, box=other)]
++    assert [w.state for w in form_evidence.judge(two, [BOX, other], there)] == ["unclear", "selected"]
 diff --git a/tests/unit/test_kh_convert_pages.py b/tests/unit/test_kh_convert_pages.py
-index 2bd7af4..0b035e2 100644
+index 2bd7af49..0b035e2b 100644
 --- a/tests/unit/test_kh_convert_pages.py
 +++ b/tests/unit/test_kh_convert_pages.py
 @@ -6,17 +6,18 @@ from types import SimpleNamespace as NS
@@ -1869,11 +2360,32 @@ index 2bd7af4..0b035e2 100644
  def _table_document(cell_texts: list[str]) -> NS:
      table = NS(
          text="",
+diff --git a/tests/unit/test_kh_convert_table_marks.py b/tests/unit/test_kh_convert_table_marks.py
+index 1bea967e..4196060d 100644
+--- a/tests/unit/test_kh_convert_table_marks.py
++++ b/tests/unit/test_kh_convert_table_marks.py
+@@ -64,3 +64,8 @@ def test_a_table_without_detected_headings_is_marked() -> None:
+         assert got.headings == ["", ""] and got.rows[0] == ["Dental", "Yes"]
+         assert got.uncertain and got.note == t.NOTE_NO_HEADINGS
+     assert view(True, 1).headings == ["Dental", "Yes"] and not view(True, 1).uncertain
++
++
++def test_a_square_under_a_button_is_not_read_as_a_box_of_its_own() -> None:
++    assert m._overlap((10, 10, 20, 20), (12, 12, 24, 24))
++    assert not m._overlap((10, 10, 20, 20), (20, 10, 30, 20))
 diff --git a/tests/unit/test_pdf_backend_repair.py b/tests/unit/test_pdf_backend_repair.py
-index 9e7db2d..9513a8b 100644
+index 9e7db2d4..b9fb9c41 100644
 --- a/tests/unit/test_pdf_backend_repair.py
 +++ b/tests/unit/test_pdf_backend_repair.py
-@@ -31,9 +31,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
+@@ -4,6 +4,7 @@ from __future__ import annotations
+ 
+ import importlib
+ import sys
++import threading
+ import types
+ from types import SimpleNamespace as NS
+ from typing import Any
+@@ -31,9 +32,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
              pass
  
      stubs = {
@@ -1886,7 +2398,7 @@ index 9e7db2d..9513a8b 100644
          "docling": _stub("docling"),
          "docling.backend": _stub("docling.backend"),
          "docling.backend.docling_parse_backend": _stub(
-@@ -45,6 +46,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
+@@ -45,6 +47,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
          "docling.backend.pypdfium2_backend": _stub(
              "docling.backend.pypdfium2_backend", PyPdfiumPageBackend=object
          ),
@@ -1897,7 +2409,7 @@ index 9e7db2d..9513a8b 100644
          "docling.utils": _stub("docling.utils"),
          "docling.utils.locks": _stub("docling.utils.locks", pypdfium2_lock=None),
          "docling.utils.text_quality": _stub(
-@@ -53,7 +58,12 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
+@@ -53,7 +59,12 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
          "docling_core": _stub("docling_core"),
          "docling_core.types": _stub("docling_core.types"),
          "docling_core.types.doc": _stub("docling_core.types.doc", BoundingBox=Box, CoordOrigin=object),
@@ -1911,7 +2423,7 @@ index 9e7db2d..9513a8b 100644
      }
      for name, module in stubs.items():
          monkeypatch.setitem(sys.modules, name, module)
-@@ -184,6 +194,7 @@ def test_a_repair_that_raises_leaves_line_and_word_text_and_is_counted(
+@@ -184,6 +195,7 @@ def test_a_repair_that_raises_leaves_line_and_word_text_and_is_counted(
      page = backend.PageBackend.__new__(backend.PageBackend)
      page._owner, page.page_no, page._repaired = owner, 3, False
      page._glyphs = lambda height: glyphs
@@ -1919,7 +2431,7 @@ index 9e7db2d..9513a8b 100644
      segmented = NS(textline_cells=[line], word_cells=[word], dimension=NS(height=10))
      monkeypatch.setattr(
          backend.ThreadedDoclingParsePageBackend, "get_segmented_page", lambda self: segmented, raising=False
-@@ -248,3 +259,167 @@ def test_the_shape_budget_of_a_document_ends_at_max_shapes(
+@@ -248,3 +260,181 @@ def test_the_shape_budget_of_a_document_ends_at_max_shapes(
      assert [doc.hyphen_shaped(drawn, glyph) for _ in range(4)] == [False] * 4
      assert doc._shapes == 2 and doc.repairs["skipped"] == 2
      assert doc.shapes_left() is False
@@ -2049,24 +2561,29 @@ index 9e7db2d..9513a8b 100644
 +    assert counted["unplaced"] == 1
 +
 +
-+def test_a_state_is_written_only_when_the_appearance_and_pdfium_agree(signs: Any) -> None:
-+    def widget(left: float, state: str | None, flags: int = 0) -> NS:
++def test_each_button_is_written_with_the_state_the_file_supports(signs: Any) -> None:
++    def widget(left: float, state: str | None, value: str) -> NS:
 +        box = Box(left, 0, left + 8, 8)
 +        rect = NS(to_top_left_origin=lambda height: NS(to_bounding_box=lambda: box))
 +        return NS(
-+            widget_field_type="/Btn", widget_field_flags=flags, widget_appearance_state=state, rect=rect
-+        )
++            widget_field_type="/Btn", widget_field_flags=0, widget_appearance_state=state, rect=rect,
++            widget_field_name=f"b{left}", widget_text=value,
++        )  # fmt: skip
++
++    def there(left: float, checked: bool, hidden: bool = False) -> Any:
++        return signs.form_evidence.Shown((left, 0, left + 8, 8), hidden, checked, "Yes")
 +
 +    lost: list[int] = []
 +    page = signs.PageBackend.__new__(signs.PageBackend)
 +    page.page_no = 1
-+    # PDFium shows nothing at 20, the file hides the field at 40, and the button at 60 has no state
-+    shown = [((0, 0, 8, 8), False, True), ((20, 0, 28, 8), False, False), ((40, 0, 48, 8), True, True)]
-+    page._owner = NS(widgets=lambda n: shown, lost_signs=lambda number, n: lost.append(number))
-+    widgets = [widget(0, "/Yes"), widget(20, "/Yex"), widget(40, "/Yes"), widget(60, None)]
++    shown = [there(0, True), there(20, True), there(40, True, hidden=True)]
++    page._owner = NS(
++        widgets=lambda n: shown, lost_signs=lambda number, n: lost.append(number), button_boxes={}
++    )
++    widgets = [widget(0, "/Yes", "/Yes"), widget(20, "/Yes", "/Off"), widget(40, "/Yes", "/Yes")]
 +    found, boxes, places = page._buttons(NS(dimension=NS(height=100), widgets=widgets))
-+    assert [(s.text, s.box[0]) for s in found] == [("[x]", 0)]
-+    assert lost == [2] and (40, 0, 48, 8) in boxes and places[0] == [(40, 0, 48, 8)]
++    assert [(s.text, s.box[0]) for s in found] == [("[x]", 0), ("[unclear mark]", 20)]
++    assert lost == [1] and (40, 0, 48, 8) in boxes and places[0] == [(40, 0, 48, 8)]
 +
 +
 +def test_a_hidden_field_on_a_visible_one_takes_no_text_away(backend: Any) -> None:
@@ -2087,8 +2604,17 @@ index 9e7db2d..9513a8b 100644
 +    glyphs = [(50, 5), (110, 5), (120, 5), (305, 5), (340, 5)]
 +    assert backend._drop_fields(page, [], places, glyphs) == 2  # both stay and hold the document
 +    assert page.textline_cells == [joined, reverse] and page.word_cells == [joined]
++
++
++def test_the_glyphs_of_a_document_that_are_compared_are_limited(signs: Any) -> None:
++    owner = signs.PdfBackend.__new__(signs.PdfBackend)
++    owner._kept, owner._lock = 0, threading.Lock()
++    page, document = signs.MAX_PAGE_GLYPHS, signs.MAX_DOC_GLYPHS
++    assert not owner.keep(page + 1)
++    assert all(owner.keep(page) for _ in range(document // page))
++    assert not owner.keep(1)
 diff --git a/tests/unit/test_processing_contract.py b/tests/unit/test_processing_contract.py
-index 4beec3e..23a6f5c 100644
+index 4beec3e9..23a6f5cf 100644
 --- a/tests/unit/test_processing_contract.py
 +++ b/tests/unit/test_processing_contract.py
 @@ -7,6 +7,7 @@ import pytest
@@ -2121,7 +2647,7 @@ index 4beec3e..23a6f5c 100644
      data = _load()
      assert "text_repair" not in data and "document_replacement_chars" not in data["stats"]
 diff --git a/tests/unit/test_processing_quality.py b/tests/unit/test_processing_quality.py
-index fcb087d..a18d9d2 100644
+index fcb087d8..429a5891 100644
 --- a/tests/unit/test_processing_quality.py
 +++ b/tests/unit/test_processing_quality.py
 @@ -253,7 +253,8 @@ def test_a_recovered_page_passes_with_the_mark():
@@ -2134,7 +2660,7 @@ index fcb087d..a18d9d2 100644
  
  
  def test_seventy_of_a_hundred_characters_is_complete():
-@@ -297,6 +298,68 @@ def test_the_record_lists_at_most_twenty_pages():
+@@ -297,6 +298,69 @@ def test_the_record_lists_at_most_twenty_pages():
      assert recovery["page_count"] == 30 and len(recovery["pages"]) == 20 == len(recovery["incomplete_pages"])
  
  
@@ -2142,7 +2668,7 @@ index fcb087d..a18d9d2 100644
 +
 +FIGURES = dict(
 +    text=100, lost=0, words=20, lost_words=0, lost_single=0, fill=0, field=0, field_lost=0, field_hidden=0,
-+    pictured=0, signs=0, signs_unknown=0,
++    pictured=0, signs=0, signs_unknown=0, lost_numbers=0,
 +)  # fmt: skip
 +
 +
@@ -2175,6 +2701,7 @@ index fcb087d..a18d9d2 100644
 +        (1000, 900, dict(text=1000, lost=100, words=200), "words_lost"),  # one character of every second word
 +        (434, 434, dict(text=434, field=125, lost=1, field_lost=1), "field_lost"),
 +        (100, 100, dict(signs_unknown=1), "signs_unknown"),
++        (100, 100, dict(lost_numbers=1), "numbers_lost"),
 +        (100, 100, dict(pictured=2), "text_in_picture"),
 +        (100, 69, {}, "few_characters"),
 +        (100, 0, {}, "nothing_read"),
@@ -2203,7 +2730,7 @@ index fcb087d..a18d9d2 100644
  # --- repaired text and the converter's own figures (plan 144, 3.7) ---
  
  
-@@ -307,6 +370,8 @@ class Repair:
+@@ -307,6 +371,8 @@ class Repair:
      soft_hyphens: int = 0
      skipped: int = 0
      failures: int = 0
@@ -2212,7 +2739,7 @@ index fcb087d..a18d9d2 100644
      pages: list = field(default_factory=list)
  
  
-@@ -315,6 +380,7 @@ def test_text_repaired_leaves_passed_as_passed():
+@@ -315,6 +381,7 @@ def test_text_repaired_leaves_passed_as_passed():
      assert (q.state, q.reasons) == ("passed", ["text_repaired"])
      assert q.metrics["text_repair"] == {
          "symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0,
@@ -2222,10 +2749,10 @@ index fcb087d..a18d9d2 100644
  
 diff --git a/tests/unit/test_recovery.py b/tests/unit/test_recovery.py
 new file mode 100644
-index 0000000..183d18f
+index 00000000..f8cca07e
 --- /dev/null
 +++ b/tests/unit/test_recovery.py
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,242 @@
 +"""What the OCR read of a page, compared by place (plan 161, 3.2)."""
 +
 +from __future__ import annotations
@@ -2311,21 +2838,6 @@ index 0000000..183d18f
 +    assert (figures["pictured"], figures["lost"], figures["field_lost"]) == (4, 4, 2)
 +
 +
-+@pytest.mark.parametrize(
-+    ("kind", "flags", "state", "sign"),
-+    [
-+        ("/Btn", 0, "/Yes", "[x]"),
-+        ("/Btn", 1 << 15, "/choice2", "[x]"),
-+        ("/Btn", 0, "/Off", "[ ]"),
-+        ("/Btn", 0, None, None),  # the file does not say
-+        ("/Btn", 1 << 16, "/Off", None),  # a push button
-+        ("/Tx", 0, "/Yes", None),
-+    ],
-+)
-+def test_button_signs(kind: str, flags: int, state: str | None, sign: str | None) -> None:
-+    assert recovery.button_sign(kind, flags, state) == sign
-+
-+
 +def test_raw_codes_need_the_winansi_encoding() -> None:
 +    assert recovery.raw_code("\u00a3", "/WinAnsiEncoding") and recovery.raw_code("T", "/WinAnsiEncoding")
 +    for text, encoding in (("T", "/Identity-H"), ("\u2612", "/WinAnsiEncoding"), ("Tx", "/WinAnsiEncoding")):
@@ -2399,8 +2911,92 @@ index 0000000..183d18f
 +    box = (0, 0, 20, 10)
 +    assert recovery.coverage(study, [box], chars={box: 3})["field_lost"] == 1
 +    assert recovery.coverage(study, [box], chars={box: 4})["field_lost"] == 0
++
++
++def _number(text: str, left: float = 10.0) -> list[recovery.Glyph]:
++    return [
++        recovery.Glyph(c, (left + 6 * i, 10.0, left + 6 * i + 5, 20.0), word=1) for i, c in enumerate(text)
++    ]
++
++
++def test_a_number_read_short_is_lost_whatever_the_share_of_the_page() -> None:
++    box = (9.0, 9.0, 40.0, 21.0)
++    study = recovery.Study(_number("12.50"))
++    assert recovery.coverage(study, [box], chars={box: 5}, numeric=[box])["lost_numbers"] == 0
++    assert recovery.coverage(study, [box], chars={box: 4}, numeric=[box])["lost_numbers"] == 1
++    assert recovery.coverage(study, [box], chars={box: 4})["lost_numbers"] == 1  # it covers digits
++    words = recovery.Study(_number("abcde"))
++    assert recovery.coverage(words, [box], chars={box: 4})["lost_numbers"] == 0
++
++
++def test_a_digit_or_sign_outside_every_box_is_lost() -> None:
++    study = recovery.Study(_number("7") + _number("%", 200.0) + _number("a", 400.0))
++    assert recovery.coverage(study, [])["lost_numbers"] == 2
++
++
++def test_a_glyph_lost_beside_a_read_number_counts_and_text_printed_twice_does_not() -> None:
++    box = (9.0, 9.0, 24.0, 21.0)
++    study = recovery.Study(_number("450q") + _number("450"))
++    assert recovery.coverage(study, [box], chars={box: 3}, numeric=[box])["lost_numbers"] == 1
++
++
++def test_a_point_and_a_minus_beside_a_leader_stay_text() -> None:
++    dot, minus = (2, 2, 20), (8, 2, 14)
++    texts = "......1.5....-5"
++    glyphs = [recovery.Glyph("\ufffd", (6.0 * i, 10.0, 6.0 * i + 6, 20.0)) for i in range(len(texts))]
++    inks = {6.0 * i: {".": dot, "-": minus}.get(c) for i, c in enumerate(texts)}
++    recovery.mark_fill(glyphs, lambda box: inks[box[0]])
++    mark = {recovery.FILL: "f", recovery.REST: "r", recovery.TEXT: "t"}
++    kinds = "".join(mark[g.kind] for g in glyphs)
++    assert kinds == "fffffftttfffftt"
++
++
++def test_a_box_without_a_digit_that_covers_one_must_return_it() -> None:
++    box = (9.0, 9.0, 40.0, 21.0)
++    study = recovery.Study(_number("v1.5"))
++    assert recovery.coverage(study, [box], chars={box: 2})["lost_numbers"] == 2
++
++
++def test_a_small_digit_just_outside_a_box_is_lost() -> None:
++    glyphs = [recovery.Glyph(c, (3.3 * i, 10.0, 3.3 * i + 3.3, 16.0), word=1) for i, c in enumerate("1234")]
++    box = (0.0, 9.0, 9.9, 17.0)
++    study = recovery.Study(glyphs)
++    assert recovery.coverage(study, [box], chars={box: 3}, numeric=[box])["lost_numbers"] == 1
++
++
++def test_a_lone_unreadable_mark_counts_unless_it_is_a_bullet_and_a_digit_in_a_picture_counts() -> None:
++    alone = recovery.Glyph("\ufffd", (100.0, 10.0, 105.0, 20.0), word=1)
++    assert recovery.coverage(recovery.Study([alone]), [])["lost_numbers"] == 1
++    after = recovery.Glyph("a", (120.0, 10.0, 125.0, 20.0), word=2)
++    assert recovery.coverage(recovery.Study([alone, after]), [(119.0, 9.0, 126.0, 21.0)])["lost_numbers"] == 0
++    box = (9.0, 9.0, 16.0, 21.0)
++    study = recovery.Study(_number("7"))
++    assert recovery.coverage(study, [], [box], chars={box: 1}, numeric=[box])["lost_numbers"] == 1
++
++
++@pytest.mark.parametrize("sound", [True, False])
++@pytest.mark.parametrize(
++    ("text", "kinds"),
++    [
++        ("........ .05", "ffffffffttt"),
++        ("-------- -5", "fffffffftt"),
++        ("........ -.05", "fffffffftttt"),
++        ("500- --------", "ttttffffffff"),
++        ("........05", "fffffffftt"),
++    ],
++)
++def test_a_mark_that_stands_off_from_its_leader_belongs_to_the_value(text, kinds, sound) -> None:
++    inks = {".": (2, 2, 20), "-": (8, 2, 14)}
++    glyphs, ink = [], {}
++    for i, c in enumerate(text):
++        if c == " ":
++            continue
++        glyphs.append(recovery.Glyph(c if sound else "\ufffd", (6.0 * i, 10.0, 6.0 * i + 6, 20.0)))
++        ink[6.0 * i] = inks.get(c)
++    recovery.mark_fill(glyphs, lambda box: ink[box[0]])
++    assert "".join("t" if g.kind == recovery.TEXT else "f" for g in glyphs) == kinds
 diff --git a/tests/unit/test_selftest_pdf.py b/tests/unit/test_selftest_pdf.py
-index c45315b..0e517a2 100644
+index c45315bf..0e517a20 100644
 --- a/tests/unit/test_selftest_pdf.py
 +++ b/tests/unit/test_selftest_pdf.py
 @@ -17,9 +17,18 @@ BROKEN = ROOT / "src" / "kh_convert" / "selftest-broken.pdf"
@@ -2423,19 +3019,19 @@ index c45315b..0e517a2 100644
      fresh = tmp_path / "fresh.pdf"
      subprocess.run([sys.executable, str(SCRIPT), str(fresh)], check=True)
 diff --git a/web/src/reader/components/reasons.test.ts b/web/src/reader/components/reasons.test.ts
-index 883dd39..058f6e8 100644
+index 883dd39f..b1ac7484 100644
 --- a/web/src/reader/components/reasons.test.ts
 +++ b/web/src/reader/components/reasons.test.ts
 @@ -9,6 +9,7 @@ describe("reasonText", () => {
      ["text_recovered", "some pages were read by OCR because their text could not be read"],
      ["text_repaired", "some symbols or hyphens were restored from the font or the drawn page"],
      ["recovery_incomplete", "some pages read by OCR are missing text; compare them with the original"],
-+    ["signs_unplaced", "some checkboxes of the form could not be placed beside their text"],
++    ["signs_unplaced", "some checkboxes of the form have no certain state or could not be placed beside their text"],
      ["table_unclear", "some tables have column headings or checkboxes that are not confirmed; compare them with the original"],
      ["not_checked", "this text is older than the check for unreadable text"],
    ])("%s has its text", (code, start) => {
 diff --git a/web/src/reader/components/reasons.ts b/web/src/reader/components/reasons.ts
-index 07b992a..fbec098 100644
+index 07b992a0..c5db4b7e 100644
 --- a/web/src/reader/components/reasons.ts
 +++ b/web/src/reader/components/reasons.ts
 @@ -26,6 +26,8 @@ const REASONS: Record<string, string> = {
@@ -2443,7 +3039,7 @@ index 07b992a..fbec098 100644
    recovery_incomplete:
      "some pages read by OCR are missing text; compare them with the original",
 +  signs_unplaced:
-+    "some checkboxes of the form could not be placed beside their text; compare them with the original",
++    "some checkboxes of the form have no certain state or could not be placed beside their text; compare them with the original",
    not_checked:
      "this text is older than the check for unreadable text; an administrator must reprocess the document",
  };

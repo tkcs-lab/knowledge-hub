@@ -4,15 +4,16 @@
 
 ## Summary
 
-**Use it:** Upgrade the hub, then the converter, then run `kh reprocess` as for any converter update. The stored text of a PDF form then holds its field values, `[x]` or `[ ]` beside each checkbox label, and `□`, `☒` or `☑` where a box was typed in a Wingdings font. `kh renditions show` lists for each page read by OCR what was lost and why it is held.
+**Use it:** Upgrade the hub, then the converter, then run `kh reprocess` as for any converter update. The stored text of a PDF form then holds its field values, `[x]` or `[ ]` beside each checkbox label (`[unclear mark]` when the file contradicts itself), and `□`, `☒` or `☑` where a box was typed in a Wingdings font. `kh renditions show` lists for each page read by OCR what was lost and why it is held.
 
-**Scope:** PDF pages with a broken text layer, form checkboxes and symbol-font boxes on every PDF page, the completeness check of the hub, its figures and one new reason, `signs_unplaced`. The gate for unreadable text (#142) and the table rules (#154) stay as they are. No migration, setting, dependency, model or cloud call is added, and no component changes, so there is no architecture-model change. Every document is converted again.
+**Scope:** It merges before plan 162 and is not released on its own (section 3.7). PDF pages with a broken text layer, form checkboxes and symbol-font boxes on every PDF page, the completeness check of the hub, its figures and one new reason, `signs_unplaced`. The gate for unreadable text (#142) and the table rules (#154) stay as they are. No migration, setting, dependency, model or cloud call is added, and no component changes, so there is no architecture-model change. Every document is converted again.
 
 **Security:** The second renderer now draws form fields of an untrusted PDF. The pinned build has no JavaScript and no XFA. Signs and fields are capped per page, and a cap or a failure holds the document. Figures hold counts, page numbers and reason codes, never text.
 
 **Performance:** Time and memory of the synthetic form are unchanged within run variation. A page with hundreds of boxes takes some seconds more.
 
 **Review focus:**
+- A page read by OCR that may have lost one character of a number is held (section 3.2).
 - A page passes with few characters when nothing was lost by place, and is held for one lost word (section 3.2).
 - Pages that pass today can be held after the reprocess, because their loss was hidden (section 3.2).
 - Button states are written into the text of sound pages too (section 3.3).
@@ -31,7 +32,8 @@ The issue's acceptance criteria and where this plan answers them:
 | Loss not hidden by counts, harmless differences not held | 3.2 |
 | Coherent text and chunks, no regressions | 3.1 and 3.5; page numbers of chunks rest on the existing self-test checks |
 | Per-page counts and reasons, bounded and measured | 3.2 and 3.6 |
-| Private acceptance by the owner | open until ma1 |
+| Field value with its label | **not met by this plan** for values the converter stores apart from their labels; owned by plan 162 (section 3.7) |
+| Private acceptance by the owner | open until ma1, on the combined release |
 | Limitations documented | Risks and open questions |
 
 ## Current state
@@ -68,7 +70,7 @@ The code is [`code.patch`](code.patch) beside this file: one patch against `main
 
 ### 3.1 What was run
 
-- The whole repository suite on 7111239 with the patch, in parts side by side: unit 2,774 passed, 8 skipped; integration 1,354 passed, 1 skipped, 1 failed. The failure, `test_lifecycle_scenario.py::test_cleanup_of_the_evaluation_groups_end_to_end`, also happens on unchanged `main` under the same load and passes on a quiet machine.
+- The whole repository suite on 7111239 with the patch, in parts side by side: unit 2,797 passed, 8 skipped; integration 1,356 passed, 1 skipped. Under more load, `test_lifecycle_scenario.py::test_cleanup_of_the_evaluation_groups_end_to_end` has failed, on unchanged `main` too.
 - `npm --prefix web run verify`: passes, 222 tests.
 - Every check of the converter self-test, in the released converter image with only `kh_convert` replaced: all eight pass.
 - Not run: the image build from this tree, arm64, the CI workflows, real documents.
@@ -79,18 +81,23 @@ A broken layer has wrong characters in the right places. Before the OCR, `PageBa
 
 - **Fill.** Four or more equal, adjacent glyphs whose ink is at most a fifth of the glyph box are a line to write on. They are not text, and they are painted white in the OCR's picture, so nothing is invented. Characters of a form field are never fill. What a value's ink leaves of such a run, fewer than four flat glyphs, is no text either.
 - **Words** are cut by the gaps between glyphs, because the text cannot say where a word ends.
-- **Answer.** `pages.ocr_replaced[]` gets an optional `figures`: `text`, `lost`, `words`, `lost_words`, `lost_single`, `fill`, `field`, `field_lost`, `field_hidden`, `pictured`, `signs`, `signs_unknown`. All are counts.
+- **Answer.** `pages.ocr_replaced[]` gets an optional `figures`: `text`, `lost`, `words`, `lost_words`, `lost_single`, `fill`, `field`, `field_lost`, `field_hidden`, `pictured`, `signs`, `signs_unknown`, `lost_numbers`. All are counts.
 - **Decision (hub).** A page is incomplete for one of these reasons; the thresholds are in the hub, not in the converter:
 
 | Reason | Rule |
 |---|---|
 | `words_lost` | any word lost two or more characters, or lost one-character words are over 1% of the words, or lost characters over 1% of the text |
 | `field_lost` | any character of a form field was not read, or a filled field without glyphs holds no OCR box |
+| `numbers_lost` | `lost_numbers` above 0, whatever the share of the page |
 | `signs_unknown` | a glyph of a symbol font that no evidence names |
 | `text_in_picture` | over 1% of the text lies in what the layout model calls a picture; it is not in the output and also counts as lost |
 | `few_characters` | OCR characters below 0.7 of `min(chars_before, text)` |
 | `nothing_read`, `layer_unknown` | as today: nothing after, or no count before |
 
+- **Numbers have no tolerance.** A box that returned a digit, or covers a glyph the layer reads as a digit or one of `% ‰ + - − – ±`, must return as many characters as it covers glyphs. A glyph no box covers counts when it stands beside a box with a digit, is such a character, or is a single unreadable character that does not start a line as a bullet does. What was read inside a picture counts whole. A box covers a glyph here only closely (0.15 of its height), because at 6 pt the word count's margin takes in the next digit. A digit or sign **read as another character** (`7%` as `79`) is not found.
+- **Leaders.** Only flat marks with the same ink as the leader are leaders: a minus or a comma after a row of dots stays text, and so does a flat mark between two other glyphs.
+- **Checked for false holds:** synthetic pages of amounts with a damaged map at 8 and 11 pt, with and without dotted leaders, report 0 lost numbers. The same page at 6 pt reports 3 where the OCR read `0.5 %` as `05%` and `+3.1 %` as `43.199`.
+- **Limits.** A page with more than 20,000 glyphs to compare (all native glyphs of a page read by OCR, the field glyphs of a sound page), or one that takes the document past 200,000, is not compared and counts in `unplaced`, so it is held. A page's glyphs are dropped once its figures exist. The comparisons of glyphs with boxes and cells are indexed by place.
 - Without `figures` (an old converter, or a page that could not be studied) only the last three rules apply, against `chars_before`, as today.
 - `quality.metrics.text_recovery.by_page` holds the figures and reasons of up to 20 pages, incomplete ones first. `kh bench-processing` writes `text_recovery` too, so a baseline and a candidate can be compared without text.
 - The state logic is unchanged: `recovery_incomplete` holds the rendition, and a held or failed one never replaces the active one.
@@ -100,7 +107,19 @@ A broken layer has wrong characters in the right places. Before the OCR, `PageBa
 ### 3.3 Fields and buttons
 
 - `PdfBackend.pdfium_page` calls `init_forms()` once after opening the file. PDFium then draws the fields; the pinned build runs no JavaScript and no XFA. Only the OCR gets the picture with fields. The layout model gets the page without them, as today (`_without_fields`): with many boxes drawn it takes a form for one picture and its text is lost.
-- `recovery.button_sign`: `/Btn` without the push-button flag and with an appearance state gives `[ ]` for `/Off`, else `[x]`. A state is written only when PDFium also shows the button as checked (or, for `/Off`, not checked). A button without a state or with one that disagrees gets nothing and counts as `unplaced`, so the document is held. Hidden, invisible and no-view fields are found with PDFium's own coordinates (`_widgets`), so turned and cropped pages work; their values are taken out of the text on sound pages too. The parser joins the text of neighbouring fields into one line, so each line is judged by the field characters in it: it is taken out only when none of them is visible text. A line that stays although a hidden field wrote in it, or may have, holds the document.
+- **One module decides what a widget is:** `kh_convert/form_evidence.py`. PDFium takes a button's state from its appearance (`/AS`) alone and never reads the field value (`/V`): a box with `/V /Off` and `/AS /Yes` counts as checked there (probed in the released image). The parser gives `/V`. A state is definite only when value, appearance and PDFium agree; for a radio group an unselected button also needs the value to name another button of the group. Anything else is `unclear`, also a `/V` that cannot be read, an appearance that is one drawing for every state, and buttons without a name that would have to vouch for each other. It is written `[unclear mark]`, counts as `unplaced` and holds the document.
+
+| `/V` | `/AS` | PDFium checked | Written |
+|---|---|---|---|
+| on | the same on state | yes | `[x]` |
+| `Off` or none | `Off` | no | `[ ]` |
+| `Off` or none | on | yes | `[unclear mark]` |
+| on | `Off` (no other button of the group has it) | no | `[unclear mark]` |
+| any | no appearance state, or a state the file has no appearance for | no | `[unclear mark]` |
+
+- **The file's evidence is final.** No later step that looks at the picture changes it: a square drawn under a button is not read as a box of a table (`table_marks`), a cell that holds a sign keeps it, and a checkbox the layout model guessed around `[unclear mark]` becomes plain text. A button with no appearance at all, whose value and state agree, stays definite: PDFium draws one on load and the file says the state twice.
+
+- Hidden, invisible and no-view fields are found with PDFium's own coordinates (`form_evidence.read`), so turned and cropped pages work; their values are taken out of the text on sound pages too. The parser joins the text of neighbouring fields into one line, so each line is judged by the field characters in it: it is taken out only when none of them is visible text. A line that stays although a hidden field wrote in it, or may have, holds the document.
 - **Sound page** (`PageBackend._add_signs`): the check mark of the button's own appearance is taken out, a line with the button inside is split at its words, and the sign is written into the text beside it (at most 1.5 heights away; the right side first). When the words do not add up to the line, the sign stands before the line and counts as `unplaced`.
 - **Page read by OCR** (`SignsPipeline`, a step after Docling's OCR stage): signs are painted white for the OCR. The words around a sign become one cell, because Docling orders single OCR words by column and would part `[x]` from `Yes`. The table stage still gets single words. OCR boxes that touch a sign and hold no glyph of the layer are pieces of its frame and are dropped.
 - `text_repair` gets `buttons` and `unplaced`. Any `unplaced` holds the rendition with the new reason `signs_unplaced`; a failure or a cap (1,000 buttons or signs, or 2,000 raw symbol codes, of a page) counts there too, and so does a sign that an OCR word covers.
@@ -122,7 +141,9 @@ A character that has only the name of its WinAnsi code (`enc_name` is `/WinAnsiE
 | 2, sound: yes/no buttons, two pairs inside one text run | no state, stray `✔` | `Smoker [x] Yes [ ] No` |
 | 3, broken: one sentence nearly white | 229 of 274, passes | 11 words with losses, held with `words_lost` |
 
-`selftest.check_form` compares text, chunks and figures with the real converter in CI on both architectures. The hub test publishes page 1's figures, then feeds those of page 3 and proves that the published text stays. The check of page 1 allows no word outside the known text, in any order of the blocks; it was run against the output of the released converter and reports its invented text. A copy of the form with one button state damaged (`/Yex`) was converted too: the button is left out and the document is held.
+`selftest.check_form` compares text, chunks and figures with the real converter in CI on both architectures. The hub test publishes page 1's figures, then feeds those of page 3 and proves that the published text stays. The check of page 1 allows no word outside the known text, in any order of the blocks; it was run against the output of the released converter and reports its invented text. `check_form` also asserts that each field value stands in a chunk of page 1, that the hidden value is in no chunk, and that a copy with one contradicted button (`/V /Off`, `/AS /Yes`) reads `[unclear mark]` and holds the document.
+
+**End to end.** `tests/integration/test_form_retrieval.py` sends the converter's recorded answers (`tests/fixtures/form/`, the first two pages) through the hub to MCP `search` and `get_doc`: values and choices are retrieved, the hidden value never is, and the contradicted copy is held and displaces nothing.
 
 Further synthetic pages, all as designed: 7 and 10 point text, a shaded table, a dark banner (held: words lost), fake bold, fields without appearance, a turned and a cropped page, tables with boxes, 900 buttons on a page.
 
@@ -138,6 +159,22 @@ Released image against this tree on 4 cores. The form was converted twice with e
 
 On that broken page the study took 0.4 seconds and placing 900 signs 4.4 seconds; the second time was measured before the boxes were kept in step.
 
+### 3.7 Shared contract with plan 162
+
+Plans 161 and 162 change the same converter parts. Agreed with the session that plans 162:
+
+| Point | Rule |
+|---|---|
+| Order | 161 merges first. 162 is rebased on `main` after it and edits this code, not a parallel copy. |
+| Owned by 161 | `form_evidence.py`, symbol decoding, the initialised form environment, OCR completeness |
+| Owned by 162 | control placement, label–value and option association, table reconstruction, uncertainty propagation |
+| Control evidence | `form_evidence.read(page, form)` and `judge(widgets, boxes, shown)`; one `Widget(box, kind, hidden, state)` per parser widget. 162 reads no widget annotation itself, and no drawn box or typed sign overrides `unclear`. |
+| Placement | The signs this plan writes into the text are interim. 162 replaces them with its one mechanism and removes this one; the text `[unclear mark]` stays. |
+| Versions | 161 sets 0.5.0, 162 sets 0.6.0 |
+| Release | None between the two merges. One release after both self-tests and the whole suite pass together. |
+
+**Incomplete until 162:** which label a field value belongs to. The converter stores the labels of page 1 of the synthetic form in one run and the values in another; this plan proves values, pages and the pairing of options with their labels only. Turned and cropped pages with fields belong in the combined tests.
+
 ## Manual steps
 
 ### Before implementation
@@ -148,7 +185,7 @@ None.
 
 **ma1-private-form: check the private form on its own host (about 45 minutes)**
 
-The original must not leave its host, so only the owner can do this. Use a test installation. Its hub image and converter image are both built from the feature branch (before the merge) or taken from the release (after it); an older hub rejects the new converter's answer. The merge of the pull request closes issue 161, so reopen it when this check fails or is not done.
+The original must not leave its host, so only the owner can do this. Do it on the combined release of plans 161 and 162 (section 3.7), or repeat it there: a result of this branch alone does not accept field–label pairing. Use a test installation. Its hub image and converter image are both built from the feature branch (before the merge) or taken from the release (after it); an older hub rejects the new converter's answer. The merge of the pull request closes issue 161, so reopen it at once and close it only when this check passes on the combined release.
 
 1. Follow [Check a private file on its own host](https://github.com/tkcs-lab/knowledge-hub/blob/claude/bold-wright-ory3n9/docs/guides/document-processing.md#check-a-private-file-on-its-own-host), steps 1 to 3: build both images, upload the original and call `sync_document` under a policy that needs an approver. The revision then stays pending, so its review page shows the new text. Run `kh` inside the `knowledge-hub` container.
 2. Run `kh renditions list --doc doc:<uuid>` until the newest row is `passed`, `degraded` or `failed`. Its `id` is the RENDITION of `kh renditions show RENDITION`.
@@ -163,17 +200,22 @@ When it stays held, keep or reopen the issue with these figures, or record the l
 ## Risks and open questions
 
 - **More pages can be held.** A page that passed with a hidden loss is held after the reprocess. Its published text stays active, as for any degraded result.
-- **Single lost characters pass.** Lost one-character words, or single characters of words, stay below the limit up to 1%, so one missing digit or minus outside a form field can pass.
+- **Single lost letters pass** up to 1%. Numbers have no tolerance, but a digit or sign read as another character passes: `7%` read as `79` is not found.
+- **More holds for numbers.** A full stop or comma dropped right beside a number holds the page, as a lost digit would.
+- **Field and label apart.** Until plan 162, a value can stand far from its label in the text.
 - **A hidden field close beside a visible one** holds the document, also when it replaces nothing the reader needs.
 - **A label and value read as one word.** When the OCR returns one box for a label and a form value, the characters of the label can hide a lost character of the value.
 - **Punctuation beside read text.** A lost mark that is not flat (a colon, a plus sign) within 2 points of a read word is not seen.
 - **Text in page headers and footers** counts as read and is not stored, as on sound pages.
 - **Values over dotted leaders** are often garbled or missed by the OCR, because dots under a value are not painted white. Such a page is held, which is right, and stays held. A later change could remove the dots under a field value.
 - **Possible permanent holds.** Text that the page hides by clipping is still asked of the OCR. A form number written vertically in the margin becomes one word per glyph and can hold every such form.
-- **Dense pages.** Only buttons, signs and raw codes are capped. The study of a page with tens of thousands of glyphs takes seconds, and the studies of all broken pages stay in memory to the end of the document (about 224 bytes a glyph). The conversion timeout bounds both.
+- **Dense pages.** Glyphs are capped at 20,000 a page and 200,000 a document; a larger one is held, not compared. The limits are chosen, not measured on real documents.
 - **Read is not read right.** A box over a word says that something was read there. OCR errors are not detected.
 - **An unknown sign holds a page,** a mere bullet too, when its symbol font gives neither a code nor a map.
 - **Labels and values in two columns** can be stored column after column, and the values of a page read by OCR as a block of their own after the other text, as Docling orders them. On the synthetic form all five values follow the signature lines. No value is lost, but the text does not say which label it belongs to.
+- **A malformed `/V` held by a parent field only** is taken for no value.
+- **Digits damaged in the layer and not read** pass when their box returned no digit at all and the layer does not read them as digits.
+- **Small print** (6 pt) is often held, because the OCR does misread it.
 - **A form table taken for a picture** has no text in the output. On a page read by OCR this is held; on a sound page nothing says so, as today.
 - **A value without an appearance** is missing from the text of a sound page, as today.
 - **A map that names a box as an ordinary letter** cannot be told from that letter.
@@ -241,7 +283,7 @@ phases:
       2. Read the changed files against the reason table of section 3.2. Change nothing to make a test pass; when the code and the plan disagree, stop with status=blocked.
       3. npm --prefix web ci, then npm --prefix web run verify must exit 0.
     acceptance:
-      - "test_processing_quality.py passes and proves the spec scenarios Form with lines to write on, Lost sentence behind a high count, Figures of an older converter, State without a sure place, Recovery loses text and Recovery fails"
+      - "test_processing_quality.py passes and proves the spec scenarios Form with lines to write on, Lost sentence behind a high count, Digit missing on a full page, Figures of an older converter, State without a sure place, Recovery loses text and Recovery fails"
       - "test_process_revision.py passes: a held candidate with a lost sentence leaves the published text active"
       - "npm --prefix web run verify exits 0"
   - id: p2-recovery
@@ -272,14 +314,22 @@ phases:
     complexity: M
     touches:
       - src/kh_convert/__init__.py
+      - src/kh_convert/form_evidence.py
       - src/kh_convert/pdf_backend.py
+      - src/kh_convert/table_marks.py
       - src/kh_convert/worker.py
+      - tests/unit/test_form_evidence.py
+      - tests/unit/test_kh_convert_table_marks.py
       - tests/unit/test_kh_convert_pages.py
       - tests/unit/test_pdf_backend_repair.py
     edit:
       - src/kh_convert/__init__.py
+      - src/kh_convert/form_evidence.py
       - src/kh_convert/pdf_backend.py
+      - src/kh_convert/table_marks.py
       - src/kh_convert/worker.py
+      - tests/unit/test_form_evidence.py
+      - tests/unit/test_kh_convert_table_marks.py
       - tests/unit/test_kh_convert_pages.py
       - tests/unit/test_pdf_backend_repair.py
     read:
@@ -291,10 +341,10 @@ phases:
       - run: .venv/bin/python -m pytest -q -m unit
     brief: |
       Read first: docs/plans/161/plan.md (sections 3.2 to 3.4)
-      1. git apply --3way with --include for each of src/kh_convert/__init__.py, pdf_backend.py, worker.py and tests/unit/test_kh_convert_pages.py, test_pdf_backend_repair.py, from docs/plans/161/code.patch.
+      1. git apply --3way with --include for each of src/kh_convert/__init__.py, form_evidence.py, pdf_backend.py, table_marks.py, worker.py and tests/unit/test_form_evidence.py, test_kh_convert_pages.py, test_kh_convert_table_marks.py, test_pdf_backend_repair.py, from docs/plans/161/code.patch.
       2. Read the changed files against sections 3.2 to 3.4. Docling is not installed in .venv, so the tests use stubs; change nothing to make a test pass and stop with status=blocked when the code and the plan disagree.
     acceptance:
-      - "Both test files pass and prove the spec scenarios Yes and no in one line, State that the file does not show and Box typed in a symbol font without a character map at the level of the cells"
+      - "Both test files pass and prove the spec scenarios Yes and no in one line, State that the file does not show, Value against appearance and Box typed in a symbol font without a character map at the level of the cells"
       - "grep -n '0.5.0' src/kh_convert/__init__.py prints one line"
   - id: p4-selftest
     title: The self-test converts a synthetic form with the real converter
@@ -305,25 +355,32 @@ phases:
       - src/kh_convert/selftest-form.pdf
       - src/kh_convert/selftest.py
       - tests/unit/test_selftest_pdf.py
+      - tests/fixtures/form/complete.json
+      - tests/fixtures/form/contradicted.json
+      - tests/integration/test_form_retrieval.py
     edit:
       - scripts/make_form_pdf.py
       - src/kh_convert/selftest-form.pdf
       - src/kh_convert/selftest.py
       - tests/unit/test_selftest_pdf.py
+      - tests/fixtures/form/complete.json
+      - tests/fixtures/form/contradicted.json
+      - tests/integration/test_form_retrieval.py
     read:
       - docs/plans/161/code.patch
       - Dockerfile.convert
     verify:
       - run: .venv/bin/python -m ruff check .
-      - run: .venv/bin/python -m pytest -q -m unit
+      - run: .venv/bin/python -m pytest -q
     brief: |
       Read first: docs/plans/161/plan.md (section 3.5)
-      1. git apply --3way with --include for scripts/make_form_pdf.py, src/kh_convert/selftest.py and tests/unit/test_selftest_pdf.py, from docs/plans/161/code.patch.
+      1. git apply --3way with --include for scripts/make_form_pdf.py, src/kh_convert/selftest.py, tests/unit/test_selftest_pdf.py, 'tests/fixtures/form/*' and tests/integration/test_form_retrieval.py, from docs/plans/161/code.patch.
       2. .venv/bin/python scripts/make_form_pdf.py. The sha256 of src/kh_convert/selftest-form.pdf must be 2868b9e7a4f211e2320327f1f487bf98cd779c70c4f9e0916cb54291f66afd30; otherwise stop with status=blocked. Commit the file.
       3. Dockerfile.convert copies src/kh_convert as a whole; when it lists files instead, stop with status=blocked.
       4. Never change an expectation of check_form.
     acceptance:
       - "test_selftest_pdf.py passes: the committed form equals a fresh run of the generator"
+      - "test_form_retrieval.py passes: retrieved text holds the values and choices, never the hidden value or a contradicted state"
       - "The CI job convert-image of the pull request prints selftest: ok on both architectures; check_form proves the spec scenarios Form with lines to write on, Filled form on a page read by OCR, Yes and no in one line and Box typed in a symbol font without a character map, and the other self-test checks prove Page with a broken font, Healthy document and the kept scenarios of the two changed requirements"
   - id: p5-docs-retire
     title: Documentation, changelog and the spec archive

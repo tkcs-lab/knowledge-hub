@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Form fields keep their values and states
-The system SHALL keep the visible values of the fields of a PDF form when a page is read by OCR, and SHALL write the state of each visible checkbox and radio button, as the file selects it, beside the text at its place. It SHALL leave out hidden fields and push buttons, SHALL NOT state a selection the file does not show, and SHALL hold a rendition when a state is missing, unclear or without a known place. No script of the file SHALL run.
+The system SHALL keep the visible values of the fields of a PDF form when a page is read by OCR, and SHALL write each visible checkbox and radio button beside the text at its place. A state SHALL be definite only when the field value and the appearance agree, else unclear. It SHALL leave out hidden fields and push buttons, and SHALL hold a rendition with an unclear or unplaced button. No script of the file SHALL run.
 
 #### Scenario: Filled form on a page read by OCR
 - **WHEN** a PDF form with filled fields, checkboxes and a hidden field has a page with a broken text layer
@@ -13,14 +13,18 @@ The system SHALL keep the visible values of the fields of a PDF form when a page
 
 #### Scenario: State that the file does not show
 - **WHEN** a button names a state that the file has no appearance for
-- **THEN** no state is written for it and the rendition is held
+- **THEN** it is written as unclear and the rendition is held
+
+#### Scenario: Value against appearance
+- **WHEN** the value of a checkbox says off and its appearance says on
+- **THEN** it is written as unclear, never as selected, and the candidate replaces no active rendition
 
 #### Scenario: State without a sure place
 - **WHEN** a button lies inside a line whose words cannot be told apart
 - **THEN** the rendition is held with a reason of its own
 
 ### Requirement: A page read by OCR is judged by what it lost
-The system SHALL compare what the OCR read with the places of the characters of the broken text layer, and SHALL hold a rendition with a page that lost a word (beyond single characters under 1%), a form field value or a sign, whatever its number of characters. It SHALL NOT count dots, dashes or underscores drawn as a line as text. It SHALL record for each such page the counts and the reasons, without document text.
+The system SHALL compare what the OCR read with the places of the characters of the broken text layer, and SHALL hold a rendition with a page that lost a word (beyond single characters under 1%), a character of a number, a form field value or a sign, whatever its number of characters. It SHALL NOT count dots, dashes or underscores drawn as a line as text. It SHALL record for each such page the counts and the reasons, without document text.
 
 #### Scenario: Form with lines to write on
 - **WHEN** a broken page holds dotted lines and underscores that are more than a third of its characters, and all its words and field values are read
@@ -29,6 +33,10 @@ The system SHALL compare what the OCR read with the places of the characters of 
 #### Scenario: Lost sentence behind a high count
 - **WHEN** the OCR of a broken page returns more than 0.7 of its characters but misses a sentence
 - **THEN** the rendition is not passed, the page is recorded as incomplete with the reason that words were lost, and an active rendition stays active
+
+#### Scenario: Digit missing on a full page
+- **WHEN** the OCR of a large broken page misses one digit of one amount
+- **THEN** the page is incomplete and the rendition is held, although less than 1% was lost
 
 #### Scenario: Figures of an older converter
 - **WHEN** the answer of a converter holds only the two counts of a recovered page
