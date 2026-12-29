@@ -15,7 +15,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-DOC_ID = re.compile(r"^doc:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$")
+DOC_ID = re.compile(r"doc:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
 STATES = ("published", "draft", "withdrawn")
 DIGEST_VERSION = 1
 DIGEST_KEYS = (
@@ -34,7 +34,7 @@ def doc_id(value: uuid.UUID | str) -> str:
 
 def parse_id(value: str) -> uuid.UUID:
     """``doc:<uuid>`` (lower case) as a UUID."""
-    match = DOC_ID.match(value)
+    match = DOC_ID.fullmatch(value)
     if match is None:
         raise BadDocumentId(value)
     return uuid.UUID(match.group(1))

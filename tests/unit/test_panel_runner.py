@@ -398,6 +398,13 @@ async def test_a_finished_preview_carries_its_digest():
     assert job["ok"] is True and job["preview_digest"] == DIGEST
 
 
+async def test_a_preview_digest_is_found_after_stderr_text():
+    out = json.dumps({"digest": DIGEST, "operation": "withdraw", "dry_run": True}).encode() + b"\n"
+    r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc([b"warning: something\n", out])))
+    job = await run_one(r, withdraw())
+    assert job["ok"] is True and job["preview_digest"] == DIGEST
+
+
 async def test_an_apply_and_other_operations_carry_no_digest():
     out = json.dumps({"digest": DIGEST, "operation": "withdraw", "dry_run": False}).encode() + b"\n"
     r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc([out]), FakeProc([out])))

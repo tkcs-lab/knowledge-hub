@@ -6,14 +6,16 @@ next call, so a failed store call never leaves an orphan behind.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
+PREFIX_RE = re.compile(r"derived/[^/]+/")
 BATCH = 200
 
 _NEXT = """
 SELECT id, kind, value, document_id FROM kh.object_deletions
- WHERE id > %s ORDER BY id LIMIT %s
+ WHERE id > %s AND (%s::uuid[] IS NULL OR document_id = ANY(%s::uuid[])) ORDER BY id LIMIT %s
 """
 
 # Keys of the batch that something still names: a revision, an unconsumed upload, a record or an artifact
@@ -42,13 +44,16 @@ class DrainResult:
     failed: int
 
 
-async def drain(pool: Any, blobs: Any) -> DrainResult:
-    """Work through the queue once; an entry that fails stays queued with ``attempts`` and ``last_error``."""
+async def drain(pool: Any, blobs: Any, documents: list[str] | None = None) -> DrainResult:
+    """Work through the queue once; an entry that fails stays queued with ``attempts`` and ``last_error``.
+
+    ``documents`` (ids as text) limits the work to the entries of those documents; the rest stays for the
+    next full drain."""
     deleted = failed = 0
     last_id = 0
     while True:
         async with pool.connection() as conn:
-            cur = await conn.execute(_NEXT, (last_id, BATCH))
+            cur = await conn.execute(_NEXT, (last_id, documents, documents, BATCH))
             batch = await cur.fetchall()
             if not batch:
                 return DrainResult(deleted, failed)
@@ -63,6 +68,9 @@ async def drain(pool: Any, blobs: Any) -> DrainResult:
         for entry_id, kind, value, doc_id in batch:
             if (kind == "key" and value in in_use) or (kind == "prefix" and str(doc_id) in with_rendition):
                 done.append(entry_id)  # still referenced: leave the file, drop the entry
+                continue
+            if kind == "prefix" and not PREFIX_RE.fullmatch(value):
+                done.append(entry_id)  # never list a wider prefix (the whole bucket): drop the entry
                 continue
             try:
                 if kind == "key":

@@ -112,6 +112,7 @@ This document records the decisions as built, the alternatives that were rejecte
 | `audit_events` | none; inserts only inside definers | SELECT |
 | `records` | SELECT where `can_read(audience)`; INSERT with check `can_read(audience) AND created_by_sub = kh.caller_sub()`; UPDATE only through the definer functions `kh.mark_record_outdated`, `kh.move_record`, `kh.delete_records` and `kh.restore_records`; no DELETE | SELECT, and DELETE only through the purge functions `kh.records_purge_claim` and `kh.records_purge_delete`, which are `kh_indexer`'s only |
 | `chunks` | SELECT where `can_read(audience)` | ALL |
+| `object_deletions` | none | SELECT, INSERT, UPDATE, DELETE (RLS policy `kh_indexer_all`); filled by `SECURITY DEFINER` triggers |
 | `renditions` | SELECT where the document is readable (`kh.documents` RLS); no write | ALL |
 | `uploads` | SELECT where `key_sub = kh.caller_sub()`; INSERT with check `key_sub = kh.caller_sub() AND can_read(audience) AND caller_type = 'n8n_workflow'`; no UPDATE, no DELETE (a definer consumes) | SELECT, DELETE (the purge) |
 | `index_jobs` | none | ALL |

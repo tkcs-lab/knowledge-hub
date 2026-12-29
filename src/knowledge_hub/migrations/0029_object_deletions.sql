@@ -9,6 +9,8 @@ CREATE TABLE kh.object_deletions (
     queued_at    timestamptz NOT NULL DEFAULT now(),
     attempts     int NOT NULL DEFAULT 0,
     last_error   text NOT NULL DEFAULT '',
+    CHECK ((kind = 'prefix' AND document_id IS NOT NULL AND value = 'derived/' || document_id || '/')
+        OR (kind = 'key' AND value <> '')),
     UNIQUE (kind, value)
 );
 
