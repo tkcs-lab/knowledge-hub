@@ -211,6 +211,7 @@ class DocumentDetail(Answer):
     truncated: bool | None = None  # only when the extracted text was cut
     rendition: RenditionSummary | None = None  # only for a processed original
     ai_generated_content: bool | None = None  # only for a processed original: the text holds AI descriptions
+    table_uncertain: bool | None = None  # false: nothing detected, not verified; null: not assessed
     url: str | None
     superseded_by_title: str | None
     history_count: int
@@ -294,6 +295,7 @@ class SearchHit(Answer):
     page_to: int | None
     heading_path: Any  # tools/search.py _hit: row["heading_path"], the chunk's heading trail from SQL
     ai_generated: bool  # the hit's chunk is an AI picture description (chunk locator "ai")
+    table_uncertain: bool | None  # false: nothing detected, not verified; null: not assessed
     url: str | None
     hub_url: str
     authority_rank: int | None

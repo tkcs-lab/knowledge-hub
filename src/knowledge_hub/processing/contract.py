@@ -85,6 +85,20 @@ class TextRepair(_Strict):
     pages: list[Annotated[int, Field(ge=1, le=MAX_PAGE)]] = Field(default=[], max_length=MAX_REPLACED_PAGES)
 
 
+class TableFigures(_Strict):
+    """What the converter found in the tables (plan 154); counts and page numbers only."""
+
+    unclear: int = Field(default=0, ge=0)
+    marks: int = Field(default=0, ge=0)
+    unclear_marks: int = Field(default=0, ge=0)
+    skipped: int = Field(default=0, ge=0)
+    failures: int = Field(default=0, ge=0)
+    not_split: int = Field(default=0, ge=0)
+    unclear_pages: list[Annotated[int, Field(ge=1, le=MAX_PAGE)]] = Field(
+        default=[], max_length=MAX_REPLACED_PAGES
+    )
+
+
 class ConvertChunk(_Strict):
     text: str = Field(max_length=MAX_CHUNK_TEXT)
     embed_text: str = Field(max_length=MAX_CHUNK_TEXT)
@@ -94,6 +108,7 @@ class ConvertChunk(_Strict):
     table: str | None
     boxes: list[tuple[float, float, float, float, float]] = Field(max_length=MAX_BOXES)
     ai: bool = False
+    table_uncertain: bool | None = None  # of a table chunk; None: not assessed
 
 
 class EnrichmentItem(_Strict):
@@ -129,3 +144,4 @@ class ConvertResponse(_Strict):
     chunks: list[ConvertChunk] = Field(max_length=MAX_CHUNKS)
     enrichment: Enrichment | None = None
     text_repair: TextRepair | None = None
+    tables: TableFigures | None = None

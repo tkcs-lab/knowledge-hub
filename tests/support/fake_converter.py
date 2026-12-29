@@ -103,6 +103,8 @@ class FakeConverter:
     """Answers ``GET /v1/info`` and ``POST /v1/convert`` from the fixture response.
 
     ``repaired`` answers with ``text_repair`` ({symbols: 3, pages: [1]}) and a clean text (plan 144).
+    ``tables`` answers with ``tables`` ({unclear: 1, marks: 4, unclear_pages: [3]}) and a table chunk with
+    ``table_uncertain`` true (plan 154).
     ``recovered``, ``incomplete`` and ``not_recovered`` answer with ``pages.ocr_replaced`` (plan 142, 3.3).
     ``mode`` is ``success`` (the fixture), ``failure`` (status failure, category ``corrupt``),
     ``partial`` (status partial_success), ``http503`` (every route answers 503) or ``convert503`` (only
@@ -189,6 +191,11 @@ class FakeConverter:
             _replaced(resp, (1, 100, 98))
         elif self.mode == "repaired":
             resp["text_repair"] = {"symbols": 3, "pages": [1]}
+        elif self.mode == "tables":
+            resp["tables"] = {"unclear": 1, "marks": 4, "unclear_pages": [3]}
+            for chunk in resp["chunks"]:
+                if chunk["table"] is not None:
+                    chunk["table_uncertain"] = True
         elif self.mode == "incomplete":
             _replaced(resp, (1, 100, 0))
         elif self.mode == "not_recovered":

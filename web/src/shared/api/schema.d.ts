@@ -550,6 +550,11 @@ export interface components {
             superseded_by_title: string | null;
             /** Supersedes */
             supersedes: string[];
+            /**
+             * Table Uncertain
+             * @default null
+             */
+            table_uncertain: boolean | null;
             /** Title */
             title: string;
             /**
@@ -1072,6 +1077,8 @@ export interface components {
             source_url: string;
             /** Stale */
             stale: boolean;
+            /** Table Uncertain */
+            table_uncertain: boolean | null;
             /** Title */
             title: string;
             /** Updated At */

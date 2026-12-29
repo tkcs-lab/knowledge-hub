@@ -41,6 +41,7 @@ def normalize_response(resp: Any) -> tuple[str, list[dict[str, Any]]]:
             "table": c.table,
             "boxes": [list(b) for b in c.boxes],
             **({"ai": True} if c.ai else {}),
+            **({"table_uncertain": c.table_uncertain} if c.table_uncertain is not None else {}),
         }
         for c in resp.chunks
     ]

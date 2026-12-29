@@ -50,6 +50,7 @@ class Resp:
     stats: Stats = field(default_factory=Stats)
     enrichment: object = None
     text_repair: object = None
+    tables: object = None
 
 
 def test_passed_with_metrics():
@@ -362,3 +363,53 @@ def test_converter_document_chars_never_changes_the_state():
     assert q.metrics["converter_document_chars"] == {"replacement_chars": 900, "private_use_chars": 7}
     one = assess(Resp(stats=Stats(document_private_use_chars=4)), PDF)
     assert one.metrics["converter_document_chars"] == {"replacement_chars": 0, "private_use_chars": 4}
+
+
+# --- table figures (plan 154, 3.5) ---
+
+
+@dataclass
+class Tables:
+    unclear: int = 0
+    marks: int = 0
+    unclear_marks: int = 0
+    skipped: int = 0
+    failures: int = 0
+    not_split: int = 0
+    unclear_pages: list = field(default_factory=list)
+
+
+def test_table_figures_without_unclear_tables_give_metrics_and_no_reason():
+    q = assess(Resp(tables=Tables(marks=4)), PDF)
+    assert (q.state, q.reasons) == ("passed", [])
+    assert q.metrics["table_structure"] == {
+        "unclear": 0, "marks": 4, "unclear_marks": 0, "skipped": 0, "failures": 0, "not_split": 0,
+        "unclear_pages": [], "unclear_page_count": 0,
+    }
+
+
+def test_an_unclear_table_gives_table_unclear_and_the_state_stays_passed():
+    q = assess(Resp(tables=Tables(unclear=1, marks=4, unclear_pages=[3])), PDF)
+    assert (q.state, q.reasons) == ("passed", ["table_unclear"])
+    assert q.metrics["table_structure"]["unclear_pages"] == [3]
+    assert q.metrics["table_structure"]["unclear_page_count"] == 1
+
+
+def test_table_unclear_leaves_degraded_as_degraded():
+    q = assess(Resp(stats=Stats(table_errors=1), tables=Tables(unclear=2)), PDF)
+    assert (q.state, q.reasons) == ("degraded", ["table_errors", "table_unclear"])
+
+
+def test_table_unclear_comes_after_text_repaired_and_before_ai_descriptions():
+    resp = Resp(enrichment=Enr(described=1), text_repair=Repair(symbols=1), tables=Tables(unclear=1))
+    assert assess(resp, PDF).reasons == ["text_repaired", "table_unclear", "ai_descriptions"]
+
+
+def test_table_structure_lists_at_most_twenty_pages():
+    q = assess(Resp(tables=Tables(unclear=30, unclear_pages=list(range(1, 31)))), PDF)
+    got = q.metrics["table_structure"]
+    assert got["unclear_pages"] == list(range(1, 21)) and got["unclear_page_count"] == 30
+
+
+def test_no_table_figures_leave_no_key():
+    assert "table_structure" not in assess(Resp(), PDF).metrics

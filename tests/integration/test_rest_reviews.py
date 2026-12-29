@@ -402,11 +402,12 @@ async def test_reject_and_changes_store_audit(rig):
     assert (await client.get("/api/v1/reviews")).json() == {"items": []}
 
 
-async def test_detail_carries_only_the_three_figure_keys(rig):
+async def test_detail_carries_only_the_figure_keys(rig):
     figures = {
         "text_integrity": {"by_text": {"markdown": {"replacement_chars": 2, "private_use_chars": 0}},
                            "unreadable_pages": [3]},
         "text_repair": {"symbols": 1, "hyphens": 0, "soft_hyphens": 0},
+        "table_structure": {"unclear": 1, "marks": 4, "unclear_pages": [3], "unclear_page_count": 1},
     }
     metrics = {**figures, "converter_document_chars": {"replacement_chars": 0, "private_use_chars": 4},
                "other_metric": {"x": 1}}
