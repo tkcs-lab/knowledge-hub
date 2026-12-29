@@ -1,0 +1,2365 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index fc2d8e4..439aaa0 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,19 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge
+ 
+ ## [Unreleased]
+ 
++### Added
++
++- Checkboxes and radio buttons of a PDF form are stored as `[x]` or `[ ]` beside their label, and `text_recovery.by_page` shows counts and reason codes for each page read by OCR, also in `kh bench-processing` (plan 161, issue #161).
++
++### Changed
++
++- A page read by OCR is judged by the words, field values and signs it lost, by place, and no longer only by its number of characters. A new reason `signs_unplaced` holds a rendition whose form button has no sure place (plan 161, issue #161).
++- Converter 0.5.0 changes every configuration hash, so every document is converted again; upgrade the hub first, because it must know the new fields (plan 161, issue #161).
++
++### Fixed
++
++- Filled form fields are no longer missing from pages read by OCR, dotted lines and underscores no longer hold a complete page or turn into invented text, and boxes typed in Wingdings without a character map are no longer stored as `£`, `T` or `R` (plan 161, issue #161).
++
+ ## [0.13.1] - 2026-12-29
+ 
+ ### Added
+diff --git a/docs/architecture/design.md b/docs/architecture/design.md
+index 6abb68b..77ae9bb 100644
+--- a/docs/architecture/design.md
++++ b/docs/architecture/design.md
+@@ -185,7 +185,7 @@ Binary originals (PDF, Office, HTML, images) enter as documents through an uploa
+ - **The gate.** `kh.submit_revision` never publishes a processed revision: it stores the policy's decision in `publish_rule` and `publish_authority`, consumes the upload and queues a `process_revision` job. `kh.rendition_ready` (granted to `kh_indexer` only) applies the stored rule when the rendition passed, after re-checking (migration 0022) the current policy row of the document's group (policy and group rows still exist, same group, source, scope, content type, operation), the current publish rule, taking the stricter of stored and current, and the authority limits (`max_authority`, and `reduced_authority` for a reduced rule), and, for a revision a hub key submitted, that the key is neither revoked, expired nor deleted and is still bound to the revision's policy (migration 0023); otherwise it audits `rendition_held` (`policy_changed` or `submitter_revoked`) and leaves the revision for an approver. Whether a group is archived lives in `kh.yaml` and is not re-checked there; a degraded rendition is held, a failed one audited. An approver publishes through the five-argument `kh.publish_revision`, which needs a rendition of the same original in state `passed`, or `degraded` when accepted on purpose; the three-argument form refuses a processed revision (`P0K15`). Approval binds the digest and the rendition the approver saw. Migration 0028 replaces `kh.publish_revision` and `kh.rendition_ready`: a rendition without the figures of the check (`quality.metrics.text_integrity`) is neither published nor activated (`rendition_held`, `not_checked`), since an extraction made before the check cannot be trusted and the artifacts are unreadable from SQL; and a repaired published text is activated while a pending update of other content waits, so it does not stay inactive. The version of the check is not compared there: a later, stricter `GATE` that must block older renditions needs a migration that compares it. The review service offers only reject and changes for such an extraction.
+ - **Activation.** `documents.active_rendition` is mutable and lives on the document. A passed rendition of the published original (a reprocessing) becomes active at once, with no new approval, and the previous one is `superseded`. A failed or degraded rendition never touches the published revision, its active rendition or its chunks. Only the newest pending revision of a document publishes, so an older conversion that finishes last cannot replace a newer upload.
+ - **Job lanes and leases.** `process_revision` runs in its own lane (concurrency 1, lease `KH_PROCESSING_LEASE_SECONDS`), the main lane excludes it. A claimed job holds a lease that a heartbeat extends; a job whose lease expired is taken again, so no admin action is needed after a crash.
+-- **The converter.** `kh-convert` (`src/kh_convert/`, `Dockerfile.convert`) is a stateless Starlette service with two routes, bearer-token protected, on the internal network `convert` shared only with `knowledge-hub`. It has no database, blob-store or internet access, runs one conversion at a time, each in a fresh child process that a watcher kills above `KHC_MEMORY_BYTES` of resident memory or after the time limit, and loads models baked into the image (nothing is downloaded at run time). The hub validates its answer strictly (`extra="forbid"`, bounds on chunks, sizes and errors) and normalizes extracted text (control, bidirectional and zero-width characters, image comments, HTML tags). Trust stays in Postgres: the converter cannot publish anything. **Second renderer.** A PDF page whose text layer Docling judges broken is drawn by pypdfium2 and read by full-page OCR (`kh_convert/pdf_backend.py`), because docling-parse draws such a page from the same damaged map: without a second renderer OCR turns the question-mark signs into digits and no replacement character is left for the check to find. Other pages keep their text layer. Before that test the converter repairs two things on evidence from the file (`kh_convert/text_repair.py`): a private-use code of one of five known symbol fonts becomes the sign that glyph's font draws, and a lost or soft hyphen between letters returns when the page draws a hyphen there; both are counted in `text_repair` and the rendition gets the mark `text_repaired`. One pass, one process, no retry; the stored figures (`ocr_replaced` pages, characters before and after) let the hub hold a page whose OCR lost text. **Tables.** The converter (0.4.0) builds the chunks of every table from a view of Docling's cells (`tables.py`, `table_chunks.py`), binds headings only where the page shows them, reads drawn checkboxes from the page picture (`table_marks.py`), and flags a table whose structure is not confirmed. It replaces private methods of the pinned docling-core chunker, and the self-test fails when one is gone. The hub stores `table_uncertain` in the chunk locator and the figures `table_structure`, and the reason `table_unclear` marks a rendition without holding it.
++- **The converter.** `kh-convert` (`src/kh_convert/`, `Dockerfile.convert`) is a stateless Starlette service with two routes, bearer-token protected, on the internal network `convert` shared only with `knowledge-hub`. It has no database, blob-store or internet access, runs one conversion at a time, each in a fresh child process that a watcher kills above `KHC_MEMORY_BYTES` of resident memory or after the time limit, and loads models baked into the image (nothing is downloaded at run time). The hub validates its answer strictly (`extra="forbid"`, bounds on chunks, sizes and errors) and normalizes extracted text (control, bidirectional and zero-width characters, image comments, HTML tags). Trust stays in Postgres: the converter cannot publish anything. **Second renderer.** A PDF page whose text layer Docling judges broken is drawn by pypdfium2 and read by full-page OCR (`kh_convert/pdf_backend.py`), because docling-parse draws such a page from the same damaged map: without a second renderer OCR turns the question-mark signs into digits and no replacement character is left for the check to find. Other pages keep their text layer. Before that test the converter repairs two things on evidence from the file (`kh_convert/text_repair.py`): a private-use code of one of five known symbol fonts becomes the sign that glyph's font draws, and a lost or soft hyphen between letters returns when the page draws a hyphen there; both are counted in `text_repair` and the rendition gets the mark `text_repaired`. One pass, one process, no retry; the stored figures (`ocr_replaced` pages, characters before and after) let the hub hold a page whose OCR lost text. **What the OCR did not read.** A broken layer has wrong characters in the right places, so the converter (`kh_convert/recovery.py`) compares each visible glyph with the OCR boxes and sends counts per page; the hub holds a page for a lost word, field value or sign and not for missing dotted lines. pypdfium2 draws form fields only after `init_forms()`; the build runs no script and no XFA. Buttons and signs of symbol fonts are taken from the file and put into the text at their place by a step after Docling's OCR stage (`SignsPipeline`). A plain ratio of characters was rejected: it held complete forms and passed pages that lost a sentence. **Tables.** The converter (0.4.0) builds the chunks of every table from a view of Docling's cells (`tables.py`, `table_chunks.py`), binds headings only where the page shows them, reads drawn checkboxes from the page picture (`table_marks.py`), and flags a table whose structure is not confirmed. It replaces private methods of the pinned docling-core chunker, and the self-test fails when one is gone. The hub stores `table_uncertain` in the chunk locator and the figures `table_structure`, and the reason `table_unclear` marks a rendition without holding it.
+ - **The picture gate and AI chunks.** With `converter.picture_description` the converter may describe raster pictures through `kh-vlm-gate` (`knowledge_hub/vlm_gate/`, standard library only, no database), the only way out of the converter: it holds the model key, builds the whole request, accepts private destinations only and follows no redirect. Descriptions are separate chunks with `ai: true`; native chunks and the native quality checks stay unchanged, a file with no text of its own is held (`ai_only`), a failed enrichment never replaces described text (`enrichment_incomplete`), and the hub sends `describe=1` only for the groups of `KH_CONVERTER_DESCRIBE_GROUPS`. Retry attempts and the restore of a `superseded` rendition use the document's base configuration hash. See [picture descriptions](../guides/picture-descriptions.md).
+ - **Chunks and search.** Processed documents use Docling's `HybridChunker` with the bge-m3 tokenizer (`KH_PROCESSING_MAX_TOKENS`, default 512), with table chunks written by the converter itself (whole rows under their headings, labelled when split, notes where headings are not confirmed; see [document processing](../guides/document-processing.md#tables)); authored Markdown and plain text keep the heading chunker. The search statement is unchanged apart from the citation fields. Full-text search stays `english`.
+ - **Roles.** `kh_app` reads renditions only through readable documents and inserts its own uploads; `kh_indexer` writes renditions and calls `kh.rendition_ready`; `kh_review` reaches renditions through definers only.
+diff --git a/docs/guides/document-processing.md b/docs/guides/document-processing.md
+index 34044be..ea31c26 100644
+--- a/docs/guides/document-processing.md
++++ b/docs/guides/document-processing.md
+@@ -41,7 +41,8 @@ The first rule that fits decides.
+ | degraded | fewer than 50 characters per page on average (PDF, image) | `little_text` |
+ | degraded | a table could not be read | `table_errors` |
+ | degraded | a little of the text is unreadable (limits below) | `some_unreadable_text` |
+-| degraded | a page read by OCR has far less text than the layer it replaced | `recovery_incomplete` |
++| degraded | a page read by OCR lost words, a field value or a sign of the layer it replaced | `recovery_incomplete` |
++| degraded | a button or sign of a form has no sure place in the text, or was left out | `signs_unplaced` |
+ | passed | otherwise | none |
+ 
+ The hub checks the normalized Markdown and every chunk for unreadable characters: U+FFFD and private-use characters. A lone sign between spaces at the start of a line (a bullet or an icon) is ignored. The share is the unreadable characters divided by the non-whitespace characters, and the worst scope decides. A small scope never fails a whole document: one formula in a symbol font is only held, and an approver can accept it.
+@@ -60,24 +61,57 @@ A rendition that is not failed also carries the mark `text_recovered` when pages
+ 
+ ## Unreadable text and OCR recovery
+ 
+-Some PDFs hold text that cannot be read: a font whose character map is damaged returns replacement characters or private-use signs instead of letters. Typical causes are exports from a program that writes a broken font map. **Form fields:** a filled field on a replaced page may be missing from the second renderer's picture, and the character count catches a large loss only, so compare filled forms with the original. **Invisible broken scans:** a scan with an invisible, broken text layer is not flagged by Docling; the check still judges its text, so such a file may fail with `unreadable_text`.
++Some PDFs hold text that cannot be read: a font whose character map is damaged returns replacement characters or private-use signs instead of letters. Typical causes are exports from a program that writes a broken font map. **Invisible broken scans:** a scan with an invisible, broken text layer is not flagged by Docling; the check still judges its text, so such a file may fail with `unreadable_text`.
+ 
+ - **What is detected.** The hub checks the text of every answer (above). In the converter, Docling judges each PDF page: at least 20 characters, and unreadable characters at 3% or more, or on many lines, or implausible letters.
+ - **What the converter does.** A page with a broken layer is drawn by a second renderer (pypdfium2) and read by full-page OCR in the same conversion, within the same time and memory limits. The broken text of that page is dropped; every other page keeps its own text layer. There is no retry. A page that cannot be drawn fails; it is never drawn from the damaged map.
+-- **What is stored.** With the figures of the check (`text_integrity`: `gate`, counts of replacement and private-use characters, `share`, `affected_chunks`, `affected_page_count` and the first 20 `affected_pages`), a rendition that recovered pages gets `text_recovery`: `method` `page_ocr`, `pages` (the first 20), `page_count`, `incomplete_pages` and `outcome` (`recovered` or `not_recovered`). They are counts and page numbers, never text. A page is incomplete when OCR returned nothing or less than 0.7 of the characters of the layer it replaced, or when the count of that layer is zero or unknown. `kh renditions show` and the review page print them.
++- **What is stored.** With the figures of the check (`text_integrity`: `gate`, counts of replacement and private-use characters, `share`, `affected_chunks`, `affected_page_count` and the first 20 `affected_pages`), a rendition that recovered pages gets `text_recovery`: `method` `page_ocr`, `pages` (the first 20), `page_count`, `incomplete_pages` and `outcome` (`recovered` or `not_recovered`). They are counts and page numbers, never text. `by_page` holds the figures and the reasons of up to 20 pages, the incomplete ones first (see How a page read by OCR is judged). `kh renditions show` and the review page print them.
+ - **Not found.** Letters that are mapped to other ordinary letters (a shifted map) are neither detected by Docling nor by the check: the text looks like text. Read a sample of documents from an unknown exporter.
+ - **Recovered amounts need a look.** OCR can misread a name or an amount, as with any scan. The reason `text_recovered` tells the approver to compare them with the original; with a policy that publishes by itself nobody reads the text first.
+ 
+ When the text is still unreadable after the recovery, the rendition fails with `unreadable_text`, nothing is published, and the approver can only reject or ask for changes. The original and an earlier published revision stay as they are.
+ 
++### How a page read by OCR is judged
++
++The broken layer has wrong characters in the right places. Before the OCR the converter notes the place of every visible character, and afterwards it looks which of them no OCR box covers (plan 161). A page is judged by what was not read, not by how many characters came back.
++
++| Figure in `by_page` | Meaning |
++|---|---|
++| `chars_before`, `chars_after` | visible characters of the dropped layer; characters the OCR read |
++| `text`, `words` | characters and words of the layer the OCR had to read |
++| `lost`, `lost_words`, `lost_single` | characters no OCR box covers; words that lost two or more; lost one-character words |
++| `fill` | dots, dashes and underscores in runs of four or more: lines to write on, never text |
++| `field`, `field_lost`, `field_hidden` | characters of form fields; those not read (a field without characters in the layer counts as one); those of fields the file hides |
++| `signs`, `signs_unknown` | boxes and other signs taken from the file; signs of a symbol font whose meaning is not known |
++| `pictured` | characters read inside an area the layout model takes for a picture; they are not in the text and count as lost |
++
++| Reason in `by_page` | The page is incomplete because |
++|---|---|
++| `words_lost` | a word lost two or more characters, or more than 1% of the words are lost single characters, or more than 1% of the characters are lost |
++| `field_lost` | a character of a form field was not read |
++| `signs_unknown` | a sign of a symbol font could not be named |
++| `text_in_picture` | more than 1% of the text is inside a picture |
++| `few_characters` | the OCR returned less than 0.7 of the characters it had to read |
++| `nothing_read`, `layer_unknown` | the OCR returned nothing; the count of the layer is zero or unknown |
++
++An older converter, or a page that could not be studied, sends only the two counts; then the last two rows and `few_characters` against `chars_before` decide, as before. The figures say that something was read at a place, not that it was read right.
++
++## Forms
++
++- **Field values.** On a page read by OCR the second renderer draws the fields, so their values are read with the page. On a sound page they come from the text layer. The original is never changed and no script of the file runs.
++- **Checkboxes and radio buttons** of a form are written `[x]` or `[ ]` beside their label, on sound pages and on pages read by OCR. The state is the appearance the file selects, and it must agree with what the renderer shows as checked. A button without a state, or with one that disagrees, is left out and holds the document (`signs_unplaced`). Push buttons and hidden fields, with their values, are left out; where a hidden field lies on a visible one, the visible one is kept and the document is held.
++- **Boxes typed in a symbol font.** Wingdings, Wingdings 2, Wingdings 3 and Webdings without a character map used to come out as letters (`£`, `T`, `R` for `□`, `☒`, `☑`). The font names the sign (see Repaired characters).
++- **Not covered.** A value typed over a dotted line is often misread, so such a page stays held. A lost mark of punctuation that is not flat (a colon, a plus) right beside read text is not seen. Text read into a page header or footer is not stored. A value without an appearance in the file is missing from the text of a sound page. Labels and values in two columns can be stored column after column, and on a page read by OCR the values can follow the other text as a block, so the text does not say which label a value belongs to. A form table that the layout model takes for a picture has no text; on a page read by OCR this is held, on a sound page nothing says so. A code whose map names it as an ordinary letter stays that letter. XFA forms show only their static page.
++
+ ## Repaired characters
+ 
+ Two kinds of damage in a PDF text layer are repaired by the converter before the hub judges the text, and only on evidence from the file. The repair runs before Docling decides whether a page is broken, so a healthy page with many arrows is no longer read by OCR as a whole.
+ 
+ - **Symbol fonts.** A private-use code (U+F000 plus the font's code, or Adobe's private code for a Symbol sign) becomes the character that the glyph's own font draws. The five known fonts are Symbol, Webdings, Wingdings, Wingdings 2 and Wingdings 3, with their table from mammoth. The font is read per glyph, because a line names only its first font. The font name is the evidence: the tables also hold digits and a minus sign, written as the font draws them.
++- **Raw codes.** A character of Webdings, Wingdings, Wingdings 2 or Wingdings 3 that has only the name of its WinAnsi code is replaced in the same way, glyph by glyph: `T Travel` becomes `☒ Travel` when only the first letter is of the symbol font.
+ - **Hyphens.** A lost (U+FFFD) or soft (U+00AD) hyphen comes back only when the glyph at its place is drawn as one solid hyphen-sized bar at mid height, a letter stands before it, and a letter, a space or the end of the cell stands after it. A digit is never a neighbour, so `12 500 Ft` stays as it is. A soft hyphen at a line end joins the word.
+ - **Never repaired.** A code of an unknown font; two fonts that draw one code in a line; a symbol font without a character map; any other sign between letters (slash, middle dot, other dashes, tilde); wide hyphens of monospace and some italic fonts; a hyphen with no space at its side; a hyphen that was mapped to U+0000; ligatures and letters. These stay in the text and the unchanged check judges them. The repair is capped per page and per document, and a page whose repair fails keeps its text; the conversion goes on and the failure is counted.
+-- **Figures.** The converter answers `text_repair`: `symbols`, `hyphens`, `soft_hyphens`, `skipped`, `failures` and `pages` (the numbers of the repaired pages, up to 10000, with no count); and `document_replacement_chars` and `document_private_use_chars` for the whole Docling document. They are counts and page numbers, never text. The hub stores them under `quality.metrics` as `text_repair`, keeping the first 20 `pages` and adding `page_count`, the number of all of them, and `converter_document_chars`; the converter's counts are shown and never decide a verdict. `text_integrity` gains `by_text`, `limits_reached`, `unreadable_page_count` and `unreadable_pages`. The stored `replacement_chars` and `private_use_chars` are those of the larger of the Markdown and the chunks, while `by_text` lists the Markdown, the search chunks and the indexed text apart, so the two can differ.
++- **Figures.** The converter answers `text_repair`: `symbols`, `hyphens`, `soft_hyphens`, `skipped`, `failures`, `buttons` (form buttons written as `[x]` or `[ ]`), `unplaced` (buttons and signs that have no sure place in the text, or were left out over a limit or a failure) and `pages` (the numbers of the repaired pages, up to 10000, with no count); and `document_replacement_chars` and `document_private_use_chars` for the whole Docling document. They are counts and page numbers, never text. The hub stores them under `quality.metrics` as `text_repair`, keeping the first 20 `pages` and adding `page_count`, the number of all of them, and `converter_document_chars`; the converter's counts are shown and never decide a verdict. `text_integrity` gains `by_text`, `limits_reached`, `unreadable_page_count` and `unreadable_pages`. The stored `replacement_chars` and `private_use_chars` are those of the larger of the Markdown and the chunks, while `by_text` lists the Markdown, the search chunks and the indexed text apart, so the two can differ.
+ - **The mark.** A rendition with at least one repaired character carries `text_repaired`; the state does not change. Under a policy that publishes by itself, a repaired text publishes and a reprocessed one replaces the published text with no new approval, so compare names and amounts of an important document with the original. `kh renditions show`, the Review page (for a held file) and the Processing tab (for a published one) show the figures.
+ - **Benchmark.** `docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest --benchmark` converts a 48-page file with symbols twice, without and with the repair, and prints one JSON line for each (no text): the repaired run must not take more than 1.25 times the other plus 30 seconds, and must leave fewer unreadable characters. CI runs it for the amd64 image.
+ 
+@@ -90,7 +124,8 @@ A confidential original must not leave its host, so only its owner can check tha
+ 3. Run `kh renditions list --doc doc:<uuid>` until the newest row is `passed`, `degraded` or `failed`. It prints counts and reasons, no text.
+ 4. `failed`: the review page offers only Reject and Request changes; the recovery does not cover this file.
+ 5. `passed` or `degraded`: open the review page next to the original and compare five sentences, every amount, every date and every table.
+-6. Report the state, the reasons, `share`, `page_count` and `incomplete_pages`, and pass or fail. Report no text and no file name.
++6. For a form, compare every filled field, every box and every page listed in `by_page`. A page that is complete there and lacks a value is a fault of the check: report it.
++7. Report the state, the reasons, `share`, `page_count`, `incomplete_pages` and `by_page` (counts and reason codes), seconds and peak memory, and pass or fail. Report no text and no file name.
+ 
+ ## Tables
+ 
+@@ -167,7 +202,7 @@ A new converter, new models or a changed `KH_PROCESSING_*` setting changes the c
+ 
+ Upgrade order:
+ 
+-1. Deploy the new hub first, then the new converter (see the [deployment guide](deployment.md)); an older hub rejects the new converter's answer (`ocr_replaced`, `text_repair`, `tables`); a failed rendition made that way needs `kh reprocess --all --retry-failed`. The hub goes first because it must know the new fields (`table_uncertain`, the reason `table_unclear`, the figures `table_structure`); without them it rejects the answer. Converter 0.4.0 (table chunks, plan 154) changes every configuration hash, so every document is converted again. With `khctl upgrade` both come together, hub first. Build the converter image first when you use `converter.image`.
++1. Deploy the new hub first, then the new converter (see the [deployment guide](deployment.md)); an older hub rejects the new converter's answer (`ocr_replaced`, `text_repair`, `tables`); a failed rendition made that way needs `kh reprocess --all --retry-failed`. The hub goes first because it must know the new fields (`table_uncertain`, the reason `table_unclear`, the figures `table_structure`); without them it rejects the answer. Converter 0.5.0 (forms, plan 161) changes every configuration hash, so every document is converted again; its `figures`, `buttons` and `unplaced` are new too. With `khctl upgrade` both come together, hub first. Build the converter image first when you use `converter.image`.
+ 2. `kh reprocess --all --dry-run` prints `would queue N` and queues nothing.
+ 3. `kh reprocess --all --limit 200`, repeated in batches. The conversions run one at a time; the `index_document` jobs of the new renditions embed in the main lane and can delay records for a while after a large batch.
+ 4. `kh renditions list --state failed` and `--state degraded` show what needs attention; `kh reprocess --all --retry-failed` queues the failed ones again. `kh reprocess --cancel-queued` drops what is still queued.
+@@ -180,7 +215,7 @@ With picture descriptions on, `kh reprocess --all --retry-incomplete` queues aga
+ 
+ Before go-live, run the converter on a private corpus (40 to 60 files of the kinds you hold, at least 5 of each: Markdown, DOCX, manuals, technical PDFs with tables, scans, multi-page tables, Hungarian and English, documents from before 2015, badly formatted files), and 30 queries, half of them Hungarian. Keep it outside the repository.
+ 
+-- `kh bench-processing DIR --out FILE` converts each file once and writes JSON lines plus a summary: pages, characters, tables, chunks, seconds, peak memory, state and reasons, the figures `text_integrity`, `text_repair`, `table_structure` and `converter_document_chars` where present, and p50 and p95 seconds per page by type. File names are replaced by 12 hex characters of an HMAC-SHA256 of the relative path under a random key of the run that is never written, so a guessed name cannot be confirmed; no content is written. It needs `KH_CONVERTER_URL`.
++- `kh bench-processing DIR --out FILE` converts each file once and writes JSON lines plus a summary: pages, characters, tables, chunks, seconds, peak memory, state and reasons, the figures `text_integrity`, `text_recovery`, `text_repair`, `table_structure` and `converter_document_chars` where present, and p50 and p95 seconds per page by type. File names are replaced by 12 hex characters of an HMAC-SHA256 of the relative path under a random key of the run that is never written, so a guessed name cannot be confirmed; no content is written. It needs `KH_CONVERTER_URL`.
+ - Feed the corpus through a staging policy, then `kh eval-search QUERIES.yaml --group G --out FILE`. `QUERIES.yaml` is a list of `{query, expect: [doc ids], lang}`; it reports recall@5, recall@10 and MRR, overall and per language.
+ 
+ Go-live thresholds:
+diff --git a/docs/guides/runbook.md b/docs/guides/runbook.md
+index 030b56b..ad7b978 100644
+--- a/docs/guides/runbook.md
++++ b/docs/guides/runbook.md
+@@ -183,17 +183,17 @@ The guide is [document processing](document-processing.md); setup is in the [dep
+ 
+ | Task | Command and notes |
+ |---|---|
+-| See renditions | `kh renditions list [--doc doc:<uuid>] [--state S] [--limit 100]` and `kh renditions show RENDITION` print JSON lines: state, `quality` (reasons and metrics), `diagnostics`, converter versions and artifact keys, never content. `quality.metrics` holds `text_integrity` (counts per text in `by_text`, `limits_reached`, `unreadable_pages`), `text_repair`, `table_structure` (counts of uncertain tables, boxes and limits, first 20 pages) and `converter_document_chars`; the reason `text_repaired` marks restored symbols or hyphens, `table_unclear` a table that is not confirmed (a mark, it holds nothing). States: `queued`, `running`, `passed`, `degraded`, `failed`, `superseded`. |
++| See renditions | `kh renditions list [--doc doc:<uuid>] [--state S] [--limit 100]` and `kh renditions show RENDITION` print JSON lines: state, `quality` (reasons and metrics), `diagnostics`, converter versions and artifact keys, never content. `quality.metrics` holds `text_integrity` (counts per text in `by_text`, `limits_reached`, `unreadable_pages`), `text_recovery` (pages read by OCR, with counts and reasons in `by_page`), `text_repair`, `table_structure` (counts of uncertain tables, boxes and limits, first 20 pages) and `converter_document_chars`; the reason `text_repaired` marks restored symbols or hyphens, `table_unclear` a table that is not confirmed (a mark, it holds nothing). States: `queued`, `running`, `passed`, `degraded`, `failed`, `superseded`. |
+ | Convert again | `kh reprocess --doc doc:<uuid>`, `--content-type T` or `--all`, with `--dry-run` (prints `would queue N`) and `--limit N` (default 1000). It queues a conversion for each document whose published original has no rendition with the current configuration, and for each other content of a pending update of it (`--limit` counts conversions), and prints `queued N`. It needs `KH_CONVERTER_URL`. |
+ | Retry failures | `kh reprocess --all --retry-failed` deletes the failed renditions of the selection (current configuration only) and queues them again. |
+ | Retry descriptions | `kh reprocess --all --retry-incomplete` queues again the documents whose picture descriptions failed (not together with `--retry-failed`); see [picture descriptions](picture-descriptions.md). |
+ | Stop a bulk run | `kh reprocess --cancel-queued` deletes every queued `process_revision` job (not only a selection) and prints `cancelled N`. |
+ 
+-**`rendition_held`.** The audit log (`kh audit list --action rendition_held`) shows a rendition that was `degraded`, or a revision left for an approver because its policy changed (`reason: policy_changed`). Open `kh renditions show` for the reasons (`pages_without_text`, `little_text`, `table_errors`, `partial`, `some_unreadable_text`, `recovery_incomplete`). `some_unreadable_text`: a little of the text is unreadable; compare it with the original. `recovery_incomplete`: a page read by OCR is missing text; compare it with the original. Nothing is published. Either an approver accepts the degraded text in the application's Reviews (see the [governance guide](governance.md)), or the source is fixed and fed again, or `KH_PROCESSING_*` is changed and `kh reprocess --doc` run.
++**`rendition_held`.** The audit log (`kh audit list --action rendition_held`) shows a rendition that was `degraded`, or a revision left for an approver because its policy changed (`reason: policy_changed`). Open `kh renditions show` for the reasons (`pages_without_text`, `little_text`, `table_errors`, `partial`, `some_unreadable_text`, `recovery_incomplete`, `signs_unplaced`). `some_unreadable_text`: a little of the text is unreadable; compare it with the original. `recovery_incomplete`: a page read by OCR is missing text; `text_recovery.by_page` says which pages and why (see [document processing](document-processing.md)). `signs_unplaced`: a form button may stand beside the wrong word. Nothing is published. Either an approver accepts the degraded text in the application's Reviews (see the [governance guide](governance.md)), or the source is fixed and fed again, or `KH_PROCESSING_*` is changed and `kh reprocess --doc` run.
+ 
+ **`rendition_failed`.** The reason is a code: `password_protected`, `corrupt`, `unsupported`, `too_many_pages`, `timeout_total`, `no_pages`, `empty_text`, `unreadable_text`, `invalid_encoding` or `converter_error`. A password, corrupt or empty file needs a new original from the source. `unreadable_text`: most of the text is unreadable (often a font problem in the file) and OCR recovery did not help; ask for a new export or a scan. `invalid_encoding`: the converter returned text that is not valid UTF-8; reprocess once and report it if it happens again. A failed rendition is queued again only with `--retry-failed`, and the same file fails the same way, so change the file or the converter first. `too_many_pages` and `timeout_total` are limits (`KH_PROCESSING_MAX_PAGES`, `KH_PROCESSING_DOCUMENT_TIMEOUT`, `KH_CONVERTER_TIMEOUT_SECONDS`); raise them only after the benchmark says the host can bear it, then `kh reprocess --retry-failed`. A converter that is down is not a failure at first: the job retries with its lease, and only its fifth failed attempt marks the rendition `failed` with `converter_error` (the job then shows as a dead job in the Pipeline tab); once the converter is back, run `kh reprocess --doc doc:<uuid> --retry-failed`. A revision whose rendition failed stays `pending`; an earlier published revision is unaffected.
+ 
+-**Upgrade of the converter.** With `converter.enabled: true` the converter is part of the release (its digest is in the release metadata), so `khctl upgrade` deploys the new one together with the new hub (with `converter.image`, build the new image and change the setting first). In this order: deploy the new hub first (an older hub rejects the new converter's answer), then `kh-convert`; run `kh reprocess --all --dry-run`; run `kh reprocess --all --limit 200` and repeat until it prints `queued 0`; check `kh renditions list --state failed` and `--state degraded`. A passed result activates itself with no approval. Watch `kh_renditions_total`, `kh_text_recovery_total` and `kh_conversion_seconds_*`. This release (the check for unreadable text) changes every configuration hash, so **every document is converted again**. The hub goes first: an older hub rejects the new converter's answer. Converter 0.3.0 (symbol codes and lost hyphens repaired, `text_repaired`) changes every hash again, so every document is converted once more, hub first: an older hub refuses the new fields and stores a failed rendition (`kh reprocess --all --retry-failed`). Converter 0.4.0 (table chunks, `table_uncertain`, plan 154) changes every hash again, so every document is converted once more, hub first. A pending original made before the release cannot be approved until it is reprocessed (`not_checked`). A held update of a published document is reprocessed too and can then publish by itself. A published document whose new rendition failed with `unreadable_text` keeps its old text, which may be the damaged one: withdraw it, or feed a new export or a scan.
++**Upgrade of the converter.** With `converter.enabled: true` the converter is part of the release (its digest is in the release metadata), so `khctl upgrade` deploys the new one together with the new hub (with `converter.image`, build the new image and change the setting first). In this order: deploy the new hub first (an older hub rejects the new converter's answer), then `kh-convert`; run `kh reprocess --all --dry-run`; run `kh reprocess --all --limit 200` and repeat until it prints `queued 0`; check `kh renditions list --state failed` and `--state degraded`. A passed result activates itself with no approval. Watch `kh_renditions_total`, `kh_text_recovery_total` and `kh_conversion_seconds_*`. This release (the check for unreadable text) changes every configuration hash, so **every document is converted again**. The hub goes first: an older hub rejects the new converter's answer. Converter 0.3.0 (symbol codes and lost hyphens repaired, `text_repaired`) changes every hash again, so every document is converted once more, hub first: an older hub refuses the new fields and stores a failed rendition (`kh reprocess --all --retry-failed`). Converter 0.4.0 (table chunks, `table_uncertain`, plan 154) and 0.5.0 (forms and the page figures of the recovery, plan 161) change every hash again, so every document is converted once more, hub first. A pending original made before the release cannot be approved until it is reprocessed (`not_checked`). A held update of a published document is reprocessed too and can then publish by itself. A published document whose new rendition failed with `unreadable_text` keeps its old text, which may be the damaged one: withdraw it, or feed a new export or a scan.
+ 
+ **A stuck conversion.** A job holds a lease and a heartbeat extends it; when the hub stops mid-conversion another claim takes the job after `KH_PROCESSING_LEASE_SECONDS`. No admin action is needed; Reclaim in the panel is for older rows only.
+ 
+diff --git a/docs/reference/configuration.md b/docs/reference/configuration.md
+index f92f512..cebe501 100644
+--- a/docs/reference/configuration.md
++++ b/docs/reference/configuration.md
+@@ -243,7 +243,7 @@ Uploads and the converter ([document processing](../guides/document-processing.m
+ | `kh requeue-embeddings` | Queue an `embed_record` job for every record without chunks. |
+ | `kh reprocess (--doc doc:<uuid> \| --content-type T \| --all) [--limit N] [--dry-run] [--retry-failed \| --retry-incomplete]` and `kh reprocess --cancel-queued` | Queue a conversion for each processed document whose original (and each pending update) has no rendition with the current configuration; prints `queued N` (`would queue N` with `--dry-run`; `--limit` default 1000). `--retry-failed` first deletes the failed renditions of the selection; `--retry-incomplete` queues the documents whose picture descriptions failed (not with `--retry-failed`). `--cancel-queued` deletes every queued conversion job and prints `cancelled N`. Needs `KH_CONVERTER_URL` (not for `--cancel-queued`). Exit 2 on an error. |
+ | `kh renditions list [--doc ID] [--state S] [--limit 100]` and `kh renditions show RENDITION` | Print rendition rows as JSON lines (state, quality, diagnostics, versions, artifact keys; no content). |
+-| `kh bench-processing DIR --out FILE` | Convert each processed file of a folder once and write JSON lines plus a summary line: pages, characters, tables, chunks, seconds, peak memory, state, reasons, and the figures `text_integrity`, `text_repair`, `table_structure` and `converter_document_chars` where present. File names become 12 hex characters of an HMAC-SHA256 under a random key of the run; no content. Needs `KH_CONVERTER_URL`. |
++| `kh bench-processing DIR --out FILE` | Convert each processed file of a folder once and write JSON lines plus a summary line: pages, characters, tables, chunks, seconds, peak memory, state, reasons, and the figures `text_integrity`, `text_recovery`, `text_repair`, `table_structure` and `converter_document_chars` where present. File names become 12 hex characters of an HMAC-SHA256 under a random key of the run; no content. Needs `KH_CONVERTER_URL`. |
+ | `kh eval-search QUERIES.yaml --group G --out FILE` | Run `search` as a development caller of group G for a list of `{query, expect, lang}` and write recall@5, recall@10 and MRR, overall and per language. |
+ 
+ Exit 2 means a settings or config error. Exit 75 of `kh serve` and `kh directory sync --every` is not an error: `kh.yaml` changed validly and the process leaves so that the container restarts it with the new file. The comparison ignores comments, formatting and `admins`, and a change must be seen on two polls in a row. Without a restart policy (`restart: unless-stopped` in the product bundle) the process stays down.
+diff --git a/scripts/make_form_pdf.py b/scripts/make_form_pdf.py
+new file mode 100644
+index 0000000..ccc1796
+--- /dev/null
++++ b/scripts/make_form_pdf.py
+@@ -0,0 +1,191 @@
++"""Write the form self-test PDF (plan 161, 3.5): an AcroForm on damaged and on sound pages.
++
++Standard library only and deterministic: the committed ``src/kh_convert/selftest-form.pdf`` must equal a
++fresh run (tests/unit/test_selftest_pdf.py). Usage: ``python scripts/make_form_pdf.py [output.pdf]``.
++
++Page 1 has the damaged font map of make_broken_pdf.py, dotted lines and underscores to write on, filled text
++fields, one hidden field, checkboxes and codes of Wingdings 2 without a map: it is read by OCR and complete.
++Page 2 is sound: yes/no questions with radio buttons, two of them in one run of text, and the same codes.
++Page 3 has the damaged map and a fifth of its lines in nearly white ink, which the OCR cannot read: it must
++be held although most characters are read. Names, numbers and texts are invented.
++"""
++
++from __future__ import annotations
++
++import sys
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++
++import make_broken_pdf as broken  # noqa: E402
++import make_selftest_pdf as base  # noqa: E402
++
++DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "src" / "kh_convert" / "selftest-form.pdf"
++
++FIELDS = [
++    ("Name of the insured person", "Kovacs Janos"),
++    ("Date of birth and place", "1980-02-17 Budapest"),
++    ("Policy number of the contract", "KB-2026-004711"),
++    ("Bank account for the payment", "11700000-12345678"),
++    ("Amount of the claim", "1 250 000 Ft"),
++]
++HIDDEN = "Internal note 998877"
++CHOICES = [("Accident insurance", True), ("Travel insurance", False), ("Dental insurance", True)]
++SIGNS = [("A3", "Letter by post"), ("54", "Letter by email"), ("52", "Copy to the agent")]
++QUESTIONS = [("Smoker", True), ("Earlier claim", False), ("Lives abroad", False)]
++INLINE = [("Pays by transfer", False), ("Has another policy", True)]
++LINES = [
++    "The insured person reports the accident within eight days.",
++    "The report names the place and the time of the event.",
++    "Original invoices are attached to the claim form.",
++    "The insurer answers in writing within thirty days.",
++    "The payment goes to the account named on page one.",
++]
++PALE = "Claims above 500 000 Ft need the approval of the board."
++
++
++def signs(y: float) -> bytes:
++    ops = bytearray()
++    for i, (code, label) in enumerate(SIGNS):
++        ops += b"BT /F3 11 Tf 72 %g Td <%s> Tj ET\n" % (y - i * 22, code.encode())
++        ops += base.text_op(92, y - i * 22, 10, label)
++    return bytes(ops)
++
++
++def page_one() -> bytes:
++    ops = bytearray(base.text_op(72, 780, 16, "Claim form", bold=True))
++    for i, (label, _value) in enumerate(FIELDS):
++        ops += base.text_op(72, 740 - i * 28, 10, label)
++    for i, (label, _on) in enumerate(CHOICES):
++        ops += base.text_op(92, 590 - i * 22, 10, label)
++    ops += signs(510)
++    for i, mark in enumerate((".", "_", ".", "_")):
++        ops += base.text_op(72, 430 - i * 28, 10, "Signature and date " + mark * (90 if mark == "." else 45))
++    return bytes(ops)
++
++
++def page_two() -> bytes:
++    ops = bytearray(base.text_op(72, 780, 16, "Questions about the insured person", bold=True))
++    for i, (question, _yes) in enumerate(QUESTIONS):
++        ops += base.text_op(72, 740 - i * 28, 10, question)
++        ops += base.text_op(260, 740 - i * 28, 10, "Yes") + base.text_op(320, 740 - i * 28, 10, "No")
++    for i, (question, _yes) in enumerate(INLINE):  # the blanks leave room for the buttons
++        ops += base.text_op(72, 630 - i * 28, 10, question + "        Yes        No")
++    return bytes(ops) + signs(540)
++
++
++def page_three() -> bytes:
++    ops = bytearray(base.text_op(72, 780, 16, "Conditions", bold=True))
++    for i, line in enumerate(LINES):
++        ops += base.text_op(72, 740 - i * 20, 10, line)
++    return bytes(ops) + b"0.97 g\n" + base.text_op(72, 620, 10, PALE)
++
++
++# Helvetica advance widths in 1/1000 em, for the places of the buttons inside a run of text.
++WIDTHS = {
++    " ": 278, "P": 667, "H": 722, "Y": 667, "a": 556, "y": 500, "s": 500, "b": 556, "t": 278, "r": 333,
++    "n": 556, "f": 278, "e": 556, "o": 556, "h": 556, "p": 556, "l": 222, "i": 222, "c": 500,
++}  # fmt: skip
++
++
++def width(text: str) -> float:
++    return sum(WIDTHS[ch] for ch in text) / 100
++
++
++def buttons_two() -> list[tuple[float, float, bool]]:
++    found = []
++    for i, (_question, yes) in enumerate(QUESTIONS):
++        found += [(245, 738 - i * 28, yes), (305, 738 - i * 28, not yes)]
++    for i, (question, yes) in enumerate(INLINE):
++        first = 72 + width(question + "        ") - 14
++        second = 72 + width(question + "        Yes        ") - 14
++        found += [(first, 628 - i * 28, yes), (second, 628 - i * 28, not yes)]
++    return found
++
++
++def stream(data: bytes, extra: bytes = b"") -> bytes:
++    return b"<< /Length %d %s>>\nstream\n%s\nendstream" % (len(data), extra, data)
++
++
++def build() -> bytes:
++    objects: dict[int, bytes] = {}
++    differences = " ".join(f"{code} /{name}" for code, name in sorted(base.EXTRA_NAMES.items()))
++    for number, name in ((9, b"Helvetica"), (10, b"Helvetica-Bold")):
++        objects[number] = (
++            b"<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding 12 0 R /ToUnicode 11 0 R >>" % name
++        )
++    objects[11] = stream(broken.damaged_cmap())
++    objects[12] = b"<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [%s] >>" % (
++        differences.encode("ascii")
++    )
++    for number, name in ((13, b"Helvetica"), (14, b"Helvetica-Bold")):
++        objects[number] = b"<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>" % name
++    objects[15] = (
++        b"<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Wingdings2 /FirstChar 0 /LastChar 255 "
++        b"/Widths [%s] /Encoding /WinAnsiEncoding >>" % b" ".join([b"890"] * 256)
++    )
++    form = b"/Type /XObject /Subtype /Form "
++    box = b"0.8 w 0.5 0.5 11 11 re S "
++    dingbats = b"<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>"
++    objects[16] = stream(
++        box + b"BT /ZaDb 11 Tf 2 2 Td (4) Tj ET",
++        form + b"/BBox [0 0 12 12] /Resources << /Font << /ZaDb %s >> >> " % dingbats,
++    )
++    objects[17] = stream(box, form + b"/BBox [0 0 12 12] ")
++    fields: list[int] = []
++
++    def widget(page: int, name: str, rest: bytes, x: float, y: float, w: float, h: float, flags: int) -> int:
++        number = max(objects) + 1
++        objects[number] = (
++            b"<< /Type /Annot /Subtype /Widget /T (%s) /F %d /P %d 0 R /Rect [%g %g %g %g] %s >>"
++            % (name.encode(), flags, page, x, y, x + w, y + h, rest)
++        )
++        fields.append(number)
++        return number
++
++    def text_field(page: int, name: str, value: str, y: float, flags: int = 4) -> int:
++        look = max(objects) + 1
++        raw = base.escape(value.encode("ascii"))
++        objects[look] = stream(
++            b"/Tx BMC q BT /Helv 10 Tf 0 g 2 3 Td (%s) Tj ET Q EMC" % raw,
++            form + b"/BBox [0 0 220 14] /Resources << /Font << /Helv 13 0 R >> >> ",
++        )
++        rest = b"/FT /Tx /V (%s) /DA (/Helv 10 Tf 0 g) /AP << /N %d 0 R >>" % (raw, look)
++        return widget(page, name, rest, 300, y, 220, 14, flags)
++
++    def button(page: int, name: str, x: float, y: float, on: bool, radio: bool) -> int:
++        state = b"/Yes" if on else b"/Off"
++        rest = b"/FT /Btn /Ff %d /V %s /AS %s /AP << /N << /Yes 16 0 R /Off 17 0 R >> >>" % (
++            1 << 15 if radio else 0, state, state,
++        )  # fmt: skip
++        return widget(page, name, rest, x, y, 12, 12, 4)
++
++    objects[3] = objects[4] = objects[5] = b""  # the pages come last: they name their fields
++    first = [text_field(3, f"text{i}", value, 737 - i * 28) for i, (_label, value) in enumerate(FIELDS)]
++    first.append(text_field(3, "hidden", HIDDEN, 540, flags=2))
++    first += [button(3, f"box{i}", 72, 588 - i * 22, on, False) for i, (_l, on) in enumerate(CHOICES)]
++    second = [button(4, f"radio{i}", x, y, on, True) for i, (x, y, on) in enumerate(buttons_two())]
++    pages = ((3, 6, 9, 10, first), (4, 7, 13, 14, second), (5, 8, 9, 10, []))
++    for number, content, regular, bold, own in pages:
++        objects[number] = (
++            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R /Annots [%s] "
++            b"/Resources << /Font << /F1 %d 0 R /F2 %d 0 R /F3 15 0 R >> >> >>"
++            % (base.PAGE_W, base.PAGE_H, content, b" ".join(b"%d 0 R" % n for n in own), regular, bold)
++        )
++    objects[6], objects[7], objects[8] = stream(page_one()), stream(page_two()), stream(page_three())
++    objects[1] = (
++        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [%s] /DA (/Helv 10 Tf 0 g) "
++        b"/DR << /Font << /Helv 13 0 R >> >> >> >>" % b" ".join(b"%d 0 R" % n for n in fields)
++    )
++    objects[2] = b"<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>"
++    return base.assemble(objects)
++
++
++def main(argv: list[str]) -> int:
++    target = Path(argv[1]) if len(argv) > 1 else DEFAULT_OUTPUT
++    target.write_bytes(build())
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main(sys.argv))
+diff --git a/src/kh_convert/__init__.py b/src/kh_convert/__init__.py
+index 165ef8a..ea36306 100644
+--- a/src/kh_convert/__init__.py
++++ b/src/kh_convert/__init__.py
+@@ -4,4 +4,4 @@ It is a separate top-level package with its own image and pinned requirements. I
+ ``knowledge_hub``, and Docling is imported only inside the functions that run in a conversion child.
+ """
+ 
+-__version__ = "0.4.0"
++__version__ = "0.5.0"
+diff --git a/src/kh_convert/pdf_backend.py b/src/kh_convert/pdf_backend.py
+index 6723dce..7ac7d5b 100644
+--- a/src/kh_convert/pdf_backend.py
++++ b/src/kh_convert/pdf_backend.py
+@@ -8,11 +8,16 @@ font itself. Other pages are drawn as before. Their text is repaired by ``text_r
+ private-use glyph decides its character, and a lost or soft hyphen comes back when pypdfium2 draws a hyphen
+ at its place.
+ 
++Plan 161 adds the signs that text and OCR both miss: a raw code of a symbol font gets its sign, and a checkbox
++or radio button of a form is written as ``[x]`` or ``[ ]`` beside its label. A page read by OCR is studied
++first, so the worker can say what the OCR did not read.
++
+ Imported only inside ``worker.convert``, so the server and the unit tests do not need Docling.
+ """
+ 
+ from __future__ import annotations
+ 
++import ctypes
+ import logging
+ import threading
+ from bisect import bisect_left, bisect_right
+@@ -22,19 +27,22 @@ from io import BytesIO
+ from typing import Any
+ 
+ import pypdfium2 as pdfium
++import pypdfium2.raw as raw
+ from docling.backend.docling_parse_backend import (
+     ThreadedDoclingParseDocumentBackend,
+     ThreadedDoclingParsePageBackend,
+     _visible_text_cells,
+ )
+ from docling.backend.pypdfium2_backend import PyPdfiumPageBackend
++from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
+ from docling.utils.locks import pypdfium2_lock
+ from docling.utils.text_quality import is_broken_text_layer
+ from docling_core.types.doc import BoundingBox, CoordOrigin
+-from docling_core.types.doc.page import SegmentedPdfPage
++from docling_core.types.doc.page import BoundingRectangle, PdfTextCell, SegmentedPdfPage
++from PIL import ImageDraw
+ from PIL.Image import Image
+ 
+-from kh_convert import text_repair
++from kh_convert import recovery, text_repair
+ 
+ MAX_GLYPHS = 2000  # damaged glyphs of one page; a page with more is left as it is
+ MAX_CELLS = 1000  # damaged cells (lines and words) of one page; a page with more is left as it is
+@@ -42,6 +50,9 @@ MAX_SHAPES = 200  # glyphs of one document whose shape is looked at
+ SHAPE_SCALE = 8.0  # pixels for a point of a glyph picture
+ MAX_BOX = 72.0  # points; a larger glyph box is not looked at
+ DARK = 128
++OCR_SCALE = 3.0  # the scale Docling asks for when it reads a page by OCR
++WIDGET = 20  # FPDF_ANNOT_WIDGET
++UNSEEN = 1 | 2 | 32  # annotation flags invisible, hidden and no view
+ 
+ log = logging.getLogger(__name__)
+ 
+@@ -88,6 +99,201 @@ def _within(box: BoundingBox, left: float, top: float, right: float, bottom: flo
+     return box.l <= (left + right) / 2 <= box.r and box.t <= (top + bottom) / 2 <= box.b
+ 
+ 
++def _box(c: Any, height: float) -> recovery.Box:
++    """The upright box of a native glyph."""
++    xs, ys = (c.r_x0, c.r_x1, c.r_x2, c.r_x3), (c.r_y0, c.r_y1, c.r_y2, c.r_y3)
++    return min(xs), height - max(ys), max(xs), height - min(ys)
++
++
++def _edges(cell: Any) -> recovery.Box:
++    b = cell.rect.to_bounding_box()
++    return b.l, b.t, b.r, b.b
++
++
++def _cell(text: str, box: recovery.Box) -> PdfTextCell:
++    edges = BoundingBox(l=box[0], t=box[1], r=box[2], b=box[3], coord_origin=CoordOrigin.TOPLEFT)
++    return PdfTextCell(
++        index=0, rect=BoundingRectangle.from_bounding_box(edges), text=text, orig=text,
++        rendering_mode=0, widget=False, font_key="", font_name="",
++    )  # fmt: skip
++
++
++Words = list[tuple[recovery.Box, str]]
++
++
++def _insert(cells: list[Any], boxes: list[recovery.Box], sign: recovery.Sign, words: Words) -> bool:
++    """Put a sign among the cells, whose ``boxes`` are kept in step. A line with the sign inside it is split
++    at the sign when its words say where; else the sign stands before the line and False says so."""
++    at, inside = recovery.spot(boxes, sign.box)
++    if inside and words:
++        line, x = boxes[at], recovery.middle(sign.box)[0]
++        own = sorted((w for w in words if recovery.holds(line, recovery.middle(w[0]))), key=lambda w: w[0][0])
++        parts = [[w for w in own if w[0][2] <= x], [w for w in own if w[0][0] >= x]]
++        text = "".join(t for part in parts for _, t in part)
++        if all(parts) and "".join(text.split()) == "".join(cells[at].text.split()):
++            halves = [
++                _cell(" ".join(t for _, t in part), (part[0][0][0], line[1], part[-1][0][2], line[3]))
++                for part in parts
++            ]
++            cells[at : at + 1] = [halves[0], _cell(sign.text, sign.box), halves[1]]
++            boxes[at : at + 1] = [_edges(halves[0]), sign.box, _edges(halves[1])]
++            return True
++    cells.insert(at, _cell(sign.text, sign.box))
++    boxes.insert(at, sign.box)
++    return not inside
++
++
++def _join(cells: list[Any], signs: list[recovery.Sign]) -> list[Any]:
++    """Write each sign into the text beside it, so no later step parts them: before the text to its right when
++    that is near, else after the text to its left."""
++    boxes = {s.box for s in signs}
++    own = {id(c) for c in cells if _edges(c) in boxes}
++    out: list[Any] = []
++    waiting: Any = None  # a sign that belongs to the next cell
++    for i, cell in enumerate(cells):
++        if id(cell) not in own:
++            if waiting is not None:
++                cell.text = f"{waiting.text} {cell.text}"
++                _widen(cell, waiting)
++                waiting = None
++            out.append(cell)
++            continue
++        box = _edges(cell)
++        after = cells[i + 1] if i + 1 < len(cells) else None
++        if after is not None and id(after) not in own and recovery.near(box, _edges(after)):
++            waiting = cell
++        elif out and id(out[-1]) not in own and recovery.near(_edges(out[-1]), box):
++            out[-1].text = f"{out[-1].text} {cell.text}"
++            _widen(out[-1], cell)
++        else:
++            out.append(cell)
++    return out
++
++
++def _widen(cell: Any, other: Any) -> None:
++    a, b = _edges(cell), _edges(other)
++    cell.rect = _cell("", (min(a[0], b[0]), a[1], max(a[2], b[2]), a[3])).rect
++
++
++Parts = dict[recovery.Box, list[tuple[recovery.Box, int]]]
++
++
++def _glue(words: list[Any], signs: list[recovery.Sign]) -> tuple[list[Any], Parts]:
++    """The cells of an OCR page with each sign and the words around it as one cell, and for each such cell the
++    boxes and lengths of the words it holds, so a word the OCR missed between them is not counted as read."""
++    boxes = [_edges(c) for c in words] + [s.box for s in signs]
++    out: dict[float, Any] = {i: c for i, c in enumerate(words)}
++    joined = {}
++    for chain in recovery.chains(boxes, len(words)):
++        inner = [i for i in chain if i < len(words)]
++        texts = {i: words[i].text if i < len(words) else signs[i - len(words)].text for i in chain}
++        text = " ".join(texts[i] for i in chain)
++        box = (
++            min(boxes[i][0] for i in chain), min(boxes[i][1] for i in chain),
++            max(boxes[i][2] for i in chain), max(boxes[i][3] for i in chain),
++        )  # fmt: skip
++        cell = _cell(text, box)
++        if inner:
++            read = " ".join(words[i].text for i in inner)
++            cell = words[inner[0]].model_copy(update={"text": text, "orig": read, "rect": cell.rect})
++            joined[_edges(cell)] = [(boxes[i], len("".join(words[i].text.split()))) for i in inner]
++        for i in inner:
++            del out[i]
++        at = min(inner) if inner else recovery.spot([boxes[i] for i in range(len(words))], box)[0] - 0.5
++        out[at] = cell
++    return [out[i] for i in sorted(out)], joined
++
++
++def _drop_fields(page: SegmentedPdfPage, boxes: list[recovery.Box]) -> None:
++    """Take out the text that form fields write inside these boxes."""
++
++    def kept(cells: list[Any]) -> list[Any]:
++        return [
++            c
++            for c in cells
++            if not (
++                getattr(c, "widget", False)
++                and any(recovery.holds(b, recovery.middle(_edges(c))) for b in boxes)
++            )
++        ]
++
++    page.textline_cells, page.word_cells = kept(page.textline_cells), kept(page.word_cells)
++
++
++def _write_signs(page: SegmentedPdfPage, glyphs: GlyphIndex) -> int:
++    """Replace the raw codes of symbol fonts in lines and words. The letter of a raw code can stand beside the
++    same letter of a text font, so occurrences are matched to glyphs from left to right, and only when their
++    numbers agree. Returns the number of codes replaced in the lines."""
++    changed = 0
++    for cells, counted in ((page.textline_cells, True), (page.word_cells, False)):
++        for cell in cells:
++            inside = glyphs.inside(cell.rect.to_bounding_box())
++            if not any(g.font is not None for g in inside):
++                continue
++            text = list(cell.text)
++            for ch in {g.text for g in inside if g.font is not None}:
++                places = [i for i, c in enumerate(text) if c == ch]
++                same = [g for g in inside if g.text == ch]
++                if len(places) != len(same):
++                    continue
++                for i, g in zip(places, same, strict=True):
++                    if g.font is not None:  # here the sign itself
++                        text[i] = g.font
++                        changed += counted
++            cell.text = "".join(text)
++    return changed
++
++
++def _widgets(page: pdfium.PdfPage, form: Any) -> list[tuple[recovery.Box, bool, bool]]:
++    """The box of each form widget, whether the file hides it and whether PDFium shows it as checked.
++
++    Asks PDFium itself for the places, so a turned or cropped page needs no rule of its own."""
++    width, height = page.get_size()
++    found = []
++    for i in range(raw.FPDFPage_GetAnnotCount(page)):
++        annotation = raw.FPDFPage_GetAnnot(page, i)
++        if not annotation:
++            continue
++        try:
++            rect = raw.FS_RECTF()
++            if raw.FPDFAnnot_GetSubtype(annotation) != WIDGET or not raw.FPDFAnnot_GetRect(annotation, rect):
++                continue
++            points = []
++            for x, y in ((rect.left, rect.bottom), (rect.right, rect.top)):
++                px, py = ctypes.c_int(), ctypes.c_int()
++                raw.FPDF_PageToDevice(page, 0, 0, int(width * 10), int(height * 10), 0, x, y, px, py)
++                points.append((px.value / 10, py.value / 10))
++            (x0, y0), (x1, y1) = points
++            box = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
++            unseen = bool(raw.FPDFAnnot_GetFlags(annotation) & UNSEEN)
++            checked = form is not None and bool(raw.FPDFAnnot_IsChecked(form, annotation))
++            found.append((box, unseen, checked))
++        finally:
++            raw.FPDFPage_CloseAnnot(annotation)
++    return found
++
++
++def _same_place(a: recovery.Box, b: recovery.Box) -> bool:
++    return all(abs(x - y) <= 1 for x, y in zip(a, b, strict=True))
++
++
++def _hidden_places(widgets: list[tuple[recovery.Box, bool, bool]]) -> tuple[list[recovery.Box], int]:
++    """The boxes where only hidden fields stand, and how many hidden fields lie on a visible one: there the
++    text cannot be told apart, so it is kept and the document held."""
++    seen = [box for box, unseen, _ in widgets if not unseen]
++    alone, stacked = [], 0
++    for box, unseen, _ in widgets:
++        if not unseen:
++            continue
++        if any(
++            recovery.holds(v, recovery.middle(box)) or recovery.holds(box, recovery.middle(v)) for v in seen
++        ):
++            stacked += 1
++        else:
++            alone.append(box)
++    return alone, stacked
++
++
+ class PageBackend(ThreadedDoclingParsePageBackend):
+     """docling-parse text, repaired; a page with a broken text layer is drawn by pypdfium2."""
+ 
+@@ -97,6 +303,7 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+         self._repaired = False
+         # None: not decided; False: docling-parse draws; else the pypdfium2 page
+         self._drawn: PyPdfiumPageBackend | bool | None = None
++        self._white: list[recovery.Box] = []  # what the OCR does not get to see
+ 
+     def unload(self) -> None:
+         if self._drawn:
+@@ -113,9 +320,195 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+         except Exception as exc:  # a repair never fails a page
+             self._owner.count("failures", 1, None)
+             log.warning("a page was not repaired: %s", type(exc).__name__)  # never its text
++        try:
++            self._add_signs(page)
++        except Exception as exc:
++            self._owner.lost_signs(1, self.page_no)
++            log.warning("the signs of a page were not added: %s", type(exc).__name__)
+         self._repaired = True
+         return page
+ 
++    def _add_signs(self, page: SegmentedPdfPage) -> None:
++        """The raw codes of symbol fonts and the buttons of a form, on a page that keeps its text layer."""
++        if is_broken_text_layer("\n".join(c.text for c in _visible_text_cells(page.textline_cells))):
++            return  # read by OCR: ``study`` finds the signs and ``place`` adds them
++        native = [(c, sign) for c, sign in self._raw_signs() if c.left_to_right]
++        found = sum(1 for _, sign in native if sign is not None)
++        if found > MAX_GLYPHS:
++            self._owner.lost_signs(found, self.page_no)
++        elif found:
++            height = page.dimension.height
++            glyphs = GlyphIndex([Glyph(c.text, sign, *_box(c, height)) for c, sign in native])
++            changed = _write_signs(page, glyphs)
++            if changed:
++                self._owner.count("symbols", changed, self.page_no)
++        signs, boxes = self._buttons(page)
++        if boxes:  # the state replaces the check mark that the button's own appearance writes
++            _drop_fields(page, boxes)
++        self.place(page, signs)
++
++    def _raw_signs(self) -> Iterator[tuple[Any, str | None]]:
++        """Each visible native glyph, with its sign when it is a raw code of a symbol font."""
++        for c in self._result._require_page_decoder().get_char_cells():
++            if c.rendering_mode in (3, 7) or not c.text.strip():
++                continue
++            sign = None
++            if recovery.raw_code(c.text, c.enc_name):
++                font = text_repair.symbol_font(c.font_name)
++                if font is not None and font != "symbol":  # Symbol's codes have names of their own
++                    sign = text_repair.symbol(chr(0xF000 + ord(c.text)), font)
++            yield c, sign
++
++    def _buttons(self, page: SegmentedPdfPage) -> tuple[list[recovery.Sign], list[recovery.Box]]:
++        """The signs of the checkboxes and radio buttons the page shows, and the boxes of the fields whose own
++        text does not count: every button and every hidden field.
++
++        A state is written only when the field's appearance state and what PDFium shows as checked agree.
++        """
++        height = page.dimension.height
++        widgets = self._owner.widgets(self.page_no) if page.widgets else []
++        hidden, stacked = _hidden_places(widgets)
++        seen = [box for box, unseen, _ in widgets if not unseen]
++        unseen_boxes = [box for box, unseen, _ in widgets if unseen]
++        checked = [box for box, unseen, on in widgets if on and not unseen]
++        shown: list[recovery.Sign] = []
++        boxes: list[recovery.Box] = []
++        unsure = stacked
++        for w in page.widgets:
++            if w.widget_field_type != "/Btn" or w.widget_field_flags & recovery.PUSH_BUTTON:
++                continue
++            b = w.rect.to_top_left_origin(height).to_bounding_box()
++            box = (b.l, b.t, b.r, b.b)
++            boxes.append(box)
++            if any(_same_place(box, h) for h in unseen_boxes) and not any(_same_place(box, v) for v in seen):
++                continue
++            text = recovery.button_sign(w.widget_field_type, w.widget_field_flags, w.widget_appearance_state)
++            on = any(recovery.holds(c, recovery.middle(box)) for c in checked)
++            if text is None or (text == "[x]") != on:
++                unsure += 1
++            else:
++                shown.append(recovery.Sign(text, box))
++        if len(boxes) > recovery.MAX_SIGNS:
++            self._owner.lost_signs(len(boxes), self.page_no)
++            return [], []
++        if unsure:
++            self._owner.lost_signs(unsure, self.page_no)
++        return shown, boxes + hidden
++
++    def place(self, page: SegmentedPdfPage, signs: list[recovery.Sign]) -> None:
++        """Insert each sign among the cells where a reader meets it, and number the cells again: Docling
++        orders the cells of a text block by their number."""
++        if not signs:
++            return
++        lines, words = list(page.textline_cells), list(page.word_cells)
++        line_boxes, word_boxes = [_edges(c) for c in lines], [_edges(c) for c in words]
++        texts = [(box, w.text) for box, w in zip(word_boxes, words, strict=True)]
++        placed = [_insert(lines, line_boxes, s, texts) for s in signs]
++        lines = _join(lines, signs)
++        for s in signs:
++            if words:
++                _insert(words, word_boxes, s, [])
++        for cells in (lines, words):
++            for i, cell in enumerate(cells):
++                cell.index = i
++        page.textline_cells, page.word_cells = lines, words
++        page.has_lines = bool(lines)
++        self._owner.count("buttons", sum(1 for s in signs if s.text[0] == "["), None)
++        if not all(placed):
++            self._owner.count("unplaced", placed.count(False), self.page_no)
++
++    def _without_fields(self, scale: float) -> Image:
++        """The page for the layout model: with many boxes drawn it takes a form for one picture and drops the
++        text in it. Drawn larger and reduced, as Docling does."""
++        with pypdfium2_lock:
++            page = self._drawn._ppage  # type: ignore[union-attr]
++            width, height = page.get_size()
++            bitmap = page.render(scale=scale * 1.5, may_draw_forms=False)
++            picture = bitmap.to_pil().convert("RGB")
++            bitmap.close()
++        return picture.resize((round(width * scale), round(height * scale)))
++
++    def study(self) -> None:
++        """Before the OCR of a broken page: what it has to read, and the signs the file itself names."""
++        page = super().get_segmented_page()
++        if page is None:
++            return
++        if len(page.widgets) > recovery.MAX_SIGNS:
++            self._owner.lost_signs(len(page.widgets), self.page_no)
++            return
++        height = page.dimension.height
++        widgets = self._owner.widgets(self.page_no) if page.widgets else []
++        hidden = _hidden_places(widgets)[0]
++        glyphs: list[recovery.Glyph] = []
++        bare: list[recovery.Box] = []  # filled fields without a glyph
++        signs, boxes = self._buttons(page)
++        for c, sign in self._raw_signs():
++            box = _box(c, height)
++            font = text_repair.symbol_font(c.font_name)
++            if font is not None and sign is None and len(c.text) == 1:
++                if text_repair.PRIVATE_USE.match(c.text):
++                    sign = text_repair.symbol(c.text, font)
++                elif not c.text.isascii() and c.text != text_repair.LOST:
++                    sign = c.text  # a sound map named it
++            g = recovery.Glyph(c.text, box, field=bool(c.widget), symbol=font is not None and sign is None)
++            middle = recovery.middle(box)
++            if g.field and any(recovery.holds(h, middle) for h in hidden):
++                g.kind = recovery.HIDDEN
++            elif g.field and any(recovery.holds(b, middle) for b in boxes):
++                g.kind = recovery.SIGN  # the check mark of a button
++            elif sign is not None:
++                g.kind = recovery.SIGN
++                signs.append(recovery.Sign(sign, box))
++            glyphs.append(g)
++        if len(signs) > recovery.MAX_SIGNS:
++            self._owner.lost_signs(len(signs), self.page_no)
++            return
++        assert self._drawn
++        flat = recovery.flat_in(self._drawn.get_page_image(OCR_SCALE), OCR_SCALE)
++        recovery.mark_fill(glyphs, flat)
++        recovery.mark_flat(glyphs, flat)
++        recovery.number_words(glyphs)
++        for w in page.widgets:
++            if w.widget_field_type in ("/Tx", "/Ch") and (w.widget_text or "").strip():
++                b = w.rect.to_top_left_origin(height).to_bounding_box()
++                box = (b.l, b.t, b.r, b.b)
++                if not any(recovery.holds(h, recovery.middle(box)) for h in hidden) and not any(
++                    g.field and recovery.holds(box, recovery.middle(g.box)) for g in glyphs
++                ):
++                    bare.append(box)
++        study = recovery.Study(glyphs, signs, bare)
++        self._white = study.white()
++        self._owner.studies[self.page_no] = study
++
++    def add_ocr_signs(self, page: SegmentedPdfPage | None) -> None:
++        """After the OCR of a broken page: put the signs beside the words it read.
++
++        Docling handles the words of an OCR page one by one and may order them by columns, so the words around
++        a sign become one cell. The table stage reads the word cells, which stay single.
++        """
++        study = self._owner.studies.get(self.page_no)
++        if page is None or study is None or not self._drawn or not study.signs:
++            return
++        # what the OCR read at a sign where the file has no text is a piece of that sign
++        noise = recovery.noise(study, [_edges(c) for c in page.textline_cells if c.from_ocr])
++        page.textline_cells = [c for c in page.textline_cells if not (c.from_ocr and _edges(c) in noise)]
++        words = list(page.textline_cells)
++        lines, joined = _glue(words, study.signs)
++        boxes = [_edges(c) for c in words]
++        inside = sum(recovery.spot(boxes, s.box)[1] for s in study.signs)  # read over by a word
++        if inside:
++            self._owner.count("unplaced", inside, self.page_no)
++        for s in study.signs:
++            _insert(words, boxes, s, [])
++        words = [c.model_copy() for c in words]
++        for cells in (lines, words):
++            for i, cell in enumerate(cells):
++                cell.index = i
++        page.textline_cells, page.word_cells = lines, words
++        page.has_lines, page.has_words = bool(lines), bool(words)
++        self._owner.parts.update({(self.page_no, box): inner for box, inner in joined.items()})
++        self._owner.count("buttons", sum(1 for s in study.signs if s.text[0] == "["), None)
++
+     def _glyphs(self, height: float) -> list[Glyph]:
+         found = []
+         # the native cells: a line cell names only its first font
+@@ -252,8 +645,23 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+                 count = sum(len(w) for c in cells for w in c.text.split())
+                 self._owner.broken_chars[self.page_no] = count
+             self._drawn = self._owner.pdfium_page(self.page_no) if broken else False
++            if broken and self._owner.repair:
++                try:
++                    self.study()
++                except Exception as exc:  # the hub then judges the page by its counts alone
++                    self._owner.lost_signs(1, self.page_no)
++                    log.warning("a page read by OCR was not studied: %s", type(exc).__name__)
+         if self._drawn:
+-            return self._drawn.get_page_image(scale, cropbox).convert("RGB")
++            if scale != OCR_SCALE and cropbox is None:
++                return self._without_fields(scale)
++            picture = self._drawn.get_page_image(scale, cropbox).convert("RGB")
++            if scale == OCR_SCALE and self._white:
++                left, top = (cropbox.l, cropbox.t) if cropbox else (0.0, 0.0)
++                draw = ImageDraw.Draw(picture)
++                for b in self._white:
++                    edges = (b[0] - left, b[1] - top, b[2] - left, b[3] - top)
++                    draw.rectangle([e * scale for e in edges], fill="white")
++            return picture
+         return super().get_page_image(scale, cropbox)
+ 
+ 
+@@ -264,7 +672,11 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+     def __init__(self, *args: Any, **kwargs: Any) -> None:
+         super().__init__(*args, **kwargs)
+         self.broken_chars: dict[int, int] = {}  # page number -> characters of the dropped text layer
+-        self.repairs = {"symbols": 0, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0}
++        self.repairs = dict.fromkeys(
++            ("symbols", "hyphens", "soft_hyphens", "skipped", "failures", "buttons", "unplaced"), 0
++        )
++        self.parts: dict[tuple[int, recovery.Box], list[tuple[recovery.Box, int]]] = {}  # of joined cells
++        self.studies: dict[int, recovery.Study] = {}  # page number -> what its OCR had to read
+         self.repaired_pages: set[int] = set()
+         self._shapes = 0
+         self._lock = threading.Lock()
+@@ -284,17 +696,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+         with pypdfium2_lock:
+             if self._pdfium is None:
+                 source = self.path_or_stream
+-                self._pdfium = pdfium.PdfDocument(
+-                    source.getvalue() if isinstance(source, BytesIO) else source
+-                )
++                document = pdfium.PdfDocument(source.getvalue() if isinstance(source, BytesIO) else source)
++                document.init_forms()  # without it no form field is drawn; it runs no script
++                self._pdfium = document
+             return PyPdfiumPageBackend(self._pdfium, self.document_hash, page_no - 1)
+ 
++    def widgets(self, page_no: int) -> list[tuple[recovery.Box, bool, bool]]:
++        """The form widgets of a page: box from the top left corner, hidden, checked."""
++        page = self.pdfium_page(page_no)
++        try:
++            with pypdfium2_lock:
++                form = self._pdfium.formenv if self._pdfium is not None else None
++                return _widgets(page._ppage, None if form is None else form.raw)
++        finally:
++            page.unload()
++
+     def count(self, kind: str, number: int, page_no: int | None) -> None:
+         with self._lock:
+             self.repairs[kind] += number
+             if page_no is not None:
+                 self.repaired_pages.add(page_no)
+ 
++    def lost_signs(self, number: int, page_no: int) -> None:
++        """Buttons or signs that did not get into the text: the hub holds the document for them."""
++        self.count("skipped", number, None)
++        self.count("unplaced", number, page_no)
++
+     def shapes_left(self) -> bool:
+         """Whether the document's budget of glyph shapes is not spent."""
+         with self._lock:
+@@ -317,6 +744,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+         return text_repair.is_hyphen_shaped(measure_ink(picture))
+ 
+ 
++class SignsPipeline(StandardPdfPipeline):
++    """Docling's pipeline with one step after the OCR stage: the signs of a page read by OCR."""
++
++    def _make_ocr_model(self, art_path: Any) -> Any:
++        return _OcrWithSigns(super()._make_ocr_model(art_path))
++
++
++class _OcrWithSigns:
++    def __init__(self, model: Any) -> None:
++        self._model = model
++
++    def __getattr__(self, name: str) -> Any:
++        return getattr(self._model, name)
++
++    def __call__(self, conv_res: Any, pages: Any) -> Iterator[Any]:
++        for page in self._model(conv_res, pages):
++            backend = page._backend
++            if isinstance(backend, PageBackend):
++                try:
++                    backend.add_ocr_signs(page.parsed_page)
++                except Exception as exc:
++                    backend._owner.lost_signs(1, backend.page_no)
++                    log.warning("the signs of a page read by OCR were not added: %s", type(exc).__name__)
++            yield page
++
++
+ def measure_ink(picture: Image) -> text_repair.Ink | None:
+     """The dark pixels of a glyph picture on a light page."""
+     mask = picture.point(lambda value: 255 if value < DARK else 0)
+diff --git a/src/kh_convert/recovery.py b/src/kh_convert/recovery.py
+new file mode 100644
+index 0000000..2f5e630
+--- /dev/null
++++ b/src/kh_convert/recovery.py
+@@ -0,0 +1,307 @@
++"""What the OCR of a page with a broken text layer kept of it, by place (plan 161, 3.2; pure).
++
++The text layer of such a page has wrong characters but right places. Each glyph of it is compared with the
++boxes of the OCR cells: a glyph whose middle lies in no box was not read. Leaders and rules made of repeated
++flat characters are no text, and a sign of a symbol font or a button of a form is known from the file, so
++neither is asked of the OCR. Only counts leave this module, never a character of the document.
++"""
++
++from __future__ import annotations
++
++from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
++from dataclasses import dataclass, field
++from typing import Any
++
++DARK = 160  # grey below this is ink
++FLAT = 0.2  # ink no higher than this share of the glyph box: a dot, a dash or an underscore
++RUN = 4  # so many equal flat glyphs side by side are a leader or a rule
++GAP = 0.75  # the widest gap inside a run, as a share of the glyph height
++WORD_GAP = 0.15  # the widest gap inside a word, as a share of the glyph height
++NEAR = 1.5  # the widest gap between a sign and its label, as a share of the height
++SPACE = 0.6  # the widest gap between two words of one label, as a share of the height
++GROW = 2.0  # points an OCR box is widened by, up and down, before a glyph counts as outside
++SIDE = 0.5  # to the left and right of a flat glyph: a lost minus stands close beside the read digits
++BAND = 16.0  # height in points of the bands the OCR boxes are sorted into
++MAX_SIGNS = 1000  # signs or form fields of one page; a page with more keeps none and is held
++
++TEXT, FILL, REST, SIGN, HIDDEN = "text", "fill", "rest", "sign", "hidden"
++RAW_CODES = (range(0x21, 0x7F), range(0xA1, 0x100))  # what WinAnsi calls the codes of a symbol font
++PUSH_BUTTON = 1 << 16
++FIGURES = (
++    *("text", "lost", "words", "lost_words", "lost_single", "fill"),
++    *("field", "field_lost", "field_hidden", "pictured", "signs", "signs_unknown"),
++)
++
++Box = tuple[float, float, float, float]  # left, top, right, bottom from the top left corner
++
++
++@dataclass(slots=True)
++class Glyph:
++    text: str
++    box: Box
++    field: bool = False  # drawn by a form field
++    symbol: bool = False  # of a symbol font, but its sign is not known
++    kind: str = TEXT
++    word: int = 0
++    flat: bool = False  # its ink is a dot, a dash or a line
++
++
++@dataclass
++class Sign:
++    text: str
++    box: Box
++
++
++@dataclass
++class Study:
++    """One replaced page before its OCR."""
++
++    glyphs: list[Glyph]
++    signs: list[Sign] = field(default_factory=list)
++    values: list[Box] = field(default_factory=list)  # filled fields the text layer has no glyph of
++
++    def white(self) -> list[Box]:
++        """The places the OCR need not read: leaders make it invent text, signs come from the file."""
++        return [g.box for g in self.glyphs if g.kind == FILL] + [s.box for s in self.signs]
++
++
++def middle(box: Box) -> tuple[float, float]:
++    return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
++
++
++def holds(box: Box, point: tuple[float, float], grow: float = 0.0) -> bool:
++    return box[0] - grow <= point[0] <= box[2] + grow and box[1] - grow <= point[1] <= box[3] + grow
++
++
++def raw_code(text: str, encoding: str) -> bool:
++    """A character that is only WinAnsi's name for a code of a symbol font without a ToUnicode map."""
++    return encoding == "/WinAnsiEncoding" and len(text) == 1 and any(ord(text) in r for r in RAW_CODES)
++
++
++def button_sign(kind: str | None, flags: int, state: str | None) -> str | None:
++    """The sign of a checkbox or radio button by the appearance the file selects; None for other fields."""
++    if kind != "/Btn" or flags & PUSH_BUTTON or not state:
++        return None
++    return "[ ]" if state == "/Off" else "[x]"
++
++
++def _beside(a: Box, b: Box, gap: float) -> bool:
++    """``b`` follows ``a`` on the same line, at most ``gap`` glyph heights away."""
++    return abs(middle(a)[1] - middle(b)[1]) < 1 and -1 <= b[0] - a[2] <= gap * (b[3] - b[1])
++
++
++def mark_fill(glyphs: Sequence[Glyph], flat: Callable[[Box], bool]) -> None:
++    """Mark runs of ``RUN`` or more equal flat glyphs. ``flat`` looks at the picture, so it is asked only for
++    glyphs of a long enough run. A damaged map gives letters and dots the same character, so a run is cut
++    where a glyph is not flat. A form field's characters are values, never fill. What a value's ink leaves of
++    such a run, fewer than ``RUN`` flat glyphs, is no text either, but it is not painted over."""
++
++    def runs(items: Sequence[Glyph], joined: Callable[[Glyph, Glyph], bool]) -> Iterator[list[Glyph]]:
++        run: list[Glyph] = []
++        for g in items:
++            if run and not joined(run[-1], g):
++                yield run
++                run = []
++            run.append(g)
++        if run:
++            yield run
++
++    def same(a: Glyph, b: Glyph) -> bool:
++        return a.text == b.text and (a.kind, a.field) == (b.kind, b.field) and _beside(a.box, b.box, GAP)
++
++    for run in runs(glyphs, same):
++        if len(run) < RUN or run[0].kind != TEXT or run[0].field:
++            continue
++        shapes = {id(g): flat(g.box) for g in run}
++        parts = list(runs(run, lambda a, b, shapes=shapes: shapes[id(a)] == shapes[id(b)]))
++        if not any(len(part) >= RUN and shapes[id(part[0])] for part in parts):
++            continue
++        for part in parts:
++            if shapes[id(part[0])]:
++                for g in part:
++                    g.kind = FILL if len(part) >= RUN else REST
++
++
++def flat_in(picture: Any, scale: float) -> Callable[[Box], bool]:
++    """Whether the ink of a box in a PIL picture is flat."""
++    grey = picture.convert("L").point(lambda value: 255 if value < DARK else 0)
++
++    def flat(box: Box) -> bool:
++        left, top = max(0, int(box[0] * scale)), max(0, int(box[1] * scale))
++        right, bottom = min(grey.width, int(box[2] * scale) + 1), min(grey.height, int(box[3] * scale) + 1)
++        if right <= left or bottom <= top:
++            return False
++        ink = grey.crop((left, top, right, bottom)).getbbox()
++        return ink is not None and ink[3] - ink[1] <= FLAT * (bottom - top)
++
++    return flat
++
++
++def mark_flat(glyphs: Sequence[Glyph], flat: Callable[[Box], bool]) -> None:
++    for g in glyphs:
++        g.flat = g.kind == TEXT and flat(g.box)
++
++
++def number_words(glyphs: Sequence[Glyph]) -> None:
++    """Words by the gaps between glyphs: the text itself is damaged and cannot say where a word ends."""
++    number = 0
++    for i, g in enumerate(glyphs):
++        last = glyphs[i - 1] if i else None
++        if (
++            last is None
++            or (last.kind, last.field) != (g.kind, g.field)
++            or not _beside(last.box, g.box, WORD_GAP)
++        ):
++            number += 1
++        g.word = number
++
++
++def _covered_by(boxes: Iterable[Box]) -> Callable[[tuple[float, float], float], bool]:
++    bands: dict[int, list[Box]] = {}
++    for box in boxes:
++        for band in range(int((box[1] - GROW) // BAND), int((box[3] + GROW) // BAND) + 1):
++            bands.setdefault(band, []).append(box)
++    return lambda point, side: any(
++        b[0] - side <= point[0] <= b[2] + side and b[1] - GROW <= point[1] <= b[3] + GROW
++        for b in bands.get(int(point[1] // BAND), ())
++    )
++
++
++def _plausible(study: Study, boxes: Sequence[Box], chars: Mapping[Box, int]) -> list[Box]:
++    """Without the boxes that cover far more glyphs than they returned characters: a frame read as one
++    stroke over a line says nothing about the words under it."""
++    bands: dict[int, list[tuple[float, float]]] = {}
++    for g in study.glyphs:
++        if g.kind == TEXT:
++            point = middle(g.box)
++            bands.setdefault(int(point[1] // BAND), []).append(point)
++
++    def covered(b: Box) -> int:
++        return sum(
++            holds(b, point)
++            for band in range(int(b[1] // BAND), int(b[3] // BAND) + 1)
++            for point in bands.get(band, ())
++        )
++
++    return [b for b in boxes if b not in chars or covered(b) <= 2 * chars[b] + 2]
++
++
++def coverage(
++    study: Study, read: Sequence[Box], pictured: Sequence[Box] = (), chars: Mapping[Box, int] | None = None
++) -> dict[str, int]:
++    """Counts of what the OCR boxes cover.
++
++    ``text`` holds the characters the OCR had to read, ``lost`` those not in the output, ``lost_words`` the
++    words with two or more lost characters and ``lost_single`` the lost one-character words. ``pictured`` are
++    the OCR boxes inside a picture: their text is not in the output, so it is lost, and counted as such too.
++    ``chars`` says how many characters a box returned. A filled field without a glyph in the layer counts as
++    one lost character when no OCR box lies in it. A box that holds more field characters than it returned
++    lost the rest, wherever they stand: an OCR box that takes in the rule under a value covers its minus.
++    """
++    read = _plausible(study, read, chars or {})
++    inside, drawn = _covered_by(read), _covered_by(pictured)
++    out = dict.fromkeys(FIGURES, 0)
++    out["signs"] = len(study.signs)
++    out["signs_unknown"] = sum(1 for g in study.glyphs if g.symbol and g.kind == TEXT)
++    words: dict[int, list[int]] = {}
++    for g in study.glyphs:
++        if g.kind == FILL:
++            out["fill"] += 1
++        elif g.kind == HIDDEN:
++            out["field_hidden"] += 1
++        if g.kind != TEXT or g.symbol:
++            continue
++        point = middle(g.box)
++        side = SIDE if g.flat else GROW
++        lost = not inside(point, side)
++        out["pictured"] += lost and drawn(point, side)
++        out["text"] += 1
++        out["lost"] += lost
++        out["field"] += g.field
++        out["field_lost"] += g.field and lost
++        word = words.setdefault(g.word, [0, 0])
++        word[0] += 1
++        word[1] += lost
++    fields = [middle(g.box) for g in study.glyphs if g.kind == TEXT and g.field and not g.symbol]
++    for box in read:
++        length = (chars or {}).get(box)
++        if length is not None:
++            short = max(0, sum(holds(box, point) for point in fields) - length)
++            out["field_lost"] += short
++            out["lost"] += short
++    for value in study.values:  # drawn from the field alone: how many characters it has is not compared
++        out["field_lost"] += not any(holds(value, middle(box)) for box in read)
++    out["words"] = len(words)
++    out["lost_words"] = sum(1 for size, lost in words.values() if lost >= 2)
++    out["lost_single"] = sum(1 for size, lost in words.values() if size == lost == 1)
++    return out
++
++
++def near(a: Box, b: Box) -> bool:
++    """``b`` follows ``a`` on its line closely enough to be its label, or the other way round."""
++    return a[1] <= middle(b)[1] <= a[3] and -2 <= b[0] - a[2] <= NEAR * (a[3] - a[1])
++
++
++def noise(study: Study, read: Sequence[Box]) -> set[Box]:
++    """The OCR boxes that touch a sign and hold no character of the text layer."""
++    found = set()
++    for box in read:
++        touches = any(
++            box[0] < s.box[2] + GROW
++            and s.box[0] - GROW < box[2]
++            and box[1] < s.box[3] + GROW
++            and s.box[1] - GROW < box[3]
++            for s in study.signs
++        )
++        if touches and not any(holds(box, middle(g.box)) for g in study.glyphs if g.kind in (TEXT, HIDDEN)):
++            found.add(box)
++    return found
++
++
++def chains(boxes: Sequence[Box], first_sign: int) -> list[list[int]]:
++    """For the signs, which are the boxes from ``first_sign`` on: the indexes of each sign and the boxes that
++    follow each other around it on its line, from left to right. No box is in two chains."""
++    order = sorted(range(len(boxes)), key=lambda i: boxes[i][0])
++    used: set[int] = set()
++
++    def beside(i: int, right: bool) -> int | None:
++        best = None
++        for j in order:
++            if j in used:
++                continue
++            a, b = (boxes[i], boxes[j]) if right else (boxes[j], boxes[i])
++            share = NEAR if max(i, j) >= first_sign else SPACE
++            gap = b[0] - a[2]
++            if a[1] <= middle(b)[1] <= a[3] and -2 <= gap <= share * (a[3] - a[1]):
++                if best is None or gap < best[0]:
++                    best = (gap, j)
++        return None if best is None else best[1]
++
++    found = []
++    for sign in range(first_sign, len(boxes)):
++        if sign in used:
++            continue
++        chain = [sign]
++        used.add(sign)
++        for right in (True, False):
++            while (j := beside(chain[-1] if right else chain[0], right)) is not None:
++                used.add(j)
++                chain.insert(len(chain) if right else 0, j)
++        found.append(chain)
++    return found
++
++
++def spot(boxes: Sequence[Box], box: Box) -> tuple[int, bool]:
++    """Where a sign belongs among cells in reading order: the index to insert at, and whether the cell at that
++    index has the sign inside it and must be split."""
++    x, y = middle(box)
++    line = [i for i, b in enumerate(boxes) if b[1] <= y <= b[3] or box[1] <= middle(b)[1] <= box[3]]
++    for i in line:
++        if boxes[i][0] < x < boxes[i][2]:
++            return i, True
++    right = [i for i in line if boxes[i][0] >= x]
++    if right:
++        return min(right, key=lambda i: boxes[i][0]), False
++    if line:
++        return max(line, key=lambda i: boxes[i][2]) + 1, False
++    return next((i for i, b in enumerate(boxes) if b[1] > y), len(boxes)), False
+diff --git a/src/kh_convert/selftest.py b/src/kh_convert/selftest.py
+index 09c6705..abac1b5 100644
+--- a/src/kh_convert/selftest.py
++++ b/src/kh_convert/selftest.py
+@@ -37,6 +37,14 @@ from kh_convert.settings import DEFAULT_ARTIFACTS_PATH, DescribeSettings, load_d
+ PDF = Path(__file__).with_name("selftest.pdf")
+ BROKEN_PDF = Path(__file__).with_name("selftest-broken.pdf")
+ SYMBOLS_PDF = Path(__file__).with_name("selftest-symbols.pdf")
++FORM_PDF = Path(__file__).with_name("selftest-form.pdf")
++FORM_VALUES = ("Kovacs Janos", "1980-02-17 Budapest", "KB-2026-004711", "11700000-12345678", "1 250 000 Ft")
++FORM_TEXT = (  # all that page 1 says
++    *("Claim form", "Name of the insured person", "Date of birth and place", "Policy number of the contract"),
++    *("Bank account for the payment", "Amount of the claim", *FORM_VALUES),
++    *("[x] Accident insurance", "[ ] Travel insurance", "[x] Dental insurance"),
++    *("\u25a1 Letter by post", "\u2612 Letter by email", "\u2611 Copy to the agent", "Signature and date"),
++)
+ OPTIONS = {"timeout": 600, "max_pages": 10, "max_tokens": 512, "ocr_lang": "eng+hun"}
+ MEMORY_BYTES = 6442450944
+ PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+@@ -249,6 +257,50 @@ def check_broken_font(artifacts: Path) -> str | None:
+     return None
+ 
+ 
++def check_form(artifacts: Path) -> str | None:
++    """Plan 161, 3.5: field values, buttons and raw symbol codes of a form come out on a page read by OCR and
++    on a sound one, leaders are not asked of the OCR, and a page that lost a sentence says so."""
++    result = _convert(FORM_PDF.read_bytes(), "application/pdf", artifacts, None)
++    if result.get("status") != "success":
++        return f"status {result.get('status')!r}: {result.get('errors')}"
++    replaced = (result.get("pages") or {}).get("ocr_replaced") or []
++    if [entry.get("page") for entry in replaced] != [1, 3]:
++        return f"the replaced pages are {[entry.get('page') for entry in replaced]}, expected [1, 3]"
++    first, third = (entry.get("figures") or {} for entry in replaced)
++    wanted = {"fill": 270, "field": 69, "field_lost": 0, "field_hidden": 18, "signs": 6, "signs_unknown": 0}
++    if {name: first.get(name) for name in wanted} != wanted or first.get("lost_words") != 0:
++        return f"the figures of page 1 are {first}"
++    if third.get("lost_words", 0) < 5:  # eleven words in nearly white ink
++        return f"the figures of page 3 hide its lost sentence: {third}"
++    markdown = " ".join(result.get("markdown", "").split())
++    chunks = " ".join(" ".join(c.get("text", "") for c in result.get("chunks") or []).split())
++    for value in FORM_VALUES:
++        if value not in markdown or value not in chunks:
++            return f"the field value {value!r} is missing"
++    if "998877" in markdown:
++        return "the value of the hidden field is in the markdown"
++    choices = (
++        *("[x] Accident insurance", "[ ] Travel insurance", "[x] Dental insurance"),
++        *("Smoker [x] Yes [ ] No", "Earlier claim [ ] Yes [x] No", "Lives abroad [ ] Yes [x] No"),
++        *("Pays by transfer [ ] Yes [x] No", "Has another policy [x] Yes [ ] No"),
++    )
++    for choice in choices:
++        if choice not in markdown or choice not in chunks:
++            return f"{choice!r} is missing; markdown of the synthetic file: {markdown!r}"
++    for sign in ("\u25a1 Letter by post", "\u2612 Letter by email", "\u2611 Copy to the agent"):
++        if markdown.count(sign) != 2:  # once on page 1 and once on page 2
++            return f"{sign!r} is not there twice; markdown of the synthetic file: {markdown!r}"
++    page_one = markdown.partition("Questions about the insured person")[0]
++    for known in FORM_TEXT:
++        page_one = page_one.replace(known, " ")
++    if page_one.strip(" #"):  # whatever the order of the blocks
++        return f"text was invented from a dotted line: {page_one!r}"
++    repair = result.get("text_repair") or {}
++    if (repair.get("symbols"), repair.get("buttons"), repair.get("unplaced")) != (3, 13, 0):
++        return f"the repair counts are {repair}, expected 3 symbols, 13 buttons and none unplaced"
++    return None
++
++
+ def check_symbols(artifacts: Path) -> str | None:
+     """Plan 144, 3.5: symbol-font codes of sound pages come out as the signs their fonts draw."""
+     result = _convert(SYMBOLS_PDF.read_bytes(), "application/pdf", artifacts, None)
+@@ -840,6 +892,9 @@ def run() -> int:
+     problem = check_broken_font(artifacts)
+     if problem:
+         return fail(f"broken font: {problem}")
++    problem = check_form(artifacts)
++    if problem:
++        return fail(f"form: {problem}")
+     problem = check_symbols(artifacts)
+     if problem:
+         return fail(f"symbols: {problem}")
+diff --git a/src/kh_convert/worker.py b/src/kh_convert/worker.py
+index 7e22998..5fe9edb 100644
+--- a/src/kh_convert/worker.py
++++ b/src/kh_convert/worker.py
+@@ -17,6 +17,8 @@ import time
+ from collections.abc import Callable
+ from typing import Any
+ 
++from kh_convert import recovery
++
+ CONTRACT = 1
+ MAX_MESSAGE = 500
+ 
+@@ -133,14 +135,13 @@ def categorize(error: Any) -> str:
+     return "other"
+ 
+ 
+-def _page_numbers(
+-    result: Any, document: Any
+-) -> tuple[int, list[int], list[int], list[dict[str, int]]]:
++def _page_numbers(result: Any, document: Any) -> tuple[int, list[int], list[int], list[dict[str, Any]]]:
+     """Page count, pages without text, pages where OCR produced text, and pages whose text layer was replaced.
+ 
+     The replaced pages are those Docling flagged as having a broken text layer (plan 142, 3.3), each as
+     ``{page, chars_before, chars_after}``: the characters of the dropped layer, which the backend counted,
+-    and the non-whitespace characters of the OCR cells that took its place.
++    and the non-whitespace characters of the OCR cells that took its place. ``figures`` says by place what the
++    OCR read of the page (plan 161, 3.2); it is missing when the page could not be studied.
+     """
+     numbers = sorted(int(n) for n in (getattr(document, "pages", None) or {}))
+     count = len(numbers) or int(getattr(getattr(result, "input", None), "page_count", 0) or 0)
+@@ -153,8 +154,9 @@ def _page_numbers(
+                 with_text.add(int(prov.page_no))
+     backend = getattr(getattr(result, "input", None), "_backend", None)
+     before = getattr(backend, "broken_chars", None) or {}
++    studies = getattr(backend, "studies", None) or {}
+     ocr: set[int] = set()
+-    replaced: dict[int, dict[str, int]] = {}
++    replaced: dict[int, dict[str, Any]] = {}
+     for page in getattr(result, "pages", None) or []:
+         number = int(page.page_no)  # Page.page_no starts at 1, like the provenance
+         elements = getattr(getattr(page, "assembled", None), "elements", None) or []
+@@ -162,16 +164,45 @@ def _page_numbers(
+         if cells:
+             ocr.add(number)
+         if getattr(page, "_broken_text_layer", False):
+-            after = sum(len("".join(str(c.text).split())) for c in cells.values())
++            after = sum(len("".join(str(c.orig).split())) for c in cells.values())  # without joined signs
+             replaced[number] = {
+                 "page": number,
+                 "chars_before": int(before.get(number, 0)),
+                 "chars_after": after,
+             }
++            study = studies.get(number)
++            if study is not None:
++                drawn = {
++                    id(c) for el in elements if _enum_value(el.label) == "picture" for c in el.cluster.cells
++                }
++                read: dict[bool, list[recovery.Box]] = {True: [], False: []}
++                chars: dict[recovery.Box, int] = {}
++                for key, cell in cells.items():
++                    b = cell.rect.to_bounding_box()
++                    box = (b.l, b.t, b.r, b.b)
++                    own = (box, len("".join(str(cell.orig).split())))
++                    for part, length in backend.parts.get((number, box), [own]):
++                        read[key in drawn].append(part)
++                        chars[part] = length
++                replaced[number]["figures"] = recovery.coverage(study, read[False], read[True], chars)
+     without_text = [n for n in numbers if n not in with_text]
+     return count, without_text, sorted(ocr), [replaced[n] for n in sorted(replaced)]
+ 
+ 
++SIGNS = ("[x]", "[ ]", "\u25a1", "\u2610", "\u2611", "\u2612")
++
++
++def _settle_checkboxes(document: Any) -> None:
++    """A checkbox the layout model guessed from the picture, whose text has the sign the file names, becomes
++    plain text: two answers for one box could disagree (plan 161, 3.3)."""
++    from docling_core.types.doc import DocItemLabel
++
++    for item, _level in document.iterate_items():
++        if getattr(item, "label", None) in (DocItemLabel.CHECKBOX_SELECTED, DocItemLabel.CHECKBOX_UNSELECTED):
++            if any(sign in item.text for sign in SIGNS):
++                item.label = DocItemLabel.TEXT
++
++
+ def _status(result: Any) -> str:
+     status = _enum_value(getattr(result, "status", ""))
+     if status in ("success", "partial_success"):
+@@ -223,7 +254,7 @@ def convert(
+ 
+     from kh_convert import table_chunks, table_marks
+     from kh_convert.chunks import chunk_document
+-    from kh_convert.pdf_backend import configured
++    from kh_convert.pdf_backend import SignsPipeline, configured
+ 
+     timeout = int(options["timeout"])
+     describing = bool(options.get("describe")) and content_type in DESCRIBED_TYPES and emit is not None
+@@ -255,7 +286,9 @@ def convert(
+         ],
+         format_options={
+             InputFormat.PDF: PdfFormatOption(
+-                pipeline_options=pdf_options, backend=configured(bool(options.get("repair", True)))
++                pipeline_cls=SignsPipeline,
++                pipeline_options=pdf_options,
++                backend=configured(bool(options.get("repair", True))),
+             ),
+             InputFormat.IMAGE: ImageFormatOption(pipeline_options=pdf_options),
+             InputFormat.HTML: HTMLFormatOption(backend_options=HTMLBackendOptions(**backend["html"])),
+@@ -279,6 +312,8 @@ def convert(
+         answer["stats"]["peak_rss_bytes"] = own_peak_rss_bytes()
+         return answer
+ 
++    if content_type == "application/pdf":
++        _settle_checkboxes(document)
+     views = table_chunks.build_views(document, content_type)
+     marks = table_marks.read_marks(data, document, views) if content_type == "application/pdf" else {}
+     markdown = table_chunks.export_markdown(document, views)
+diff --git a/src/knowledge_hub/admin/bench_cmd.py b/src/knowledge_hub/admin/bench_cmd.py
+index 79e588b..83a1d9b 100644
+--- a/src/knowledge_hub/admin/bench_cmd.py
++++ b/src/knowledge_hub/admin/bench_cmd.py
+@@ -105,7 +105,7 @@ async def _processed(
+     quality = assess(resp, content_type, integrity=measure(markdown, chunks))
+     m = quality.metrics
+     ocr = len(resp.pages.ocr)
+-    keys = ("text_integrity", "text_repair", "table_structure", "converter_document_chars")
++    keys = ("text_integrity", "text_recovery", "text_repair", "table_structure", "converter_document_chars")
+     figures = {k: m[k] for k in keys if k in m}
+     return {
+         "pages": m["pages"],
+diff --git a/src/knowledge_hub/processing/contract.py b/src/knowledge_hub/processing/contract.py
+index 71ba374..dc33db5 100644
+--- a/src/knowledge_hub/processing/contract.py
++++ b/src/knowledge_hub/processing/contract.py
+@@ -49,10 +49,29 @@ class ConvertError(_Strict):
+     message: str = Field(max_length=500)
+ 
+ 
++class RecoveryFigures(_Strict):
++    """What the OCR of a replaced page read, compared by place with its text layer (plan 161); counts only."""
++
++    text: int = Field(ge=0)
++    lost: int = Field(ge=0)
++    words: int = Field(ge=0)
++    lost_words: int = Field(ge=0)
++    lost_single: int = Field(ge=0)
++    fill: int = Field(ge=0)
++    field: int = Field(ge=0)
++    field_lost: int = Field(ge=0)
++    field_hidden: int = Field(ge=0)
++    pictured: int = Field(ge=0)
++    signs: int = Field(ge=0)
++    signs_unknown: int = Field(ge=0)
++
++
+ class ReplacedPage(_Strict):
+     page: int = Field(ge=1, le=MAX_PAGE)
+     chars_before: int = Field(ge=0)
+     chars_after: int = Field(ge=0)
++    # an old converter omits it, and so does a page that could not be studied
++    figures: RecoveryFigures | None = None
+ 
+ 
+ class ConvertPages(_Strict):
+@@ -82,6 +101,9 @@ class TextRepair(_Strict):
+     soft_hyphens: int = Field(default=0, ge=0)
+     skipped: int = Field(default=0, ge=0)
+     failures: int = Field(default=0, ge=0)
++    # buttons of a form written as signs, and signs whose place in a line is not known (plan 161)
++    buttons: int = Field(default=0, ge=0)
++    unplaced: int = Field(default=0, ge=0)
+     pages: list[Annotated[int, Field(ge=1, le=MAX_PAGE)]] = Field(default=[], max_length=MAX_REPLACED_PAGES)
+ 
+ 
+diff --git a/src/knowledge_hub/processing/quality.py b/src/knowledge_hub/processing/quality.py
+index 0508de3..c9c18b3 100644
+--- a/src/knowledge_hub/processing/quality.py
++++ b/src/knowledge_hub/processing/quality.py
+@@ -15,6 +15,20 @@ FAILURE_CATEGORIES = (
+     "too_many_pages",
+     "timeout_total",
+ )
++RECOVERY_FIGURES = (
++    "text",
++    "lost",
++    "words",
++    "lost_words",
++    "lost_single",
++    "fill",
++    "field",
++    "field_lost",
++    "field_hidden",
++    "pictured",
++    "signs",
++    "signs_unknown",
++)
+ 
+ 
+ class ConvertResult(Protocol):
+@@ -70,24 +84,53 @@ def enrichment_incomplete(q: Quality, enrichment: Any, earlier_images: list[str]
+     return Quality("degraded", [*q.reasons, "enrichment_incomplete"], q.metrics)
+ 
+ 
++def _page_recovery(r: Any) -> dict[str, Any]:
++    """The figures of one page read by OCR and why it is incomplete; no reason means complete (plan 161, 3.2).
++
++    With figures by place the page is judged by what was not read, whatever the totals say. Without them (an
++    old converter, or a page that could not be studied) only the totals are left (plan 142, 3.3).
++    """
++    before, after, figures = _get(r, "chars_before"), _get(r, "chars_after"), _get(r, "figures", None)
++    record = {"page": _get(r, "page"), "chars_before": before, "chars_after": after}
++    reasons = []
++    if before == 0:  # the count before is lost or unknown: nothing shows it was recovered
++        reasons.append("layer_unknown")
++    if after == 0:
++        reasons.append("nothing_read")
++    expected = before
++    if figures is not None:
++        counts = {name: _get(figures, name) for name in RECOVERY_FIGURES}
++        record |= counts
++        expected = min(before, counts["text"])  # without leaders and signs, and doubled text only once
++        few = counts["lost_single"] * 100 <= counts["words"] and counts["lost"] * 100 <= counts["text"]
++        if counts["lost_words"] > 0 or not few:
++            reasons.append("words_lost")
++        if counts["field_lost"] > 0:
++            reasons.append("field_lost")
++        if counts["signs_unknown"] > 0:
++            reasons.append("signs_unknown")
++        if counts["pictured"] * 100 > counts["text"]:
++            reasons.append("text_in_picture")
++    if 0 < after and after * 10 < expected * 7:
++        reasons.append("few_characters")
++    return {**record, "reasons": reasons}
++
++
+ def _text_recovery(pages: Any, verdict: str) -> dict[str, Any] | None:
+     """The record of the OCR recovery of broken pages (plan 142, 3.3); None when no page was replaced."""
+     replaced = _get(pages, "ocr_replaced", []) or []
+     if not replaced:
+         return None
+     # OCR drops the whole old layer, so what it misses leaves no unreadable character behind
+-    incomplete = [
+-        _get(r, "page")
+-        for r in replaced
+-        if _get(r, "chars_before") == 0  # the count before is lost or unknown: nothing shows it was recovered
+-        or _get(r, "chars_after") == 0
+-        or _get(r, "chars_after") * 10 < _get(r, "chars_before") * 7
+-    ]
++    records = [_page_recovery(r) for r in replaced]
++    incomplete = [r for r in records if r["reasons"]]
+     return {
+         "method": "page_ocr",
+-        "pages": [_get(r, "page") for r in replaced[:20]],
++        "pages": [r["page"] for r in records[:20]],
+         "page_count": len(replaced),
+-        "incomplete_pages": incomplete[:20],
++        "incomplete_pages": [r["page"] for r in incomplete[:20]],
++        # the incomplete pages first: a long document must not hide why it is held
++        "by_page": (incomplete + [r for r in records if not r["reasons"]])[:20],
+         "outcome": "recovered" if not incomplete and verdict == "ok" else "not_recovered",
+     }
+ 
+@@ -130,6 +173,8 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
+             "soft_hyphens": _get(repair, "soft_hyphens"),
+             "skipped": _get(repair, "skipped"),
+             "failures": _get(repair, "failures"),
++            "buttons": _get(repair, "buttons"),
++            "unplaced": _get(repair, "unplaced"),
+             "pages": list(repair_pages[:20]),
+             "page_count": len(repair_pages),
+         }
+@@ -178,6 +223,8 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
+         reasons.append("some_unreadable_text")
+     if recovery is not None and recovery["incomplete_pages"]:
+         reasons.append("recovery_incomplete")
++    if repair is not None and _get(repair, "unplaced") > 0:
++        reasons.append("signs_unplaced")  # a checkbox may stand beside the wrong word
+     state: Literal["passed", "degraded"] = "degraded" if reasons else "passed"
+     if recovery is not None and recovery["outcome"] == "recovered":
+         reasons.append("text_recovered")  # a mark for the review page; it does not change the state
+diff --git a/tests/integration/test_bench_cmd.py b/tests/integration/test_bench_cmd.py
+index 7960b38..9c69575 100644
+--- a/tests/integration/test_bench_cmd.py
++++ b/tests/integration/test_bench_cmd.py
+@@ -129,6 +129,7 @@ async def test_the_record_has_the_figures_and_no_text(corpus):
+     assert pdf["state"] == "passed" and pdf["reasons"] == ["text_repaired"]
+     assert pdf["text_repair"] == {
+         "symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0,
++        "buttons": 0, "unplaced": 0,
+         "pages": [1], "page_count": 1,
+     }
+     assert pdf["text_integrity"]["gate"] == 1 and pdf["text_integrity"]["unreadable_pages"] == []
+diff --git a/tests/integration/test_process_revision.py b/tests/integration/test_process_revision.py
+index 848af1a..0303138 100644
+--- a/tests/integration/test_process_revision.py
++++ b/tests/integration/test_process_revision.py
+@@ -697,6 +697,7 @@ async def test_a_repaired_text_is_recorded_and_publishes_with_the_mark(
+     assert state == "passed" and quality["reasons"] == ["text_repaired"]
+     assert quality["metrics"]["text_repair"] == {
+         "symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0,
++        "buttons": 0, "unplaced": 0,
+         "pages": [1], "page_count": 1,
+     }
+     assert quality["metrics"]["text_integrity"]["unreadable_pages"] == []
+@@ -738,7 +739,8 @@ async def test_a_recovered_page_is_recorded_and_publishes_with_the_mark(
+     ((state, quality, _job),) = renditions(admin, got["document_id"])
+     assert state == "passed" and quality["reasons"] == ["text_recovered"]
+     assert quality["metrics"]["text_recovery"] == {
+-        "method": "page_ocr", "pages": [1], "page_count": 1, "incomplete_pages": [], "outcome": "recovered"}
++        "method": "page_ocr", "pages": [1], "page_count": 1, "incomplete_pages": [], "outcome": "recovered",
++        "by_page": [{"page": 1, "chars_before": 100, "chars_after": 98, "reasons": []}]}
+     assert revision_state(admin, got["revision_id"]) == "published"
+ 
+ 
+@@ -756,6 +758,31 @@ async def test_recovery_loses_text_holds_the_rendition_and_records_the_page(
+     assert chunk_rows(admin, got["document_id"]) == []
+ 
+ 
++async def test_a_form_page_with_leaders_publishes_and_a_lost_sentence_never_replaces_it(
++    admin, fresh_db, policies, blobs, indexer_pool
++):
++    """Plan 161: page 1 has 53 of 100 characters after OCR and lost nothing; page 3 has 84 of 100 and lost a
++    sentence. The counts alone would hold the first and publish the second."""
++    fake = FakeConverter("form")
++    first = await publish(admin, fresh_db, blobs, indexer_pool, fake, data=b"%PDF-1.7 form one")
++    doc = first["document_id"]
++    assert revision_state(admin, first["revision_id"]) == "published"
++    active = admin.execute(
++        "SELECT published_revision, active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone()
++    chunks_before = chunk_rows(admin, doc)
++    fake.mode = "form_lost_words"
++    second = await publish(admin, fresh_db, blobs, indexer_pool, fake, data=b"%PDF-1.7 form two")
++    state, quality, _job = renditions(admin, doc)[1]
++    assert (state, quality["reasons"]) == ("degraded", ["recovery_incomplete"])
++    by_page = quality["metrics"]["text_recovery"]["by_page"]
++    assert [(p["page"], p["reasons"]) for p in by_page] == [(3, ["words_lost"]), (1, [])]
++    assert revision_state(admin, second["revision_id"]) == "pending"
++    assert admin.execute(
++        "SELECT published_revision, active_rendition FROM kh.documents WHERE id = %s", (doc,)
++    ).fetchone() == active
++    assert chunk_rows(admin, doc) == chunks_before
++
++
+ async def test_recovery_fails_when_the_text_is_still_unreadable(
+     admin, fresh_db, policies, blobs, indexer_pool
+ ):
+diff --git a/tests/support/fake_converter.py b/tests/support/fake_converter.py
+index 67f3827..7c6c19d 100644
+--- a/tests/support/fake_converter.py
++++ b/tests/support/fake_converter.py
+@@ -93,6 +93,19 @@ def _some_unreadable(resp: dict[str, Any]) -> None:
+     _with_text(resp, [_words("a" * 1970 + REPLACEMENT * 30)], 2000)
+ 
+ 
++# what converter 0.5.0 answers for page 1 and page 3 of selftest-form.pdf (plan 161, 3.5)
++FORM_PAGE = dict(
++    text=334, lost=0, words=64, lost_words=0, lost_single=0, fill=270, field=69, field_lost=0,
++    field_hidden=18, pictured=0, signs=6, signs_unknown=0,
++)  # fmt: skip
++PALE_PAGE = {**dict.fromkeys(FORM_PAGE, 0), "text": 274, "lost": 45, "words": 58, "lost_words": 11}
++
++
++def _studied(resp: dict[str, Any], page: int, before: int, after: int, figures: dict[str, int]) -> None:
++    entry = {"page": page, "chars_before": before, "chars_after": after, "figures": figures}
++    resp["pages"].setdefault("ocr_replaced", []).append(entry)
++
++
+ def _replaced(resp: dict[str, Any], *entries: tuple[int, int, int]) -> None:
+     resp["pages"]["ocr_replaced"] = [
+         {"page": p, "chars_before": b, "chars_after": a} for p, b, a in entries
+@@ -106,6 +119,8 @@ class FakeConverter:
+     ``tables`` answers with ``tables`` ({unclear: 1, marks: 4, unclear_pages: [3]}) and a table chunk with
+     ``table_uncertain`` true (plan 154).
+     ``recovered``, ``incomplete`` and ``not_recovered`` answer with ``pages.ocr_replaced`` (plan 142, 3.3).
++    ``form`` and ``form_lost_words`` add the figures by place of a complete form page, and of one that lost a
++    sentence (plan 161).
+     ``mode`` is ``success`` (the fixture), ``failure`` (status failure, category ``corrupt``),
+     ``partial`` (status partial_success), ``http503`` (every route answers 503) or ``convert503`` (only
+     the conversion does). ``delay`` makes every conversion slow.
+@@ -189,6 +204,11 @@ class FakeConverter:
+             _unreadable_page(resp)
+         elif self.mode == "recovered":
+             _replaced(resp, (1, 100, 98))
++        elif self.mode == "form":
++            _studied(resp, 1, 627, 334, FORM_PAGE)
++        elif self.mode == "form_lost_words":
++            _studied(resp, 1, 627, 334, FORM_PAGE)
++            _studied(resp, 3, 274, 229, PALE_PAGE)
+         elif self.mode == "repaired":
+             resp["text_repair"] = {"symbols": 3, "pages": [1]}
+         elif self.mode == "tables":
+diff --git a/tests/unit/test_kh_convert_pages.py b/tests/unit/test_kh_convert_pages.py
+index 2bd7af4..0b035e2 100644
+--- a/tests/unit/test_kh_convert_pages.py
++++ b/tests/unit/test_kh_convert_pages.py
+@@ -6,17 +6,18 @@ from types import SimpleNamespace as NS
+ 
+ import pytest
+ 
++from kh_convert import recovery
+ from kh_convert.worker import _document_chars, _page_numbers, _text_repair, failure
+ 
+ pytestmark = pytest.mark.unit
+ 
+ 
+ def _cell(text: str, ocr: bool) -> NS:
+-    return NS(text=text, from_ocr=ocr)
++    return NS(text=text, orig=text, from_ocr=ocr)
+ 
+ 
+ def _page(number: int, cells: list[NS], broken: bool = False) -> NS:
+-    page = NS(page_no=number, assembled=NS(elements=[NS(cluster=NS(cells=cells))]))
++    page = NS(page_no=number, assembled=NS(elements=[NS(label="text", cluster=NS(cells=cells))]))
+     page._broken_text_layer = broken
+     return page
+ 
+@@ -35,7 +36,7 @@ def test_ocr_page_numbers_start_at_one() -> None:
+ def test_replaced_page_gives_both_counts() -> None:
+     shared = _cell("alpha beta", True)  # one cell in two clusters counts once
+     page = _page(2, [shared, _cell("gamma", True), _cell("ignored", False)], broken=True)
+-    page.assembled.elements.append(NS(cluster=NS(cells=[shared])))
++    page.assembled.elements.append(NS(label="text", cluster=NS(cells=[shared])))
+     backend = NS(broken_chars={2: 40})
+     result = NS(pages=[_page(1, [_cell("fine", False)]), page], input=NS(_backend=backend, page_count=2))
+     _count, _without, ocr, replaced = _page_numbers(result, _document([1, 2], [1, 2]))
+@@ -53,6 +54,27 @@ def test_replaced_pages_are_sorted_and_survive_a_gone_backend() -> None:
+     ]
+ 
+ 
++def _placed(text: str, left: float) -> NS:
++    box = NS(l=left, t=0, r=left + 10, b=10)
++    return NS(text=f"[x] {text}", orig=text, from_ocr=True, rect=NS(to_bounding_box=lambda: box))
++
++
++def test_a_studied_page_gives_figures_by_place() -> None:
++    glyphs = [recovery.Glyph("\ufffd", (x, 0, x + 5, 10), word=n) for n, x in enumerate((0, 20, 50, 90))]
++    page = _page(1, [_placed("a", 0)], broken=True)
++    pictured = NS(cells=[_placed("b", 20)])
++    page.assembled.elements.append(NS(label="picture", cluster=pictured))
++    page.assembled.elements.append(NS(label="text", cluster=NS(cells=[_placed("c", 40)])))
++    # 20 is in a picture, so not in the output; the third cell joins words at 40 and 60, nothing at 50
++    parts = {(1, (40, 0, 50, 10)): [((40, 0, 45, 10), 1), ((60, 0, 65, 10), 1)]}
++    backend = NS(broken_chars={1: 4}, studies={1: recovery.Study(glyphs)}, parts=parts)
++    result = NS(pages=[page], input=NS(_backend=backend, page_count=1))
++    ((entry,),) = [_page_numbers(result, _document([1], [1]))[3]]
++    assert entry["chars_after"] == 3  # the joined signs are not characters the OCR read
++    figures = entry["figures"]
++    assert (figures["text"], figures["lost"], figures["pictured"], figures["lost_single"]) == (4, 3, 1, 3)
++
++
+ def _table_document(cell_texts: list[str]) -> NS:
+     table = NS(
+         text="",
+diff --git a/tests/unit/test_pdf_backend_repair.py b/tests/unit/test_pdf_backend_repair.py
+index 9e7db2d..0990489 100644
+--- a/tests/unit/test_pdf_backend_repair.py
++++ b/tests/unit/test_pdf_backend_repair.py
+@@ -31,9 +31,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
+             pass
+ 
+     stubs = {
+-        "PIL": _stub("PIL"),
++        "PIL": _stub("PIL", ImageDraw=object),
+         "PIL.Image": _stub("PIL.Image", Image=object),
+-        "pypdfium2": _stub("pypdfium2", PdfDocument=object),
++        "pypdfium2": _stub("pypdfium2", PdfDocument=object, PdfPage=object),
++        "pypdfium2.raw": _stub("pypdfium2.raw"),
+         "docling": _stub("docling"),
+         "docling.backend": _stub("docling.backend"),
+         "docling.backend.docling_parse_backend": _stub(
+@@ -45,6 +46,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
+         "docling.backend.pypdfium2_backend": _stub(
+             "docling.backend.pypdfium2_backend", PyPdfiumPageBackend=object
+         ),
++        "docling.pipeline": _stub("docling.pipeline"),
++        "docling.pipeline.standard_pdf_pipeline": _stub(
++            "docling.pipeline.standard_pdf_pipeline", StandardPdfPipeline=Base
++        ),
+         "docling.utils": _stub("docling.utils"),
+         "docling.utils.locks": _stub("docling.utils.locks", pypdfium2_lock=None),
+         "docling.utils.text_quality": _stub(
+@@ -53,7 +58,12 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
+         "docling_core": _stub("docling_core"),
+         "docling_core.types": _stub("docling_core.types"),
+         "docling_core.types.doc": _stub("docling_core.types.doc", BoundingBox=Box, CoordOrigin=object),
+-        "docling_core.types.doc.page": _stub("docling_core.types.doc.page", SegmentedPdfPage=object),
++        "docling_core.types.doc.page": _stub(
++            "docling_core.types.doc.page",
++            SegmentedPdfPage=object,
++            BoundingRectangle=object,
++            PdfTextCell=object,
++        ),
+     }
+     for name, module in stubs.items():
+         monkeypatch.setitem(sys.modules, name, module)
+@@ -184,6 +194,7 @@ def test_a_repair_that_raises_leaves_line_and_word_text_and_is_counted(
+     page = backend.PageBackend.__new__(backend.PageBackend)
+     page._owner, page.page_no, page._repaired = owner, 3, False
+     page._glyphs = lambda height: glyphs
++    page._add_signs = lambda segmented: None
+     segmented = NS(textline_cells=[line], word_cells=[word], dimension=NS(height=10))
+     monkeypatch.setattr(
+         backend.ThreadedDoclingParsePageBackend, "get_segmented_page", lambda self: segmented, raising=False
+@@ -248,3 +259,153 @@ def test_the_shape_budget_of_a_document_ends_at_max_shapes(
+     assert [doc.hyphen_shaped(drawn, glyph) for _ in range(4)] == [False] * 4
+     assert doc._shapes == 2 and doc.repairs["skipped"] == 2
+     assert doc.shapes_left() is False
++
++
++# --- signs of plan 161 ---
++
++
++class Cell(NS):
++    def model_copy(self, update: dict[str, Any] | None = None) -> Cell:
++        return Cell(**{**vars(self), **(update or {})})
++
++
++def _at(text: str, l: float, r: float, **kw: Any) -> Cell:  # noqa: E741
++    box = Box(l, 0, r, 10)
++    return Cell(text=text, orig=text, rect=NS(to_bounding_box=lambda: box), **kw)
++
++
++@pytest.fixture
++def signs(backend: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
++    monkeypatch.setattr(backend, "_cell", lambda text, box: _at(text, box[0], box[2], widget=False))
++    return backend
++
++
++def _sign(backend: Any, text: str, left: float) -> Any:
++    return backend.recovery.Sign(text, (left, 0, left + 10, 10))
++
++
++def test_buttons_inside_one_run_of_text_split_it_at_their_places(signs: Any) -> None:
++    line = _at("Smoker: Yes No", 0, 120)
++    words = [_at("Smoker:", 0, 30), _at("Yes", 45, 60), _at("No", 85, 95)]
++    lines, boxes = [line], [(0, 0, 120, 10)]
++    texts = [(signs._edges(w), w.text) for w in words]
++    found = [_sign(signs, "[x]", 33), _sign(signs, "[ ]", 73)]
++    assert all(signs._insert(lines, boxes, s, texts) for s in found)
++    assert boxes == [signs._edges(c) for c in lines]
++    assert [c.text for c in signs._join(lines, found)] == ["Smoker:", "[x] Yes", "[ ] No"]
++
++
++def test_a_button_inside_a_line_without_known_words_is_reported(signs: Any) -> None:
++    lines = [_at("Smoker: Yes", 0, 60)]
++    assert signs._insert(lines, [(0, 0, 60, 10)], _sign(signs, "[x]", 30), [((0, 0, 60, 10), "x")]) is False
++    assert [c.text for c in lines] == ["[x]", "Smoker: Yes"]
++
++
++def test_a_sign_joins_its_near_label_and_no_far_text(signs: Any) -> None:
++    after, alone = _sign(signs, "[x]", 32), _sign(signs, "[ ]", 100)
++    lines = [_at("Smoker", 0, 30), _at("Notes", 150, 180)]
++    boxes = [signs._edges(c) for c in lines]
++    for s in (after, alone):
++        signs._insert(lines, boxes, s, [])
++    assert [c.text for c in signs._join(lines, [after, alone])] == ["Smoker [x]", "[ ]", "Notes"]
++
++
++def test_the_words_around_a_sign_become_one_cell_and_keep_their_boxes(signs: Any) -> None:
++    words = [_at("Travel", 12, 40), _at("insurance", 43, 80), _at("Fee", 200, 220)]
++    cells, joined = signs._glue(words, [_sign(signs, "[ ]", 0)])
++    assert [c.text for c in cells] == ["[ ] Travel insurance", "Fee"]
++    assert cells[0].orig == "Travel insurance"  # what the OCR read
++    assert joined == {(0, 0, 80, 10): [((12, 0, 40, 10), 6), ((43, 0, 80, 10), 9)]}
++
++
++def test_a_raw_code_is_replaced_where_its_glyph_stands_and_not_in_a_word(backend: Any) -> None:
++    glyphs = backend.GlyphIndex([_glyph(backend, "T", "\u2612", 1), _glyph(backend, "T", None, 8)])
++    line, word, other = _cell("T Travel", 0, 20), _cell("T", 0, 4), _cell("Travel", 7, 20)
++    page = NS(textline_cells=[line], word_cells=[word, other])
++    assert backend._write_signs(page, glyphs) == 1  # the line counts, its words do not
++    assert (line.text, word.text, other.text) == ("\u2612 Travel", "\u2612", "Travel")
++
++
++def test_a_raw_code_whose_count_does_not_fit_stays(backend: Any) -> None:
++    glyphs = backend.GlyphIndex([_glyph(backend, "T", "\u2612", 1)])
++    line = _cell("T Travel", 0, 20)
++    assert backend._write_signs(NS(textline_cells=[line], word_cells=[]), glyphs) == 0
++    assert line.text == "T Travel"
++
++
++def test_only_the_field_text_inside_a_button_is_taken_out(backend: Any) -> None:
++    mark, value, label = _cell("v", 0, 8), _cell("Kovacs", 20, 60), _cell("a", 0, 8)
++    mark.widget, value.widget, label.widget = True, True, False
++    page = NS(textline_cells=[mark, value, label], word_cells=[mark])
++    backend._drop_fields(page, [(0, 0, 10, 10)])
++    assert page.textline_cells == [value, label] and page.word_cells == []
++
++
++def test_signs_that_did_not_get_into_the_text_hold_the_document(backend: Any) -> None:
++    import threading
++
++    doc = backend.PdfBackend.__new__(backend.PdfBackend)
++    doc._lock, doc.repairs, doc.repaired_pages = threading.Lock(), {"skipped": 0, "unplaced": 0}, set()
++    page = backend.PageBackend.__new__(backend.PageBackend)
++    page._owner, page.page_no, page._repaired = doc, 7, False
++    page._repair = lambda segmented: None
++
++    def broken(segmented: Any) -> None:
++        raise RuntimeError("injected")
++
++    page._add_signs = broken
++    base = backend.ThreadedDoclingParsePageBackend
++    base.get_segmented_page = lambda self: NS()
++    page.get_segmented_page()
++    assert doc.repairs["unplaced"] == 1 and doc.repaired_pages == {7}
++
++
++def test_only_the_ocr_gets_the_picture_with_form_fields(backend: Any) -> None:
++    page = backend.PageBackend.__new__(backend.PageBackend)
++    page._drawn, page._white = NS(get_page_image=lambda scale, box: NS(convert=lambda mode: "fields")), []
++    page._without_fields = lambda scale: "no fields"
++    assert page.get_page_image(2.0) == "no fields"
++    assert page.get_page_image(backend.OCR_SCALE, NS(l=0, t=0)) == "fields"
++
++
++def test_a_sign_read_over_by_a_word_holds_the_document(signs: Any) -> None:
++    counted: dict[str, int] = {}
++
++    def count(kind: str, number: int, page: int | None) -> None:
++        counted[kind] = counted.get(kind, 0) + number
++
++    study = signs.recovery.Study(
++        [signs.recovery.Glyph("Y", (40, 1, 46, 8))], [signs.recovery.Sign("[x]", (10, 0, 18, 8))]
++    )
++    page = signs.PageBackend.__new__(signs.PageBackend)
++    page._owner, page.page_no, page._drawn = NS(studies={3: study}, parts={}, count=count), 3, True
++    word = _at("Yes", 0, 60)
++    word.from_ocr = True
++    page.add_ocr_signs(NS(textline_cells=[word], word_cells=[], has_lines=True, has_words=False))
++    assert counted["unplaced"] == 1
++
++
++def test_a_state_is_written_only_when_the_appearance_and_pdfium_agree(signs: Any) -> None:
++    def widget(left: float, state: str | None, flags: int = 0) -> NS:
++        box = Box(left, 0, left + 8, 8)
++        rect = NS(to_top_left_origin=lambda height: NS(to_bounding_box=lambda: box))
++        return NS(
++            widget_field_type="/Btn", widget_field_flags=flags, widget_appearance_state=state, rect=rect
++        )
++
++    lost: list[int] = []
++    page = signs.PageBackend.__new__(signs.PageBackend)
++    page.page_no = 1
++    # PDFium shows nothing at 20, the file hides the field at 40, and the button at 60 has no state
++    shown = [((0, 0, 8, 8), False, True), ((20, 0, 28, 8), False, False), ((40, 0, 48, 8), True, True)]
++    page._owner = NS(widgets=lambda n: shown, lost_signs=lambda number, n: lost.append(number))
++    widgets = [widget(0, "/Yes"), widget(20, "/Yex"), widget(40, "/Yes"), widget(60, None)]
++    found, boxes = page._buttons(NS(dimension=NS(height=100), widgets=widgets))
++    assert [(s.text, s.box[0]) for s in found] == [("[x]", 0)]
++    assert lost == [2] and (40, 0, 48, 8) in boxes  # the hidden field's own text is taken out too
++
++
++def test_a_hidden_field_on_a_visible_one_takes_no_text_away(backend: Any) -> None:
++    visible, above, apart = (0, 0, 40, 10), (1, 0, 39, 10), (100, 0, 140, 10)
++    widgets = [(visible, False, False), (above, True, False), (apart, True, False)]
++    assert backend._hidden_places(widgets) == ([apart], 1)
+diff --git a/tests/unit/test_processing_contract.py b/tests/unit/test_processing_contract.py
+index 4beec3e..23a6f5c 100644
+--- a/tests/unit/test_processing_contract.py
++++ b/tests/unit/test_processing_contract.py
+@@ -7,6 +7,7 @@ import pytest
+ from pydantic import ValidationError
+ 
+ from knowledge_hub.processing.contract import ConvertResponse
++from tests.support.fake_converter import FORM_PAGE
+ 
+ FIXTURE = Path(__file__).parent.parent / "fixtures" / "convert" / "response-v1.json"
+ 
+@@ -114,6 +115,20 @@ def test_replaced_pages_are_bounded():
+         ConvertPages(count=1, without_text=[], ocr=[], ocr_replaced=rows)
+ 
+ 
++def test_recovery_figures_are_optional_and_strict():
++    data = _load()
++    page = {"page": 1, "chars_before": 9, "chars_after": 9}
++    data["pages"]["ocr_replaced"] = [page]
++    assert ConvertResponse.model_validate(data).pages.ocr_replaced[0].figures is None
++    figures = dict(FORM_PAGE)
++    data["pages"]["ocr_replaced"] = [{**page, "figures": figures}]
++    assert ConvertResponse.model_validate(data).pages.ocr_replaced[0].figures.fill == 270
++    for bad in ({**figures, "sample": "text"}, {**figures, "lost": -1}, {"text": 1}):
++        data["pages"]["ocr_replaced"] = [{**page, "figures": bad}]
++        with pytest.raises(ValidationError):
++            ConvertResponse.model_validate(data)
++
++
+ def test_text_repair_is_optional_and_strict():
+     data = _load()
+     assert "text_repair" not in data and "document_replacement_chars" not in data["stats"]
+diff --git a/tests/unit/test_processing_quality.py b/tests/unit/test_processing_quality.py
+index fcb087d..a18d9d2 100644
+--- a/tests/unit/test_processing_quality.py
++++ b/tests/unit/test_processing_quality.py
+@@ -253,7 +253,8 @@ def test_a_recovered_page_passes_with_the_mark():
+     q = assess(Resp(pages=_replaced((3, 100, 98))), PDF)
+     assert (q.state, q.reasons) == ("passed", ["text_recovered"])
+     assert q.metrics["text_recovery"] == {
+-        "method": "page_ocr", "pages": [3], "page_count": 1, "incomplete_pages": [], "outcome": "recovered"}
++        "method": "page_ocr", "pages": [3], "page_count": 1, "incomplete_pages": [], "outcome": "recovered",
++        "by_page": [{"page": 3, "chars_before": 100, "chars_after": 98, "reasons": []}]}
+ 
+ 
+ def test_seventy_of_a_hundred_characters_is_complete():
+@@ -297,6 +298,68 @@ def test_the_record_lists_at_most_twenty_pages():
+     assert recovery["page_count"] == 30 and len(recovery["pages"]) == 20 == len(recovery["incomplete_pages"])
+ 
+ 
++# --- figures by place (plan 161, 3.2) ---
++
++FIGURES = dict(
++    text=100, lost=0, words=20, lost_words=0, lost_single=0, fill=0, field=0, field_lost=0, field_hidden=0,
++    pictured=0, signs=0, signs_unknown=0,
++)  # fmt: skip
++
++
++def _studied(before=100, after=100, **figures):
++    entry = {"page": 1, "chars_before": before, "chars_after": after, "figures": {**FIGURES, **figures}}
++    return assess(Resp(pages=Pages(ocr_replaced=[entry])), PDF)
++
++
++@pytest.mark.parametrize(
++    ("before", "after", "figures"),
++    [
++        (1395, 495, dict(text=495, fill=900)),  # underscores to write on: 35 of 100 characters, all text read
++        (100, 100, dict(text=200)),  # fake bold draws every character twice
++        (100, 99, dict(words=100, lost=1, lost_single=1)),  # one sign in a hundred words
++        (225, 100, dict(field_hidden=125)),  # a field the file does not show
++        (100, 100, dict(pictured=1)),
++    ],
++)
++def test_harmless_differences_do_not_hold_a_page(before, after, figures):
++    q = _studied(before, after, **figures)
++    assert (q.state, q.reasons) == ("passed", ["text_recovered"])
++    assert q.metrics["text_recovery"]["by_page"][0]["reasons"] == []
++
++
++@pytest.mark.parametrize(
++    ("before", "after", "figures", "reason"),
++    [
++        (100, 95, dict(lost=5, lost_words=1), "words_lost"),  # the totals alone would pass it
++        (100, 98, dict(text=1000, lost=2, lost_single=2, words=100), "words_lost"),
++        (1000, 900, dict(text=1000, lost=100, words=200), "words_lost"),  # one character of every second word
++        (434, 434, dict(text=434, field=125, lost=1, field_lost=1), "field_lost"),
++        (100, 100, dict(signs_unknown=1), "signs_unknown"),
++        (100, 100, dict(pictured=2), "text_in_picture"),
++        (100, 69, {}, "few_characters"),
++        (100, 0, {}, "nothing_read"),
++        (0, 100, {}, "layer_unknown"),
++    ],
++)
++def test_a_real_loss_holds_a_page_and_names_its_reason(before, after, figures, reason):
++    q = _studied(before, after, **figures)
++    assert (q.state, q.reasons) == ("degraded", ["recovery_incomplete"])
++    assert q.metrics["text_recovery"]["incomplete_pages"] == [1]
++    assert reason in q.metrics["text_recovery"]["by_page"][0]["reasons"]
++
++
++def test_the_record_of_a_long_document_shows_the_incomplete_page():
++    q = assess(Resp(pages=_replaced(*[(n, 100, 100 if n < 30 else 0) for n in range(1, 31)])), PDF)
++    by_page = q.metrics["text_recovery"]["by_page"]
++    assert len(by_page) == 20 and by_page[0]["page"] == 30 and by_page[0]["reasons"] == ["nothing_read"]
++
++
++def test_a_button_without_a_place_holds_the_rendition():
++    q = assess(Resp(text_repair=Repair(buttons=3, unplaced=1, pages=[1])), PDF)
++    assert (q.state, q.reasons) == ("degraded", ["signs_unplaced"])
++    assert assess(Resp(text_repair=Repair(buttons=3)), PDF).reasons == []
++
++
+ # --- repaired text and the converter's own figures (plan 144, 3.7) ---
+ 
+ 
+@@ -307,6 +370,8 @@ class Repair:
+     soft_hyphens: int = 0
+     skipped: int = 0
+     failures: int = 0
++    buttons: int = 0
++    unplaced: int = 0
+     pages: list = field(default_factory=list)
+ 
+ 
+@@ -315,6 +380,7 @@ def test_text_repaired_leaves_passed_as_passed():
+     assert (q.state, q.reasons) == ("passed", ["text_repaired"])
+     assert q.metrics["text_repair"] == {
+         "symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0,
++        "buttons": 0, "unplaced": 0,
+         "pages": [1], "page_count": 1,
+     }
+ 
+diff --git a/tests/unit/test_recovery.py b/tests/unit/test_recovery.py
+new file mode 100644
+index 0000000..183d18f
+--- /dev/null
++++ b/tests/unit/test_recovery.py
+@@ -0,0 +1,173 @@
++"""What the OCR read of a page, compared by place (plan 161, 3.2)."""
++
++from __future__ import annotations
++
++import pytest
++
++from kh_convert import recovery
++from kh_convert.recovery import FILL, HIDDEN, SIGN, TEXT, Glyph, Sign, Study
++
++pytestmark = pytest.mark.unit
++
++LOST = "\ufffd"
++
++
++def _line(text: str, left: float = 0, top: float = 0, **kw: object) -> list[Glyph]:
++    """Glyphs 5 wide and 10 high, with a hole for each blank."""
++    return [
++        Glyph(ch, (left + 5 * i, top, left + 5 * i + 5, top + 10), **kw)  # type: ignore[arg-type]
++        for i, ch in enumerate(text)
++        if ch != " "
++    ]
++
++
++def _study(glyphs: list[Glyph], signs: list[Sign] | None = None) -> Study:
++    recovery.number_words(glyphs)
++    return Study(glyphs, signs or [])
++
++
++def test_a_leader_is_cut_from_the_letters_that_a_damaged_map_makes_equal() -> None:
++    glyphs = _line(LOST * 10)
++    recovery.mark_fill(glyphs, lambda box: box[0] >= 15)  # three letters, then seven dots
++    assert [g.kind for g in glyphs] == [TEXT] * 3 + [FILL] * 7
++
++
++@pytest.mark.parametrize(
++    "glyphs",
++    [
++        _line("..."),  # an ellipsis
++        _line("-1-2-3"),  # flat signs that are not side by side
++        _line("-----", field=True),  # a value of a form
++    ],
++)
++def test_short_mixed_and_field_runs_are_no_fill(glyphs: list[Glyph]) -> None:
++    recovery.mark_fill(glyphs, lambda box: True)
++    assert {g.kind for g in glyphs} == {TEXT}
++
++
++def test_the_picture_is_asked_only_for_long_runs() -> None:
++    asked = []
++    recovery.mark_fill(_line("abc aa bbbb"), lambda box: bool(asked.append(box)))
++    assert len(asked) == 4
++
++
++def test_words_and_losses_are_counted_by_place() -> None:
++    figures = recovery.coverage(_study(_line("abc de f gh")), [(0, 0, 15, 10), (50, 0, 55, 10)])
++    assert figures["text"] == 8 and figures["words"] == 4
++    # "de" is lost, "f" is a lost single character, "gh" lost one of two
++    assert (figures["lost"], figures["lost_words"], figures["lost_single"]) == (4, 1, 1)
++
++
++def test_half_a_number_is_a_lost_word() -> None:
++    figures = recovery.coverage(_study(_line("1250000")), [(0, 0, 20, 10)])
++    assert figures["lost_words"] == 1
++
++
++def test_fill_signs_and_hidden_fields_are_not_asked_of_the_ocr() -> None:
++    glyphs = [
++        *_line("ab"),
++        *_line("....", 20, kind=FILL),
++        *_line("x", 50, kind=SIGN),
++        *_line("77", 60, kind=HIDDEN, field=True),
++        *_line("?", 80, symbol=True),
++    ]
++    figures = recovery.coverage(_study(glyphs, [Sign("\u2612", (50, 0, 55, 10))]), [(0, 0, 10, 10)])
++    assert set(figures) == set(recovery.FIGURES)
++    assert {k: v for k, v in figures.items() if v} == {
++        "text": 2, "words": 1, "fill": 4, "signs": 1, "field_hidden": 2, "signs_unknown": 1}  # fmt: skip
++
++
++def test_text_in_a_picture_is_apart_and_a_field_there_is_lost() -> None:
++    glyphs = [*_line("ab"), *_line("cd", 100, field=True)]
++    figures = recovery.coverage(_study(glyphs), [], [(0, 0, 10, 10), (100, 0, 110, 10)])
++    assert (figures["pictured"], figures["lost"], figures["field_lost"]) == (4, 4, 2)
++
++
++@pytest.mark.parametrize(
++    ("kind", "flags", "state", "sign"),
++    [
++        ("/Btn", 0, "/Yes", "[x]"),
++        ("/Btn", 1 << 15, "/choice2", "[x]"),
++        ("/Btn", 0, "/Off", "[ ]"),
++        ("/Btn", 0, None, None),  # the file does not say
++        ("/Btn", 1 << 16, "/Off", None),  # a push button
++        ("/Tx", 0, "/Yes", None),
++    ],
++)
++def test_button_signs(kind: str, flags: int, state: str | None, sign: str | None) -> None:
++    assert recovery.button_sign(kind, flags, state) == sign
++
++
++def test_raw_codes_need_the_winansi_encoding() -> None:
++    assert recovery.raw_code("\u00a3", "/WinAnsiEncoding") and recovery.raw_code("T", "/WinAnsiEncoding")
++    for text, encoding in (("T", "/Identity-H"), ("\u2612", "/WinAnsiEncoding"), ("Tx", "/WinAnsiEncoding")):
++        assert not recovery.raw_code(text, encoding)
++
++
++BOXES = [(0, 0, 30, 10), (50, 0, 80, 10), (0, 20, 80, 30)]
++
++
++@pytest.mark.parametrize(
++    ("box", "spot"),
++    [
++        ((35, 0, 45, 10), (1, False)),  # before the text to its right
++        ((85, 0, 95, 10), (2, False)),  # after the last text of the line
++        ((40, 20, 50, 30), (2, True)),  # inside a line
++        ((0, 40, 10, 50), (3, False)),  # below everything
++        ((0, 12, 10, 18), (2, False)),  # between two lines
++    ],
++)
++def test_the_spot_of_a_sign(box: recovery.Box, spot: tuple[int, bool]) -> None:
++    assert recovery.spot(BOXES, box) == spot
++
++
++def test_a_chain_takes_the_words_of_the_label_and_no_far_column() -> None:
++    words = [(0, 0, 30, 10), (33, 0, 60, 10), (100, 0, 130, 10), (75, 20, 90, 30)]
++    signs = [(62, 0, 72, 10)]
++    # the third word is 28 points away, the fourth on another line
++    assert recovery.chains([*words, *signs], 4) == [[0, 1, 4]]
++
++
++def test_two_signs_of_one_line_make_one_chain_in_reading_order() -> None:
++    boxes = [(12, 0, 30, 10), (50, 0, 62, 10), (0, 0, 10, 10), (38, 0, 48, 10)]
++    assert recovery.chains(boxes, 2) == [[2, 0, 3, 1]]
++
++
++def test_noise_touches_a_sign_and_holds_no_text() -> None:
++    study = _study(_line("ab", 20), [Sign("[x]", (0, 0, 10, 10))])
++    read = [(1, -1.4, 8, -1.0), (8, 0, 30, 10), (40, 0, 50, 10)]
++    assert recovery.noise(study, read) == {(1, -1.4, 8, -1.0)}
++
++
++def test_a_filled_field_without_glyphs_is_lost_when_nothing_was_read_in_it() -> None:
++    study = Study([], values=[(100, 0, 200, 14), (100, 30, 200, 44)])
++    figures = recovery.coverage(study, [(102, 2, 140, 12)])
++    assert (figures["field"], figures["field_lost"]) == (0, 1)
++
++
++def test_a_lost_minus_beside_read_digits_counts() -> None:
++    glyphs = _line("-500", field=True)
++    recovery.mark_flat(glyphs, lambda box: box[0] == 0)
++    assert recovery.coverage(_study(glyphs), [(5.0, 0, 20, 10)])["field_lost"] == 1
++    colon = _line("Ab:")  # a tight OCR box that dropped a mark that is not flat
++    assert recovery.coverage(_study(colon), [(0, 0, 11, 10)])["lost"] == 0
++
++
++def test_a_box_that_returned_far_less_than_it_covers_covers_nothing() -> None:
++    box = (0, 0, 100, 10)
++    study = _study(_line("abcde fghij"))
++    assert recovery.coverage(study, [box], chars={box: 1})["lost"] == 10
++    assert recovery.coverage(study, [box], chars={box: 5})["lost"] == 0
++
++
++def test_what_a_value_leaves_of_a_rule_is_neither_text_nor_painted() -> None:
++    glyphs = _line("_" * 10)
++    recovery.mark_fill(glyphs, lambda box: not 10 <= box[0] < 20)  # the value's ink covers two
++    assert [g.kind for g in glyphs] == ["rest"] * 2 + [TEXT] * 2 + [FILL] * 6
++
++
++def test_a_box_over_more_field_characters_than_it_returned_lost_the_rest() -> None:
++    study = _study(_line("-500", field=True))
++    box = (0, 0, 20, 10)
++    assert recovery.coverage(study, [box], chars={box: 3})["field_lost"] == 1
++    assert recovery.coverage(study, [box], chars={box: 4})["field_lost"] == 0
+diff --git a/tests/unit/test_selftest_pdf.py b/tests/unit/test_selftest_pdf.py
+index c45315b..0e517a2 100644
+--- a/tests/unit/test_selftest_pdf.py
++++ b/tests/unit/test_selftest_pdf.py
+@@ -17,9 +17,18 @@ BROKEN = ROOT / "src" / "kh_convert" / "selftest-broken.pdf"
+ SYMBOLS_SCRIPT = ROOT / "scripts" / "make_symbols_pdf.py"
+ SYMBOLS = ROOT / "src" / "kh_convert" / "selftest-symbols.pdf"
+ 
++FORM_SCRIPT = ROOT / "scripts" / "make_form_pdf.py"
++FORM = ROOT / "src" / "kh_convert" / "selftest-form.pdf"
++
+ pytestmark = pytest.mark.unit
+ 
+ 
++def test_committed_form_pdf_equals_a_fresh_run(tmp_path: Path) -> None:
++    fresh = tmp_path / "fresh.pdf"
++    subprocess.run([sys.executable, str(FORM_SCRIPT), str(fresh)], check=True)
++    assert FORM.read_bytes() == fresh.read_bytes()
++
++
+ def test_committed_pdf_equals_a_fresh_run(tmp_path: Path) -> None:
+     fresh = tmp_path / "fresh.pdf"
+     subprocess.run([sys.executable, str(SCRIPT), str(fresh)], check=True)
+diff --git a/web/src/reader/components/reasons.test.ts b/web/src/reader/components/reasons.test.ts
+index 883dd39..058f6e8 100644
+--- a/web/src/reader/components/reasons.test.ts
++++ b/web/src/reader/components/reasons.test.ts
+@@ -9,6 +9,7 @@ describe("reasonText", () => {
+     ["text_recovered", "some pages were read by OCR because their text could not be read"],
+     ["text_repaired", "some symbols or hyphens were restored from the font or the drawn page"],
+     ["recovery_incomplete", "some pages read by OCR are missing text; compare them with the original"],
++    ["signs_unplaced", "some checkboxes of the form could not be placed beside their text"],
+     ["table_unclear", "some tables have column headings or checkboxes that are not confirmed; compare them with the original"],
+     ["not_checked", "this text is older than the check for unreadable text"],
+   ])("%s has its text", (code, start) => {
+diff --git a/web/src/reader/components/reasons.ts b/web/src/reader/components/reasons.ts
+index 07b992a..fbec098 100644
+--- a/web/src/reader/components/reasons.ts
++++ b/web/src/reader/components/reasons.ts
+@@ -26,6 +26,8 @@ const REASONS: Record<string, string> = {
+     "some symbols or hyphens were restored from the font or the drawn page; compare amounts and names with the original",
+   recovery_incomplete:
+     "some pages read by OCR are missing text; compare them with the original",
++  signs_unplaced:
++    "some checkboxes of the form could not be placed beside their text; compare them with the original",
+   not_checked:
+     "this text is older than the check for unreadable text; an administrator must reprocess the document",
+ };
