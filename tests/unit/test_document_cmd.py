@@ -74,6 +74,11 @@ def test_ids_keep_their_order_and_count_once():
         lifecycle.parse_id(a.upper())
 
 
+def test_parse_id_refuses_a_trailing_newline():
+    with pytest.raises(lifecycle.BadDocumentId):
+        lifecycle.parse_id(f"doc:{uuid.UUID(int=1)}\n")
+
+
 def item(**kw):
     base = {
         "id": DOC, "state": "published", "audience": "all", "published_revision": 1, "latest_revision": 1,
