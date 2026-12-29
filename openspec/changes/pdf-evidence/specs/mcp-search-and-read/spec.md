@@ -11,9 +11,13 @@ A search hit, a section read and a whole read of a processed document SHALL carr
 - **WHEN** the active extraction was made without the form check
 - **THEN** `form_uncertain` is null
 
-### Requirement: Doubt survives retrieval
-A sign that qualifies a value SHALL stand before it, and every search snippet, section read, cut body and piece of a split table that holds the value SHALL keep the sign or the note, or carry the flag as true.
+### Requirement: Doubt stays with its value through retrieval
+Every search snippet, section read, whole read, cut body and piece of a split text or table SHALL show a doubtful numerical value or selection state only together with its own qualifier, or not at all. A generic flag or note of the document or table alone SHALL NOT satisfy this.
 
 #### Scenario: Long cell and small pieces
-- **WHEN** a marked value stands in a long cell of a table split into pieces
-- **THEN** each snippet and piece that shows the value shows its sign
+- **WHEN** a doubtful value stands in a long cell of a table split into pieces
+- **THEN** each snippet and piece shows the value inside its whole qualifier or leaves both out
+
+#### Scenario: Cut at any place
+- **WHEN** a snippet or body limit falls inside the qualified value
+- **THEN** neither a part of the value nor the value without its qualifier is returned

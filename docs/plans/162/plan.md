@@ -111,7 +111,7 @@ class Edits:                     # every field has an empty default
 def merge(parts: Iterable[Edits]) -> Edits   # a ref taken twice raises ValueError
 ```
 
-`layout.py` also holds `strip_notes(text) -> str` (the text without these notes and signs; a value inside a sign stays) and the note texts, once. A sign stands before what it qualifies, so a cut never removes it and keeps the value. `tables.pack` and `by_lines` never cut inside `[...]` of a sign.
+`layout.py` also holds `strip_notes(text) -> str` (the text without these notes and signs; a value inside a sign stays) and the note texts, once. How signs survive cuts is section 3.2a.
 
 | Name | Text |
 |---|---|
@@ -126,7 +126,9 @@ def merge(parts: Iterable[Edits]) -> Edits   # a ref taken twice raises ValueErr
 | `NOTE_PAGE` | `[A part of page {page} could not be read]` |
 | `NOTE_FORM` | `[Some options or labels of this form are not confirmed; compare them with the original]` |
 | `NOTE_UNCHECKED` | `[Numbers of this table were not checked by a second reading]` |
-| `ROW_DOUBT` | `[row not confirmed]` (inside a cell, before the value) |
+| `ROW_DOUBT` | `[row not confirmed: {v}]` (holds the value) |
+| `BINDING_DOUBT` | `[binding not confirmed: {v}]` (holds the value; its group, table or label is in doubt) |
+| `UNCHECKED` | `[not checked: {v}]` (holds the value; a limit stopped the second reading) |
 | `VALUE_DOUBT` | `[not confirmed: {a} or {b}]` (instead of the value; one reading: `[not confirmed: {a}]`) |
 | `NOT_READ` | `[not read]` (inside a cell, alone) |
 
@@ -149,6 +151,16 @@ table.data, table.prov = first_piece, [first_prov]     # prov boxes: the outer b
 An overlay of texts beside an unchanged document was the alternative. It needs changes in the chunker, the marks and the Markdown writer, which today read one table for each item; the copy needs none.
 
 `tables.View` gets `notes: list[str]` (default empty): `note` appends them after its own, and `uncertain` is true when there is one. The chunker already repeats `View.note` in every piece.
+
+### 3.2a Qualified units: a doubt never leaves its value
+
+A doubtful numerical value or selection state is written as one **unit** that holds its own qualifier. A document or table flag never stands in for it.
+
+- A value is doubtful when a reading is in doubt or was not made, or when its row, group, table or label is in doubt. It is written as `VALUE_DOUBT`, `UNCHECKED`, `ROW_DOUBT` or `BINDING_DOUBT`. A value of at most 40 characters is wrapped whole; in a longer text each number is wrapped by itself.
+- A selection state that is unclear, or whose option is in doubt, is written `[unclear mark]` and states no `[x]` or `[ ]`. This says nothing about the evidence of #161, which stays as read; the state is not asserted beside a text it may not belong to.
+- `NOTE_JOINED` wraps every number of the table, `NOTE_GROUPS` every number of the rows of a doubted group, `NOTE_FORM` every value and state whose pairing is in doubt. `readings.check` also reads the numbers of the lines that `lost_text` and the pattern areas add. A line stored as printed asserts no binding beyond the line.
+- **Every cut keeps a unit whole or leaves it out whole**, with `…`; never a part of it, never the value alone. The cutters are: `tables.pack`, `_split`, `_fitted`, `by_lines` and `_within`; the converter's split of prose (`RowChunker._split_using_plain_text` uses `by_lines` when the text holds a unit); `snippet` (the first 400 characters, `_cut` and the table snippet); `tools/docs.py:_cut` (the body limit). Processed text is indexed from the converter's chunks, so the hub's own Markdown chunker does not cut it.
+- The hub matches units with one pattern in `search/units.py`, the converter with the constants of `layout.py`; a test compares the two lists.
 
 ### 3.3 Patterned backgrounds: `src/kh_convert/shading.py` (new; numpy, scipy, Tesseract, all in the image)
 
@@ -211,8 +223,8 @@ Every cell is read through `strip_notes`, so a sign never changes what a value i
 
 1. **Separate.** Row `r` is a candidate when it is not the first or last row, every cell of it holds text of `tables.kind` "text", no cell spans, and at least one column whose cells above are "number", "date" or "year" (all filled ones, one is enough) is broken by it. A **second sign** is one of: a blank band of 2 points or more between two horizontal ruled lines above the row; vertical ruled lines at other places above than below (difference over 3 points); in two columns or more, another kind below than above, where both kinds are non-empty and each comes from two filled cells or more. Vertical lines are at other places only when each side has a line the other has not. Two signs: pieces `[0, r)` and `[r, n)`, `heading=True` on the row `r`. One sign: `NOTE_JOINED`. The blank band or the moved lines alone, below the heading rows and without a candidate row, also give `NOTE_JOINED`. On the recorded grids the first sign alone found every fused pair and nothing in the positive controls, but only with the rule on spanning cells; without it, group rows were found.
 2. **Vertical labels.** The first column holds a `vertical` word, or on a scan a strip of at most 30 points between two vertical ruled lines whose cells span rows. The groups are the horizontal ruled lines that cross that strip. The label is the words inside a group's part of the strip that are vertical, joined in reading direction with any other word there, or `read_vertical` with confidence 80 or more. The label is removed from the cell it was glued to and written as one spanning cell over the rows whose middle lies in the group; when the label has no column of its own, a first column is added with an empty heading, and a cell that spanned the full width is widened to stay a group row. No ruled lines, or a label below 80: the text stays, OCR noise in the strip becomes `[not read]`, and the table gets `NOTE_GROUPS`.
-3. **Values in the wrong row.** For each value cell (not in the first column, no row span) compare its box with the lines of the row labels (words of the first column that is not a group column of step 2, by their vertical extent). It is **shifted** when it overlaps the lines of its own row by less than 20% of its height and those of exactly one other row by 60% or more. Move it when all of these hold: its words are not OCR, a horizontal ruled line that crosses both the label column and the value's column lies between its middle and the lines of its own row, another such line bounds the target row on its far side, and the target cell is empty. A value inside the same band of ruled lines as its own row label is never shifted. Outside such a band, a value that overlaps another row's label lines more than its own, without meeting the rule above, gets `ROW_DOUBT`. Otherwise put `[row not confirmed]` before it and `NOTE_ROWS` on the table.
-4. **Joined rows.** A label cell with two lines or more, of which exactly one is level with the value beside it, while the distance between its lines is not smaller than the smallest distance between neighbouring rows of one line, less 1 point: put `[row not confirmed]` before its values and `NOTE_ROWS` on the table. Rows are never cut apart here: a wrapped name and two names look the same.
+3. **Values in the wrong row.** For each value cell (not in the first column, no row span) compare its box with the lines of the row labels (words of the first column that is not a group column of step 2, by their vertical extent). It is **shifted** when it overlaps the lines of its own row by less than 20% of its height and those of exactly one other row by 60% or more. Move it when all of these hold: its words are not OCR, a horizontal ruled line that crosses both the label column and the value's column lies between its middle and the lines of its own row, another such line bounds the target row on its far side, and the target cell is empty. A value inside the same band of ruled lines as its own row label is never shifted. Outside such a band, a value that overlaps another row's label lines more than its own, without meeting the rule above, gets `ROW_DOUBT`. Otherwise store it as `ROW_DOUBT` and put `NOTE_ROWS` on the table.
+4. **Joined rows.** A label cell with two lines or more, of which exactly one is level with the value beside it, while the distance between its lines is not smaller than the smallest distance between neighbouring rows of one line, less 1 point: store its values as `ROW_DOUBT` and put `NOTE_ROWS` on the table. Rows are never cut apart here: a wrapped name and two names look the same.
 4a. Steps 3 and 4 read their row labels from the same column.
 5. **Cells and words.** An empty cell in which `ink` is over 2% inside the box of its row and column, shrunk by 2 points, and which holds no control, becomes `[not read]`, with `NOTE_LOST`. A word of the page that is inside the table's box and in no cell gives `NOTE_LOST` (its text goes to 3.5). A `limited` page without a table gets `NOTE_PAGE`. A table that holds or covers a `shaded` word gets `NOTE_SHADED`, one that covers an `unread` area or stands on a `limited` page gets `NOTE_LOST`.
 
@@ -272,8 +284,8 @@ form_uncertain: bool | None = None
 - Reasons `form_unclear` (`controls_unclear + controls_unplaced + pairs_unclear > 0`; a doubtful paired or field value counts in `pairs_unclear`) and `table_unclear` (`tables.unclear > 0` or `lost_areas > 0`) are marks. The whole read is `table_uncertain: true` with `table_unclear` even without `metrics.table_structure`. The converter sets `table_uncertain: true` on the chunks of `table_like` text and of every table with a note or sign. `View.uncertain` is true for a note and for a cell with a sign.
 - The rules of #154 for tables without confirmed headings are unchanged.
 - `form_uncertain` goes the way of `table_uncertain`: normalisation, chunk locator, search row, hit, section read, whole read (`layout_check` in the metrics and at least one of `controls`, `controls_unclear`, `paired`, `pairs_unclear` above 0; true with the reason `form_unclear`), REST models, web. A field of its own, because `table_uncertain: null` means "no table".
-- MCP instructions, added after the sentence on `table_uncertain`: `When form_uncertain is true, the state of an option or the value of a label in that text is not confirmed: never say that an option was or was not chosen on that basis. In a text, [unclear mark], [row not confirmed], [not read] and [not confirmed: ...] stand beside the value they qualify; never state such a value as a fact.`
-- Snippet: up to 8 notes are kept, not 4, and `_cut` keeps a leading sign of a cell as it keeps `[group] `. Cut bodies keep their flags, and every piece of a split table or area repeats its notes. A prose hit that holds `NOTE_AREA` gives that note and the lines that match the query; the chunker repeats the note in every piece of an area, and `ROOM` is 160 tokens. `NOTES` gets the first words of each new table note (`[Some text of this table`, `[Some rows of this table`, `[This may be two tables`, `[The group labels`, `[Numbers of this table`). A prose hit whose chunk holds `NOTE_FORM` past character 400 starts with that note, then the first 400 characters.
+- MCP instructions, added after the sentence on `table_uncertain`: `When form_uncertain is true, the state of an option or the value of a label in that text is not confirmed: never say that an option was or was not chosen on that basis. In a text, [unclear mark], a value inside [not confirmed: ...], [row not confirmed: ...], [binding not confirmed: ...] or [not checked: ...] is in doubt: never state it as a fact, and name the doubt when you quote it. [unclear mark] and [not read] mean that the state or value is not known.`
+- Snippet: up to 8 notes are kept, not 4, and every cut follows section 3.2a. Cut bodies keep their flags, and every piece of a split table or area repeats its notes. A prose hit that holds `NOTE_AREA` gives that note and the lines that match the query; the chunker repeats the note in every piece of an area, and `ROOM` is 160 tokens. `NOTES` gets the first words of each new table note (`[Some text of this table`, `[Some rows of this table`, `[This may be two tables`, `[The group labels`, `[Numbers of this table`). A prose hit whose chunk holds `NOTE_FORM` past character 400 starts with that note, then the first 400 characters.
 
 ### 3.9 The worker
 
@@ -310,7 +322,10 @@ One new file, `selftest-layout.pdf`, from `scripts/make_layout_pdf.py` (standard
 `src/kh_convert/layout_expected.py` holds the truth as cells, options and pairs in page order, and `layout_report(result, scanned) -> Report(wrong, unresolved, diagnostics)`. Text is compared exactly, spaces aside. No character stands for another: `7%` is not `79`, `B001` is not `Boo1`.
 
 - `wrong`: a value in another place without a sign or note, a value that is not in the truth stated plainly, a definite option state that is wrong, or a note on pages 17 to 20 or on page 7 as text. It must be empty.
-- `unresolved`: every truth value that is not stored exactly and plainly, though the text says so. These are failures of extraction, not passes. `EXPECTED_UNRESOLVED` names each by page, mode and cell. The self-test fails when the set differs. Text mode has no other. Both modes may name the two joined rows of page 8, which are never cut apart. A scan may also name pages 3 and 6 (unreadable by design), the values behind the patterns of pages 1, 2 and 4, and single numeric cells stored as `VALUE_DOUBT` on any page. p10 writes the entries; the truth itself stays as p4 wrote it. Each entry is printed with its stored text and counted in the report.
+- `unresolved`: every truth value that is not stored exactly and plainly, though the text says so. These are failures of extraction, not passes. `EXPECTED_UNRESOLVED` names each by page, mode and cell. The self-test fails when the set differs. Text mode has no other. Both modes may name the two joined rows of page 8, which are never cut apart. A scan may also name pages 3 and 6 (unreadable by design), the values behind the patterns of pages 1, 2 and 4, and single numeric cells stored as a unit on the other pages except 17 to 19.
+- **Positive controls (pages 17, 18 and 19).** As text every heading, cell, dash and code is exact and plain: no unit, no sign, no note, and no entry in any list. As a scan an explicitly marked failure is listed apart, in `SCAN_CONTROL_FAILURES`, by page and cell; it is counted as a failure and never as exact. An unmarked difference is `wrong`.
+- The report gives `exact`, `unresolved`, `control_failures` and `wrong` as separate counts. A marked value is never in `exact`.
+- **The lists do not grow by themselves.** p10 writes each entry once with its stored text, and reports each in its phase report and in the pull request. p4's test rejects an entry outside the places above, and p11 pins the lists as literals. A later new entry stops the phase (status=blocked) until the owner approves it. The truth stays as p4 wrote it.
 - `diagnostics`: OCR readings that differ, for the report only.
 
 No expectation of the self-tests of #154 or #161 is changed.
@@ -398,8 +413,10 @@ Its overlay of texts was not taken; the copy does the same with fewer changes (3
 | Marked is unresolved; the gate needs `pass` | 3.10, ma1 |
 | Exact and adversarial fixtures for the subtotal | p7, p10 |
 | Punctuation, percentages, signs and disagreeing readings | 3.3a, p6 |
-| Uncertainty through index, snippet, section and cuts | 3.2, 3.8, p2, p5, p11 |
+| Uncertainty through index, snippet, section and cuts | 3.2a, p2, p5, p10, p11 |
 | Rollback restores the pre-upgrade backup | 3.12 |
+
+**Approved** by the owner on 2026-12-29 with two constraints, both written in: positive controls (3.10, p4, p10, p11) and qualified units (3.2a, p2, p5, p7, p8, p10, p11). No further plan review unless the implementation finds a material architectural deviation. Implementation starts only after #161 is merged and p0 passes against the merged code; all expectations of #154 and #161 stay; only the combined release is published; the private acceptance (ma1) stays an open gate.
 
 This plan has no `code.patch`: the workers write the code from the design.
 
@@ -505,6 +522,7 @@ phases:
     touches:
       - src/knowledge_hub/search/sql.py
       - src/knowledge_hub/search/snippet.py
+      - src/knowledge_hub/search/units.py
       - src/knowledge_hub/tools/search.py
       - src/knowledge_hub/tools/docs.py
       - src/knowledge_hub/api/models.py
@@ -518,6 +536,7 @@ phases:
       - tests/integration/test_get_doc_section.py
       - tests/integration/test_process_revision.py
     edit:
+      - src/knowledge_hub/search/units.py
       - src/knowledge_hub/search/sql.py
       - src/knowledge_hub/search/snippet.py
       - src/knowledge_hub/tools/search.py
@@ -542,9 +561,9 @@ phases:
       Read first: docs/plans/162/plan.md (section 3.8), docs/architecture/ai-consumption.md
       1. Follow every use of table_uncertain in the six source files and add form_uncertain in the same way: true if any chunk of a section is, null when none was assessed. tools/docs.py: the whole read is null without metrics.layout_check or when controls, controls_unclear, paired and pairs_unclear are all 0, else whether the reasons hold form_unclear. _table_uncertain also answers true for the reason table_unclear without metrics.table_structure.
       2. mcp/server.py: add the two sentences of section 3.8 word for word at the end of INSTRUCTIONS.
-      3. snippet.py: the five prefixes of section 3.8 in NOTES; keep up to 8 notes; _cut keeps a leading sign of a cell; a prose text that holds NOTE_AREA gives the note and the matching lines; a prose text that holds a line starting with "[Some options or labels of this form" after character 400 gives that line, a newline and the first 400 characters.
+      3. snippet.py: the five prefixes of section 3.8 in NOTES; keep up to 8 notes; search/units.py holds the pattern of the units of section 3.2a, and snippet.py and tools/docs.py:_cut keep each unit whole or drop it whole; a prose text that holds NOTE_AREA gives the note and the matching lines; a prose text that holds a line starting with "[Some options or labels of this form" after character 400 gives that line, a newline and the first 400 characters.
       4. Run `.venv/bin/kh api openapi --which hub --out web/openapi.json`, `npm --prefix web ci`, `npm --prefix web run gen:api`; add form_uncertain null to the two mocks; `npm --prefix web run verify` exits 0.
-      5. Tests: a long cell and a too wide table keep the sign or say that the row is not shown; a body cut at KH_MCP_MAX_BODY_BYTES keeps the flag; snippet keeps each new note beside its rows and the form note of a long prose chunk; a section with one uncertain and one clean form chunk is true; the mode layout of the fake converter gives true in search and get_doc; an answer without layout gives the key with null.
+      5. Tests: a snippet and a body cut at every limit around a unit show its number only inside the whole unit; a long cell and a too wide table keep the sign or say that the row is not shown; a body cut at KH_MCP_MAX_BODY_BYTES keeps the flag; snippet keeps each new note beside its rows and the form note of a long prose chunk; a section with one uncertain and one clean form chunk is true; the mode layout of the fake converter gives true in search and get_doc; an answer without layout gives the key with null.
     acceptance:
       - "The tests of step 5 pass and prove the spec scenarios Unclear option in an answer and Extraction from before the form check"
       - "npm --prefix web run verify exits 0"
@@ -611,8 +630,9 @@ phases:
       1. make_layout_pdf.py: the 20 pages of section 3.10, standard library only, with the helpers title, table, square and rules of make_tables_pdf and text_op of make_selftest_pdf. Page 11 needs /AcroForm in the catalog and /Annots with widgets (/FT /Btn, /V and /AS, /AP with /Yes and /Off forms) over drawn empty squares.
       2. Commit the output as selftest-layout.pdf.
       3. layout_expected.py (no Docling import): the truth, EXPECTED_UNRESOLVED (empty) and layout_report(result, scanned) as section 3.10 defines them. The notes and signs it accepts are the literal strings of section 3.2, repeated in the file, so that it does not depend on the code it checks.
-      4. test_selftest_layout.py: the committed file equals a fresh run; (page 7 has its vertical group, page 12 its boxes after labels, page 20 its hyphen, quotes and list) it has 20 pages; a hand-made right answer of pages 4, 7, 11 and 14 passes; each of these changes fails: 350 in the option row without a sign, a swapped heading, `[x]` for `[ ]`, a missing amount, a value that is not in the truth, a note on page 17. A stored 79 for 7% and Boo1 for B001 are wrong; the same as [not confirmed: 79 or 7%] is unresolved. Give layout_report a parameter pages (default all) for this.
+      4. test_selftest_layout.py: the committed file equals a fresh run; (page 7 has its vertical group, page 12 its boxes after labels, page 20 its hyphen, quotes and list) it has 20 pages; a hand-made right answer of pages 4, 7, 11 and 14 passes; each of these changes fails: 350 in the option row without a sign, a swapped heading, `[x]` for `[ ]`, a missing amount, a value that is not in the truth, a note on page 17. A stored 79 for 7% and Boo1 for B001 are wrong; the same as [not confirmed: 79 or 7%] is unresolved. EXPECTED_UNRESOLVED and SCAN_CONTROL_FAILURES start empty. A test rejects an entry outside the places of section 3.10 (none for pages 17 to 19 in EXPECTED_UNRESOLVED, none as text except page 8), and shows that a marked value is never counted exact. Give layout_report a parameter pages (default all) for this.
     acceptance:
+      - "The layout_report tests prove the spec scenarios Native positive control, Marked scan failure and New unlisted failure on built results"
       - "test_selftest_layout.py passes with the refusals of step 4"
       - "python scripts/make_layout_pdf.py writes the committed file byte for byte"
   - id: p5-layout-core
@@ -642,12 +662,12 @@ phases:
       Read first: docs/plans/162/plan.md (sections 3.1, 3.2 and 3.11)
       1. layout.py: exactly the classes, functions and constants of section 3.2. Standard library only.
       2a. layout.py: Page.fields as section 3.7 says.
-      2. tables.py: View.notes as the end of section 3.2 says; pack and by_lines treat a sign of layout.py as one word.
+      2. tables.py: View.notes as the end of section 3.2 says; pack, _split, _fitted, by_lines and _within treat a unit of section 3.2a as one word and drop it whole, with the ellipsis, when it does not fit.
       3. repairs.py: facts and apply as section 3.2 says; Docling is imported inside functions only. facts takes unread, shaded (boxes of words read through a pattern), controls, across, down, ink and limited from the backend attribute layout_pages (a dict of page number to an object with these names) when it exists, else empty lists, ink returning 0.0 and limited False.
       4. repairs.py, function problem() -> str | None: builds a small DoclingDocument with two pages, one 4x4 table, three texts and one picture, and checks: a split gives two tables in order with headings, an added text stands before or after its item, a removed item is gone, raw_refs is right for every changed ref, the raw document is unchanged (model_dump_json), text under a picture is not an item and a list marker is in the item's text, and two runs give the same result.
       5. Run problem() in the image: section 3.11 with -c 'from kh_convert import repairs; print(repairs.problem())'. It must print None. If the image of section 3.11 cannot be pulled or docker cannot be started, stop with status=blocked.
       5a. View.uncertain is true for a cell that holds a sign. tables.kind, column_kinds and looks_like_data read a cell without its signs (VALUE_DOUBT by its first reading); test that a heading decision is the same with and without signs.
-      6. Tests that pack at a budget of 128 tokens never cuts inside a sign and repeats the notes in every piece. Unit tests of merge (a ref taken twice raises), taken, the defaults, and View.notes in note, uncertain and every piece of pack.
+      6. Tests that cut a text and a table with the unit [not confirmed: 93517 or 93511] at every budget and see 93517 only inside the whole unit; that pack at 128 tokens never cuts inside a unit and repeats the notes in every piece. Unit tests of merge (a ref taken twice raises), taken, the defaults, and View.notes in note, uncertain and every piece of pack.
     acceptance:
       - "test_kh_convert_layout.py and test_kh_convert_tables.py pass"
       - "repairs.problem() prints None in the released image; the report quotes the output"
@@ -711,9 +731,10 @@ phases:
       2. Tests build Page and Table by hand. Separate: the two tables of page 4 with a gap, with other vertical lines, with other kinds; one sign only gives NOTE_JOINED; two filled cells below are needed for the third sign (rows 'Water / not insured / not insured' then one row give no split); a group row that spans, a row of words in a table of words, and the 75 pairs, matrix and code list of pages 17 to 19 give no edit.
       3. Vertical labels: three groups of 2, 3 and 2 rows; the label glued to a row; a reading at 60 confidence; no ruled lines.
       4. Rows: the issue's subtotal beside an empty option, moved with file words and a ruled line; the same as OCR words, the same without a line, a price centred over three rows with lines under the label column only, a vertical group column before the labels, and the same with a filled target are marked and not moved; two lines in a label cell with one value; a wrapped name with its value in the middle gives no edit.
-      4a. The exact shape of the issue: rows Product A 100, Product B 250, Optional product C, Group subtotal, with 350 assigned to the option row, its box level with the subtotal label and ruled lines between: moved, and the option stays blank. The same without lines, with OCR words, or with the subtotal cell filled: [row not confirmed] and rows_unclear. Legitimate rows that give no edit and no sign: a wrapped name with its value on the first line, on the last line and in the middle; a top-aligned label with a bottom-aligned value inside one ruled band; a price merged over three rows; a price of an unselected option printed level with it above an empty subtotal; a footnote mark raised beside a value.
+      4a. The exact shape of the issue: rows Product A 100, Product B 250, Optional product C, Group subtotal, with 350 assigned to the option row, its box level with the subtotal label and ruled lines between: moved, and the option stays blank. The same without lines, with OCR words, or with the subtotal cell filled: ROW_DOUBT and rows_unclear. Legitimate rows that give no edit and no sign: a wrapped name with its value on the first line, on the last line and in the middle; a top-aligned label with a bottom-aligned value inside one ruled band; a price merged over three rows; a price of an unselected option printed level with it above an empty subtotal; a footnote mark raised beside a value.
       4b. Read section 3.3a. A clean table with one VALUE_DOUBT gives one piece that keeps the sign and is uncertain.
       4c. A 10 pt value raised 4, 5, 6 and 7 pt in 11 pt rows without lines is either left in its row, moved, or marked; never plain in two places of doubt: when it overlaps the other row more than its own it is moved or marked.
+      4d. Section 3.2a: rows_unclear, joined and groups_unclear write ROW_DOUBT or BINDING_DOUBT around each affected number; test that no affected number stands outside a unit.
       5. Cells: a blank cell is unchanged; ink of 5% gives [not read]; ink under a control does not; a shaded word, an unread area, a limited page and 50,001 cells give their notes.
       6. A test that every text of the input table is in the output or its count is in cells_unread, for all cases above.
     acceptance:
@@ -739,6 +760,7 @@ phases:
       - run: .venv/bin/python -m ruff check .
       - run: .venv/bin/python -m pytest -q -m unit
     brief: |
+      Section 3.2a: under NOTE_FORM every value and state whose pairing is in doubt is a unit ([binding not confirmed: v], [unclear mark]).
       Widget values (section 3.7): pair(...) reads Page.fields. Test the five fields of #161's scripts/make_form_pdf.py (labels without colon, for example "Name of the insured person"), with the five values given as one merged block, and a hidden field.
       Read first: docs/plans/162/plan.md (sections 3.5 and 3.7)
       1. lost_text.py: find as section 3.5 says. label_pairs.py: pair as section 3.7 says. Standard library and layout only.
@@ -835,10 +857,10 @@ phases:
       Read first: docs/plans/162/plan.md (sections 3.3 end, 3.8, 3.9 and 3.11)
       1. pdf_backend.py: the last paragraph of 3.3; PdfBackend.layout_pages as repairs.facts reads it, filled from shading (areas, lines, ink), the backend's Widget list and form_marks (drawn). Keep filling backend.button_boxes for read_marks. tests/unit/test_form_evidence.py and tests/integration/test_form_retrieval.py of #161 stay unchanged and pass. Remove #161's interim sign placement and checkbox settling that foundation.md names, keeping its OCR handling; the signs now come from the settle step only. A failure of either leaves the page as Docling had it and counts in layout_failures.
       2. worker.py: section 3.9, with generate_parsed_pages=True, the answer's "layout" with the figures of 3.8 when the document is a PDF or an image; seconds is the time of these checks.
-      3. table_chunks.py and chunks.py: View.notes from Applied.notes; table_uncertain true on chunks of table_like text; form_uncertain on chunks that hold a form item; the raw ref in chunk["table"].
+      3. table_chunks.py and chunks.py: View.notes from Applied.notes; table_uncertain true on chunks of table_like text; _split_using_plain_text uses tables.by_lines for a text that holds a unit (section 3.2a); form_uncertain on chunks that hold a form item; the raw ref in chunk["table"].
       4. __init__.py: version 0.6.0.
-      5. selftest.py: check_layout(artifacts) converts selftest-layout.pdf as text and as a scan and calls layout_report and fails on any wrong entry or an unresolved set that differs from EXPECTED_UNRESOLVED; run() calls it, selftest_shading.problem and selftest_controls.problem. clean_markdown_problem and the older files stay as they are.
-      6. Run the whole self-test in the image. For a page that fails, find the stage with facts and the edits, and fix the module at fault only when the change is under 20 lines and keeps its unit tests; report each such file as a deviation. A page that still fails after that: stop with status=blocked, naming page, mode and the stored text. In layout_expected.py change only EXPECTED_UNRESOLVED, never the truth. Never loosen it or a self-test of #154 or #161, and never add an EXPECTED_UNRESOLVED entry outside the places section 3.10 allows.
+      5. selftest.py: check_layout(artifacts) converts selftest-layout.pdf as text and as a scan and calls layout_report and fails on any wrong entry, or when the unresolved or control failures differ from EXPECTED_UNRESOLVED and SCAN_CONTROL_FAILURES; run() calls it, selftest_shading.problem and selftest_controls.problem. clean_markdown_problem and the older files stay as they are.
+      6. Run the whole self-test in the image. For a page that fails, find the stage with facts and the edits, and fix the module at fault only when the change is under 20 lines and keeps its unit tests; report each such file as a deviation. A page that still fails after that: stop with status=blocked, naming page, mode and the stored text. In layout_expected.py change only EXPECTED_UNRESOLVED and SCAN_CONTROL_FAILURES, never the truth or the comparison; report every entry with its stored text. Never loosen it or a self-test of #154 or #161, and never add an EXPECTED_UNRESOLVED entry outside the places section 3.10 allows.
       6a. Fault injection in selftest.py: take Docling's own result for page 7, move the subtotal text to the option row above (its box unchanged), run facts, repair and apply, and require the subtotal back in its row with the option blank. Do the same without the ruled lines in the page facts and require the sign and rows_unclear.
       6b. Run the converter on selftest-form.pdf and require the five label and value pairs and the lines check_form expects.
       7. test_kh_convert_pages.py: a page whose only text was added counts as a page with text; a page that holds only a note is in without_text and adds nothing to chars.
@@ -876,14 +898,15 @@ phases:
     brief: |
       Read first: docs/plans/162/plan.md (sections 3.8, 3.10 and 3.11), tests/integration/test_table_structure.py
       1. Record the converter's answers for selftest-layout.pdf, text and scan, in the image, as tests/fixtures/table_structure was made: the whole answer as the converter gave it, as json.
-      2. test_selftest_layout.py: both recorded answers have no wrong entry and exactly the expected unresolved set.
-      3. test_layout_evidence.py, for text and scan, through processing, storage and indexing to MCP search and get_doc (whole and section) and the REST answers: the heading and value of a row of pages 1 and 4; the payment table never under the contract headings; the subtotal of page 7 not on the option; page 8 with its sign in snippet and section; the group of each row of page 9; the options of page 11, and form_uncertain true, false and null; the lines of page 6 found by search with table_uncertain true; the row A023 of page 19 far down with its name and class; pages 17 and 18 with table_uncertain false.
+      2. test_selftest_layout.py: both recorded answers have no wrong entry and exactly the expected lists, pinned here as literals; the text answer has no control failure and nothing of pages 17 to 19 unresolved.
+      3. test_layout_evidence.py, for text and scan, through processing, storage and indexing to MCP search and get_doc (whole and section) and the REST answers: the heading and value of a row of pages 1 and 4; the payment table never under the contract headings; the subtotal of page 7 not on the option; page 8 with its sign in snippet and section; the group of each row of page 9; the options of page 11, and form_uncertain true, false and null; the lines of page 6 found by search with table_uncertain true; the row A023 of page 19 far down with its name and class; pages 17 to 19 as text exact and with table_uncertain false; as a scan each of their values exact or listed in SCAN_CONTROL_FAILURES and shown as a unit.
       4. Record pages 4, 8 and 9 converted with max_tokens 128 as tests/fixtures/layout/small.json and assert that every piece repeats the note.
       4a0. The lines of page 6 are required in text mode only; in scan mode require NOTE_LOST or the lines, and the flag.
-      4a. For every sign and note of section 3.2: the MCP search snippet, the section read, the whole read, a body cut at the size limit and the small-token pieces each keep it or keep table_uncertain or form_uncertain true. A held candidate (page 9 without its ruled lines, as a fake converter answer) leaves the active text in place.
+      4a. For every sign and note of section 3.2: the MCP search snippet, the section read, the whole read, a body cut at the size limit and the small-token pieces hold each doubtful number or state only inside its whole unit, or not at all; a true flag alone does not pass. Sweep the snippet, the section read, the body limit and max_tokens values so that cuts fall before, inside and after a unit, with numbers that occur nowhere else. A held candidate (page 9 without its ruled lines, as a fake converter answer) leaves the active text in place.
       4b. For each filled field of #161's selftest-form.pdf: its value stands beside its own label with its page number in search and get_doc, and a hidden field's value is nowhere.
       5. measurements.md: seconds and peak_rss_bytes of three runs, one after another, of 0.4.0 (the image as it is) and of this tree on selftest-layout.pdf and selftest-tables.pdf, text and scan. When a median grows by more than 50% in seconds or 25% in memory, stop with status=blocked.
     acceptance:
+      - "test_layout_evidence.py proves the spec scenario Cut at any place"
       - "test_layout_evidence.py proves the spec scenarios Filled field and Long cell and small pieces"
       - "test_layout_evidence.py passes for text and scan"
       - "docs/plans/162/measurements.md has the medians of both versions for four inputs"

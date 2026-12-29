@@ -107,6 +107,21 @@ The system SHALL store the value of a visible form field beside the label the pa
 - **WHEN** a filled text field stands beside its label
 - **THEN** search and get_doc show the label and that value together with the page
 
+### Requirement: Marked failures never count as exact extraction
+The acceptance of an extraction SHALL compare numbers, codes and states with the exact truth. Native text positive controls SHALL be exact and unmarked. An explicitly marked failure of a scanned page MAY be listed apart and SHALL NOT be counted as exact. The listed failures SHALL NOT grow without the owner's approval.
+
+#### Scenario: Native positive control
+- **WHEN** a positive control page is converted from its text
+- **THEN** every value is exact, without a sign or a note
+
+#### Scenario: Marked scan failure
+- **WHEN** a scanned value is stored as not confirmed
+- **THEN** it is reported as a failure and not as exact
+
+#### Scenario: New unlisted failure
+- **WHEN** a value fails that is not in the recorded list
+- **THEN** the acceptance fails
+
 ## MODIFIED Requirements
 
 ### Requirement: Checkboxes drawn in table cells are read from the page
