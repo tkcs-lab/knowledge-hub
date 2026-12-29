@@ -12,6 +12,7 @@ import codecs
 import json
 import logging
 import os
+import re
 import signal
 import sys
 import time
@@ -30,6 +31,8 @@ log = logging.getLogger(__name__)
 
 MAX_JOBS = 50
 MAX_OUTPUT = 8192
+MAX_LIFECYCLE_OUTPUT = 65536  # plan 157, 3.5: 40 items of a document operation pass MAX_OUTPUT
+DIGEST_RE = re.compile(r'^\{"digest": "([0-9a-f]{64})"', re.MULTILINE)
 MAX_SECRET_FILE = 4096
 MIN_SECRET = 8
 READ_CHUNK = 4096
@@ -93,11 +96,12 @@ class _Capture:
     found whole by ``redact`` before the text is cut to ``MAX_OUTPUT``.
     """
 
-    def __init__(self, keep: int) -> None:
+    def __init__(self, keep: int, limit: int = MAX_OUTPUT) -> None:
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._parts: list[str] = []
         self._size = 0
         self._keep = keep
+        self._limit = limit
 
     def feed(self, data: bytes, final: bool = False) -> None:
         text = self._decoder.decode(data, final)
@@ -109,7 +113,7 @@ class _Capture:
         self._size += len(text)
 
     def text(self, secrets: list[str]) -> str:
-        return redact("".join(self._parts), secrets)[:MAX_OUTPUT]
+        return redact("".join(self._parts), secrets)[: self._limit]
 
 
 class Runner:
@@ -154,6 +158,7 @@ class Runner:
                 "restart_expected": False,
                 "started_at": _iso(self._now()),
                 "finished_at": None,
+                "preview_digest": None,
             }
             while len(self._jobs) > MAX_JOBS:
                 self._jobs.popitem(last=False)
@@ -199,6 +204,7 @@ class Runner:
                     output=output,
                     restart_expected=bool(ok and valid.op.is_config_op and not valid.dry_run),
                     finished_at=_iso(self._now()),
+                    preview_digest=self._digest(valid, output),
                 )
             self._audit(job_id, valid, email, exit_code)
             try:
@@ -207,6 +213,14 @@ class Runner:
                     await audit.record_op(pool, email, valid.name, valid.args, valid.dry_run, exit_code)
             finally:
                 self._lock.release()
+
+    @staticmethod
+    def _digest(valid: ValidatedOp, output: str) -> str | None:
+        """The digest of a finished dry run of a lifecycle operation, else None."""
+        if not (valid.op.needs_digest and valid.dry_run):
+            return None
+        found = DIGEST_RE.search(output)
+        return found.group(1) if found else None
 
     async def _run_inproc(self, valid: ValidatedOp, secrets: list[str]) -> tuple[bool, int, str]:
         if self._inproc is None:
@@ -227,7 +241,8 @@ class Runner:
             env=dict(self._env),
             start_new_session=True,
         )
-        capture = _Capture(MAX_OUTPUT + (len(secrets[0]) if secrets else 0))
+        limit = MAX_LIFECYCLE_OUTPUT if valid.op.needs_digest else MAX_OUTPUT
+        capture = _Capture(limit + (len(secrets[0]) if secrets else 0), limit)
         reader = asyncio.create_task(self._read(proc, capture))
         timed_out = False
         try:

@@ -5,6 +5,7 @@ import { AdminNav } from "./components/AdminNav";
 import Audit from "./pages/Audit";
 import Authority from "./pages/Authority";
 import Datasets from "./pages/Datasets";
+import Documents from "./pages/Documents";
 import Groups from "./pages/Groups";
 import Keys from "./pages/Keys";
 import Labels from "./pages/Labels";
@@ -23,6 +24,7 @@ export function AdminRoutes() {
       <Route path="/groups" element={page(<Groups />)} />
       <Route path="/people" element={page(<People />)} />
       <Route path="/labels" element={page(<Labels />)} />
+      <Route path="/documents" element={page(<Documents />)} />
       <Route path="/datasets" element={page(<Datasets />)} />
       <Route path="/authority" element={page(<Authority />)} />
       <Route path="/processing" element={page(<Processing />)} />

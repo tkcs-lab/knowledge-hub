@@ -8,6 +8,7 @@ from knowledge_hub import cli
 from knowledge_hub.jobs import daily as daily_mod
 from knowledge_hub.jobs import requeue as requeue_mod
 from knowledge_hub.jobs import usage as usage_mod
+from knowledge_hub.revisions import object_queue
 
 pytestmark = pytest.mark.unit
 
@@ -91,6 +92,11 @@ def test_daily_and_requeue(monkeypatch, capsys, stubs):
         return 0, 0
 
     monkeypatch.setattr(daily_mod, "purge_documents", purge_documents)
+
+    async def pending(pool):
+        return 0
+
+    monkeypatch.setattr(object_queue, "pending", pending)
 
     async def purge_uploads(pool, blobs):
         assert pool == "pool" and blobs is stubs.deps.blobs

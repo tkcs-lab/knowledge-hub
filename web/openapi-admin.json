@@ -1,6 +1,261 @@
 {
   "components": {
     "schemas": {
+      "AdminDocumentPage": {
+        "additionalProperties": false,
+        "description": "``GET /api/documents``: keyset on ``id``.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminDocumentRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "AdminDocumentPage",
+        "type": "object"
+      },
+      "AdminDocumentParams": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "pattern": "^doc:[0-9a-f-]{36}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "After"
+          },
+          "audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Audience"
+          },
+          "limit": {
+            "default": 40,
+            "maximum": 40,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Policy"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source"
+          },
+          "state": {
+            "default": "published",
+            "enum": [
+              "published",
+              "draft",
+              "withdrawn"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "title": "AdminDocumentParams",
+        "type": "object"
+      },
+      "AdminDocumentRow": {
+        "additionalProperties": false,
+        "description": "One document of ``GET /api/documents``; no body or excerpt. Local-only rows mask the three texts.",
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "authority": {
+            "title": "Authority",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latest_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Revision"
+          },
+          "local_only": {
+            "title": "Local Only",
+            "type": "boolean"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "policy": {
+            "title": "Policy",
+            "type": "string"
+          },
+          "published_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Revision"
+          },
+          "purged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purged At"
+          },
+          "renditions": {
+            "title": "Renditions",
+            "type": "integer"
+          },
+          "revisions": {
+            "title": "Revisions",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_ref": {
+            "title": "Source Ref",
+            "type": "string"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "published",
+              "draft",
+              "withdrawn"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "withdrawn_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withdrawn At"
+          }
+        },
+        "required": [
+          "id",
+          "audience",
+          "local_only",
+          "state",
+          "source",
+          "source_ref",
+          "source_url",
+          "title",
+          "policy",
+          "authority",
+          "published_revision",
+          "latest_revision",
+          "revisions",
+          "pending",
+          "renditions",
+          "superseded_by",
+          "updated_at",
+          "withdrawn_at",
+          "purged_at"
+        ],
+        "title": "AdminDocumentRow",
+        "type": "object"
+      },
       "AdminMe": {
         "additionalProperties": false,
         "description": "``GET /api/me``.",
@@ -1044,6 +1299,17 @@
             "title": "Output",
             "type": "string"
           },
+          "preview_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Digest"
+          },
           "restart_expected": {
             "title": "Restart Expected",
             "type": "boolean"
@@ -1071,7 +1337,8 @@
           "output",
           "restart_expected",
           "started_at",
-          "finished_at"
+          "finished_at",
+          "preview_digest"
         ],
         "title": "OpJob",
         "type": "object"
@@ -1105,6 +1372,18 @@
           "op": {
             "title": "Op",
             "type": "string"
+          },
+          "preview_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Preview Digest"
           }
         },
         "required": [
@@ -2059,6 +2338,132 @@
           }
         },
         "summary": "Datasets with columns"
+      }
+    },
+    "/api/documents": {
+      "get": {
+        "operationId": "get_api_documents",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "audience",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Audience"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "policy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Policy"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "published",
+              "enum": [
+                "published",
+                "draft",
+                "withdrawn"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 40,
+              "maximum": 40,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^doc:[0-9a-f-]{36}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "After"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDocumentPage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Documents with state"
       }
     },
     "/api/groups": {

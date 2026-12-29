@@ -175,7 +175,7 @@ sudo docker compose --project-directory . -f current/compose.yaml --env-file gen
 | `kh daily` | `knowledge-hub-jobs` (every 86400 s) | app and indexer |
 | `kh key ...`, `kh directory plan\|people\|show`, `kh group\|person\|label ...`, `kh setup plan` | `knowledge-hub` (it has the migrator password) | migrator |
 | `kh reprocess`, `kh renditions`, `kh bench-processing` | `knowledge-hub` (needs the converter, except `kh renditions` and `reprocess --cancel-queued`) | indexer |
-| `kh move`, `kh authority set`, `kh records restore` | `knowledge-hub` or the panel; `--by` must be in `admins` | migrator |
+| `kh move`, `kh authority set`, `kh records restore`, `kh document list\|withdraw\|purge`, `kh dataset delete` | `knowledge-hub` or the panel; `--by` must be in `admins` (`list` needs none) | migrator |
 | `kh directory sync` | `knowledge-hub-directory` | indexer |
 | `kh panel serve` | `knowledge-hub-panel` | indexer and migrator |
 | `kh setup apply`, `kh migrate` | `khctl setup` runs them for you in the one-off `kh-init` tool; run them by hand only to repair, from `knowledge-hub` | migrator |

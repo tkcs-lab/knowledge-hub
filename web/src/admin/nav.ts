@@ -10,6 +10,7 @@ export const adminNav: AdminNavEntry[] = [
   { key: "groups", label: "Groups", to: "/groups" },
   { key: "people", label: "People", to: "/people" },
   { key: "labels", label: "Labels", to: "/labels" },
+  { key: "documents", label: "Documents", to: "/documents" },
   { key: "datasets", label: "Datasets", to: "/datasets" },
   { key: "authority", label: "Authority and policies", to: "/authority" },
   { key: "processing", label: "Processing", to: "/processing" },
