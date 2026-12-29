@@ -31,7 +31,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: a very long search query made the new snippet code block the hub, because the query words were unbounded and row words were recounted per word; fixed in fix-1
 
 ## Finishing
 
