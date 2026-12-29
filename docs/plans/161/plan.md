@@ -70,7 +70,7 @@ The code is [`code.patch`](code.patch) beside this file: one patch against `main
 
 ### 3.1 What was run
 
-- The whole repository suite on 7111239 with the patch, in parts side by side: unit 2,797 passed, 8 skipped; integration 1,356 passed, 1 skipped. Under more load, `test_lifecycle_scenario.py::test_cleanup_of_the_evaluation_groups_end_to_end` has failed, on unchanged `main` too.
+- The whole repository suite on 7111239 with the patch, in parts side by side: unit 2,807 passed, 8 skipped; integration 1,355 passed, 1 skipped, 1 failed. The failure, `test_lifecycle_scenario.py::test_cleanup_of_the_evaluation_groups_end_to_end`, comes and goes with the machine's load, on unchanged `main` too.
 - `npm --prefix web run verify`: passes, 222 tests.
 - Every check of the converter self-test, in the released converter image with only `kh_convert` replaced: all eight pass.
 - Not run: the image build from this tree, arm64, the CI workflows, real documents.
@@ -215,6 +215,7 @@ When it stays held, keep or reopen the issue with these figures, or record the l
 - **Labels and values in two columns** can be stored column after column, and the values of a page read by OCR as a block of their own after the other text, as Docling orders them. On the synthetic form all five values follow the signature lines. No value is lost, but the text does not say which label it belongs to.
 - **A malformed `/V` held by a parent field only** is taken for no value.
 - **Digits damaged in the layer and not read** pass when their box returned no digit at all and the layer does not read them as digits.
+- **A point or minus on the leader's own spacing** (`.....05`, or spaced dots) is taken for a leader dot and can be lost.
 - **Small print** (6 pt) is often held, because the OCR does misread it.
 - **A form table taken for a picture** has no text in the output. On a page read by OCR this is held; on a sound page nothing says so, as today.
 - **A value without an appearance** is missing from the text of a sound page, as today.
