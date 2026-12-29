@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 MAX_JOBS = 50
 MAX_OUTPUT = 8192
 MAX_LIFECYCLE_OUTPUT = 65536  # plan 157, 3.5: 40 items of a document operation pass MAX_OUTPUT
-DIGEST_RE = re.compile(r'\{"digest": "([0-9a-f]{64})"')
+DIGEST_RE = re.compile(r'^\{"digest": "([0-9a-f]{64})"', re.MULTILINE)
 MAX_SECRET_FILE = 4096
 MIN_SECRET = 8
 READ_CHUNK = 4096
@@ -219,7 +219,7 @@ class Runner:
         """The digest of a finished dry run of a lifecycle operation, else None."""
         if not (valid.op.needs_digest and valid.dry_run):
             return None
-        found = DIGEST_RE.match(output)
+        found = DIGEST_RE.search(output)
         return found.group(1) if found else None
 
     async def _run_inproc(self, valid: ValidatedOp, secrets: list[str]) -> tuple[bool, int, str]:
