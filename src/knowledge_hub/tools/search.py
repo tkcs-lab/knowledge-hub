@@ -19,6 +19,7 @@ from knowledge_hub.mcp.errors import ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.search.cursor import decode_cursor, encode_cursor
+from knowledge_hub.search.snippet import snippet
 from knowledge_hub.search.sql import SearchFilters, build_search_query
 from knowledge_hub.settings import Settings
 from knowledge_hub.usage import UsageEvent
@@ -26,7 +27,6 @@ from knowledge_hub.usage import UsageEvent
 log = logging.getLogger(__name__)
 
 EMBED_TIMEOUT_SECONDS = 3.0
-SNIPPET_CHARS = 400
 
 
 def _today() -> dt.date:
@@ -88,6 +88,7 @@ def _hit(
     settings: Settings,
     ranks: dict[str, int],
     published: dict[str, Any] | None = None,
+    query: str = "",
 ) -> dict[str, Any]:
     is_doc = row["doc_title"] is not None
     pre = "doc_" if is_doc else "rec_"
@@ -116,7 +117,7 @@ def _hit(
         ),
         "score": float(row["score"]),
         "similarity": round(float(row["similarity"]), 3) if row["similarity"] is not None else None,
-        "snippet": row["text"][:SNIPPET_CHARS],
+        "snippet": snippet(row["text"], query),
         "content_type": pub.get("content_type"),
         "rendition": str(row["rendition_id"]) if row["rendition_id"] is not None else None,
         "extraction": row["rendition_state"] if row["rendition_state"] in ("passed", "degraded") else None,
@@ -124,6 +125,7 @@ def _hit(
         "page_to": row["page_to"],
         "heading_path": row["heading_path"],
         "ai_generated": bool(row["ai_generated"]),
+        "table_uncertain": row["table_uncertain"],
         "url": doc_url(settings, row["document_id"], page=row["page_from"]) if is_doc else None,
         "hub_url": hub,
         "authority_rank": ranks.get(row["authority"]),
@@ -224,7 +226,7 @@ async def search(
     meta = rows[0]  # the statement always returns at least the aggregate row
     published = await _published(call, rows)
     hits = [
-        _hit(r, deps.config, deps.settings, ranks, published.get(r["document_id"]))
+        _hit(r, deps.config, deps.settings, ranks, published.get(r["document_id"]), query)
         for r in rows
         if r["id"] is not None
     ]

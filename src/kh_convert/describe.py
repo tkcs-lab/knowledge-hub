@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from kh_convert.settings import MAX_IMAGE_SIDE, DescribeSettings
+from kh_convert.tables import escape_tags
 
 MARKER = "[AI-generated picture description, unverified]"
 END_MARKER = "[end of AI description]"
@@ -296,8 +297,8 @@ def _set_description(item: Any, text: str) -> None:
 
 
 def _ai_chunk(pic: Picture, text: str) -> dict[str, Any]:
-    marked = f"{MARKER} {text}"
-    headings = list(pic.headings)
+    marked = escape_tags(f"{MARKER} {text}")
+    headings = [escape_tags(h) for h in pic.headings]
     boxes = [[pic.page, *pic.box]] if pic.page is not None and pic.box is not None else []
     return {
         "text": marked,
@@ -319,6 +320,7 @@ def describe_document(
     gate: Gate | None = None,
     clock: Callable[[], float] = time.monotonic,
     set_description: Callable[[Any, str], None] = _set_description,
+    export: Callable[[Any], str] = lambda document: document.export_to_markdown(),
 ) -> DescribeResult:
     """Steps 2 to 5 of 3.3. Native chunks are returned unchanged; AI chunks are appended after them."""
     call = gate or gate_client(settings)
@@ -389,7 +391,7 @@ def describe_document(
     for pic in pictures:
         if getattr(pic.item, "image", None) is not None:
             pic.item.image = None  # image data is never stored with the document
-    markdown = document.export_to_markdown() if ai_chunks else None
+    markdown = export(document) if ai_chunks else None
     return DescribeResult(
         chunks=[*native_chunks, *ai_chunks[: max(0, MAX_CHUNKS - len(native_chunks))]],
         markdown=markdown,

@@ -146,7 +146,9 @@ def _page_numbers(
     count = len(numbers) or int(getattr(getattr(result, "input", None), "page_count", 0) or 0)
     with_text: set[int] = set()
     for item, _level in document.iterate_items():
-        if getattr(item, "text", None):
+        data = getattr(item, "data", None)  # a table holds its text in its cells
+        cells = getattr(data, "table_cells", None) or []
+        if getattr(item, "text", None) or any(str(c.text).strip() for c in cells):
             for prov in getattr(item, "prov", None) or []:
                 with_text.add(int(prov.page_no))
     backend = getattr(getattr(result, "input", None), "_backend", None)
@@ -219,6 +221,7 @@ def convert(
     from docling_core.types.doc import PictureItem, TableItem
     from docling_core.types.io import DocumentStream
 
+    from kh_convert import table_chunks, table_marks
     from kh_convert.chunks import chunk_document
     from kh_convert.pdf_backend import configured
 
@@ -276,12 +279,14 @@ def convert(
         answer["stats"]["peak_rss_bytes"] = own_peak_rss_bytes()
         return answer
 
-    markdown = document.export_to_markdown()
+    views = table_chunks.build_views(document, content_type)
+    marks = table_marks.read_marks(data, document, views) if content_type == "application/pdf" else {}
+    markdown = table_chunks.export_markdown(document, views)
     count, without_text, ocr, replaced = _page_numbers(result, document)
     tables = sum(1 for item, _ in document.iterate_items() if isinstance(item, TableItem))
     pictures = sum(1 for item, _ in document.iterate_items() if isinstance(item, PictureItem))
     table_errors = sum(1 for e in errors if e["category"] == "table")
-    chunks = chunk_document(document, artifacts_path, int(options["max_tokens"]))
+    chunks = chunk_document(document, artifacts_path, int(options["max_tokens"]), views)
     # picture images serve the description only; the stored document never holds them
     images = [
         (item, item.image)
@@ -314,9 +319,12 @@ def convert(
     repair = _text_repair(result)
     if repair:
         answer["text_repair"] = repair
+    figures = table_chunks.figures(views, marks)
+    if figures:
+        answer["tables"] = figures
     if not describing:
         return answer
-    return _described(answer, document, chunks, emit)  # type: ignore[arg-type]
+    return _described(answer, document, chunks, emit, views)  # type: ignore[arg-type]
 
 
 _UNREADABLE = re.compile("[\ufffd\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
@@ -351,16 +359,19 @@ def _described(
     document: Any,
     chunks: list[dict[str, Any]],
     emit: Callable[[dict[str, Any]], None],
+    views: dict[str, Any],
 ) -> dict[str, Any]:
     """Steps 2 to 5 of 3.3 after the native answer went to the parent; native text and stats are kept."""
-    from kh_convert import describe
+    from kh_convert import describe, table_chunks
     from kh_convert.settings import load_describe
 
     settings = load_describe(os.environ)
     if settings is None:
         return native
     emit(native)
-    result = describe.describe_document(document, chunks, settings)
+    result = describe.describe_document(
+        document, chunks, settings, export=lambda d: table_chunks.export_markdown(d, views)
+    )
     answer = {**native, "chunks": result.chunks, "enrichment": result.enrichment}
     if result.markdown is not None:
         answer["markdown"] = result.markdown

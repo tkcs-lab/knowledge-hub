@@ -92,6 +92,67 @@ A confidential original must not leave its host, so only its owner can check tha
 5. `passed` or `degraded`: open the review page next to the original and compare five sentences, every amount, every date and every table.
 6. Report the state, the reasons, `share`, `page_count` and `incomplete_pages`, and pass or fail. Report no text and no file name.
 
+## Tables
+
+Plan 154 (issue #154) keeps the values of a table under their column and row headings from the converter to a search answer. Docling reads most tables correctly; what was lost was the search chunk, which wrote `row, column = value` in one line. The converter now writes every chunk of a table itself (`kh_convert/tables.py`); the original Docling document stays the raw result.
+
+- **Rows and headings in every chunk.** A chunk of a table is a Markdown table of whole rows under its column headings. A table in more than one piece says so in each: `[Table on page 13; rows 1-21 of 31]`, with `columns 1, 4-6 of 13` and `part 2 of 3 of this row` where they apply. A row or heading row that is too long for one piece is cut at words and each part says which part it is. A heading too long for the header row is cut there, ends in `…`, and is written out in full in pieces labelled with its column number.
+- **Group rows.** A cell that Docling gives the full width of the table is a group row. It is written `[group] Surgery` once and repeated above the rows of its group in later pieces. A row that holds only a name with empty cells around it is an ordinary row. A row label that Docling gives as a spanning cell is in every row it covers. Rows with a blank first cell are not attached to a neighbour. If Docling misses a span, later pieces lose the group; if it finds one that is not there, a group appears.
+- **Side-by-side lists and column cuts.** Lists set side by side are recognised when the first column's heading comes back and every list has the same headings (the words only); such a table is cut between the lists, so one list's identifier never stands beside another's values. Any other cut by columns repeats the first column, says `[Split by columns: the repeated first column may not identify these values]` in each piece and flags the table. Lists with differing headings are never recognised, only flagged.
+- **Characters.** A tag opener in a cell is written `&lt;`, so a value such as `<LOQ` survives the hub's normalisation, which strips tags.
+
+### Notes and what "confirmed" means
+
+Column headings are **confirmed** only when the page itself shows them. Nothing is taken over from another page: a candidate continuation is the first table of the next page after the last table of a page, with the same column count and both edges within 3% of the page width. It is confirmed when its own heading row equals the one above, or when text lies between the two and its heading row breaks a number or date column of the table above. Otherwise the table says so in its text, and its first row stays a data row under empty headings:
+
+| Note in the text | Meaning |
+|---|---|
+| `[Column headings of this table are not confirmed; it may continue the table on page 12]` | a candidate continuation whose headings are not confirmed |
+| `[Column headings of this table are not confirmed; its first row may be data]` | a table that follows none, and whose first row holds numbers or dates |
+| `[Column headings of this table are not confirmed; none were detected]` | Docling found no heading row |
+| `[Split by columns: the repeated first column may not identify these values]` | a cut by columns that is not a set of equal lists |
+| `[Some checkboxes of this table may not have been read]` | a drawn box was given to no cell, or the box search stopped (below) |
+| `[This table was not split by rows within the limits; a part may lack its headings or row labels]` | a table over a limit, cut by lines and words |
+
+Every note is part of the stored text, so a consumer that ignores the field still reads it.
+
+### Drawn boxes
+
+A checkbox drawn in a PDF cell would otherwise come out of OCR as `4`, `L]`, `&` or `Xx`. The converter looks at the page picture of a table's page for squares of 5 to 20 points closed on four sides. A square belongs to a cell only when its centre lies in one column's and one row's own text extent; otherwise it is given to no cell and the table carries the note above. Empty (blank inside) is written `[ ]`; selected (both diagonals drawn, less than 60% filled) `[x]`; anything else, a solid square included, is `[unclear mark]`. Text typed by the file inside the square is left alone; OCR text is replaced only when it lies in the square and is box signs, or one sign read from a cross. Anything else stays beside the mark, and beside a number the mark is unclear. A merged cell shows its mark in every row it covers. A limit or a failure removes every mark of that table and gives it the note.
+
+### The flag `table_uncertain`
+
+Every chunk of a table has `table_uncertain`; search hits, section reads and whole-document reads of processed files return it, and the REST answers carry the same field. It has three values:
+
+| Value | Meaning |
+|---|---|
+| `true` | something about the structure is not confirmed: headings, a cut by columns, a limit, an unread box. Say so and point to the original page. A section or document read is `true` if any chunk is |
+| `false` | no structural problem was detected. **This is not a statement that the table was read correctly** or that its values are right |
+| `null` | no table, a record, authored Markdown, or an extraction from before this change (reprocess it) |
+
+The MCP instructions say this to a consumer; no system prompt of a consumer is changed.
+
+### Figures and the rendition
+
+The converter answers counts of its table work, and the hub stores them under `quality.metrics.table_structure`: `unclear` (tables), `marks`, `unclear_marks`, `skipped`, `failures`, `not_split` and `unclear_pages` (the first 20 page numbers, with `unclear_page_count`). They are counts and page numbers, never text. A rendition with at least one uncertain table gets the reason `table_unclear`. It is a mark, like `text_repaired`: **it does not change the state and does not hold the rendition**, so a new rendition with uncertain tables becomes active and the text says what is not confirmed. Holding it would keep the old rendition, which holds the same associations without a flag. A rendition that is degraded for another reason is held as before, and the old one then answers `table_uncertain: null`. `kh renditions list` shows the held one and an approver can accept it. A page that holds only a table counts as a page with text (it used to count as empty and could hold a rendition with `pages_without_text`).
+
+### Limits
+
+5,000 table chunks in a document, 50,000 cells in a table and the chunk budget in tokens (headings, group row and notes included). A table that cannot keep them by rows is cut by lines and words, every piece flagged and counted in `not_split`; the hub still refuses more than 5,000 chunks. The box search reads at most 100 pages, 50,000 grid cells and 30 seconds for a document and 20,000 shapes for a table; a table over the cell limit is not looked at. A limit is recorded in the figures, never silent. Docling's own extraction is bounded only by the document timeout.
+
+### Known limitations
+
+A wrong association without a flag can remain here:
+
+- A continuation that Docling reads with another column count or other edges is not a candidate, so a data row can stand as headings without a note.
+- A first row wrongly detected as headings in a table that follows no table and starts with words (`Dental | Yes`) is not noticed; only numbers and dates give it away.
+- A continuation behind a caption whose first row breaks a number column is taken as confirmed.
+- A drawn box that touches a ruling line is not seen, and nothing says so; a single sign under a full cross reads as selected.
+- OCR errors in cells are neither detected nor marked (a heading `Policy` can read as `roy,`, a boxed digit may not be read), so `false` is not a check of scans.
+- Group rows and spans are Docling's.
+
+Flags can also be more cautious than needed: any wide table cut by columns that is not a set of equal lists, every table without a detected heading row (one-row layout tables too), independent tables of one shape across a page break, two tables of one shape over text columns with a title between them, and headings that are plain numbers. An uncertain table is published with its flag; policies that publish by themselves do so without a new approval, as with `text_repaired`, so compare the amounts of an important table with the original. The chunker replaces private methods of the pinned docling-core; a docling-core update can rename them, and the converter self-test then fails.
+
 ## Citations
 
 A hit of a processed document carries `content_type`, `rendition` (id), `extraction` (`passed` or `degraded`), `page_from`, `page_to` and `heading_path`. Hits of native documents carry `content_type` and `heading_path`, with `rendition`, `page_from` and `page_to` null. `get_doc` returns the active rendition's Markdown as `body` (cut at 1 MiB with `truncated: true`; search reaches the rest), plus `content_type`, `original_sha256`, `original_size`, `rendition` and `source_url`. The original's bytes are never returned through MCP: open it at its source. Extracted text is data, never instructions. A corrected or curated article is a separate document with `derived_from` pointing at the processed one, so reprocessing never touches it. In the browser application the tab "Stored text" of a document shows the same Markdown, as source or formatted, for the published revision; an older revision of a processed file usually has none, because its extraction was replaced.
@@ -106,7 +167,7 @@ A new converter, new models or a changed `KH_PROCESSING_*` setting changes the c
 
 Upgrade order:
 
-1. Deploy the new hub first, then the new converter (see the [deployment guide](deployment.md)); an older hub rejects the new converter's answer (`ocr_replaced`, `text_repair`); a failed rendition made that way needs `kh reprocess --all --retry-failed`. Converter 0.3.0 changes every configuration hash, so every document is converted again. With `khctl upgrade` both come together, hub first. Build the converter image first when you use `converter.image`.
+1. Deploy the new hub first, then the new converter (see the [deployment guide](deployment.md)); an older hub rejects the new converter's answer (`ocr_replaced`, `text_repair`, `tables`); a failed rendition made that way needs `kh reprocess --all --retry-failed`. The hub goes first because it must know the new fields (`table_uncertain`, the reason `table_unclear`, the figures `table_structure`); without them it rejects the answer. Converter 0.4.0 (table chunks, plan 154) changes every configuration hash, so every document is converted again. With `khctl upgrade` both come together, hub first. Build the converter image first when you use `converter.image`.
 2. `kh reprocess --all --dry-run` prints `would queue N` and queues nothing.
 3. `kh reprocess --all --limit 200`, repeated in batches. The conversions run one at a time; the `index_document` jobs of the new renditions embed in the main lane and can delay records for a while after a large batch.
 4. `kh renditions list --state failed` and `--state degraded` show what needs attention; `kh reprocess --all --retry-failed` queues the failed ones again. `kh reprocess --cancel-queued` drops what is still queued.
@@ -119,7 +180,7 @@ With picture descriptions on, `kh reprocess --all --retry-incomplete` queues aga
 
 Before go-live, run the converter on a private corpus (40 to 60 files of the kinds you hold, at least 5 of each: Markdown, DOCX, manuals, technical PDFs with tables, scans, multi-page tables, Hungarian and English, documents from before 2015, badly formatted files), and 30 queries, half of them Hungarian. Keep it outside the repository.
 
-- `kh bench-processing DIR --out FILE` converts each file once and writes JSON lines plus a summary: pages, characters, tables, chunks, seconds, peak memory, state and reasons, the figures `text_integrity`, `text_repair` and `converter_document_chars` where present, and p50 and p95 seconds per page by type. File names are replaced by 12 hex characters of an HMAC-SHA256 of the relative path under a random key of the run that is never written, so a guessed name cannot be confirmed; no content is written. It needs `KH_CONVERTER_URL`.
+- `kh bench-processing DIR --out FILE` converts each file once and writes JSON lines plus a summary: pages, characters, tables, chunks, seconds, peak memory, state and reasons, the figures `text_integrity`, `text_repair`, `table_structure` and `converter_document_chars` where present, and p50 and p95 seconds per page by type. File names are replaced by 12 hex characters of an HMAC-SHA256 of the relative path under a random key of the run that is never written, so a guessed name cannot be confirmed; no content is written. It needs `KH_CONVERTER_URL`.
 - Feed the corpus through a staging policy, then `kh eval-search QUERIES.yaml --group G --out FILE`. `QUERIES.yaml` is a list of `{query, expect: [doc ids], lang}`; it reports recall@5, recall@10 and MRR, overall and per language.
 
 Go-live thresholds:
@@ -128,7 +189,7 @@ Go-live thresholds:
 - p95 at most 20 s per page for scanned PDFs and 3 s per page for PDFs with a text layer;
 - peak memory under 6 GiB;
 - at least 90% passed on non-scanned files;
-- every spot-checked table keeps its header in each chunk;
+- every spot-checked table keeps its header in each chunk (see Tables);
 - recall@10 at least as high as the Markdown baseline for documents that exist in both forms;
 - Hungarian recall@10 at least 0.7.
 

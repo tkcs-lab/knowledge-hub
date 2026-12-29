@@ -133,6 +133,16 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
             "pages": list(repair_pages[:20]),
             "page_count": len(repair_pages),
         }
+    figures = getattr(resp, "tables", None)
+    uncertain = _get(figures, "unclear") if figures is not None else 0
+    if figures is not None:
+        found = _get(figures, "unclear_pages", []) or []
+        names = ("unclear", "marks", "unclear_marks", "skipped", "failures", "not_split")
+        metrics["table_structure"] = {
+            **{name: _get(figures, name) for name in names},
+            "unclear_pages": list(found[:20]),
+            "unclear_page_count": len(found),
+        }
     enrichment = getattr(resp, "enrichment", None)
     if enrichment is not None:
         metrics.update(_enrichment_metrics(enrichment))
@@ -173,6 +183,8 @@ def assess(resp: ConvertResult, content_type: str, *, integrity: Integrity) -> Q
         reasons.append("text_recovered")  # a mark for the review page; it does not change the state
     if repaired > 0:
         reasons.append("text_repaired")  # a mark for the review page; it does not change the state
+    if uncertain > 0:
+        reasons.append("table_unclear")  # a mark, carried by the text too; the state stays
     if described > 0:
         reasons.append("ai_descriptions")  # a mark for the review page; it does not change the state
     return Quality(state, reasons, metrics)

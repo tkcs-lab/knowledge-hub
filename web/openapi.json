@@ -717,6 +717,18 @@
             "title": "Supersedes",
             "type": "array"
           },
+          "table_uncertain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Table Uncertain"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -2264,6 +2276,17 @@
             "title": "Stale",
             "type": "boolean"
           },
+          "table_uncertain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Uncertain"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -2308,6 +2331,7 @@
           "page_to",
           "heading_path",
           "ai_generated",
+          "table_uncertain",
           "url",
           "hub_url",
           "authority_rank",

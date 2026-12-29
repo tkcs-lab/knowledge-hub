@@ -53,6 +53,25 @@ def test_replaced_pages_are_sorted_and_survive_a_gone_backend() -> None:
     ]
 
 
+def _table_document(cell_texts: list[str]) -> NS:
+    table = NS(
+        text="",
+        prov=[NS(page_no=1)],
+        data=NS(table_cells=[NS(text=t) for t in cell_texts]),
+    )
+    return NS(pages={1: None}, iterate_items=lambda: iter([(table, 0)]))
+
+
+def test_page_with_only_a_table_with_cell_text_is_not_without_text() -> None:
+    result = NS(pages=[_page(1, [])], input=None)
+    assert _page_numbers(result, _table_document(["", "Total"]))[1] == []
+
+
+def test_page_with_a_table_of_empty_cells_is_without_text() -> None:
+    result = NS(pages=[_page(1, [])], input=None)
+    assert _page_numbers(result, _table_document(["", "  "]))[1] == [1]
+
+
 def test_failure_answer_has_no_replaced_pages() -> None:
     assert failure("other", "x")["pages"] == {"count": 0, "without_text": [], "ocr": [], "ocr_replaced": []}
 

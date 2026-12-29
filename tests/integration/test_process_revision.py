@@ -703,6 +703,32 @@ async def test_a_repaired_text_is_recorded_and_publishes_with_the_mark(
     assert revision_state(admin, got["revision_id"]) == "published"
 
 
+async def test_a_doubtful_table_is_recorded_published_and_answered_with_the_flag(
+    admin, fresh_db, policies, blobs, indexer_pool, mcp_client
+):
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 tables")
+    await drain(lane(indexer_pool, blobs, FakeConverter("tables")))
+    await drain(main_lane(indexer_pool, blobs))
+    doc = got["document_id"]
+    ((state, quality, _job),) = renditions(admin, doc)
+    assert state == "passed" and quality["reasons"] == ["table_unclear"]
+    assert quality["metrics"]["table_structure"] == {
+        "unclear": 1, "marks": 4, "unclear_marks": 0, "skipped": 0, "failures": 0, "not_split": 0,
+        "unclear_pages": [3], "unclear_page_count": 1,
+    }
+    assert revision_state(admin, got["revision_id"]) == "published"
+    rendition = admin.execute("SELECT id FROM kh.renditions WHERE document_id = %s", (doc,)).fetchone()
+    active = admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone()
+    assert active == rendition
+    res = await mcp_client.call(alice_all, "search", {"query": "Tétel Db őrző"})
+    assert not res.is_error, res.text
+    hits = [h for h in res.data["hits"] if "Db" in h["snippet"]]
+    assert hits and all(h["table_uncertain"] is True for h in hits), res.text
+    read = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{doc}"})
+    assert not read.is_error, read.text
+    assert read.data["table_uncertain"] is True, read.text
+
+
 async def test_a_recovered_page_is_recorded_and_publishes_with_the_mark(
     admin, fresh_db, policies, blobs, indexer_pool
 ):
