@@ -36,4 +36,6 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: fix round: 0 fixed, 14 declined
+- final: the fix round was not merged: its commit for F2 drops table text past the chunk limit without recording it, which the plan forbids; the commits stay on claude/sweet-galileo-ju5zvl--fix-2
+- worker: the reflektor change report page was refused by its secret scanner (high-entropy-assignment), so no HTML page was stored
