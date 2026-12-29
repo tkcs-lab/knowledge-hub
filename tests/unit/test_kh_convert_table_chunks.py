@@ -118,3 +118,9 @@ def test_a_ragged_row_takes_the_flagged_fallback(monkeypatch: pytest.MonkeyPatch
     views, found = chunks(document((sheet(6), 1)), 128)
     assert views["#/tables/0"].whole and found
     assert all(c.text.startswith(tables.NOTE_WHOLE[:20]) for c in found)
+
+
+def test_two_tables_never_share_a_chunk() -> None:
+    views, found = chunks(document((sheet(2), 1), (sheet(2), 2)), 128)
+    refs = [{str(i.self_ref) for i in c.meta.doc_items if "table" in str(i.self_ref)} for c in found]
+    assert len(found) >= 2 and all(len(r) <= 1 for r in refs)
