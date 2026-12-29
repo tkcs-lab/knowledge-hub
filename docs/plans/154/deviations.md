@@ -27,6 +27,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p6-docs-retire
 
 - retry: the first worker stopped before the spec archive because main had changed openspec/specs; main was merged into the feature branch early and a follow-up worker finished the phase
+- worker: the spec requirement on chunk source locations was too long for the validator (limit 500), so its text in openspec/specs was shortened and the detail moved into four new scenarios; no behaviour changed
 
 ## Final review
 
