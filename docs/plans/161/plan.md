@@ -68,7 +68,7 @@ The code is [`code.patch`](code.patch) beside this file: one patch against `main
 
 ### 3.1 What was run
 
-- The whole repository suite on 7111239 with the patch, in parts side by side: unit 2,773 passed, 8 skipped; integration 1,355 passed, 1 skipped. In one of two runs of its part, `test_lifecycle_scenario.py` had one failure on a busy machine; the same part passed with and without the patch on a quiet one.
+- The whole repository suite on 7111239 with the patch, in parts side by side: unit 2,774 passed, 8 skipped; integration 1,354 passed, 1 skipped, 1 failed. The failure, `test_lifecycle_scenario.py::test_cleanup_of_the_evaluation_groups_end_to_end`, also happens on unchanged `main` under the same load and passes on a quiet machine.
 - `npm --prefix web run verify`: passes, 222 tests.
 - Every check of the converter self-test, in the released converter image with only `kh_convert` replaced: all eight pass.
 - Not run: the image build from this tree, arm64, the CI workflows, real documents.
@@ -100,7 +100,7 @@ A broken layer has wrong characters in the right places. Before the OCR, `PageBa
 ### 3.3 Fields and buttons
 
 - `PdfBackend.pdfium_page` calls `init_forms()` once after opening the file. PDFium then draws the fields; the pinned build runs no JavaScript and no XFA. Only the OCR gets the picture with fields. The layout model gets the page without them, as today (`_without_fields`): with many boxes drawn it takes a form for one picture and its text is lost.
-- `recovery.button_sign`: `/Btn` without the push-button flag and with an appearance state gives `[ ]` for `/Off`, else `[x]`. A state is written only when PDFium also shows the button as checked (or, for `/Off`, not checked). A button without a state or with one that disagrees gets nothing and counts as `unplaced`, so the document is held. Hidden, invisible and no-view fields are found with PDFium's own coordinates (`_widgets`), so turned and cropped pages work; their values are taken out of the text on sound pages too. Where a hidden field lies on a visible one, the visible text and states are kept and the document is held.
+- `recovery.button_sign`: `/Btn` without the push-button flag and with an appearance state gives `[ ]` for `/Off`, else `[x]`. A state is written only when PDFium also shows the button as checked (or, for `/Off`, not checked). A button without a state or with one that disagrees gets nothing and counts as `unplaced`, so the document is held. Hidden, invisible and no-view fields are found with PDFium's own coordinates (`_widgets`), so turned and cropped pages work; their values are taken out of the text on sound pages too. The parser joins the text of neighbouring fields into one line, so each line is judged by the field characters in it: it is taken out only when none of them is visible text. A line that stays although a hidden field wrote in it, or may have, holds the document.
 - **Sound page** (`PageBackend._add_signs`): the check mark of the button's own appearance is taken out, a line with the button inside is split at its words, and the sign is written into the text beside it (at most 1.5 heights away; the right side first). When the words do not add up to the line, the sign stands before the line and counts as `unplaced`.
 - **Page read by OCR** (`SignsPipeline`, a step after Docling's OCR stage): signs are painted white for the OCR. The words around a sign become one cell, because Docling orders single OCR words by column and would part `[x]` from `Yes`. The table stage still gets single words. OCR boxes that touch a sign and hold no glyph of the layer are pieces of its frame and are dropped.
 - `text_repair` gets `buttons` and `unplaced`. Any `unplaced` holds the rendition with the new reason `signs_unplaced`; a failure or a cap (1,000 buttons or signs, or 2,000 raw symbol codes, of a page) counts there too, and so does a sign that an OCR word covers.
@@ -164,6 +164,8 @@ When it stays held, keep or reopen the issue with these figures, or record the l
 
 - **More pages can be held.** A page that passed with a hidden loss is held after the reprocess. Its published text stays active, as for any degraded result.
 - **Single lost characters pass.** Lost one-character words, or single characters of words, stay below the limit up to 1%, so one missing digit or minus outside a form field can pass.
+- **A hidden field close beside a visible one** holds the document, also when it replaces nothing the reader needs.
+- **A label and value read as one word.** When the OCR returns one box for a label and a form value, the characters of the label can hide a lost character of the value.
 - **Punctuation beside read text.** A lost mark that is not flat (a colon, a plus sign) within 2 points of a read word is not seen.
 - **Text in page headers and footers** counts as read and is not stored, as on sound pages.
 - **Values over dotted leaders** are often garbled or missed by the OCR, because dots under a value are not painted white. Such a page is held, which is right, and stays held. A later change could remove the dots under a field value.

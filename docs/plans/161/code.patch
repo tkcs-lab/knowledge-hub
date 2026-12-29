@@ -384,7 +384,7 @@ index 165ef8a..ea36306 100644
 -__version__ = "0.4.0"
 +__version__ = "0.5.0"
 diff --git a/src/kh_convert/pdf_backend.py b/src/kh_convert/pdf_backend.py
-index 6723dce..7ac7d5b 100644
+index 6723dce..ab7a880 100644
 --- a/src/kh_convert/pdf_backend.py
 +++ b/src/kh_convert/pdf_backend.py
 @@ -8,11 +8,16 @@ font itself. Other pages are drawn as before. Their text is repaired by ``text_r
@@ -439,7 +439,7 @@ index 6723dce..7ac7d5b 100644
  
  log = logging.getLogger(__name__)
  
-@@ -88,6 +99,201 @@ def _within(box: BoundingBox, left: float, top: float, right: float, bottom: flo
+@@ -88,6 +99,209 @@ def _within(box: BoundingBox, left: float, top: float, right: float, bottom: flo
      return box.l <= (left + right) / 2 <= box.r and box.t <= (top + bottom) / 2 <= box.b
  
  
@@ -548,20 +548,33 @@ index 6723dce..7ac7d5b 100644
 +    return [out[i] for i in sorted(out)], joined
 +
 +
-+def _drop_fields(page: SegmentedPdfPage, boxes: list[recovery.Box]) -> None:
-+    """Take out the text that form fields write inside these boxes."""
++def _drop_fields(
++    page: SegmentedPdfPage,
++    buttons: list[recovery.Box],
++    places: Places,
++    glyphs: list[tuple[float, float]],
++) -> int:
++    """Take out the text that buttons and hidden form fields write. The parser joins the text of neighbouring
++    fields into one cell, so each cell is judged by the field ``glyphs`` in it: it goes only when none of them
++    is visible text. Returns the number of lines that stay although a hidden field wrote in them, or may have:
++    the caller holds the document for those."""
 +
-+    def kept(cells: list[Any]) -> list[Any]:
-+        return [
-+            c
-+            for c in cells
-+            if not (
-+                getattr(c, "widget", False)
-+                and any(recovery.holds(b, recovery.middle(_edges(c))) for b in boxes)
-+            )
-+        ]
++    def said(c: Any) -> list[str | None]:
++        box = _edges(c)
++        points = [p for p in glyphs if recovery.holds(box, p)] or [recovery.middle(box)]
++        return ["button" if any(recovery.holds(b, p) for b in buttons) else _place(p, places) for p in points]
 +
-+    page.textline_cells, page.word_cells = kept(page.textline_cells), kept(page.word_cells)
++    def drop(c: Any) -> bool:
++        return getattr(c, "widget", False) and all(w in ("button", "hidden") for w in said(c))
++
++    shared = sum(
++        1
++        for c in page.textline_cells
++        if getattr(c, "widget", False) and not drop(c) and any(w in ("hidden", "both") for w in said(c))
++    )
++    page.textline_cells = [c for c in page.textline_cells if not drop(c)]
++    page.word_cells = [c for c in page.word_cells if not drop(c)]
++    return shared
 +
 +
 +def _write_signs(page: SegmentedPdfPage, glyphs: GlyphIndex) -> int:
@@ -621,27 +634,22 @@ index 6723dce..7ac7d5b 100644
 +    return all(abs(x - y) <= 1 for x, y in zip(a, b, strict=True))
 +
 +
-+def _hidden_places(widgets: list[tuple[recovery.Box, bool, bool]]) -> tuple[list[recovery.Box], int]:
-+    """The boxes where only hidden fields stand, and how many hidden fields lie on a visible one: there the
-+    text cannot be told apart, so it is kept and the document held."""
-+    seen = [box for box, unseen, _ in widgets if not unseen]
-+    alone, stacked = [], 0
-+    for box, unseen, _ in widgets:
-+        if not unseen:
-+            continue
-+        if any(
-+            recovery.holds(v, recovery.middle(box)) or recovery.holds(box, recovery.middle(v)) for v in seen
-+        ):
-+            stacked += 1
-+        else:
-+            alone.append(box)
-+    return alone, stacked
++Places = tuple[list[recovery.Box], list[recovery.Box]]  # of the hidden widgets, of the visible ones
++
++
++def _place(point: tuple[float, float], places: Places) -> str | None:
++    """What the widgets say about a point: ``hidden``, or ``both`` where a hidden field lies on a visible one
++    and the text there cannot be told apart, so it is kept and the document held."""
++    hidden, seen = places
++    if not any(recovery.holds(box, point) for box in hidden):
++        return None
++    return "both" if any(recovery.holds(box, point) for box in seen) else "hidden"
 +
 +
  class PageBackend(ThreadedDoclingParsePageBackend):
      """docling-parse text, repaired; a page with a broken text layer is drawn by pypdfium2."""
  
-@@ -97,6 +303,7 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+@@ -97,6 +311,7 @@ class PageBackend(ThreadedDoclingParsePageBackend):
          self._repaired = False
          # None: not decided; False: docling-parse draws; else the pypdfium2 page
          self._drawn: PyPdfiumPageBackend | bool | None = None
@@ -649,7 +657,7 @@ index 6723dce..7ac7d5b 100644
  
      def unload(self) -> None:
          if self._drawn:
-@@ -113,9 +320,195 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+@@ -113,9 +328,205 @@ class PageBackend(ThreadedDoclingParsePageBackend):
          except Exception as exc:  # a repair never fails a page
              self._owner.count("failures", 1, None)
              log.warning("a page was not repaired: %s", type(exc).__name__)  # never its text
@@ -675,9 +683,17 @@ index 6723dce..7ac7d5b 100644
 +            changed = _write_signs(page, glyphs)
 +            if changed:
 +                self._owner.count("symbols", changed, self.page_no)
-+        signs, boxes = self._buttons(page)
-+        if boxes:  # the state replaces the check mark that the button's own appearance writes
-+            _drop_fields(page, boxes)
++        signs, boxes, places = self._buttons(page)
++        if boxes or places[0]:  # the state replaces the check mark that the button's own appearance writes
++            height = page.dimension.height
++            written = [
++                recovery.middle(_box(c, height))
++                for c in self._result._require_page_decoder().get_char_cells()
++                if c.widget and c.text.strip()
++            ]
++            shared = _drop_fields(page, boxes, places, written)
++            if shared:
++                self._owner.lost_signs(shared, self.page_no)
 +        self.place(page, signs)
 +
 +    def _raw_signs(self) -> Iterator[tuple[Any, str | None]]:
@@ -692,28 +708,30 @@ index 6723dce..7ac7d5b 100644
 +                    sign = text_repair.symbol(chr(0xF000 + ord(c.text)), font)
 +            yield c, sign
 +
-+    def _buttons(self, page: SegmentedPdfPage) -> tuple[list[recovery.Sign], list[recovery.Box]]:
-+        """The signs of the checkboxes and radio buttons the page shows, and the boxes of the fields whose own
-+        text does not count: every button and every hidden field.
++    def _buttons(self, page: SegmentedPdfPage) -> tuple[list[recovery.Sign], list[recovery.Box], Places]:
++        """The signs of the checkboxes and radio buttons the page shows, the boxes of all buttons, and the
++        places of the hidden and of the visible widgets.
 +
 +        A state is written only when the field's appearance state and what PDFium shows as checked agree.
 +        """
 +        height = page.dimension.height
++        if len(page.widgets) > recovery.MAX_SIGNS:
++            self._owner.lost_signs(len(page.widgets), self.page_no)
++            return [], [], ([], [])
 +        widgets = self._owner.widgets(self.page_no) if page.widgets else []
-+        hidden, stacked = _hidden_places(widgets)
++        hidden = [box for box, unseen, _ in widgets if unseen]
 +        seen = [box for box, unseen, _ in widgets if not unseen]
-+        unseen_boxes = [box for box, unseen, _ in widgets if unseen]
 +        checked = [box for box, unseen, on in widgets if on and not unseen]
 +        shown: list[recovery.Sign] = []
 +        boxes: list[recovery.Box] = []
-+        unsure = stacked
++        unsure = 0
 +        for w in page.widgets:
 +            if w.widget_field_type != "/Btn" or w.widget_field_flags & recovery.PUSH_BUTTON:
 +                continue
 +            b = w.rect.to_top_left_origin(height).to_bounding_box()
 +            box = (b.l, b.t, b.r, b.b)
 +            boxes.append(box)
-+            if any(_same_place(box, h) for h in unseen_boxes) and not any(_same_place(box, v) for v in seen):
++            if any(_same_place(box, h) for h in hidden) and not any(_same_place(box, v) for v in seen):
 +                continue
 +            text = recovery.button_sign(w.widget_field_type, w.widget_field_flags, w.widget_appearance_state)
 +            on = any(recovery.holds(c, recovery.middle(box)) for c in checked)
@@ -721,12 +739,9 @@ index 6723dce..7ac7d5b 100644
 +                unsure += 1
 +            else:
 +                shown.append(recovery.Sign(text, box))
-+        if len(boxes) > recovery.MAX_SIGNS:
-+            self._owner.lost_signs(len(boxes), self.page_no)
-+            return [], []
 +        if unsure:
 +            self._owner.lost_signs(unsure, self.page_no)
-+        return shown, boxes + hidden
++        return shown, boxes, (hidden, seen)
 +
 +    def place(self, page: SegmentedPdfPage, signs: list[recovery.Sign]) -> None:
 +        """Insert each sign among the cells where a reader meets it, and number the cells again: Docling
@@ -770,11 +785,10 @@ index 6723dce..7ac7d5b 100644
 +            self._owner.lost_signs(len(page.widgets), self.page_no)
 +            return
 +        height = page.dimension.height
-+        widgets = self._owner.widgets(self.page_no) if page.widgets else []
-+        hidden = _hidden_places(widgets)[0]
 +        glyphs: list[recovery.Glyph] = []
 +        bare: list[recovery.Box] = []  # filled fields without a glyph
-+        signs, boxes = self._buttons(page)
++        signs, boxes, places = self._buttons(page)
++        shared = 0
 +        for c, sign in self._raw_signs():
 +            box = _box(c, height)
 +            font = text_repair.symbol_font(c.font_name)
@@ -785,7 +799,9 @@ index 6723dce..7ac7d5b 100644
 +                    sign = c.text  # a sound map named it
 +            g = recovery.Glyph(c.text, box, field=bool(c.widget), symbol=font is not None and sign is None)
 +            middle = recovery.middle(box)
-+            if g.field and any(recovery.holds(h, middle) for h in hidden):
++            where = _place(middle, places) if g.field else None
++            shared += where == "both" and not any(recovery.holds(b, middle) for b in boxes)
++            if where == "hidden":
 +                g.kind = recovery.HIDDEN
 +            elif g.field and any(recovery.holds(b, middle) for b in boxes):
 +                g.kind = recovery.SIGN  # the check mark of a button
@@ -805,10 +821,12 @@ index 6723dce..7ac7d5b 100644
 +            if w.widget_field_type in ("/Tx", "/Ch") and (w.widget_text or "").strip():
 +                b = w.rect.to_top_left_origin(height).to_bounding_box()
 +                box = (b.l, b.t, b.r, b.b)
-+                if not any(recovery.holds(h, recovery.middle(box)) for h in hidden) and not any(
++                if _place(recovery.middle(box), places) != "hidden" and not any(
 +                    g.field and recovery.holds(box, recovery.middle(g.box)) for g in glyphs
 +                ):
 +                    bare.append(box)
++        if shared:
++            self._owner.lost_signs(1, self.page_no)
 +        study = recovery.Study(glyphs, signs, bare)
 +        self._white = study.white()
 +        self._owner.studies[self.page_no] = study
@@ -845,7 +863,7 @@ index 6723dce..7ac7d5b 100644
      def _glyphs(self, height: float) -> list[Glyph]:
          found = []
          # the native cells: a line cell names only its first font
-@@ -252,8 +645,23 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+@@ -252,8 +663,23 @@ class PageBackend(ThreadedDoclingParsePageBackend):
                  count = sum(len(w) for c in cells for w in c.text.split())
                  self._owner.broken_chars[self.page_no] = count
              self._drawn = self._owner.pdfium_page(self.page_no) if broken else False
@@ -870,7 +888,7 @@ index 6723dce..7ac7d5b 100644
          return super().get_page_image(scale, cropbox)
  
  
-@@ -264,7 +672,11 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+@@ -264,7 +690,11 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
      def __init__(self, *args: Any, **kwargs: Any) -> None:
          super().__init__(*args, **kwargs)
          self.broken_chars: dict[int, int] = {}  # page number -> characters of the dropped text layer
@@ -883,7 +901,7 @@ index 6723dce..7ac7d5b 100644
          self.repaired_pages: set[int] = set()
          self._shapes = 0
          self._lock = threading.Lock()
-@@ -284,17 +696,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+@@ -284,17 +714,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
          with pypdfium2_lock:
              if self._pdfium is None:
                  source = self.path_or_stream
@@ -919,7 +937,7 @@ index 6723dce..7ac7d5b 100644
      def shapes_left(self) -> bool:
          """Whether the document's budget of glyph shapes is not spent."""
          with self._lock:
-@@ -317,6 +744,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+@@ -317,6 +762,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
          return text_repair.is_hyphen_shaped(measure_ink(picture))
  
  
@@ -954,7 +972,7 @@ index 6723dce..7ac7d5b 100644
      mask = picture.point(lambda value: 255 if value < DARK else 0)
 diff --git a/src/kh_convert/recovery.py b/src/kh_convert/recovery.py
 new file mode 100644
-index 0000000..2f5e630
+index 0000000..94f8923
 --- /dev/null
 +++ b/src/kh_convert/recovery.py
 @@ -0,0 +1,307 @@
@@ -1156,7 +1174,7 @@ index 0000000..2f5e630
 +    the OCR boxes inside a picture: their text is not in the output, so it is lost, and counted as such too.
 +    ``chars`` says how many characters a box returned. A filled field without a glyph in the layer counts as
 +    one lost character when no OCR box lies in it. A box that holds more field characters than it returned
-+    lost the rest, wherever they stand: an OCR box that takes in the rule under a value covers its minus.
++    lost the rest, wherever they stand: a box that takes in the rule under a value covers its minus.
 +    """
 +    read = _plausible(study, read, chars or {})
 +    inside, drawn = _covered_by(read), _covered_by(pictured)
@@ -1266,7 +1284,7 @@ index 0000000..2f5e630
 +        return max(line, key=lambda i: boxes[i][2]) + 1, False
 +    return next((i for i, b in enumerate(boxes) if b[1] > y), len(boxes)), False
 diff --git a/src/kh_convert/selftest.py b/src/kh_convert/selftest.py
-index 09c6705..abac1b5 100644
+index 09c6705..a2cd8ba 100644
 --- a/src/kh_convert/selftest.py
 +++ b/src/kh_convert/selftest.py
 @@ -37,6 +37,14 @@ from kh_convert.settings import DEFAULT_ARTIFACTS_PATH, DescribeSettings, load_d
@@ -1284,7 +1302,18 @@ index 09c6705..abac1b5 100644
  OPTIONS = {"timeout": 600, "max_pages": 10, "max_tokens": 512, "ocr_lang": "eng+hun"}
  MEMORY_BYTES = 6442450944
  PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-@@ -249,6 +257,50 @@ def check_broken_font(artifacts: Path) -> str | None:
+@@ -136,9 +144,7 @@ def _convert(
+     if describe is not None:
+         options["describe"] = True
+     args = (data, content_type, options, str(artifacts))
+-    return server.run_child(
+-        worker.convert, args, MEMORY_BYTES, OPTIONS["timeout"] + 30, describe=describe
+-    )
++    return server.run_child(worker.convert, args, MEMORY_BYTES, OPTIONS["timeout"] + 30, describe=describe)
+ 
+ 
+ def check_descriptions(artifacts: Path) -> str | None:
+@@ -249,6 +255,50 @@ def check_broken_font(artifacts: Path) -> str | None:
      return None
  
  
@@ -1335,7 +1364,7 @@ index 09c6705..abac1b5 100644
  def check_symbols(artifacts: Path) -> str | None:
      """Plan 144, 3.5: symbol-font codes of sound pages come out as the signs their fonts draw."""
      result = _convert(SYMBOLS_PDF.read_bytes(), "application/pdf", artifacts, None)
-@@ -840,6 +892,9 @@ def run() -> int:
+@@ -840,6 +890,9 @@ def run() -> int:
      problem = check_broken_font(artifacts)
      if problem:
          return fail(f"broken font: {problem}")
@@ -1345,6 +1374,47 @@ index 09c6705..abac1b5 100644
      problem = check_symbols(artifacts)
      if problem:
          return fail(f"symbols: {problem}")
+diff --git a/src/kh_convert/selftest_expected.py b/src/kh_convert/selftest_expected.py
+index 57b4577..2f9577a 100644
+--- a/src/kh_convert/selftest_expected.py
++++ b/src/kh_convert/selftest_expected.py
+@@ -149,8 +149,8 @@ WIDE_SIDE = [
+     for i, work in enumerate(_WORK)
+ ]
+ # page 2: the second heading is too long for a chunk; page 5: no heading row is detected
+-WIDE_CODES = (
+-    "K7Q9-Z2X4 V8J3-W5P1 M6R2-T9B8 H4N7-C3D5 F1G6-Y8L2 S9A3-E7U4 Q2W8-R5I6 B1D9-K3J7".replace(" ", "")
++WIDE_CODES = "K7Q9-Z2X4 V8J3-W5P1 M6R2-T9B8 H4N7-C3D5 F1G6-Y8L2 S9A3-E7U4 Q2W8-R5I6 B1D9-K3J7".replace(
++    " ", ""
+ )
+ WIDE_TERMS = [["T1", "standard"], ["T2", "extended"], ["T3", "reduced"], ["T4", "waived"]]
+ # page 4: one cell of 60 words; the scan may misread a digit of a word
+diff --git a/src/kh_convert/server.py b/src/kh_convert/server.py
+index 92f726d..cad0876 100644
+--- a/src/kh_convert/server.py
++++ b/src/kh_convert/server.py
+@@ -267,9 +267,7 @@ def _dist_version(*names: str) -> str:
+ 
+ def _tesseract(*args: str) -> list[str]:
+     try:
+-        out = subprocess.run(
+-            ["tesseract", *args], capture_output=True, text=True, timeout=30, check=False
+-        )
++        out = subprocess.run(["tesseract", *args], capture_output=True, text=True, timeout=30, check=False)
+     except (OSError, subprocess.TimeoutExpired):
+         return []
+     # Older releases print --version to stderr.
+@@ -289,9 +287,7 @@ def build_info(artifacts_path: Path, describe: DescribeSettings | None = None) -
+     tesseract = "missing"
+     if version_lines and len(version_lines[0].split()) >= 2:
+         tesseract = version_lines[0].split()[1]
+-    langs = sorted(
+-        line.strip() for line in _tesseract("--list-langs")[1:] if OCR_LANG.match(line.strip())
+-    )
++    langs = sorted(line.strip() for line in _tesseract("--list-langs")[1:] if OCR_LANG.match(line.strip()))
+     info: dict[str, Any] = {
+         "contract": worker.CONTRACT,
+         "kh_convert": __version__,
 diff --git a/src/kh_convert/worker.py b/src/kh_convert/worker.py
 index 7e22998..5fe9edb 100644
 --- a/src/kh_convert/worker.py
@@ -1800,7 +1870,7 @@ index 2bd7af4..0b035e2 100644
      table = NS(
          text="",
 diff --git a/tests/unit/test_pdf_backend_repair.py b/tests/unit/test_pdf_backend_repair.py
-index 9e7db2d..0990489 100644
+index 9e7db2d..9513a8b 100644
 --- a/tests/unit/test_pdf_backend_repair.py
 +++ b/tests/unit/test_pdf_backend_repair.py
 @@ -31,9 +31,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -1849,7 +1919,7 @@ index 9e7db2d..0990489 100644
      segmented = NS(textline_cells=[line], word_cells=[word], dimension=NS(height=10))
      monkeypatch.setattr(
          backend.ThreadedDoclingParsePageBackend, "get_segmented_page", lambda self: segmented, raising=False
-@@ -248,3 +259,153 @@ def test_the_shape_budget_of_a_document_ends_at_max_shapes(
+@@ -248,3 +259,167 @@ def test_the_shape_budget_of_a_document_ends_at_max_shapes(
      assert [doc.hyphen_shaped(drawn, glyph) for _ in range(4)] == [False] * 4
      assert doc._shapes == 2 and doc.repairs["skipped"] == 2
      assert doc.shapes_left() is False
@@ -1931,7 +2001,7 @@ index 9e7db2d..0990489 100644
 +    mark, value, label = _cell("v", 0, 8), _cell("Kovacs", 20, 60), _cell("a", 0, 8)
 +    mark.widget, value.widget, label.widget = True, True, False
 +    page = NS(textline_cells=[mark, value, label], word_cells=[mark])
-+    backend._drop_fields(page, [(0, 0, 10, 10)])
++    backend._drop_fields(page, [(0, 0, 10, 10)], ([], []), [])
 +    assert page.textline_cells == [value, label] and page.word_cells == []
 +
 +
@@ -1994,15 +2064,29 @@ index 9e7db2d..0990489 100644
 +    shown = [((0, 0, 8, 8), False, True), ((20, 0, 28, 8), False, False), ((40, 0, 48, 8), True, True)]
 +    page._owner = NS(widgets=lambda n: shown, lost_signs=lambda number, n: lost.append(number))
 +    widgets = [widget(0, "/Yes"), widget(20, "/Yex"), widget(40, "/Yes"), widget(60, None)]
-+    found, boxes = page._buttons(NS(dimension=NS(height=100), widgets=widgets))
++    found, boxes, places = page._buttons(NS(dimension=NS(height=100), widgets=widgets))
 +    assert [(s.text, s.box[0]) for s in found] == [("[x]", 0)]
-+    assert lost == [2] and (40, 0, 48, 8) in boxes  # the hidden field's own text is taken out too
++    assert lost == [2] and (40, 0, 48, 8) in boxes and places[0] == [(40, 0, 48, 8)]
 +
 +
 +def test_a_hidden_field_on_a_visible_one_takes_no_text_away(backend: Any) -> None:
-+    visible, above, apart = (0, 0, 40, 10), (1, 0, 39, 10), (100, 0, 140, 10)
-+    widgets = [(visible, False, False), (above, True, False), (apart, True, False)]
-+    assert backend._hidden_places(widgets) == ([apart], 1)
++    places = ([(230, 0, 330, 10), (100, 20, 140, 30)], [(300, 0, 400, 10)])
++    value, secret, outside = _cell("4711", 306, 318), _cell("no", 240, 260), _cell("x", 0, 8)
++    value.widget, secret.widget, outside.widget = True, True, False
++    page = NS(textline_cells=[value, secret, outside], word_cells=[value, secret])
++    assert backend._drop_fields(page, [], places, []) == 1
++    assert page.textline_cells == [value, outside] and page.word_cells == [value]
++
++
++def test_fields_joined_into_one_cell_are_judged_by_their_glyphs(backend: Any) -> None:
++    places = ([(0, 0, 100, 10), (300, 0, 400, 10)], [(100, 0, 200, 10)])
++    joined, reverse, gone = _cell("old 4711", 40, 120), _cell("5533 zz", 110, 310), _cell("old", 320, 360)
++    for c in (joined, reverse, gone):
++        c.widget = True
++    page = NS(textline_cells=[joined, reverse, gone], word_cells=[joined, gone])
++    glyphs = [(50, 5), (110, 5), (120, 5), (305, 5), (340, 5)]
++    assert backend._drop_fields(page, [], places, glyphs) == 2  # both stay and hold the document
++    assert page.textline_cells == [joined, reverse] and page.word_cells == [joined]
 diff --git a/tests/unit/test_processing_contract.py b/tests/unit/test_processing_contract.py
 index 4beec3e..23a6f5c 100644
 --- a/tests/unit/test_processing_contract.py
