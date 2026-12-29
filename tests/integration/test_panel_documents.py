@@ -11,6 +11,7 @@ import pytest
 
 from knowledge_hub.admin.document_cmd import do_purge
 from knowledge_hub.config import load_config
+from knowledge_hub.datasets.model import Column
 from knowledge_hub.panel.app import ROUTE_BUILDERS, build_panel_app
 from knowledge_hub.panel.context import PanelContext
 from knowledge_hub.panel.runner import MAX_LIFECYCLE_OUTPUT, MAX_OUTPUT, Runner, child_environment
@@ -18,6 +19,7 @@ from knowledge_hub.panel.session import Signer
 from knowledge_hub.panel.settings import PanelSettings
 from knowledge_hub.revisions import lifecycle
 from tests.support.blobs import MemoryBlobStore
+from tests.support.datasets import make_dataset
 from tests.support.pg import FRESH_DB
 from tests.support.seed import add_doc
 
@@ -39,6 +41,7 @@ admins: [{ADMIN}]
 """
 HEADERS = {"Origin": "https://panel.test", "Content-Type": "application/json"}
 BODY_TEXT = "BODY-TEXT-MUST-NOT-LEAK"
+NAME_COLS = (Column("name", "text", "Name", 0, embed=True, filterable=True),)
 
 
 @pytest.fixture
@@ -57,7 +60,7 @@ def panel(fresh_db, indexer_pool, tmp_path, monkeypatch):
         "KH_CONFIG_FILE": str(cfg_file),
     }
 
-    def make(dev_admin=ADMIN):
+    def make(dev_admin=ADMIN, extra_env=None):
         kw: dict = {"env": "dev", "config_file": cfg_file, "public_url": "https://panel.test"}
         if dev_admin:
             kw["dev_admin"] = dev_admin
@@ -76,7 +79,7 @@ def panel(fresh_db, indexer_pool, tmp_path, monkeypatch):
             load_config=lambda: load_config(cfg_file),
             pool=indexer_pool,
         )
-        runner = Runner(ctx, env=env)
+        runner = Runner(ctx, env={**env, **(extra_env or {})})
         monkeypatch.setattr(
             "knowledge_hub.panel.app.ROUTE_BUILDERS",
             tuple(
@@ -213,6 +216,59 @@ async def test_withdraw_previews_then_applies_with_the_digest_and_audits_both(pa
     ]
     assert all(d["args"] == ["docs"] for _, _, d in events)
     assert db.execute("SELECT count(*) FROM kh.audit_events WHERE action = 'withdrawn'").fetchone()[0] == 1
+
+
+async def test_purge_previews_then_applies_through_the_child_process(panel, db, tmp_path):
+    # No store is reachable here: the file delete fails and stays queued, which the apply reports.
+    gone = add_doc(db, audience="sales", source="drive", source_ref="gone", state="withdrawn",
+                   withdrawn_at="now", revision=False)
+    db.commit()
+    args = {"docs": [f"doc:{gone}"]}
+    key = tmp_path / "s3-key"
+    key.write_text("not-a-real-key")
+    store = {
+        "KH_S3_ENDPOINT": "http://127.0.0.1:9", "KH_S3_BUCKET": "kh", "KH_S3_ACCESS_KEY_FILE": str(key),
+        "KH_S3_SECRET_KEY_FILE": str(key), "KH_EMBED_PROVIDER": "fake", "KH_ENV": "test",
+    }
+    client, runner = panel(extra_env=store)
+    async with client:
+        r, _ = await _post(client, runner, {"op": "documents.purge", "args": args})
+        assert r.status_code == 400 and "preview_digest is required" in r.json()["detail"]
+        _, preview = await _post(client, runner, {"op": "documents.purge", "args": args, "dry_run": True})
+        assert preview["ok"] is True, preview["output"]
+        digest = json.loads(preview["output"])["digest"]
+        assert preview["preview_digest"] == digest and len(digest) == 64
+        assert db.execute("SELECT purged_at IS NULL FROM kh.documents WHERE id = %s", (gone,)).fetchone()[0]
+        _, applied = await _post(
+            client, runner, {"op": "documents.purge", "args": args, "preview_digest": digest}
+        )
+    assert applied["ok"] is True, applied["output"]
+    out = json.loads(applied["output"])
+    assert (out["dry_run"], out["purged"], out["digest"]) == (False, 1, digest)
+    db.commit()
+    assert not db.execute("SELECT purged_at IS NULL FROM kh.documents WHERE id = %s", (gone,)).fetchone()[0]
+
+
+async def test_dataset_delete_previews_then_applies_through_the_child_process(panel, db, fresh_db):
+    make_dataset(fresh_db, columns=NAME_COLS, audiences=("sales",))
+    args = {"dataset": "deals"}
+    client, runner = panel()
+    async with client:
+        r, _ = await _post(client, runner, {"op": "dataset.delete", "args": args})
+        assert r.status_code == 400 and "preview_digest is required" in r.json()["detail"]
+        _, preview = await _post(client, runner, {"op": "dataset.delete", "args": args, "dry_run": True})
+        assert preview["ok"] is True, preview["output"]
+        digest = json.loads(preview["output"])["digest"]
+        assert preview["preview_digest"] == digest and len(digest) == 64
+        db.commit()
+        assert db.execute("SELECT count(*) FROM kh.datasets WHERE name = 'deals'").fetchone()[0] == 1
+        _, applied = await _post(
+            client, runner, {"op": "dataset.delete", "args": args, "preview_digest": digest}
+        )
+    assert applied["ok"] is True, applied["output"]
+    assert json.loads(applied["output"])["dry_run"] is False
+    db.commit()
+    assert db.execute("SELECT count(*) FROM kh.datasets WHERE name = 'deals'").fetchone()[0] == 0
 
 
 # ---- the output of a large purge ----
