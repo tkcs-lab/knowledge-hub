@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Chunks of processed documents carry source locations
-The system SHALL store for every chunk of a rendition its rendition, its first and last page, its heading path and, when the converter reports them, the table identifier and the bounding boxes. Every chunk of a table SHALL hold whole rows under the column headings of that table, with several heading rows joined into one; a row that does not fit one chunk SHALL go on in the next chunk under the same headings without losing a word. Only a cell that spans the full width of its table SHALL be treated as a group row, and a chunk SHALL repeat the group row its first row belongs to. Empty cells and neighbouring rows SHALL give no row a label. An empty cell SHALL stay empty. A chunk of a split table SHALL say which rows and columns it holds.
+The system SHALL store for every chunk of a rendition its rendition, its first and last page, its heading path and, when the converter reports them, the table identifier and the bounding boxes. Every chunk of a table SHALL hold whole rows under the column headings of that table, with several heading rows joined into one; a row that does not fit one chunk SHALL go on in the next chunk under the same headings without losing a word. Only a cell that spans the full width of its table SHALL be treated as a group row, and a chunk SHALL repeat the group row its first row belongs to. Empty cells and neighbouring rows SHALL give no row a label. An empty cell SHALL stay empty. A chunk of a split table SHALL say which rows and columns it holds, and which part of a row. A table split by columns SHALL NOT place the identifier of one side-by-side list beside the values of another; when the headings do not show which column identifies which, every piece SHALL say so and the table SHALL be marked as not confirmed. No chunk of a table SHALL exceed the token budget: a table that cannot keep it by rows SHALL be split by lines, marked and counted. A heading that is cut SHALL be marked as cut.
 
 #### Scenario: Table chunk keeps its header
 - **WHEN** a PDF with a table longer than one chunk is processed
@@ -27,6 +27,18 @@ The system SHALL store for every chunk of a rendition its rendition, its first a
 - **WHEN** a row holds only a name and empty cells
 - **THEN** it is stored as a row and no later row takes its name
 
+#### Scenario: Lists side by side
+- **WHEN** a table holding lists with the same headings side by side is split by columns
+- **THEN** each piece holds columns of one list only
+
+#### Scenario: Column split without recognisable lists
+- **WHEN** any other table is split by columns
+- **THEN** every piece says that the repeated first column may not identify its values and the table is marked as not confirmed
+
+#### Scenario: Long row or heading
+- **WHEN** a row or heading does not fit one piece
+- **THEN** each part is labelled or ends with a mark of the cut, and no piece is over the budget
+
 #### Scenario: Table too large to split by rows
 - **WHEN** a table is over the cell or chunk limit
 - **THEN** its chunks are marked as not split by rows and as uncertain, and no row is dropped
@@ -34,11 +46,15 @@ The system SHALL store for every chunk of a rendition its rendition, its first a
 ## ADDED Requirements
 
 ### Requirement: Column headings are confirmed only by the page that shows them
-The system SHALL NOT give a table the column headings of another page. A table that may continue the table of the page before, and does not repeat its headings, SHALL be marked as not confirmed in the stored text and in every chunk; when nothing stands between the two tables, no row of it SHALL be bound as column headings. All its cells SHALL be kept.
+The system SHALL NOT give a table the column headings of another page, and SHALL NOT bind a row as headings when none was detected; such a table SHALL be marked as not confirmed. A table that may continue the table of the page before, and does not repeat its headings, SHALL be marked as not confirmed in the stored text and in every chunk; when nothing stands between the two tables, no row of it SHALL be bound as column headings. All its cells SHALL be kept.
 
 #### Scenario: Continuation without headings
 - **WHEN** a table goes on over the next page without its heading row
 - **THEN** the second part has no column headings, its first row is data and it says that it may continue the table of the page before
+
+#### Scenario: No detected headings
+- **WHEN** a table has no detected heading row
+- **THEN** its first row is stored as data under empty headings and the table says that none were detected
 
 #### Scenario: Independent tables of one shape
 - **WHEN** two tables with their own numeric headings stand at the same place on consecutive pages
