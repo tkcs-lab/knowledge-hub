@@ -4,12 +4,19 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- `table_uncertain` on search hits, section reads and document reads (true, false or null), the rendition reason `table_unclear` (a mark that holds nothing) and the figures `table_structure` (plan 154, issue #154).
+
 ### Changed
 
+- Snippets of table hits show the notes, the headings and the matching rows, up to 1,200 characters (plan 154, issue #154).
+- Converter 0.4.0 changes every configuration hash, so every document is converted again; upgrade the hub first, because it must know the new fields (plan 154, issue #154).
 - The library facets, sources and groups open in the left navigation, under Library, with their counts; the separate panel is gone and the documents use its width (issue #155).
 
 ### Fixed
 
+- Search chunks of a table keep their column headings and whole rows, say which part of a split table they are and where headings are not confirmed; a continued table binds no headings it does not show; checkboxes drawn in PDF cells are stored as `[x]`, `[ ]` or `[unclear mark]`; values such as `<LOQ` are no longer stripped as a tag; a page holding only a table no longer counts as empty and holds a rendition (plan 154, issue #154).
 - Badges in the tables show their whole text instead of being cut to "auth…"; a table wider than the page scrolls sideways in its own frame (issue #155).
 
 ## [0.13.0] - 2026-12-28
