@@ -1,8 +1,8 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index fc2d8e40..fbf1344d 100644
+index fc2d8e40..b02fc905 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -4,6 +4,19 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge
+@@ -4,6 +4,20 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge
  
  ## [Unreleased]
  
@@ -13,6 +13,7 @@ index fc2d8e40..fbf1344d 100644
 +### Changed
 +
 +- A page read by OCR is judged by the words, field values and signs it lost, by place, and no longer only by its number of characters. A new reason `signs_unplaced` holds a rendition whose form button has no sure place (plan 161, issue #161).
++- A PDF with a hidden form field, or a widget in an optional content layer, is converted from a copy without those widgets, so their text reaches no output, OCR included; the stored file is unchanged. A PDF with form fields and a page that cannot be checked for hidden ones now fails to convert (plan 161, issue #161).
 +- Converter 0.5.0 changes every configuration hash, so every document is converted again; upgrade the hub first, because it must know the new fields (plan 161, issue #161).
 +
 +### Fixed
@@ -36,7 +37,7 @@ index 6abb68bd..77ae9bb6 100644
  - **Chunks and search.** Processed documents use Docling's `HybridChunker` with the bge-m3 tokenizer (`KH_PROCESSING_MAX_TOKENS`, default 512), with table chunks written by the converter itself (whole rows under their headings, labelled when split, notes where headings are not confirmed; see [document processing](../guides/document-processing.md#tables)); authored Markdown and plain text keep the heading chunker. The search statement is unchanged apart from the citation fields. Full-text search stays `english`.
  - **Roles.** `kh_app` reads renditions only through readable documents and inserts its own uploads; `kh_indexer` writes renditions and calls `kh.rendition_ready`; `kh_review` reaches renditions through definers only.
 diff --git a/docs/guides/document-processing.md b/docs/guides/document-processing.md
-index 34044be0..798e419b 100644
+index 34044be0..7e39f543 100644
 --- a/docs/guides/document-processing.md
 +++ b/docs/guides/document-processing.md
 @@ -41,7 +41,8 @@ The first rule that fits decides.
@@ -49,7 +50,7 @@ index 34044be0..798e419b 100644
  | passed | otherwise | none |
  
  The hub checks the normalized Markdown and every chunk for unreadable characters: U+FFFD and private-use characters. A lone sign between spaces at the start of a line (a bullet or an icon) is ignored. The share is the unreadable characters divided by the non-whitespace characters, and the worst scope decides. A small scope never fails a whole document: one formula in a symbol font is only held, and an approver can accept it.
-@@ -60,24 +61,59 @@ A rendition that is not failed also carries the mark `text_recovered` when pages
+@@ -60,24 +61,60 @@ A rendition that is not failed also carries the mark `text_recovered` when pages
  
  ## Unreadable text and OCR recovery
  
@@ -94,7 +95,8 @@ index 34044be0..798e419b 100644
 +## Forms
 +
 +- **Field values.** On a page read by OCR the second renderer draws the fields, so their values are read with the page. On a sound page they come from the text layer. The original is never changed and no script of the file runs.
-+- **Checkboxes and radio buttons** of a form are written `[x]` or `[ ]` beside their label, on sound pages and on pages read by OCR. A state is written only when the field's value, the appearance the file selects and what the renderer shows as checked agree. Otherwise (a missing, malformed or contradicting state) the button is written `[unclear mark]` and the document is held (`signs_unplaced`). The renderer alone is not enough: it reads the appearance and ignores the value. Push buttons and hidden fields, with their values, are left out; where a hidden field lies on a visible one, the visible one is kept and the document is held.
++- **Checkboxes and radio buttons** of a form are written `[x]` or `[ ]` beside their label, on sound pages and on pages read by OCR. A state is written only when the field's value, the appearance the file selects and what the renderer shows as checked agree. Otherwise (a missing, malformed or contradicting state) the button is written `[unclear mark]` and the document is held (`signs_unplaced`). The renderer alone is not enough: it reads the appearance and ignores the value. Push buttons and hidden fields, with their values, are left out. A field can draw outside its own place, so a PDF with a hidden field, or one in an optional content layer, is converted from a copy held in memory without those fields: text, page pictures and OCR never see them. The stored original is not changed. A PDF with form fields and a page that cannot be checked for hidden ones (damaged, or a wrong page count) fails to convert. A button of a named group is definite only when every button of the group is.
++- **Incomplete evidence fails closed.** The document is held when a value of the wrong type sits on a field or on a parent it is inherited from, a child's value differs from its parent's, a widget's field is not in the form's field tree although it has a parent, one of the two readers lists a widget the other lacks, or PDFium reads a value the text does not get. When the widgets or the field tree of a page cannot be read in full, or a page has more than the limit, no field text of that page is written at all, so a hidden value cannot slip through. A filled field that the form still lists and no page shows, as tools that extract pages leave behind, holds the document too. A `/V` that is `null` or points to a missing object is no value, as the PDF format defines it.
 +- **Boxes typed in a symbol font.** Wingdings, Wingdings 2, Wingdings 3 and Webdings without a character map used to come out as letters (`£`, `T`, `R` for `□`, `☒`, `☑`). The font names the sign (see Repaired characters).
 +- **Limits.** A page with more than 20,000 characters, or a document that passes 200,000 on pages read by OCR, is not compared with its text layer or its fields, and a page with more than 1,000 form fields gets none; each holds the document (`signs_unplaced`).
 +- **Not covered.** Which label a field value belongs to is not established. A sign read as another one (`7%` as `79`) is not detected. A point or minus that continues a leader at the leader's own spacing (`.....05`) is not seen as part of the value. A value typed over a dotted line is often misread, so such a page stays held. A lost mark of punctuation that is not flat (a colon, a plus) right beside read text is not seen. Text read into a page header or footer is not stored. A value without an appearance in the file is missing from the text of a sound page. Labels and values in two columns can be stored column after column, and on a page read by OCR the values can follow the other text as a block, so the text does not say which label a value belongs to. A form table that the layout model takes for a picture has no text; on a page read by OCR this is held, on a sound page nothing says so. A code whose map names it as an ordinary letter stays that letter. XFA forms show only their static page.
@@ -112,7 +114,7 @@ index 34044be0..798e419b 100644
  - **The mark.** A rendition with at least one repaired character carries `text_repaired`; the state does not change. Under a policy that publishes by itself, a repaired text publishes and a reprocessed one replaces the published text with no new approval, so compare names and amounts of an important document with the original. `kh renditions show`, the Review page (for a held file) and the Processing tab (for a published one) show the figures.
  - **Benchmark.** `docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest --benchmark` converts a 48-page file with symbols twice, without and with the repair, and prints one JSON line for each (no text): the repaired run must not take more than 1.25 times the other plus 30 seconds, and must leave fewer unreadable characters. CI runs it for the amd64 image.
  
-@@ -90,7 +126,8 @@ A confidential original must not leave its host, so only its owner can check tha
+@@ -90,7 +127,8 @@ A confidential original must not leave its host, so only its owner can check tha
  3. Run `kh renditions list --doc doc:<uuid>` until the newest row is `passed`, `degraded` or `failed`. It prints counts and reasons, no text.
  4. `failed`: the review page offers only Reject and Request changes; the recovery does not cover this file.
  5. `passed` or `degraded`: open the review page next to the original and compare five sentences, every amount, every date and every table.
@@ -122,7 +124,7 @@ index 34044be0..798e419b 100644
  
  ## Tables
  
-@@ -167,7 +204,7 @@ A new converter, new models or a changed `KH_PROCESSING_*` setting changes the c
+@@ -167,7 +205,7 @@ A new converter, new models or a changed `KH_PROCESSING_*` setting changes the c
  
  Upgrade order:
  
@@ -131,7 +133,7 @@ index 34044be0..798e419b 100644
  2. `kh reprocess --all --dry-run` prints `would queue N` and queues nothing.
  3. `kh reprocess --all --limit 200`, repeated in batches. The conversions run one at a time; the `index_document` jobs of the new renditions embed in the main lane and can delay records for a while after a large batch.
  4. `kh renditions list --state failed` and `--state degraded` show what needs attention; `kh reprocess --all --retry-failed` queues the failed ones again. `kh reprocess --cancel-queued` drops what is still queued.
-@@ -180,7 +217,7 @@ With picture descriptions on, `kh reprocess --all --retry-incomplete` queues aga
+@@ -180,7 +218,7 @@ With picture descriptions on, `kh reprocess --all --retry-incomplete` queues aga
  
  Before go-live, run the converter on a private corpus (40 to 60 files of the kinds you hold, at least 5 of each: Markdown, DOCX, manuals, technical PDFs with tables, scans, multi-page tables, Hungarian and English, documents from before 2015, badly formatted files), and 30 queries, half of them Hungarian. Keep it outside the repository.
  
@@ -180,10 +182,10 @@ index f92f5121..cebe501c 100644
  Exit 2 means a settings or config error. Exit 75 of `kh serve` and `kh directory sync --every` is not an error: `kh.yaml` changed validly and the process leaves so that the container restarts it with the new file. The comparison ignores comments, formatting and `admins`, and a change must be seen on two polls in a row. Without a restart policy (`restart: unless-stopped` in the product bundle) the process stays down.
 diff --git a/scripts/make_form_pdf.py b/scripts/make_form_pdf.py
 new file mode 100644
-index 00000000..ccc1796f
+index 00000000..0a6d9741
 --- /dev/null
 +++ b/scripts/make_form_pdf.py
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,219 @@
 +"""Write the form self-test PDF (plan 161, 3.5): an AcroForm on damaged and on sound pages.
 +
 +Standard library only and deterministic: the committed ``src/kh_convert/selftest-form.pdf`` must equal a
@@ -322,11 +324,13 @@ index 00000000..ccc1796f
 +
 +    def widget(page: int, name: str, rest: bytes, x: float, y: float, w: float, h: float, flags: int) -> int:
 +        number = max(objects) + 1
++        named = b"/T (%s)" % name.encode() if name else b""  # a widget of a parent field has no name
 +        objects[number] = (
-+            b"<< /Type /Annot /Subtype /Widget /T (%s) /F %d /P %d 0 R /Rect [%g %g %g %g] %s >>"
-+            % (name.encode(), flags, page, x, y, x + w, y + h, rest)
++            b"<< /Type /Annot /Subtype /Widget %s /F %d /P %d 0 R /Rect [%g %g %g %g] %s >>"
++            % (named, flags, page, x, y, x + w, y + h, rest)
 +        )
-+        fields.append(number)
++        if name:
++            fields.append(number)
 +        return number
 +
 +    def text_field(page: int, name: str, value: str, y: float, flags: int = 4) -> int:
@@ -346,11 +350,37 @@ index 00000000..ccc1796f
 +        )  # fmt: skip
 +        return widget(page, name, rest, x, y, 12, 12, 4)
 +
++    def radio_group(page: int, name: str, pair: list[tuple[float, float, bool]]) -> list[int]:
++        """Two radio buttons of one field. The parent holds the value, as most form tools write it."""
++        parent = max(objects) + 1
++        objects[parent] = b""
++        kids, chosen = [], b"/Off"
++        for export, (x, y, on) in zip((b"Yes", b"No"), pair, strict=True):
++            chosen = b"/" + export if on else chosen
++            look = max(objects) + 1
++            objects[look] = stream(
++                box + b"BT /ZaDb 11 Tf 2 2 Td (4) Tj ET",
++                form + b"/BBox [0 0 12 12] /Resources << /Font << /ZaDb %s >> >> " % dingbats,
++            )
++            state = b"/" + export if on else b"/Off"
++            rest = b"/Parent %d 0 R /AS %s /AP << /N << /%s %d 0 R /Off 17 0 R >> >>" % (
++                parent, state, export, look,
++            )  # fmt: skip
++            kids.append(widget(page, "", rest, x, y, 12, 12, 4))
++        refs = b" ".join(b"%d 0 R" % n for n in kids)
++        objects[parent] = b"<< /FT /Btn /Ff %d /T (%s) /V %s /Kids [%s] >>" % (
++            1 << 15, name.encode(), chosen, refs,
++        )  # fmt: skip
++        fields.append(parent)
++        return kids
++
 +    objects[3] = objects[4] = objects[5] = b""  # the pages come last: they name their fields
 +    first = [text_field(3, f"text{i}", value, 737 - i * 28) for i, (_label, value) in enumerate(FIELDS)]
 +    first.append(text_field(3, "hidden", HIDDEN, 540, flags=2))
 +    first += [button(3, f"box{i}", 72, 588 - i * 22, on, False) for i, (_l, on) in enumerate(CHOICES)]
-+    second = [button(4, f"radio{i}", x, y, on, True) for i, (x, y, on) in enumerate(buttons_two())]
++    grouped = buttons_two()
++    second = radio_group(4, "smoker", grouped[:2])
++    second += [button(4, f"radio{i}", x, y, on, True) for i, (x, y, on) in enumerate(grouped[2:], 2)]
 +    pages = ((3, 6, 9, 10, first), (4, 7, 13, 14, second), (5, 8, 9, 10, []))
 +    for number, content, regular, bold, own in pages:
 +        objects[number] = (
@@ -387,22 +417,28 @@ index 165ef8a5..ea363061 100644
 +__version__ = "0.5.0"
 diff --git a/src/kh_convert/form_evidence.py b/src/kh_convert/form_evidence.py
 new file mode 100644
-index 00000000..ef7d2224
+index 00000000..9f1ac9b9
 --- /dev/null
 +++ b/src/kh_convert/form_evidence.py
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,398 @@
 +"""What a PDF form says about its widgets: the one place that decides it (plan 161, 3.3).
 +
 +PDFium gives the place of each widget and what it shows as checked, but takes the state of a button from its
 +appearance alone and never reads ``/V``. The field value comes from the parser. A state is definite only when
 +the value, the appearance and PDFium agree; anything else is ``unclear``, never a selection.
++
++It fails closed. Neither PDFium nor the parser's widgets show a ``/V`` held by a parent field, so the raw
++field tree is read too (``field_tree``). A widget that one of the two lists lacks, or whose field or inherited
++value cannot be checked, is not trusted; a list that cannot be read in full raises.
 +"""
 +
 +from __future__ import annotations
 +
 +import ctypes
 +from collections.abc import Sequence
-+from dataclasses import dataclass
++from dataclasses import dataclass, replace
++from functools import cached_property
++from io import BytesIO
 +from typing import Any
 +
 +from kh_convert import recovery
@@ -410,12 +446,52 @@ index 00000000..ef7d2224
 +WIDGET = 20  # FPDF_ANNOT_WIDGET
 +UNSEEN = 1 | 2 | 32  # annotation flags invisible, hidden and no view
 +RADIO = 1 << 15
++MAX_DEPTH, MAX_FIELDS = 32, 20_000  # of the field tree
++BUTTONS, VALUES = (2, 3), (4, 5, 6)  # FPDF_FORMFIELD: checkbox, radio; combo box, list box, text
 +# What PDFium names as the "on" state of a button whose appearance is one drawing and not a set of states:
 +# a key of that drawing. Such a button shows the same whatever its state.
 +DRAWING = frozenset(
 +    "BBox Type Subtype Length Filter DecodeParms Resources Matrix FormType Group Name".split()
 +)
 +SIGN_OF = {"selected": "[x]", "empty": "[ ]", "unclear": "[unclear mark]"}
++
++
++Rect = tuple[float, float, float, float]  # in the coordinates of the file, lower corner first
++
++
++@dataclass(frozen=True)
++class Leaf:
++    name: str
++    rect: Rect
++    filled: bool  # it has a value or is on
++
++
++@dataclass(frozen=True)
++class FieldTree:
++    """What the raw field tree of the document says about its fields, by full name."""
++
++    names: frozenset[str] = frozenset()
++    bad: frozenset[str] = frozenset()  # of the wrong type, or two values or "on" states that differ
++    leaves: tuple[Leaf, ...] = ()  # its widgets
++    states: tuple[tuple[str, frozenset[str]], ...] = ()  # name -> appearance states on any page
++
++    @cached_property
++    def rects(self) -> dict[str, list[Rect]]:
++        found: dict[str, list[Rect]] = {}
++        for leaf in self.leaves:
++            found.setdefault(leaf.name, []).append(leaf.rect)
++        return found
++
++    @cached_property
++    def on_states(self) -> dict[str, frozenset[str]]:
++        return dict(self.states)
++
++    def states_of(self, name: str) -> frozenset[str]:
++        return self.on_states.get(name, frozenset())
++
++    def places(self, name: str, rect: Rect) -> bool:
++        """Whether the tree has a widget of this name at this place."""
++        return any(_same_place(r, rect) for r in self.rects.get(name, []))
 +
 +
 +@dataclass(frozen=True)
@@ -427,6 +503,15 @@ index 00000000..ef7d2224
 +    checked: bool
 +    export: str  # the value of its own "on" state
 +    valued: bool = False  # the widget has a /V key, readable or not
++    name: str = ""  # of its field, with the names of the parents
++    trusted: bool = True  # its field and any inherited value could be checked
++    said: bool = False  # PDFium reads a text or choice value
++    matters: bool = True  # the parser must list it too
++    rect: Rect = (0.0, 0.0, 0.0, 0.0)  # in the coordinates of the file
++    states: frozenset[str] = frozenset()  # of its field, on any page
++    inherits: bool = False  # it has a parent
++    optional: bool = False  # in an optional content group, which may be switched off
++    button: bool = False  # a checkbox or radio button
 +
 +
 +@dataclass(frozen=True)
@@ -435,6 +520,8 @@ index 00000000..ef7d2224
 +    kind: str  # checkbox, radio, text, choice or other
 +    hidden: bool
 +    state: str | None = None  # of a checkbox or radio button: selected, empty or unclear
++    listed: bool = True  # whether it is hidden is known: PDFium has it, outside optional content
++    lost: bool = False  # not a button: its value may be missing or wrong in the text
 +
 +
 +def _kind(field_type: str | None, flags: int) -> str:
@@ -453,20 +540,131 @@ index 00000000..ef7d2224
 +    return all(abs(x - y) <= 1 for x, y in zip(a, b, strict=True))
 +
 +
++def _fits(kind: str, value: Any) -> bool:
++    """Whether a ``/V`` as the parser's raw tree gives it (a name starts with "/", a string does not) is one
++    a field of this kind may have."""
++    if kind in ("checkbox", "radio"):
++        return isinstance(value, str) and len(value) > 1 and value.startswith("/")
++    if kind == "choice" and isinstance(value, list):
++        return all(isinstance(v, str) for v in value)
++    return kind not in ("text", "choice") or isinstance(value, str)
++
++
++def field_tree(form: Any) -> FieldTree:
++    """``form`` is the raw ``/AcroForm`` dictionary, or None when the document has none. Raises when it is not
++    a tree of dictionaries: then nothing is known."""
++    names: set[str] = set()
++    bad: set[str] = set()
++    leaves: list[Leaf] = []
++    values: dict[str, set[str]] = {}
++    states: dict[str, set[str]] = {}
++    missing = object()
++
++    def walk(node: Any, prefix: str, field_type: Any, flags: int, value: Any, depth: int) -> None:
++        if not isinstance(node, dict) or depth > MAX_DEPTH or len(names) > MAX_FIELDS:
++            raise ValueError("the field tree cannot be read")
++        part = node.get("/T")
++        name = prefix if part in (None, "") else (f"{prefix}.{part}" if prefix else str(part))
++        field_type = node.get("/FT", field_type)
++        flags = node.get("/Ff", flags)
++        names.add(name)
++        if not isinstance(flags, int):
++            bad.add(name)
++        if "/V" in node:
++            if value is not missing and node["/V"] != value:
++                bad.add(name)
++            value = node["/V"]
++        kind = _kind(field_type, flags if isinstance(flags, int) else 0)
++        if value is not missing and not _fits(kind, value):
++            bad.add(name)
++        kids = node.get("/Kids") or []
++        if value is not missing and name:
++            values.setdefault(name, set()).add(repr(value))
++        rect = node.get("/Rect")
++        state = node.get("/AS")
++        on = isinstance(state, str) and state not in ("", "/Off")
++        if on and name and kind in ("checkbox", "radio"):
++            states.setdefault(name, set()).add(_name(state))
++        if rect is not None and not kids:
++            x0, y0, x1, y1 = (float(v) for v in rect)
++            has = value is not missing and value not in ("", "/Off", [])
++            if field_type not in ("/Btn", "/Tx", "/Ch", "/Sig") and (has or on):
++                bad.add(name)  # a value no reader can place
++            filled = on if kind in ("checkbox", "radio") else has and field_type != "/Sig"
++            place = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
++            leaves.append(Leaf(name, place, filled or (kind in ("checkbox", "radio") and has)))
++        for child in kids:
++            walk(child, name, field_type, flags, value, depth + 1)
++
++    if form is not None:
++        for node in form.get("/Fields") or []:
++            walk(node, "", None, 0, missing, 0)
++    bad |= {name for found in (values, states) for name, several in found.items() if len(several) > 1}
++    by_name = tuple((name, frozenset(found)) for name, found in states.items())
++    return FieldTree(frozenset(names), frozenset(bad), tuple(leaves), by_name)
++
++
++def reconcile(tree: FieldTree, shown: Sequence[Shown]) -> tuple[FieldTree, int]:
++    """The tree against the widgets of all pages. A name is bad when a widget of it may belong to another
++    field: the pages show more widgets of it at a place than the tree has there, and one of them inherits or
++    is a button whose name is used elsewhere too. Also returns the number of widgets with a value that no
++    page lists."""
++    if len(shown) > MAX_FIELDS:
++        raise ValueError("too many widgets to compare")
++    named: dict[str, list[Shown]] = {}
++    for s in shown:
++        named.setdefault(s.name, []).append(s)
++    bad = set()
++    for name, widgets in named.items():
++        rects = tree.rects.get(name, [])
++        shared = bool(name) and len(widgets) + len(rects) > 1
++        for s in widgets:
++            if not (s.inherits or (s.button and shared)):
++                continue
++            here = sum(1 for o in widgets if _same_place(o.rect, s.rect))
++            if here > sum(1 for r in rects if _same_place(r, s.rect)):
++                bad.add(name)
++    missing = sum(
++        1
++        for f in tree.leaves
++        if f.filled and not any(_same_place(s.rect, f.rect) for s in named.get(f.name, []))
++    )
++    return replace(tree, bad=tree.bad | bad), missing
++
++
++def unlisted(boxes: Sequence[recovery.Box], shown: Sequence[Shown]) -> int:
++    """The visible widgets of PDFium that the parser lacks: nothing wrote their value or state."""
++    there = [s for s in shown if s.matters and not s.hidden]
++    return sum(1 for s in there if not any(_same_place(s.box, b) for b in boxes))
++
++
 +def judge(parsed: Sequence[Any], boxes: Sequence[recovery.Box], shown: Sequence[Shown]) -> list[Widget]:
 +    """``parsed`` are the parser's widgets and ``boxes`` their places. A button is compared with the widget
 +    PDFium has at its place; without one, its state is unclear."""
 +    states = [_name(w.widget_appearance_state) for w in parsed]
++    places = [[s for s in shown if _same_place(s.box, box)] for box in boxes]
++    groups = [
++        next((s.name for s in at if s.name), w.widget_field_name or "")
++        for w, at in zip(parsed, places, strict=True)
++    ]
 +    chosen: dict[str, set[str]] = {}  # field name -> appearance states of its widgets
-+    for w, state in zip(parsed, states, strict=True):
-+        chosen.setdefault(w.widget_field_name or "", set()).add(state)
++    values: dict[str, set[str]] = {}  # field name -> the values its widgets give
++    for w, group, state in zip(parsed, groups, states, strict=True):
++        chosen.setdefault(group, set()).add(state)
++        values.setdefault(group, set()).add(_name(w.widget_text) or "Off")
 +    found = []
-+    for w, box, state in zip(parsed, boxes, states, strict=True):
-+        at = [s for s in shown if _same_place(s.box, box)]
++    doubted: set[str] = set()  # button groups with a contradiction: no member of them is definite
++    for w, box, state, at, name in zip(parsed, boxes, states, places, groups, strict=True):
 +        hidden = bool(at) and all(s.hidden for s in at)
++        trusted = bool(at) and all(s.trusted for s in at)
++        listed = bool(at) and not any(s.optional for s in at)
 +        kind = _kind(w.widget_field_type, w.widget_field_flags)
 +        if kind not in ("checkbox", "radio"):
-+            found.append(Widget(box, kind, hidden))
++            unread = kind != "other" and any(s.said for s in at) and not (w.widget_text or "").strip()
++            lost = not listed or (kind != "other" and (not trusted or unread))
++            if w.widget_field_type not in ("/Btn", "/Tx", "/Ch", "/Sig"):  # of no known kind
++                lost = lost or bool(w.widget_text) or state not in ("", "Off")
++            found.append((name, Widget(box, kind, hidden, listed=listed, lost=lost)))
 +            continue
 +        value = _name(w.widget_text) or "Off"
 +        on = state not in ("", "Off")
@@ -474,62 +672,155 @@ index 00000000..ef7d2224
 +        agrees = len(own) == 1 and own[0].checked == on
 +        export = _name(own[0].export) if agrees else ""
 +        unread = w.widget_text is None and agrees and own[0].valued  # a /V the parser cannot read
-+        if not state or not agrees or unread or not export or export in DRAWING:
++        typed = w.widget_text is None or _fits(kind, w.widget_text)
++        if not state or not agrees or not trusted or unread or not typed or not export or export in DRAWING:
 +            judged = "unclear"
 +        elif on:
 +            judged = "selected" if value == state else "unclear"
 +        elif value == "Off":
 +            judged = "empty"
 +        else:  # off, but the value names a state: fine only for another button of the same group
-+            name = w.widget_field_name or ""  # buttons without a name are no group
-+            other = bool(name) and value != export and value in chosen[name]
++            elsewhere = own[0].states if name else frozenset()  # the group may span pages
++            other = bool(name) and value != export and value in chosen[name] | elsewhere
 +            judged = "empty" if other else "unclear"
-+        found.append(Widget(box, kind, hidden, judged))
-+    return found
++        if name and (judged == "unclear" or len(values[name]) > 1):
++            doubted.add(name)
++        found.append((name, Widget(box, kind, hidden, judged, listed=listed)))
++    return [replace(w, state="unclear") if w.state and name in doubted else w for name, w in found]
 +
 +
-+def read(page: Any, form: Any) -> list[Shown]:
++def read(page: Any, form: Any, tree: FieldTree) -> list[Shown]:
 +    """The widgets of a pypdfium2 page. PDFium is asked for the places, so a turned or cropped page needs no
-+    rule of its own. ``form`` is the raw handle of an initialised form environment, or None."""
++    rule of its own. ``form`` is the raw handle of an initialised form environment, or None.
++
++    Raises when an annotation of the page cannot be read: a skipped one could be hidden or ticked."""
 +    import pypdfium2.raw as raw
 +
-+    def export(annotation: Any) -> str:
-+        size = raw.FPDFAnnot_GetFormFieldExportValue(form, annotation, None, 0)
++    def text(call: Any, annotation: Any) -> str:
++        size = call(form, annotation, None, 0)
 +        if size <= 2:
 +            return ""
 +        buffer = ctypes.create_string_buffer(size)
-+        pointer = ctypes.cast(buffer, ctypes.POINTER(raw.FPDF_WCHAR))
-+        raw.FPDFAnnot_GetFormFieldExportValue(form, annotation, pointer, size)
++        call(form, annotation, ctypes.cast(buffer, ctypes.POINTER(raw.FPDF_WCHAR)), size)
 +        return buffer.raw[: size - 2].decode("utf-16-le", "replace")
 +
++    def one(annotation: Any) -> Shown:
++        rect = raw.FS_RECTF()
++        if not raw.FPDFAnnot_GetRect(annotation, rect):
++            raise ValueError("a widget of the page has no place")
++        points = []
++        for x, y in ((rect.left, rect.bottom), (rect.right, rect.top)):
++            px, py = ctypes.c_int(), ctypes.c_int()
++            raw.FPDF_PageToDevice(page, 0, 0, int(width * 10), int(height * 10), 0, x, y, px, py)
++            points.append((px.value / 10, py.value / 10))
++        (x0, y0), (x1, y1) = points
++        valued = bool(raw.FPDFAnnot_HasKey(annotation, b"V"))
++        inherits = bool(raw.FPDFAnnot_HasKey(annotation, b"Parent"))
++        field = -1 if form is None else raw.FPDFAnnot_GetFormFieldType(form, annotation)
++        name = "" if form is None else text(raw.FPDFAnnot_GetFormFieldName, annotation)
++        said = field in VALUES and bool(text(raw.FPDFAnnot_GetFormFieldValue, annotation).strip())
++        place = (
++            min(rect.left, rect.right), min(rect.bottom, rect.top),
++            max(rect.left, rect.right), max(rect.bottom, rect.top),
++        )  # fmt: skip
++        # A widget that inherits must be the one the tree has: the name alone may be another field's.
++        trusted = name not in tree.bad and (not inherits or tree.places(name, place))
++        optional = bool(raw.FPDFAnnot_HasKey(annotation, b"OC"))
++        return Shown(
++            (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)),
++            bool(raw.FPDFAnnot_GetFlags(annotation) & UNSEEN),
++            form is not None and bool(raw.FPDFAnnot_IsChecked(form, annotation)),
++            "" if form is None else text(raw.FPDFAnnot_GetFormFieldExportValue, annotation),
++            valued,
++            name,
++            trusted,
++            said,
++            field in BUTTONS or said or field <= 0,  # of no known kind
++            place,
++            tree.states_of(name),
++            inherits,
++            optional,
++            field in BUTTONS,
++        )
++
 +    width, height = page.get_size()
++    number = raw.FPDFPage_GetAnnotCount(page)
++    if number < 0:
++        raise ValueError("the annotations of the page cannot be counted")
 +    found = []
-+    for i in range(raw.FPDFPage_GetAnnotCount(page)):
++    for i in range(number):
 +        annotation = raw.FPDFPage_GetAnnot(page, i)
 +        if not annotation:
-+            continue
++            raise ValueError("an annotation of the page cannot be read")
 +        try:
-+            rect = raw.FS_RECTF()
-+            if raw.FPDFAnnot_GetSubtype(annotation) != WIDGET or not raw.FPDFAnnot_GetRect(annotation, rect):
-+                continue
-+            points = []
-+            for x, y in ((rect.left, rect.bottom), (rect.right, rect.top)):
-+                px, py = ctypes.c_int(), ctypes.c_int()
-+                raw.FPDF_PageToDevice(page, 0, 0, int(width * 10), int(height * 10), 0, x, y, px, py)
-+                points.append((px.value / 10, py.value / 10))
-+            (x0, y0), (x1, y1) = points
-+            found.append(Shown(
-+                (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)),
-+                bool(raw.FPDFAnnot_GetFlags(annotation) & UNSEEN),
-+                form is not None and bool(raw.FPDFAnnot_IsChecked(form, annotation)),
-+                "" if form is None else export(annotation),
-+                bool(raw.FPDFAnnot_HasKey(annotation, b"V")),
-+            ))  # fmt: skip
++            if raw.FPDFAnnot_GetSubtype(annotation) == WIDGET:
++                found.append(one(annotation))
 +        finally:
 +            raw.FPDFPage_CloseAnnot(annotation)
 +    return found
++
++
++def without_hidden(data: bytes, password: str | None = None) -> tuple[bytes | None, dict[int, int], int]:
++    """A copy of the file without its hidden widgets and those of optional content, or None when it has none.
++    Everything that reads text or draws a page reads the copy: a field draws outside its own place too, and
++    the page picture that OCR reads shows it. Also the number of removed widgets per page that the flags show,
++    as optional content may be switched on, and the number of pages PDFium has. Raises when a page cannot be
++    read or a widget cannot be removed."""
++    import pypdfium2 as pdfium
++    import pypdfium2.raw as raw
++
++    covered: dict[int, int] = {}
++
++    pages = 0
++
++    def sweep(document: Any, remove: bool) -> int:
++        found = 0
++        for index in range(len(document)):
++            page = document[index]
++            try:
++                number = raw.FPDFPage_GetAnnotCount(page)
++                if number < 0:
++                    raise ValueError("the annotations of the page cannot be counted")
++                for i in reversed(range(number)):
++                    annotation = raw.FPDFPage_GetAnnot(page, i)
++                    if not annotation:
++                        continue  # no dictionary, so nothing draws it; ``read`` holds the document
++                    try:
++                        widget = raw.FPDFAnnot_GetSubtype(annotation) == WIDGET
++                        hidden = widget and bool(raw.FPDFAnnot_GetFlags(annotation) & UNSEEN)
++                        optional = widget and bool(raw.FPDFAnnot_HasKey(annotation, b"OC"))
++                    finally:
++                        raw.FPDFPage_CloseAnnot(annotation)
++                    if not (hidden or optional):
++                        continue
++                    found += 1
++                    if remove:
++                        if not hidden:
++                            covered[index + 1] = covered.get(index + 1, 0) + 1
++                        if not raw.FPDFPage_RemoveAnnot(page, i):
++                            raise ValueError("a hidden widget cannot be removed")
++            finally:
++                page.close()
++        return found
++
++    document = pdfium.PdfDocument(data, password=password)
++    try:
++        pages = len(document)
++        if not sweep(document, True):
++            return None, {}, pages
++        copy = BytesIO()
++        document.save(copy)
++    finally:
++        document.close()
++    document = pdfium.PdfDocument(copy.getvalue(), password=password)
++    try:
++        if sweep(document, False):
++            raise ValueError("a hidden widget stays in the copy")
++    finally:
++        document.close()
++    return copy.getvalue(), covered, pages
 diff --git a/src/kh_convert/pdf_backend.py b/src/kh_convert/pdf_backend.py
-index 6723dce4..3a2cda00 100644
+index 6723dce4..39737b19 100644
 --- a/src/kh_convert/pdf_backend.py
 +++ b/src/kh_convert/pdf_backend.py
 @@ -8,6 +8,10 @@ font itself. Other pages are drawn as before. Their text is repaired by ``text_r
@@ -543,10 +834,20 @@ index 6723dce4..3a2cda00 100644
  Imported only inside ``worker.convert``, so the server and the unit tests do not need Docling.
  """
  
-@@ -28,13 +32,15 @@ from docling.backend.docling_parse_backend import (
+@@ -16,7 +20,7 @@ from __future__ import annotations
+ import logging
+ import threading
+ from bisect import bisect_left, bisect_right
+-from collections.abc import Iterator
++from collections.abc import Iterator, Sequence
+ from dataclasses import dataclass
+ from io import BytesIO
+ from typing import Any
+@@ -28,13 +32,16 @@ from docling.backend.docling_parse_backend import (
      _visible_text_cells,
  )
  from docling.backend.pypdfium2_backend import PyPdfiumPageBackend
++from docling.exceptions import DocumentLoadError
 +from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
  from docling.utils.locks import pypdfium2_lock
  from docling.utils.text_quality import is_broken_text_layer
@@ -561,7 +862,7 @@ index 6723dce4..3a2cda00 100644
  
  MAX_GLYPHS = 2000  # damaged glyphs of one page; a page with more is left as it is
  MAX_CELLS = 1000  # damaged cells (lines and words) of one page; a page with more is left as it is
-@@ -42,6 +48,9 @@ MAX_SHAPES = 200  # glyphs of one document whose shape is looked at
+@@ -42,6 +49,9 @@ MAX_SHAPES = 200  # glyphs of one document whose shape is looked at
  SHAPE_SCALE = 8.0  # pixels for a point of a glyph picture
  MAX_BOX = 72.0  # points; a larger glyph box is not looked at
  DARK = 128
@@ -571,7 +872,7 @@ index 6723dce4..3a2cda00 100644
  
  log = logging.getLogger(__name__)
  
-@@ -88,6 +97,180 @@ def _within(box: BoundingBox, left: float, top: float, right: float, bottom: flo
+@@ -88,6 +98,193 @@ def _within(box: BoundingBox, left: float, top: float, right: float, bottom: flo
      return box.l <= (left + right) / 2 <= box.r and box.t <= (top + bottom) / 2 <= box.b
  
  
@@ -685,11 +986,13 @@ index 6723dce4..3a2cda00 100644
 +    buttons: list[recovery.Box],
 +    places: Places,
 +    glyphs: list[tuple[float, float]],
++    values: Sequence[recovery.Box] = (),
 +) -> int:
 +    """Take out the text that buttons and hidden form fields write. The parser joins the text of neighbouring
 +    fields into one cell, so each cell is judged by the field ``glyphs`` in it: it goes only when none of them
-+    is visible text. Returns the number of lines that stay although a hidden field wrote in them, or may have:
-+    the caller holds the document for those."""
++    is visible text. ``values`` are the places of the visible text and choice fields: a
++    button's place never takes their text. Returns the number of lines that hold the document: those that stay
++    or go although what wrote them cannot be told."""
 +
 +    ordered = sorted(glyphs)  # by x, so a cell is not compared with every glyph of the page
 +    across = [x for x, _ in ordered]
@@ -698,19 +1001,30 @@ index 6723dce4..3a2cda00 100644
 +        box = _edges(c)
 +        near = ordered[bisect_left(across, box[0]) : bisect_right(across, box[2])]
 +        points = [p for p in near if recovery.holds(box, p)] or [recovery.middle(box)]
-+        return ["button" if any(recovery.holds(b, p) for b in buttons) else _place(p, places) for p in points]
++        found = []
++        for p in points:
++            where = _place(p, places)
++            if any(recovery.holds(b, p) for b in buttons):
++                where = "both" if any(recovery.holds(b, p) for b in values) else "button"
++            found.append(where)
++        return found
 +
 +    def drop(c: Any) -> bool:
 +        return getattr(c, "widget", False) and all(w in ("button", "hidden") for w in said(c))
 +
-+    shared = sum(
-+        1
-+        for c in page.textline_cells
-+        if getattr(c, "widget", False) and not drop(c) and any(w in ("hidden", "both") for w in said(c))
-+    )
++    def doubtful(c: Any) -> bool:
++        return getattr(c, "widget", False) and not drop(c) and any(w in ("hidden", "both") for w in said(c))
++
++    shared = sum(1 for c in page.textline_cells if doubtful(c))
 +    page.textline_cells = [c for c in page.textline_cells if not drop(c)]
 +    page.word_cells = [c for c in page.word_cells if not drop(c)]
 +    return shared
++
++
++def _withhold(page: SegmentedPdfPage) -> None:
++    """Take out all text that form fields write."""
++    for name in ("textline_cells", "word_cells"):
++        setattr(page, name, [c for c in getattr(page, name, []) if not getattr(c, "widget", False)])
 +
 +
 +def _write_signs(page: SegmentedPdfPage, glyphs: GlyphIndex) -> int:
@@ -752,21 +1066,23 @@ index 6723dce4..3a2cda00 100644
  class PageBackend(ThreadedDoclingParsePageBackend):
      """docling-parse text, repaired; a page with a broken text layer is drawn by pypdfium2."""
  
-@@ -97,6 +280,7 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+@@ -97,6 +294,8 @@ class PageBackend(ThreadedDoclingParsePageBackend):
          self._repaired = False
          # None: not decided; False: docling-parse draws; else the pypdfium2 page
          self._drawn: PyPdfiumPageBackend | bool | None = None
 +        self._white: list[recovery.Box] = []  # what the OCR does not get to see
++        self._values: list[recovery.Box] = []  # the visible text and choice fields
  
      def unload(self) -> None:
          if self._drawn:
-@@ -113,9 +297,212 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+@@ -113,9 +312,238 @@ class PageBackend(ThreadedDoclingParsePageBackend):
          except Exception as exc:  # a repair never fails a page
              self._owner.count("failures", 1, None)
              log.warning("a page was not repaired: %s", type(exc).__name__)  # never its text
 +        try:
 +            self._add_signs(page)
 +        except Exception as exc:
++            _withhold(page)  # what is hidden or ticked is not known, so no field text goes on
 +            self._owner.lost_signs(1, self.page_no)
 +            log.warning("the signs of a page were not added: %s", type(exc).__name__)
          self._repaired = True
@@ -787,7 +1103,8 @@ index 6723dce4..3a2cda00 100644
 +            if changed:
 +                self._owner.count("symbols", changed, self.page_no)
 +        signs, boxes, places = self._buttons(page)
-+        if boxes or places[0]:  # the state replaces the check mark that the button's own appearance writes
++        filled = self._filled(page, places)
++        if boxes or places[0] or filled:  # the state replaces the check mark of the button's own appearance
 +            height = page.dimension.height
 +            written = [
 +                recovery.middle(_box(c, height))
@@ -795,12 +1112,29 @@ index 6723dce4..3a2cda00 100644
 +                if c.widget and c.text.strip()
 +            ]
 +            if not self._owner.keep(len(written)):  # the limit of the page and of the document
++                _withhold(page)
 +                self._owner.lost_signs(len(written), self.page_no)
 +                return
-+            shared = _drop_fields(page, boxes, places, written)
++            # a value the file states that nothing draws is not in the text
++            undrawn = sum(1 for box in filled if not any(recovery.holds(box, p) for p in written))
++            if undrawn:
++                self._owner.lost_signs(undrawn, self.page_no)
++            shared = _drop_fields(page, boxes, places, written, self._values) if boxes or places[0] else 0
 +            if shared:
 +                self._owner.lost_signs(shared, self.page_no)
 +        self.place(page, signs)
++
++    def _filled(self, page: SegmentedPdfPage, places: Places) -> list[recovery.Box]:
++        """The places of the visible text and choice fields that have a value."""
++        height = page.dimension.height
++        found = []
++        for w in page.widgets:
++            if w.widget_field_type in ("/Tx", "/Ch") and (w.widget_text or "").strip():
++                b = w.rect.to_top_left_origin(height).to_bounding_box()
++                box = (b.l, b.t, b.r, b.b)
++                if _place(recovery.middle(box), places) != "hidden":
++                    found.append(box)
++        return found
 +
 +    def _raw_signs(self) -> Iterator[tuple[Any, str | None]]:
 +        """Each visible native glyph, with its sign when it is a raw code of a symbol font."""
@@ -820,9 +1154,10 @@ index 6723dce4..3a2cda00 100644
 +        is unclear is written as such and holds the document.
 +        """
 +        if len(page.widgets) > recovery.MAX_SIGNS:
++            _withhold(page)
 +            self._owner.lost_signs(len(page.widgets), self.page_no)
 +            return [], [], ([], [])
-+        if not page.widgets:
++        if not page.widgets and not self._owner.has_form():
 +            return [], [], ([], [])
 +        height = page.dimension.height
 +        places = []
@@ -830,12 +1165,21 @@ index 6723dce4..3a2cda00 100644
 +            b = w.rect.to_top_left_origin(height).to_bounding_box()
 +            places.append((b.l, b.t, b.r, b.b))
 +        there = self._owner.widgets(self.page_no)
-+        hidden = [s.box for s in there if s.hidden]
-+        seen = [s.box for s in there if not s.hidden]
++        hidden: list[recovery.Box] = []  # the copy that was read has no hidden widgets
++        seen = [s.box for s in there if not s.hidden and not s.optional]
 +        shown: list[recovery.Sign] = []
 +        boxes: list[recovery.Box] = []
 +        unclear = 0
++        kept = [s for s in there if not s.hidden and not s.optional]
++        missed = form_evidence.unlisted(places, kept)  # in the form, but nothing wrote them
++        missed += self._owner.unseen_widgets()
++        self._values = []
 +        for widget in form_evidence.judge(page.widgets, places, there):
++            if widget.kind in ("text", "choice") and not widget.hidden and widget.listed:
++                self._values.append(widget.box)
++            if not widget.listed:
++                hidden.append(widget.box)  # it may be a hidden field: its text does not go on
++            missed += widget.lost or (not widget.listed and widget.state is None)
 +            if widget.state is None:
 +                continue
 +            boxes.append(widget.box)
@@ -845,8 +1189,8 @@ index 6723dce4..3a2cda00 100644
 +            self._owner.button_boxes.setdefault(self.page_no, []).append(widget.box)
 +            unclear += widget.state == "unclear"
 +            shown.append(recovery.Sign(form_evidence.SIGN_OF[widget.state], widget.box))
-+        if unclear:
-+            self._owner.lost_signs(unclear, self.page_no)
++        if unclear or missed:
++            self._owner.lost_signs(unclear + missed, self.page_no)
 +        return shown, boxes, (hidden, seen)
 +
 +    def place(self, page: SegmentedPdfPage, signs: list[recovery.Sign]) -> None:
@@ -910,10 +1254,12 @@ index 6723dce4..3a2cda00 100644
 +            g = recovery.Glyph(c.text, box, field=bool(c.widget), symbol=font is not None and sign is None)
 +            middle = recovery.middle(box)
 +            where = _place(middle, places) if g.field else None
-+            shared += where == "both" and not any(recovery.holds(b, middle) for b in boxes)
++            ticked = g.field and any(recovery.holds(b, middle) for b in boxes)
++            valued = g.field and any(recovery.holds(b, middle) for b in self._values)
++            shared += where == "both" and not ticked or ticked and valued
 +            if where == "hidden":
 +                g.kind = recovery.HIDDEN
-+            elif g.field and any(recovery.holds(b, middle) for b in boxes):
++            elif ticked and not valued:
 +                g.kind = recovery.SIGN  # the check mark of a button
 +            elif sign is not None:
 +                g.kind = recovery.SIGN
@@ -927,14 +1273,9 @@ index 6723dce4..3a2cda00 100644
 +        recovery.mark_fill(glyphs, flat)
 +        recovery.mark_flat(glyphs, flat)
 +        recovery.number_words(glyphs)
-+        for w in page.widgets:
-+            if w.widget_field_type in ("/Tx", "/Ch") and (w.widget_text or "").strip():
-+                b = w.rect.to_top_left_origin(height).to_bounding_box()
-+                box = (b.l, b.t, b.r, b.b)
-+                if _place(recovery.middle(box), places) != "hidden" and not any(
-+                    g.field and recovery.holds(box, recovery.middle(g.box)) for g in glyphs
-+                ):
-+                    bare.append(box)
++        for box in self._filled(page, places):
++            if not any(g.field and recovery.holds(box, recovery.middle(g.box)) for g in glyphs):
++                bare.append(box)
 +        if shared:
 +            self._owner.lost_signs(1, self.page_no)
 +        study = recovery.Study(glyphs, signs, bare)
@@ -973,7 +1314,7 @@ index 6723dce4..3a2cda00 100644
      def _glyphs(self, height: float) -> list[Glyph]:
          found = []
          # the native cells: a line cell names only its first font
-@@ -252,8 +639,23 @@ class PageBackend(ThreadedDoclingParsePageBackend):
+@@ -252,21 +680,68 @@ class PageBackend(ThreadedDoclingParsePageBackend):
                  count = sum(len(w) for c in cells for w in c.text.split())
                  self._owner.broken_chars[self.page_no] = count
              self._drawn = self._owner.pdfium_page(self.page_no) if broken else False
@@ -998,9 +1339,40 @@ index 6723dce4..3a2cda00 100644
          return super().get_page_image(scale, cropbox)
  
  
-@@ -264,9 +666,16 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
-     def __init__(self, *args: Any, **kwargs: Any) -> None:
-         super().__init__(*args, **kwargs)
+ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+     repair = True
+     _pdfium: pdfium.PdfDocument | None = None
+-
+-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+-        super().__init__(*args, **kwargs)
++    _tree: form_evidence.FieldTree | None = None
++    _unseen = 0
++    _tree_failed = False
++
++    _original: bytes | None = None  # the file, when a copy without its hidden widgets is converted
++    _evidence: pdfium.PdfDocument | None = None  # the original, for what its forms say
++
++    def __init__(self, in_doc: Any, path_or_stream: Any, options: Any = None) -> None:
++        secret = getattr(options, "password", None)
++        self._password = None if secret is None else secret.get_secret_value()
++        source = path_or_stream
++        data = source.getvalue() if isinstance(source, BytesIO) else source.read_bytes()
++        copy, covered, pages, failure = None, {}, 0, None
++        try:
++            with pypdfium2_lock:
++                copy, covered, pages = form_evidence.without_hidden(data, self._password)
++        except Exception as exc:
++            failure = exc
++        super().__init__(in_doc, path_or_stream if copy is None else BytesIO(copy), options)
++        # A page PDFium cannot read or does not count may hold a hidden widget docling-parse would draw.
++        if (failure is not None or pages != self.page_count()) and _has_fields(data, self._password):
++            super().unload()
++            raise DocumentLoadError(
++                "a page of the document cannot be checked for hidden form fields"
++            ) from failure
++        if copy is not None:
++            self._original = data
++        self._covered = covered  # page number -> removed widgets that may be visible
          self.broken_chars: dict[int, int] = {}  # page number -> characters of the dropped text layer
 -        self.repairs = {"symbols": 0, "hyphens": 0, "soft_hyphens": 0, "skipped": 0, "failures": 0}
 +        self.repairs = dict.fromkeys(
@@ -1016,7 +1388,24 @@ index 6723dce4..3a2cda00 100644
          self._lock = threading.Lock()
  
      def unload(self) -> None:
-@@ -284,17 +693,40 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+@@ -274,27 +749,108 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+             if self._pdfium is not None:
+                 self._pdfium.close()
+                 self._pdfium = None
++            if self._evidence is not None:
++                self._evidence.close()
++                self._evidence = None
+         super().unload()
+ 
+     def iter_pages(self) -> Iterator[PageBackend]:
+         for page in super().iter_pages():
+-            yield PageBackend(page._result, page._rendered, self)
++            backend = PageBackend(page._result, page._rendered, self)
++            if number := self._covered.pop(backend.page_no, 0):
++                self.lost_signs(number, backend.page_no)
++            yield backend
+ 
+     def pdfium_page(self, page_no: int) -> PyPdfiumPageBackend:
          with pypdfium2_lock:
              if self._pdfium is None:
                  source = self.path_or_stream
@@ -1028,15 +1417,67 @@ index 6723dce4..3a2cda00 100644
 +                self._pdfium = document
              return PyPdfiumPageBackend(self._pdfium, self.document_hash, page_no - 1)
  
-+    def widgets(self, page_no: int) -> list[form_evidence.Shown]:
-+        """The form widgets of a page as PDFium has them."""
-+        page = self.pdfium_page(page_no)
-+        try:
++    def _form_document(self) -> pdfium.PdfDocument:
++        """PDFium's reading of the original file."""
++        if self._original is None:
++            self.pdfium_page(1).unload()  # opens the document
++            assert self._pdfium is not None
++            return self._pdfium
++        with pypdfium2_lock:
++            if self._evidence is None:
++                document = pdfium.PdfDocument(self._original, password=self._password)
++                document.init_forms()
++                self._evidence = document
++            return self._evidence
++
++    def has_form(self) -> bool:
++        return self._form_document().formenv is not None
++
++    def unseen_widgets(self) -> int:
++        """The widgets of the field tree with a value that no page lists, given out once for the document."""
++        self._field_tree()
++        with self._lock:
++            number, self._unseen = self._unseen, 0
++        return number
++
++    def _field_tree(self) -> form_evidence.FieldTree:
++        """The field tree, read once by a parser of its own and held against the widgets of all pages. Raises
++        when either cannot be read."""
++        if self._tree_failed:
++            raise ValueError("the field tree of the document could not be read")
++        if self._tree is None:
++            self._tree_failed = True  # until it is read: a failure is not tried again for every page
++            from docling_parse.pdf_parser import DoclingPdfParser
++
++            source = self.path_or_stream if self._original is None else BytesIO(self._original)
++            data = BytesIO(source.getvalue()) if isinstance(source, BytesIO) else source
++            annotations = DoclingPdfParser(loglevel="fatal").load(data).get_annotations()
++            tree = form_evidence.field_tree(None if annotations is None else annotations.form)
++            shown: list[form_evidence.Shown] = []
++            document = self._form_document()  # takes the lock itself
 +            with pypdfium2_lock:
-+                form = self._pdfium.formenv if self._pdfium is not None else None
-+                return form_evidence.read(page._ppage, None if form is None else form.raw)
-+        finally:
-+            page.unload()
++                pages = len(document)
++            for page_no in range(1, pages + 1):
++                shown += self._read_widgets(page_no, tree)
++            tree, unseen = form_evidence.reconcile(tree, shown)
++            with self._lock:
++                if self._tree is None:
++                    self._tree, self._unseen, self._tree_failed = tree, unseen, False
++        return self._tree
++
++    def widgets(self, page_no: int) -> list[form_evidence.Shown]:
++        """The form widgets of a page as PDFium has them in the original file."""
++        return self._read_widgets(page_no, self._field_tree())
++
++    def _read_widgets(self, page_no: int, tree: form_evidence.FieldTree) -> list[form_evidence.Shown]:
++        document = self._form_document()
++        with pypdfium2_lock:
++            page = document[page_no - 1]
++            try:
++                form = document.formenv
++                return form_evidence.read(page, None if form is None else form.raw, tree)
++            finally:
++                page.close()
 +
      def count(self, kind: str, number: int, page_no: int | None) -> None:
          with self._lock:
@@ -1060,7 +1501,7 @@ index 6723dce4..3a2cda00 100644
      def shapes_left(self) -> bool:
          """Whether the document's budget of glyph shapes is not spent."""
          with self._lock:
-@@ -317,6 +749,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
+@@ -317,6 +873,32 @@ class PdfBackend(ThreadedDoclingParseDocumentBackend):
          return text_repair.is_hyphen_shaped(measure_ink(picture))
  
  
@@ -1093,6 +1534,28 @@ index 6723dce4..3a2cda00 100644
  def measure_ink(picture: Image) -> text_repair.Ink | None:
      """The dark pixels of a glyph picture on a light page."""
      mask = picture.point(lambda value: 255 if value < DARK else 0)
+@@ -334,6 +916,21 @@ def measure_ink(picture: Image) -> text_repair.Ink | None:
+     )
+ 
+ 
++def _has_fields(data: bytes, password: str | None) -> bool:
++    """Whether docling-parse, which draws the pages, finds a form or a widget in the file. True when it cannot
++    tell."""
++    from docling_parse.pdf_parser import DoclingPdfParser
++
++    try:
++        document = DoclingPdfParser(loglevel="fatal").load(BytesIO(data), password=password)
++        annotations = document.get_annotations()
++        if annotations is not None and annotations.form:
++            return True
++        return any(page.widgets for _, page in document.iterate_pages())
++    except Exception:
++        return True
++
++
+ def configured(repair: bool = True) -> type[PdfBackend]:
+     """The backend class for one conversion: Docling takes a class, not an instance."""
+     return type("ConfiguredPdfBackend", (PdfBackend,), {"repair": repair})
 diff --git a/src/kh_convert/recovery.py b/src/kh_convert/recovery.py
 new file mode 100644
 index 00000000..9f8484cf
@@ -1536,7 +1999,7 @@ index 00000000..9f8484cf
 +        return max(line, key=lambda i: boxes[i][2]) + 1, False
 +    return next((i for i, b in enumerate(boxes) if b[1] > y), len(boxes)), False
 diff --git a/src/kh_convert/selftest.py b/src/kh_convert/selftest.py
-index 09c67052..792fc772 100644
+index 09c67052..2ade13fd 100644
 --- a/src/kh_convert/selftest.py
 +++ b/src/kh_convert/selftest.py
 @@ -37,6 +37,14 @@ from kh_convert.settings import DEFAULT_ARTIFACTS_PATH, DescribeSettings, load_d
@@ -1554,7 +2017,7 @@ index 09c67052..792fc772 100644
  OPTIONS = {"timeout": 600, "max_pages": 10, "max_tokens": 512, "ocr_lang": "eng+hun"}
  MEMORY_BYTES = 6442450944
  PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-@@ -249,6 +257,73 @@ def check_broken_font(artifacts: Path) -> str | None:
+@@ -249,6 +257,107 @@ def check_broken_font(artifacts: Path) -> str | None:
      return None
  
  
@@ -1568,7 +2031,7 @@ index 09c67052..792fc772 100644
 +    if [entry.get("page") for entry in replaced] != [1, 3]:
 +        return f"the replaced pages are {[entry.get('page') for entry in replaced]}, expected [1, 3]"
 +    first, third = (entry.get("figures") or {} for entry in replaced)
-+    wanted = {"fill": 270, "field": 69, "field_lost": 0, "field_hidden": 18, "signs": 6, "signs_unknown": 0}
++    wanted = {"fill": 270, "field": 69, "field_lost": 0, "field_hidden": 0, "signs": 6, "signs_unknown": 0}
 +    if {name: first.get(name) for name in wanted} != wanted or first.get("lost_words") != 0:
 +        return f"the figures of page 1 are {first}"
 +    if third.get("lost_words", 0) < 5:  # eleven words in nearly white ink
@@ -1603,7 +2066,10 @@ index 09c67052..792fc772 100644
 +    repair = result.get("text_repair") or {}
 +    if (repair.get("symbols"), repair.get("buttons"), repair.get("unplaced")) != (3, 13, 0):
 +        return f"the repair counts are {repair}, expected 3 symbols, 13 buttons and none unplaced"
-+    return _contradicted_button_problem(artifacts)
++    for problem in (_contradicted_button_problem, _inherited_value_problem, _spilled_hidden_value_problem):
++        if found := problem(artifacts):
++            return found
++    return None
 +
 +
 +def _texts_by_page(result: dict[str, Any]) -> dict[int, str]:
@@ -1625,10 +2091,41 @@ index 09c67052..792fc772 100644
 +    return None
 +
 +
++def _inherited_value_problem(artifacts: Path) -> str | None:
++    """A value held by the parent field that is no name: no button of the group is definite."""
++    data = FORM_PDF.read_bytes()
++    if data.count(b"/V /Yes /Kids") != 1:
++        return "the form has no value on a parent field"
++    result = _convert(data.replace(b"/V /Yes /Kids", b"/V 1234 /Kids"), "application/pdf", artifacts, None)
++    markdown = " ".join(result.get("markdown", "").split())
++    if "Smoker [unclear mark] Yes [unclear mark] No" not in markdown:
++        return f"the buttons of the malformed group are not unclear: {markdown!r}"
++    if (result.get("text_repair") or {}).get("unplaced") != 2:
++        return f"the malformed group does not hold the document: {result.get('text_repair')}"
++    return None
++
++
++def _spilled_hidden_value_problem(artifacts: Path) -> str | None:
++    """A hidden field that draws onto a visible one: its text is not in the output at all."""
++    data = FORM_PDF.read_bytes()
++    drawn = b"2 3 Td (Internal note"
++    if data.count(drawn) != 1:
++        return "the form has no appearance of the hidden field"
++    moved = data.replace(drawn, b"2 89 Td(Internal note")  # the same length
++    result = _convert(moved, "application/pdf", artifacts, None)
++    markdown = " ".join(result.get("markdown", "").split())
++    chunks = " ".join(c.get("text", "") for c in result.get("chunks") or [])
++    if "998877" in markdown or "998877" in chunks or "Internal note" in markdown:
++        return f"the text of the hidden field is in the output: {markdown!r}"
++    if any(value not in markdown for value in FORM_VALUES):
++        return f"a visible value is missing beside the hidden field's drawing: {markdown!r}"
++    return None
++
++
  def check_symbols(artifacts: Path) -> str | None:
      """Plan 144, 3.5: symbol-font codes of sound pages come out as the signs their fonts draw."""
      result = _convert(SYMBOLS_PDF.read_bytes(), "application/pdf", artifacts, None)
-@@ -840,6 +915,9 @@ def run() -> int:
+@@ -840,6 +949,9 @@ def run() -> int:
      problem = check_broken_font(artifacts)
      if problem:
          return fail(f"broken font: {problem}")
@@ -2019,19 +2516,19 @@ index 0508de3d..189381fd 100644
          reasons.append("text_recovered")  # a mark for the review page; it does not change the state
 diff --git a/tests/fixtures/form/complete.json b/tests/fixtures/form/complete.json
 new file mode 100644
-index 00000000..7586c4cc
+index 00000000..0681e390
 --- /dev/null
 +++ b/tests/fixtures/form/complete.json
 @@ -0,0 +1 @@
-+{"contract": 1, "status": "success", "errors": [], "pages": {"count": 2, "without_text": [], "ocr": [1], "ocr_replaced": [{"page": 1, "chars_before": 627, "chars_after": 334, "figures": {"text": 334, "lost": 0, "words": 64, "lost_words": 0, "lost_single": 0, "fill": 270, "field": 69, "field_lost": 0, "field_hidden": 18, "pictured": 0, "signs": 6, "signs_unknown": 0, "lost_numbers": 0}}]}, "stats": {"chars": 530, "tables": 0, "pictures": 0, "table_errors": 0, "seconds": 12.699, "peak_rss_bytes": 1674407936}, "markdown": "## Claim form\n\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [x] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft\n\n## Questions about the insured person\n\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\n\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "document_gz_b64": "H4sIAAAAAAAC/+1XwXLbNhD9FQzbo0QDJEWKvsVxMp3GTdKJLx2PhwOSkIgxCXAAUDXj0Ue0h06v/bV8SRcQVVGK3ChuJ82huJh8u8vdfVg8Qw+eLirW0EzQhnnn3qUsai6W8KdrmDDexFsxpbkUYCM+CX0M0OArFV9yQWtANo/e+YPX8IaZvrV22rY1L6iB6LO2XIBbDu6qzyqqK++chGkSzJI5jpM4DeMIw9PEW/CaHXzft8FrMHVKcNMpZvNoVi8yxRbg983ZzjLxiorXpWJQzM0tvElhoI+spj1T4Dv2HNJkSkqTwXtNc1YD0AndsoIvOCtt2lyW/UcZHbiX7MH7dms07N7oMwzBH4HkGBgcA8NjYOStjzQ1FHNiP0slu1Zv6HFfdcXvdbdtYOK1VNkxOB9V4rKtP0X0UNO2Bs0KOwdZxWgJdviwkiuXuKVLlgkJ8wBU5/Le5oKIJPDj8UqgWEBTsg9PPEhGZtE+CnAOzkl66FxIqcpsO63exZvr6zc/XL14eb1piCrdUtsQnhB8a6m2ruD4vKa8QQupGm9D2iFWs5Xtk9g9O0Il+RepdOlPIhBvOIsSPxytyHEWpnNrB5rCKPQPmD6dpghHY55ewwgiuUCmYogLDeesRC0IiBTokhpnyrkyFaICDDUtGHorQSR6JLomZ2obaylQtDDogoo7RItCdsJYrp21pb0VJ/SscfA2xu3Hzf0telYUvLQOrgQqIMsNukXXisImjUHwvQQ/OgY//PYHumLGQDF5j1qpDfrw+68jCNSS14D9gp7LtkdGuuywCZDwHV8KauXFNVjalp8MvZIrWmj0PRVSI5LO8RQHU5Kgi66kLYOyXl1MAxzEU4yjhBBESILtmpIgjGZxMkcEBTOMAEIvzW5u/9+jr3aPHlGP4MsKcfCIjoD2RvP5Rj2i2E8C/Nci0aC4sR9bl9MFJNzTjx87IA3K04jmsjNHZnQ3xyf5fkKXwy+hy8HjukwGOsPAh4vQboUbOnHqp+HnsDnb+6/1rpF3cB7sEfqJaXe+Xkv0gqqaAzycRTQY761xx+4TYh/hOPoPOY5hZv+e4ygN/WD2WTeDaD4m+YqvmB1BJWl5wAh6S3tt5Qh0UuiFpXPf/h2FSCFhchWomNPYA8L/idLtNvMrrtEy2fLCyur2Tkrzevt8x/psReuOZdywZgDtlWv8bodA250n7prO37sfCD/z0sCvjFk6s7NQMb6sgIp5BKOxnowuTfASPCEuWK/XfwKjRA0RPQ0AAA==", "chunks": [{"text": "Name of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [x] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "embed_text": "Claim form\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [x] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "headings": ["Claim form"], "page_from": 1, "page_to": 1, "table": null, "boxes": [[1, 72.0, 747.3333333333334, 398.0, 343.6666666666667]]}, {"text": "Smoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "embed_text": "Questions about the insured person\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "headings": ["Questions about the insured person"], "page_from": 2, "page_to": 2, "table": null, "boxes": [[2, 72.0, 747.18, 332.78000000000003, 709.93], [2, 72.0, 691.18, 332.78000000000003, 493.25]]}], "text_repair": {"symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 200, "failures": 0, "buttons": 13, "unplaced": 0, "pages": [2]}}
++{"contract": 1, "status": "success", "errors": [], "pages": {"count": 2, "without_text": [], "ocr": [1], "ocr_replaced": [{"page": 1, "chars_before": 609, "chars_after": 334, "figures": {"text": 334, "lost": 0, "words": 64, "lost_words": 0, "lost_single": 0, "fill": 270, "field": 69, "field_lost": 0, "field_hidden": 0, "pictured": 0, "signs": 6, "signs_unknown": 0, "lost_numbers": 0}}]}, "stats": {"chars": 530, "tables": 0, "pictures": 0, "table_errors": 0, "seconds": 14.073, "peak_rss_bytes": 1674858496}, "markdown": "## Claim form\n\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [x] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft\n\n## Questions about the insured person\n\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\n\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "document_gz_b64": "H4sIAAAAAAAC/+1XwY7bNhD9FULt0daKEiVZvmWzCYpmm6TIXorFQqAk2iJWIgWScldZ+CPaQ9Frfy1f0qEs17LjTZxNkORQXSy9mdHMPA6fqXtH5yWraSpozZy5cyHziosl/LQ1E8aZOCumNJcCbNjFgesBNPhKxZdc0AqQza0zv3dqXjPTNdZOm6biOTUQfdYUC3DLwF11aUl16cyDOPRI5AdJFPuExEmYxBNnwSt28HrXxq7B1CrBTauYTaNZtUgVW4DfD2c7y8TJS14VikEt1zfwJIWBNtKKdkyB79hzSJMqKU0KzxXNWAVAK3TDcr7grLBpM1l072Xswb1k986PW6Nhd0afeRD8HoiPgf4xMDgGEmd9pKmhmBP7WSrZNnpDT//Wvvi97rYNTJyGKjsF81Elfbb1x4geatrWoFluxyAtGS3ADi9WctUnbuiSpUI6cwxUZ/LO5oKI2Hej8QWjAWXECd6HJw4kwyHZRwHOwDlODp1zKVWRbofVOX91dfXql8tnz682DVGlG2ob8ibYu7FUW1dwfFpRXqOFVLWzIe0Qq9jK9ontmh2hEn9BKvv0JxHobTgjsRuMLtJzFiQzaweaAhK4B0yfThPxyJinlzCCSC6QKRniQsM+K1AD+iEFuqCmN2VcmRJRAYaK5gy9lqARHRJtnTG1jbUUKJobdE7FLaJ5LlthLNe9taGd1Sb0pO7hbUy/Htd3N+hJnvPCOvQlUAFZrtENulIUFmkMgu8F+NEx+O6vf9AlMwaKyTrUSG3Qu7//HEEglrwC7A/0VDYdMrLPDosACd/wpaBWXvoGC9vyo6EXckVzjX6mQmqEk5k39fwpjtF5W9CGQVkvzqe+50dTzyMxxgjj2LPXFPsBCaN4hjDyQw8BhJ6b3dz+v0bf7Ro9oB7+1xVi/wEdAe0ls9lGPUjkxr7334XJoLiRG1mX0wUk2NOPX1sgDcrTiGayNUdmdDfHJ/l+RJeDr6HL/sO6jAc6A9+NZzs6vWBDp5e4SfApbIZ7/1pvankL+8Fuod+Y7vfXS4meUVVxgIe9iAbjnTXu2H1E7AMck2/IcQQz+2GOSRK4fvhJJwMyG5N8yVfMjqCStDhgBL2mnbZyBDop9MLSuW//iUKkkDC5ClSs19gDwj9H6XaL+R3XaJlseG5ldXsmpVm1vb9lXbqiVctSblg9gPbINX62Q6DtyuP+mM7f9h8Iv/PCwEdGmIR2FkrGlyVQMSMwGuvJ6NAED/4j4vz1ev0vz+RrCzwNAAA=", "chunks": [{"text": "Name of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [x] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "embed_text": "Claim form\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [x] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "headings": ["Claim form"], "page_from": 1, "page_to": 1, "table": null, "boxes": [[1, 72.0, 747.3333333333334, 398.0, 343.6666666666667]]}, {"text": "Smoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "embed_text": "Questions about the insured person\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "headings": ["Questions about the insured person"], "page_from": 2, "page_to": 2, "table": null, "boxes": [[2, 72.0, 747.18, 332.78000000000003, 709.93], [2, 72.0, 691.18, 332.78000000000003, 493.25]]}], "text_repair": {"symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 200, "failures": 0, "buttons": 13, "unplaced": 0, "pages": [2]}}
 \ No newline at end of file
 diff --git a/tests/fixtures/form/contradicted.json b/tests/fixtures/form/contradicted.json
 new file mode 100644
-index 00000000..2b943a94
+index 00000000..fe8f9aa7
 --- /dev/null
 +++ b/tests/fixtures/form/contradicted.json
 @@ -0,0 +1 @@
-+{"contract": 1, "status": "success", "errors": [], "pages": {"count": 2, "without_text": [], "ocr": [1], "ocr_replaced": [{"page": 1, "chars_before": 627, "chars_after": 334, "figures": {"text": 334, "lost": 0, "words": 64, "lost_words": 0, "lost_single": 0, "fill": 270, "field": 69, "field_lost": 0, "field_hidden": 18, "pictured": 0, "signs": 6, "signs_unknown": 0, "lost_numbers": 0}}]}, "stats": {"chars": 540, "tables": 0, "pictures": 0, "table_errors": 0, "seconds": 13.059, "peak_rss_bytes": 1673940992}, "markdown": "## Claim form\n\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [unclear mark] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft\n\n## Questions about the insured person\n\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\n\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "document_gz_b64": "H4sIAAAAAAAC/+1XwY7bNhD9FULt0daKEmXZvmWzCYpmm6TIXoqFIYwk2iJWIgWKcldZ+CPaQ9Frfy1f0qEs17LjbZxtkbZAdbH0ZkYz8zh8ph6cOs15CbGEkjtz50qlhZAr/GlKLo0zctZc10JJtFGXBq6HUO+rtFgJCQUi21tn/uCUouSmrawdqqoQKRiMvqiyJbol6K7bOIc6d+YTj0aUhYwF1Jv4HpsF/shZioIfvd61sRs0NVoK02hu09S8WMaaL9Hvq4u9ZeSkuSgyzbGW2wU+KWmwjbiAlmv0HXr2aWKtlInxuYCEFwg0sq54KpaCZzZtorL2o4wdeJDswfl6ZzT83tQXHgZ/BNJToH8KDE6BzNmcaKov5sx+Vlo1Vb2lp3trV/xBd7sGRk4F2k7BfFBJl23zKaL7mnY11Dy1YxDnHDK044u1WneJK1jxWCpnTpHqRN3bXBgR+e5keEVYLKIzegiPHExGQ3aIIpygczQ7dk6V0lm8G1bn8s3NzZvvrl+8vNk2BLquwDbkjai3sFRbV3R8XoAoyVLp0tmSdowVfG37pHbNTlBJ/0Yqu/RnEehtOWORGwwu1nEWzKbWjjQFLHCPmD6fJkbDIU+vcQSJWhKTcyJkjfssIxXqh5LkCkxnSoQ2OQGJhgJSTt4q1IiWyKZMuN7FWgo0pIZcgrwjkKaqkcZy3VkraK02kWdlB+9iuvW4bWRacNCkBH23IM/SVGTWt6sGJCa8JQtyowHXawjeL8gV+sEQ/PDLb+SaG4N1JS2pVG3Ih19/HkCom6JA7CfyXFUtMaorBNcDE74TKwlWabpeM9v9k6FXag1pTb4FqWpCZ1Nv7PljGpHLJoOKY1mvLse+50/GnsciSgmlkWevMfUDFk6iKaHEDz2CEHlp9iP8/3L9F5brEU3xv6w8+4+oCyoym063msImbuR7f1yU9To8cSfW5XxZCdhQVb5vkDQsryaQqMacGNf9SJ/l+wm1Dr6EWvuPqzXt6Qx8N5ru6fSCLZ3ezJ0Fn8NmePBf9q5Ud7gf7Bb6gdfd/nqtyAvQhUC435akN95b457dJ8Q+wjH7Bzme4Mz+Ocd4FnX98LPOC2w6JPlarLkdQa0gO2KEvIW2tnKEkinrpaXz0P4NYKRUOLkaVayT2yPC/4rS7RfzX1yjZbISqZXV3UkVkmJ3f8fbeA1Fw2NheNmD9iA2fLZDUNuVp93hXbzvPht+FJnBT49wFtpZyLlY5UjFlOFobEaDoxQ++E+I8zebze8c6g0JUg0AAA==", "chunks": [{"text": "Name of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [unclear mark] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "embed_text": "Claim form\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [unclear mark] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "headings": ["Claim form"], "page_from": 1, "page_to": 1, "table": null, "boxes": [[1, 72.0, 747.3333333333334, 398.0, 343.6666666666667]]}, {"text": "Smoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "embed_text": "Questions about the insured person\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "headings": ["Questions about the insured person"], "page_from": 2, "page_to": 2, "table": null, "boxes": [[2, 72.0, 747.18, 332.78000000000003, 709.93], [2, 72.0, 691.18, 332.78000000000003, 493.25]]}], "text_repair": {"symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 201, "failures": 0, "buttons": 13, "unplaced": 1, "pages": [1, 2]}}
++{"contract": 1, "status": "success", "errors": [], "pages": {"count": 2, "without_text": [], "ocr": [1], "ocr_replaced": [{"page": 1, "chars_before": 609, "chars_after": 334, "figures": {"text": 334, "lost": 0, "words": 64, "lost_words": 0, "lost_single": 0, "fill": 270, "field": 69, "field_lost": 0, "field_hidden": 0, "pictured": 0, "signs": 6, "signs_unknown": 0, "lost_numbers": 0}}]}, "stats": {"chars": 540, "tables": 0, "pictures": 0, "table_errors": 0, "seconds": 13.994, "peak_rss_bytes": 1674936320}, "markdown": "## Claim form\n\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [unclear mark] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft\n\n## Questions about the insured person\n\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\n\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "document_gz_b64": "H4sIAAAAAAAC/+1XwY7bNhD9FULt0daKEmVJvmWzCYpmm6TIXoqFIYwk2iZWIgWKcldZ+CPaQ9Frfy1f0qFs17LjbZxtkbZAdbH0ZkYz8zh8ph6cJl/yClIJFXemzpXKSyEX+NNWXBpn5Ky4boSSaKMuDVwPoa2v0mIhJJSIbG6d6YNTiYqbrrZ2qOtS5GAw+qIu5uiWobvu0iU0S2eaMD8M/chnNA5DL5mw2Bs5c1Hyo9e7NnaNplZLYVrNbZqGl/NU8zn6fXWxt4ycfCnKQnOs5XaGT0oabCMtoeMafYee2zSpVsqk+FxCxksEWtnUPBdzwQubNlNF91HGHjxI9uB8vTMafm+aCw+DPwLpKdA/BQanQOasTzS1LebMfhZatXWzoad/a1/8QXe7BkZODdpOwXRQSZ9t/SmitzXtamh4bscgXXIo0I4v1mrVJ65hwVOpnClFqjN1b3NhROS7k+EVYbGIJvQQHjmYjIbsEEU4Q+coOXbOldJFuhtW5/LNzc2b765fvLzZNAS6qcE25I2oN7NUW1d0fF6CqMhc6crZkHaMlXxl+6R2zU5QSf9GKvv0ZxHobThjkRsMLtZzFiSxtSNNAQvcI6bPp4nRcMjTaxxBoubELDkRssF9VpAa9UNJcgWmN2VCmyUBiYYSck7eKtSIjsi2yrjexVoKNOSGXIK8I5DnqpXGct1ba+isNpFnVQ/vYvr1uG1lXnLQpAJ9NyPP8lwU1revBiQmvCUzcqMB12sI3s/IFfrBEPzwy2/kmhuDdWUdqVVjyIdffx5AqJuiROwn8lzVHTGqLwTXAxO+EwsJVmn6Xgvb/ZOhV2oFeUO+BakaQpPYG3v+mEbksi2g5ljWq8ux7/mTseexiFJCaeTZa0z9gIWTKCaU+KFHECIvzX6E/1+u/8JyPaIp/peVZ/8RdUFFZnG80RQ2cSPf++OibKvDE3diXc6XlYANVeX7FknD8hoCmWrNiXHdj/RZvp9Q6+BLqLX/uFrTLZ2B70bxnk4v2NDpJW4SfA6b4cF/2btK3eF+sFvoB970++u1Ii9AlwLh7bYkW+O9Ne7ZfULsIxyzf5DjCc7sn3PMksD1w886L7B4SPK1WHE7glpBccQIeQtdY+UIJVM2c0vnof0bwEipcHI1qlgvt0eE/xWl2y/mv7hGy2Qtciuru5MqZOXu/o536QrKlqfC8GoL2oPY8NkOQWNXnvaHd/G+/2z4URQGPz3CJLSzsORisUQqYoajsR4NjlL44D8hzl+v178DIGjrBVINAAA=", "chunks": [{"text": "Name of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [unclear mark] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "embed_text": "Claim form\nName of the insured person Date of birth and place Policy number of the contract Bank account for the payment Amount of the claim [unclear mark] Accident insurance [ ] Travel insurance [x] Dental insurance \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent Signature and date Signature and date Signature and date Signature and date Kovacs Janos 1980-02-17 Budapest KB-2026-004711 11700000-12345678 1 250 000 Ft", "headings": ["Claim form"], "page_from": 1, "page_to": 1, "table": null, "boxes": [[1, 72.0, 747.3333333333334, 398.0, 343.6666666666667]]}, {"text": "Smoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "embed_text": "Questions about the insured person\nSmoker [x] Yes [ ] No Earlier claim [ ] Yes [x] No\nLives abroad [ ] Yes [x] No Pays by transfer [ ] Yes [x] No Has another policy [x] Yes [ ] No \u25a1 Letter by post \u2612 Letter by email \u2611 Copy to the agent", "headings": ["Questions about the insured person"], "page_from": 2, "page_to": 2, "table": null, "boxes": [[2, 72.0, 747.18, 332.78000000000003, 709.93], [2, 72.0, 691.18, 332.78000000000003, 493.25]]}], "text_repair": {"symbols": 3, "hyphens": 0, "soft_hyphens": 0, "skipped": 201, "failures": 0, "buttons": 13, "unplaced": 1, "pages": [1, 2]}}
 \ No newline at end of file
 diff --git a/tests/integration/test_bench_cmd.py b/tests/integration/test_bench_cmd.py
 index 7960b385..9c69575b 100644
@@ -2163,7 +2660,7 @@ index 848af1a6..03031387 100644
      admin, fresh_db, policies, blobs, indexer_pool
  ):
 diff --git a/tests/support/fake_converter.py b/tests/support/fake_converter.py
-index 67f38277..c43cbb6e 100644
+index 67f38277..f7954d4b 100644
 --- a/tests/support/fake_converter.py
 +++ b/tests/support/fake_converter.py
 @@ -93,6 +93,19 @@ def _some_unreadable(resp: dict[str, Any]) -> None:
@@ -2173,7 +2670,7 @@ index 67f38277..c43cbb6e 100644
 +# what converter 0.5.0 answers for page 1 and page 3 of selftest-form.pdf (plan 161, 3.5)
 +FORM_PAGE = dict(
 +    text=334, lost=0, words=64, lost_words=0, lost_single=0, fill=270, field=69, field_lost=0,
-+    field_hidden=18, pictured=0, signs=6, signs_unknown=0, lost_numbers=0,
++    field_hidden=0, pictured=0, signs=6, signs_unknown=0, lost_numbers=0,
 +)  # fmt: skip
 +PALE_PAGE = {**dict.fromkeys(FORM_PAGE, 0), "text": 274, "lost": 45, "words": 58, "lost_words": 11}
 +
@@ -2209,13 +2706,15 @@ index 67f38277..c43cbb6e 100644
          elif self.mode == "tables":
 diff --git a/tests/unit/test_form_evidence.py b/tests/unit/test_form_evidence.py
 new file mode 100644
-index 00000000..d3787cf1
+index 00000000..16632f57
 --- /dev/null
 +++ b/tests/unit/test_form_evidence.py
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,260 @@
 +"""A button's state is definite only when the file's value, its appearance and PDFium agree (plan 161)."""
 +
-+from types import SimpleNamespace
++import sys
++from dataclasses import replace
++from types import ModuleType, SimpleNamespace
 +
 +import pytest
 +
@@ -2298,6 +2797,179 @@ index 00000000..d3787cf1
 +    two = [parsed("/Yes", "/Off", name=""), parsed("/Yes", "/Yes", name="")]
 +    there = [shown(False, export="B"), shown(True, box=other)]
 +    assert [w.state for w in form_evidence.judge(two, [BOX, other], there)] == ["unclear", "selected"]
++
++
++OTHER = (40.0, 10.0, 52.0, 22.0)
++RADIO = 1 << 15
++
++
++def tree(**field):
++    return form_evidence.field_tree({"/Fields": [{"/FT": "/Btn", "/T": "g", **field}]})
++
++
++@pytest.mark.parametrize("value", [1234, 1.5, True, ["/A"], None, "", "A", "/"])
++def test_an_inherited_button_value_that_is_no_name_is_bad(value) -> None:
++    assert tree(**{"/V": value, "/Kids": [{}, {}]}).bad == {"g"}
++    assert tree(**{"/V": value, "/Kids": [{"/T": "a"}]}).bad == {"g", "g.a"}
++
++
++@pytest.mark.parametrize(
++    ("field_type", "value", "bad"),
++    [
++        ("/Btn", "/Yes", False),
++        ("/Tx", "text", False),
++        ("/Tx", 7, True),
++        ("/Tx", ["a"], True),
++        ("/Ch", ["a", "b"], False),
++        ("/Ch", [1], True),
++        ("/Sig", None, False),
++    ],
++)
++def test_a_value_is_checked_by_the_kind_of_its_field(field_type, value, bad) -> None:
++    found = form_evidence.field_tree({"/Fields": [{"/FT": field_type, "/T": "a", "/V": value}]})
++    assert (found.bad == {"a"}) is bad and found.names == {"a"}
++
++
++def test_a_child_value_that_differs_from_its_parent_is_bad_and_an_unreadable_tree_raises() -> None:
++    assert tree(**{"/V": "/A", "/Kids": [{"/V": "/B"}]}).bad == {"g"}
++    assert tree(**{"/V": "/A", "/Kids": [{"/V": "/A"}]}).bad == frozenset()
++    for broken in ({"/Fields": ["[skipping /Fields]"]}, {"/Fields": [{"/Kids": "[skipping /Kids]"}]}):
++        with pytest.raises(ValueError):
++            form_evidence.field_tree(broken)
++    assert form_evidence.field_tree(None).names == frozenset()
++
++
++def test_a_widget_whose_value_could_not_be_checked_is_not_definite() -> None:
++    there = [replace(shown(False), trusted=False)]
++    assert form_evidence.judge([parsed(None, "/Off")], [BOX], there)[0].state == "unclear"
++    text = form_evidence.judge([parsed("a", None, kind="/Tx")], [BOX], there)[0]
++    assert text.lost and text.listed
++
++
++@pytest.mark.parametrize(
++    ("values", "states"),
++    [
++        (("/A", "/A"), ("/A", "/B")),  # two are on
++        (("/C", "/C"), ("/A", "/Off")),  # the value names no button
++        (("/A", "/B"), ("/A", "/Off")),  # two values for one field
++        (("/A", "/A"), ("/Off", "/B")),  # the value names the other button
++    ],
++)
++def test_a_contradictory_radio_group_has_no_definite_button(values, states) -> None:
++    radios = [parsed(v, s, flags=RADIO, name="g") for v, s in zip(values, states, strict=True)]
++    there = [shown(states[0] != "/Off", export="A"), shown(states[1] != "/Off", box=OTHER, export="B")]
++    assert [w.state for w in form_evidence.judge(radios, [BOX, OTHER], there)] == ["unclear", "unclear"]
++
++
++def test_groups_go_by_the_full_name() -> None:
++    two = [parsed("/Yes", "/Yes", name="box"), parsed("/Off", "/Off", name="box")]
++    there = [replace(shown(True), name="a.box"), replace(shown(False, box=OTHER), name="b.box")]
++    assert [w.state for w in form_evidence.judge(two, [BOX, OTHER], there)] == ["selected", "empty"]
++
++
++def test_a_widget_that_one_list_lacks_is_counted_and_a_lost_value_too() -> None:
++    assert not form_evidence.judge([parsed("x", None, kind="/Tx")], [BOX], [])[0].listed
++    said = [replace(shown(False), said=True)]
++    assert form_evidence.judge([parsed(None, None, kind="/Tx")], [BOX], said)[0].lost
++    there = [shown(True), shown(False, box=OTHER), shown(False, box=OTHER, hidden=True)]
++    assert form_evidence.unlisted([BOX], there) == 1
++    assert form_evidence.unlisted([BOX], [shown(True), replace(there[1], matters=False)]) == 0
++
++
++@pytest.mark.parametrize("fault", ["count", "annotation", "rectangle"])
++def test_an_incomplete_annotation_list_raises(monkeypatch, fault) -> None:
++    raw = ModuleType("pypdfium2.raw")
++    raw.FS_RECTF = object
++    raw.FPDFPage_GetAnnotCount = lambda page: -1 if fault == "count" else 2
++    raw.FPDFPage_GetAnnot = lambda page, i: None if fault == "annotation" and i else "annotation"
++    raw.FPDFAnnot_GetSubtype = lambda a: form_evidence.WIDGET if fault == "rectangle" else 1
++    raw.FPDFAnnot_GetRect = lambda a, rect: False
++    raw.FPDFPage_CloseAnnot = lambda a: None
++    package = ModuleType("pypdfium2")
++    package.raw = raw
++    monkeypatch.setitem(sys.modules, "pypdfium2", package)
++    monkeypatch.setitem(sys.modules, "pypdfium2.raw", raw)
++    page = SimpleNamespace(get_size=lambda: (100, 100))
++    with pytest.raises(ValueError):
++        form_evidence.read(page, None, form_evidence.FieldTree())
++
++
++def leaf(state, value=None, *, rect=(0, 0, 9, 9)):
++    found = {"/Rect": list(rect), "/AS": state}
++    return found if value is None else {**found, "/V": value}
++
++
++def test_a_widget_that_inherits_is_trusted_only_at_its_place_in_the_tree() -> None:
++    found = tree(**{"/V": "/Off", "/Kids": [leaf("/Off")]})
++    assert found.places("g", (0, 0, 9, 9))
++    assert not found.places("g", (0, 40, 9, 49)) and not found.places("h", (0, 0, 9, 9))
++
++
++@pytest.mark.parametrize(
++    "fields",
++    [
++        [{"/V": "/Yes", "/Kids": [leaf("/Yes")]}, {"/V": "/Off", "/Kids": [leaf("/Off")]}],
++        [{"/Kids": [leaf("/A"), leaf("/B")]}],
++        [{"/V": "/A", "/Kids": [leaf("/A"), leaf("/B", rect=(0, 40, 9, 49))]}],
++        [{"/Ff": "x", "/Kids": [leaf("/Off")]}],
++        [{"/FT": "/Buttn", "/Kids": [leaf("/Yes", "/Yes")]}],
++    ],
++)
++def test_values_and_states_are_compared_across_the_document(fields) -> None:
++    named = [{"/FT": "/Btn", "/T": "g", **field} for field in fields]
++    assert form_evidence.field_tree({"/Fields": named}).bad == {"g"}
++
++
++def test_a_group_on_two_pages_is_known_from_the_tree() -> None:
++    found = tree(**{"/V": "/B", "/Kids": [leaf("/Off"), leaf("/B", rect=(0, 40, 9, 49))]})
++    assert found.bad == frozenset() and found.states_of("g") == {"B"}
++    there = [replace(shown(False, export="A"), name="g", states=found.states_of("g"))]
++    assert form_evidence.judge([parsed("/B", "/Off", flags=RADIO)], [BOX], there)[0].state == "empty"
++
++
++def test_a_value_of_the_wrong_type_outside_the_tree_is_unclear() -> None:
++    assert form_evidence.judge([parsed("Yes", "/Yes")], [BOX], [shown(True)])[0].state == "unclear"
++
++
++def test_a_button_outside_the_tree_shares_its_name_with_no_other() -> None:
++    there = replace(shown(True), name="g", rect=(0, 0, 9, 9), button=True)
++    other = replace(there, rect=(0, 40, 9, 49))
++    none = form_evidence.FieldTree()
++    assert form_evidence.reconcile(none, [there])[0].bad == frozenset()
++    assert form_evidence.reconcile(none, [there, other])[0].bad == {"g"}
++    listed = form_evidence.field_tree({"/Fields": [{"/FT": "/Btn", "/T": "g", **leaf("/Yes", "/Yes")}]})
++    assert form_evidence.reconcile(listed, [there])[0].bad == frozenset()
++    assert form_evidence.reconcile(listed, [there, other])[0].bad == {"g"}
++    again = replace(there, hidden=True)  # the same place on another page
++    assert form_evidence.reconcile(listed, [there, again])[0].bad == {"g"}
++
++
++def test_an_empty_part_of_a_name_is_no_part_and_too_many_widgets_raise() -> None:
++    assert tree(**{"/Kids": [{"/T": ""}]}).names == {"g"}
++    with pytest.raises(ValueError):
++        form_evidence.reconcile(form_evidence.FieldTree(), [shown(False)] * (form_evidence.MAX_FIELDS + 1))
++
++
++def test_a_widget_of_optional_content_may_be_hidden() -> None:
++    there = [replace(shown(False), optional=True)]
++    text = form_evidence.judge([parsed("a", None, kind="/Tx")], [BOX], there)[0]
++    assert text.lost and not text.listed
++    assert not form_evidence.judge([parsed("/Off", "/Off")], [BOX], there)[0].listed
++
++
++def test_the_tree_is_held_against_the_widgets_of_all_pages() -> None:
++    found = tree(**{"/V": "/A", "/Kids": [leaf("/A"), leaf("/Off", rect=(0, 40, 9, 49))]})
++    first = replace(shown(True), name="g", rect=(0, 0, 9, 9), inherits=True)
++    second = replace(first, rect=(0, 40, 9, 49))
++    assert form_evidence.reconcile(found, [first, second]) == (found, 0)
++    assert form_evidence.reconcile(found, [])[1] == 2 and form_evidence.reconcile(found, [second])[1] == 1
++    # one more widget of the name at a place, say on another page: it is another field's
++    assert form_evidence.reconcile(found, [first, second, first])[0].bad == {"g"}
++    alone = replace(first, inherits=False)
++    assert form_evidence.reconcile(found, [first, second, alone])[0].bad == {"g"}
++    assert form_evidence.reconcile(found, [alone, alone])[0].bad == frozenset()  # none inherits
++    blank = form_evidence.field_tree({"/Fields": [{"/FT": "/Tx", "/T": "a", "/Rect": [0, 0, 9, 9]}]})
++    assert form_evidence.reconcile(blank, [])[1] == 0
 diff --git a/tests/unit/test_kh_convert_pages.py b/tests/unit/test_kh_convert_pages.py
 index 2bd7af49..0b035e2b 100644
 --- a/tests/unit/test_kh_convert_pages.py
@@ -2374,18 +3046,20 @@ index 1bea967e..4196060d 100644
 +    assert m._overlap((10, 10, 20, 20), (12, 12, 24, 24))
 +    assert not m._overlap((10, 10, 20, 20), (20, 10, 30, 20))
 diff --git a/tests/unit/test_pdf_backend_repair.py b/tests/unit/test_pdf_backend_repair.py
-index 9e7db2d4..b9fb9c41 100644
+index 9e7db2d4..5b0fbfaf 100644
 --- a/tests/unit/test_pdf_backend_repair.py
 +++ b/tests/unit/test_pdf_backend_repair.py
-@@ -4,6 +4,7 @@ from __future__ import annotations
+@@ -4,7 +4,9 @@ from __future__ import annotations
  
  import importlib
  import sys
 +import threading
  import types
++from io import BytesIO
  from types import SimpleNamespace as NS
  from typing import Any
-@@ -31,9 +32,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
+ 
+@@ -31,9 +33,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
              pass
  
      stubs = {
@@ -2398,10 +3072,11 @@ index 9e7db2d4..b9fb9c41 100644
          "docling": _stub("docling"),
          "docling.backend": _stub("docling.backend"),
          "docling.backend.docling_parse_backend": _stub(
-@@ -45,6 +47,10 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
+@@ -45,6 +48,11 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
          "docling.backend.pypdfium2_backend": _stub(
              "docling.backend.pypdfium2_backend", PyPdfiumPageBackend=object
          ),
++        "docling.exceptions": _stub("docling.exceptions", DocumentLoadError=RuntimeError),
 +        "docling.pipeline": _stub("docling.pipeline"),
 +        "docling.pipeline.standard_pdf_pipeline": _stub(
 +            "docling.pipeline.standard_pdf_pipeline", StandardPdfPipeline=Base
@@ -2409,7 +3084,7 @@ index 9e7db2d4..b9fb9c41 100644
          "docling.utils": _stub("docling.utils"),
          "docling.utils.locks": _stub("docling.utils.locks", pypdfium2_lock=None),
          "docling.utils.text_quality": _stub(
-@@ -53,7 +59,12 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
+@@ -53,7 +61,12 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> Any:
          "docling_core": _stub("docling_core"),
          "docling_core.types": _stub("docling_core.types"),
          "docling_core.types.doc": _stub("docling_core.types.doc", BoundingBox=Box, CoordOrigin=object),
@@ -2423,7 +3098,7 @@ index 9e7db2d4..b9fb9c41 100644
      }
      for name, module in stubs.items():
          monkeypatch.setitem(sys.modules, name, module)
-@@ -184,6 +195,7 @@ def test_a_repair_that_raises_leaves_line_and_word_text_and_is_counted(
+@@ -184,6 +197,7 @@ def test_a_repair_that_raises_leaves_line_and_word_text_and_is_counted(
      page = backend.PageBackend.__new__(backend.PageBackend)
      page._owner, page.page_no, page._repaired = owner, 3, False
      page._glyphs = lambda height: glyphs
@@ -2431,7 +3106,7 @@ index 9e7db2d4..b9fb9c41 100644
      segmented = NS(textline_cells=[line], word_cells=[word], dimension=NS(height=10))
      monkeypatch.setattr(
          backend.ThreadedDoclingParsePageBackend, "get_segmented_page", lambda self: segmented, raising=False
-@@ -248,3 +260,181 @@ def test_the_shape_budget_of_a_document_ends_at_max_shapes(
+@@ -248,3 +262,354 @@ def test_the_shape_budget_of_a_document_ends_at_max_shapes(
      assert [doc.hyphen_shaped(drawn, glyph) for _ in range(4)] == [False] * 4
      assert doc._shapes == 2 and doc.repairs["skipped"] == 2
      assert doc.shapes_left() is False
@@ -2578,12 +3253,13 @@ index 9e7db2d4..b9fb9c41 100644
 +    page.page_no = 1
 +    shown = [there(0, True), there(20, True), there(40, True, hidden=True)]
 +    page._owner = NS(
-+        widgets=lambda n: shown, lost_signs=lambda number, n: lost.append(number), button_boxes={}
++        widgets=lambda n: shown, lost_signs=lambda number, n: lost.append(number), unseen_widgets=lambda: 0,
++        button_boxes={}
 +    )
-+    widgets = [widget(0, "/Yes", "/Yes"), widget(20, "/Yes", "/Off"), widget(40, "/Yes", "/Yes")]
++    widgets = [widget(0, "/Yes", "/Yes"), widget(20, "/Yes", "/Off")]  # the copy read has no hidden one
 +    found, boxes, places = page._buttons(NS(dimension=NS(height=100), widgets=widgets))
 +    assert [(s.text, s.box[0]) for s in found] == [("[x]", 0), ("[unclear mark]", 20)]
-+    assert lost == [1] and (40, 0, 48, 8) in boxes and places[0] == [(40, 0, 48, 8)]
++    assert lost == [1] and len(boxes) == 2 and places[0] == []
 +
 +
 +def test_a_hidden_field_on_a_visible_one_takes_no_text_away(backend: Any) -> None:
@@ -2613,6 +3289,178 @@ index 9e7db2d4..b9fb9c41 100644
 +    assert not owner.keep(page + 1)
 +    assert all(owner.keep(page) for _ in range(document // page))
 +    assert not owner.keep(1)
++
++
++def _form_page(backend: Any, owner: Any, widgets: list[Any]) -> tuple[Any, Any]:
++    """A sound page with a printed line, a visible value and a hidden one."""
++    printed, value, secret = _cell("Name", 0, 40), _cell("4711", 110, 130), _cell("secret", 210, 250)
++    printed.widget, value.widget, secret.widget = False, True, True
++    segmented = NS(
++        dimension=NS(height=100), widgets=widgets, textline_cells=[printed, value, secret],
++        word_cells=[printed, value, secret],
++    )  # fmt: skip
++    page = backend.PageBackend.__new__(backend.PageBackend)
++    page._owner, page.page_no, page._repaired = owner, 1, False
++    page._repair = lambda s: None
++    page._result = NS(_require_page_decoder=lambda: NS(get_char_cells=lambda: []))
++    backend.ThreadedDoclingParsePageBackend.get_segmented_page = lambda self: segmented
++    backend.is_broken_text_layer = lambda text: False
++    backend._visible_text_cells = lambda cells: []
++    return page, segmented
++
++
++def _field(left: float) -> Any:
++    box = Box(left, 0, left + 60, 10)
++    rect = NS(to_top_left_origin=lambda height: NS(to_bounding_box=lambda: box))
++    return NS(
++        widget_field_type="/Tx", widget_field_flags=0, widget_appearance_state=None, rect=rect,
++        widget_field_name=f"f{left}", widget_text="x",
++    )  # fmt: skip
++
++
++def _raise(n: int) -> Any:
++    raise ValueError("an annotation of the page cannot be read")
++
++
++@pytest.mark.parametrize("fault", ["unreadable", "too many"])
++def test_no_field_text_goes_on_when_the_widgets_cannot_all_be_read(signs: Any, fault: str) -> None:
++    lost: list[int] = []
++    owner = NS(widgets=_raise, lost_signs=lambda number, n: lost.append(number), unseen_widgets=lambda: 0,
++        button_boxes={}, repair=True)
++    count = 1 if fault == "unreadable" else signs.recovery.MAX_SIGNS + 1
++    page, segmented = _form_page(signs, owner, [_field(100)] * count)
++    page.get_segmented_page()
++    assert [c.text for c in segmented.textline_cells] == ["Name"]
++    assert [c.text for c in segmented.word_cells] == ["Name"] and lost
++
++
++def test_a_hidden_field_and_one_that_pdfium_does_not_have_give_no_text(signs: Any) -> None:
++    lost: list[int] = []
++    there = [signs.form_evidence.Shown((100, 0, 160, 10), False, False, "")]  # not the field at 200
++    owner = NS(
++        widgets=lambda n: there, lost_signs=lambda number, n: lost.append(number), unseen_widgets=lambda: 0,
++        button_boxes={},
++        keep=lambda n: True, count=lambda *args: None, repair=True,
++    )  # fmt: skip
++    page, segmented = _form_page(signs, owner, [_field(100), _field(200)])
++    signs.GlyphIndex = lambda glyphs: None
++    page._raw_signs = lambda: []
++    page.place = lambda s, found: None
++    decoder = NS(get_char_cells=lambda: [
++        NS(widget=True, text=t, box=b) for t, b in (("4", (110, 2, 118, 8)), ("s", (210, 2, 218, 8)))
++    ])  # fmt: skip
++    page._result = NS(_require_page_decoder=lambda: decoder)
++    signs._box = lambda c, height: c.box
++    page.get_segmented_page()
++    assert [c.text for c in segmented.textline_cells] == ["Name", "4711"] and lost == [1]
++
++
++def test_the_place_of_a_button_does_not_take_the_text_of_a_field(backend: Any) -> None:
++    value, mark = _cell("Kovacs", 20, 60), _cell("v", 80, 88)
++    value.widget = mark.widget = True
++    page = NS(textline_cells=[value, mark], word_cells=[])
++    buttons, field = [(0, 0, 100, 10)], [(10, 0, 70, 10)]
++    assert backend._drop_fields(page, buttons, ([], []), [], field) == 1
++    assert page.textline_cells == [value]
++
++
++def _opening(signs: Any, monkeypatch: pytest.MonkeyPatch, sweep: Any, pages: int = 2) -> list[bytes]:
++    """The backend with docling-parse and PDFium stubbed; gives what docling-parse was loaded with."""
++    given: list[bytes] = []
++    base = signs.ThreadedDoclingParseDocumentBackend
++    monkeypatch.setattr(base, "__init__", lambda self, d, stream, o: given.append(stream.getvalue()))
++    monkeypatch.setattr(base, "unload", lambda self: None, raising=False)
++    monkeypatch.setattr(base, "page_count", lambda self: pages, raising=False)
++    monkeypatch.setattr(signs.form_evidence, "without_hidden", sweep)
++    monkeypatch.setattr(signs, "pypdfium2_lock", threading.Lock())
++    return given
++
++
++@pytest.mark.parametrize("copy", [b"clean", None])
++def test_a_document_with_hidden_widgets_is_read_from_the_copy_without_them(
++    signs: Any, monkeypatch: pytest.MonkeyPatch, copy: bytes | None
++) -> None:
++    """Every reader of text and pictures is loaded with the copy; the original stays for the form evidence."""
++    given = _opening(signs, monkeypatch, lambda data, password: (copy, {2: 1}, 2))
++    backend = signs.PdfBackend(None, BytesIO(b"original"))
++    assert given == [copy or b"original"]
++    assert backend._original == (b"original" if copy else None) and backend._covered == {2: 1}
++
++
++def _fails(data: bytes, password: str | None) -> Any:
++    raise ValueError("a hidden widget cannot be removed")
++
++
++@pytest.mark.parametrize("sweep", [_fails, lambda data, password: (None, {}, 1)])
++def test_a_form_with_a_page_that_cannot_be_checked_fails(
++    signs: Any, monkeypatch: pytest.MonkeyPatch, sweep: Any
++) -> None:
++    """A page PDFium cannot read, a widget it cannot remove, or a page it does not count."""
++    _opening(signs, monkeypatch, sweep)
++    monkeypatch.setattr(signs, "_has_fields", lambda data, password: True)
++    with pytest.raises(signs.DocumentLoadError):
++        signs.PdfBackend(None, BytesIO(b"original"))
++    monkeypatch.setattr(signs, "_has_fields", lambda data, password: False)
++    assert signs.PdfBackend(None, BytesIO(b"original"))._original is None  # no form: converted as before
++
++
++@pytest.mark.parametrize(
++    ("form", "widgets", "expected"),
++    [(None, [], False), ({"/Fields": []}, [], True), (None, ["widget"], True), ("broken", [], True)],
++)
++def test_the_fields_of_a_damaged_file_are_looked_for_by_the_parser(
++    signs: Any, monkeypatch: pytest.MonkeyPatch, form: Any, widgets: list[Any], expected: bool
++) -> None:
++    def load(data: Any, password: str | None) -> Any:
++        if form == "broken":
++            raise RuntimeError("unreadable")
++        return NS(
++            get_annotations=lambda: NS(form=form),
++            iterate_pages=lambda: iter([(1, NS(widgets=[])), (2, NS(widgets=widgets))]),
++        )
++
++    monkeypatch.setitem(sys.modules, "docling_parse", _stub("docling_parse"))
++    monkeypatch.setitem(
++        sys.modules,
++        "docling_parse.pdf_parser",
++        _stub("docling_parse.pdf_parser", DoclingPdfParser=lambda loglevel: NS(load=load)),
++    )
++    assert signs._has_fields(b"file", None) is expected
++
++
++def test_reading_the_field_tree_never_takes_the_pdfium_lock_twice(
++    signs: Any, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Docling's lock is not reentrant: taking it again hangs the conversion until its time limit."""
++    lock = threading.Lock()
++
++    class Once:
++        def __enter__(self) -> None:
++            assert lock.acquire(blocking=False), "the lock is already held"
++
++        def __exit__(self, *exc: object) -> None:
++            lock.release()
++
++    parser = NS(load=lambda data: NS(get_annotations=lambda: NS(form=None)))
++    monkeypatch.setitem(sys.modules, "docling_parse", _stub("docling_parse"))
++    monkeypatch.setitem(
++        sys.modules,
++        "docling_parse.pdf_parser",
++        _stub("docling_parse.pdf_parser", DoclingPdfParser=lambda loglevel: parser),
++    )
++    monkeypatch.setattr(signs, "pypdfium2_lock", Once())
++    backend = signs.PdfBackend.__new__(signs.PdfBackend)
++    backend._lock = threading.Lock()
++    backend.path_or_stream = BytesIO(b"file")
++
++    def pdfium_page(page_no: int) -> Any:
++        with signs.pypdfium2_lock:
++            backend._pdfium = [object()]
++        return NS(unload=lambda: None)
++
++    backend.pdfium_page = pdfium_page
++    backend._read_widgets = lambda page_no, tree: []
++    assert backend._field_tree().leaves == ()
 diff --git a/tests/unit/test_processing_contract.py b/tests/unit/test_processing_contract.py
 index 4beec3e9..23a6f5cf 100644
 --- a/tests/unit/test_processing_contract.py

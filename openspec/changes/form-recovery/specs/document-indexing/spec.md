@@ -19,9 +19,40 @@ The system SHALL keep the visible values of the fields of a PDF form when a page
 - **WHEN** the value of a checkbox says off and its appearance says on
 - **THEN** it is written as unclear, never as selected, and the candidate replaces no active rendition
 
+#### Scenario: Malformed value on a parent field
+- **WHEN** the parent of a group of radio buttons holds a value that is no name
+- **THEN** every button of the group is written as unclear and the rendition is held
+
+#### Scenario: Contradicting radio group
+- **WHEN** two buttons of a radio group are on, or the group's value fits none of its buttons or differs between them
+- **THEN** no button of the group is written as selected or empty, and the rendition is held
+
 #### Scenario: State without a sure place
 - **WHEN** a button lies inside a line whose words cannot be told apart
 - **THEN** the rendition is held with a reason of its own
+
+### Requirement: Incomplete form evidence fails closed
+The system SHALL hold a rendition whose form evidence is incomplete or cannot be checked. When the widgets of a page or the field tree cannot be read in full, it SHALL write no field text and no definite state for that page. It SHALL NOT treat a value it cannot read or check, own or inherited, as absent.
+
+#### Scenario: An annotation that cannot be read
+- **WHEN** the widgets of a page with a hidden field cannot all be read
+- **THEN** no field text of the page is in the text, the hidden value included, and the rendition is held
+
+#### Scenario: A hidden field that draws outside its place
+- **WHEN** the appearance of a hidden field draws its value onto a visible field
+- **THEN** the hidden value is in neither the text nor the chunks, also when the page is read by OCR, and the visible values are
+
+#### Scenario: A widget of an optional content layer
+- **WHEN** a PDF form has a widget in an optional content layer that its flags show
+- **THEN** its text is in neither the text nor the chunks, and the rendition is held
+
+#### Scenario: Hidden fields that cannot be removed
+- **WHEN** a PDF has form fields, and a hidden widget cannot be removed from the converted copy or a page cannot be checked for one
+- **THEN** the conversion fails and the published text stays
+
+#### Scenario: A widget only one reader lists
+- **WHEN** a field's widget is listed by the parser and not by the renderer, or a visible one the other way round
+- **THEN** the rendition is held, and the text of a widget that may be hidden is left out
 
 ### Requirement: A page read by OCR is judged by what it lost
 The system SHALL compare what the OCR read with the places of the characters of the broken text layer, and SHALL hold a rendition with a page that lost a word (beyond single characters under 1%), a character of a number, a form field value or a sign, whatever its number of characters. It SHALL NOT count dots, dashes or underscores drawn as a line as text. It SHALL record for each such page the counts and the reasons, without document text.

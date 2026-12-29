@@ -16,6 +16,7 @@
 - A page read by OCR that may have lost one character of a number is held (section 3.2).
 - A page passes with few characters when nothing was lost by place, and is held for one lost word (section 3.2).
 - Pages that pass today can be held after the reprocess, because their loss was hidden (section 3.2).
+- A PDF with form fields and a page that cannot be checked for hidden ones now fails to convert; hidden fields are removed from the copy that is converted (section 3.3).
 - Button states are written into the text of sound pages too (section 3.3).
 - The private form was not seen: the cause is shown on a synthetic twin and stays likely, not proven (section 2).
 
@@ -119,7 +120,28 @@ A broken layer has wrong characters in the right places. Before the OCR, `PageBa
 
 - **The file's evidence is final.** No later step that looks at the picture changes it: a square drawn under a button is not read as a box of a table (`table_marks`), a cell that holds a sign keeps it, and a checkbox the layout model guessed around `[unclear mark]` becomes plain text. A button with no appearance at all, whose value and state agree, stays definite: PDFium draws one on load and the file says the state twice.
 
-- Hidden, invisible and no-view fields are found with PDFium's own coordinates (`form_evidence.read`), so turned and cropped pages work; their values are taken out of the text on sound pages too. The parser joins the text of neighbouring fields into one line, so each line is judged by the field characters in it: it is taken out only when none of them is visible text. A line that stays although a hidden field wrote in it, or may have, holds the document.
+- **Incomplete evidence fails closed** (owner's condition of the approval). Neither PDFium nor the parser's widgets show a `/V` held by a parent field: a group whose parent holds `/V 1234`, `true`, an array or an empty string read as `[ ]` (probed). The raw field tree, read once by docling-parse (`get_annotations().form`), does show it, and `form_evidence.field_tree` checks it.
+
+| Case | Result |
+|---|---|
+| A `/V` of the wrong type, own or inherited, or a child's that differs from its parent's | button `[unclear mark]`, text or choice field held |
+| A widget with a parent whose field is not in the tree | the same |
+| Any button of a named group unclear, or two values in the group | every button of the group `[unclear mark]` |
+| A widget only the parser lists | held; its text is left out, as it may be hidden |
+| A widget in an optional content group that the flags show | not converted (it may be switched off); held |
+| A file with form fields and a page or widget that cannot be checked or removed (also a wrong page count) | the conversion fails; a file without form fields converts as before |
+| More widgets of a name at a place than the tree has there, one of them inheriting or a button | the name is not trusted: `[unclear mark]`, held |
+| A button outside the tree whose name is used elsewhere; two values or two on-states of a field anywhere in the document | the same |
+| A filled field or ticked button of the tree that no page lists | held |
+| A visible button or a filled text or choice field only PDFium lists | held |
+| PDFium reads a text or choice value the parser does not give (a value stored as a stream) | held |
+| The annotations or the tree cannot be read in full, more than 1,000 widgets, the glyph limit, any failure of this step | no field text of the page at all; held |
+
+  A `/V` that is `null` or points to a missing object is no value, as the PDF format defines it. When the tree of a document cannot be read, every page with a form is held.
+
+- **Hidden fields are removed before anything reads the file.** A field draws outside its own place, the parser does not say which field drew a character, and the page picture that OCR reads shows them. So a document with a widget that is hidden or in optional content is converted from an in-memory copy without those widgets (`form_evidence.without_hidden`, made with PDFium and verified; the stored original is not changed): text cells, page pictures and OCR. Only the form evidence reads the original. A removed optional-content widget that the flags show holds the document. When the copy cannot be made, the conversion fails. Other documents are read as they are.
+
+- Hidden, invisible and no-view fields are found by their flags, so their values are in no output, on sound pages too. What the parser lists and PDFium does not is judged by place, with PDFium's coordinates (`form_evidence.read`): the parser joins the text of neighbouring fields into one line, so each line is judged by the field characters in it, and one that stays although such a widget wrote in it holds the document.
 - **Sound page** (`PageBackend._add_signs`): the check mark of the button's own appearance is taken out, a line with the button inside is split at its words, and the sign is written into the text beside it (at most 1.5 heights away; the right side first). When the words do not add up to the line, the sign stands before the line and counts as `unplaced`.
 - **Page read by OCR** (`SignsPipeline`, a step after Docling's OCR stage): signs are painted white for the OCR. The words around a sign become one cell, because Docling orders single OCR words by column and would part `[x]` from `Yes`. The table stage still gets single words. OCR boxes that touch a sign and hold no glyph of the layer are pieces of its frame and are dropped.
 - `text_repair` gets `buttons` and `unplaced`. Any `unplaced` holds the rendition with the new reason `signs_unplaced`; a failure or a cap (1,000 buttons or signs, or 2,000 raw symbol codes, of a page) counts there too, and so does a sign that an OCR word covers.
@@ -140,6 +162,8 @@ A character that has only the name of its WinAnsi code (`enc_name` is `/WinAnsiE
 | 1, broken: lines, five filled fields, a hidden field, boxes | 412 of 627 characters, held; no value, invented text, `£ T R` | 334 read, 270 fill, 0 lost, complete; all values and signs |
 | 2, sound: yes/no buttons, two pairs inside one text run | no state, stray `✔` | `Smoker [x] Yes [ ] No` |
 | 3, broken: one sentence nearly white | 229 of 274, passes | 11 words with losses, held with `words_lost` |
+
+The two `Smoker` buttons are one radio group whose parent field holds `/V`, so the real converter reads an inherited value; a second copy with `/V 1234` on the parent reads `[unclear mark]` twice and is held. A third copy moves the hidden field's drawing onto a visible field and must not show its value.
 
 `selftest.check_form` compares text, chunks and figures with the real converter in CI on both architectures. The hub test publishes page 1's figures, then feeds those of page 3 and proves that the published text stays. The check of page 1 allows no word outside the known text, in any order of the blocks; it was run against the output of the released converter and reports its invented text. `check_form` also asserts that each field value stands in a chunk of page 1, that the hidden value is in no chunk, and that a copy with one contradicted button (`/V /Off`, `/AS /Yes`) reads `[unclear mark]` and holds the document.
 
@@ -168,7 +192,7 @@ Plans 161 and 162 change the same converter parts. Agreed with the session that 
 | Order | 161 merges first. 162 is rebased on `main` after it and edits this code, not a parallel copy. |
 | Owned by 161 | `form_evidence.py`, symbol decoding, the initialised form environment, OCR completeness |
 | Owned by 162 | control placement, label–value and option association, table reconstruction, uncertainty propagation |
-| Control evidence | `form_evidence.read(page, form)` and `judge(widgets, boxes, shown)`; one `Widget(box, kind, hidden, state)` per parser widget. 162 reads no widget annotation itself, and no drawn box or typed sign overrides `unclear`. |
+| Control evidence | `form_evidence.read(page, form, tree)` and `judge(widgets, boxes, shown)`; one `Widget(box, kind, hidden, state, listed, lost)` per parser widget, with `field_tree(form)` and `reconcile(tree, shown)` behind `read`, `unlisted(boxes, shown)` beside `judge`, and `without_hidden(data, password)` before anything reads the file. Incomplete evidence fails closed (3.3); 162 keeps that. 162 reads no widget annotation itself, and no drawn box or typed sign overrides `unclear`. |
 | Placement | The signs this plan writes into the text are interim. 162 replaces them with its one mechanism and removes this one; the text `[unclear mark]` stays. |
 | Versions | 161 sets 0.5.0, 162 sets 0.6.0 |
 | Release | None between the two merges. One release after both self-tests and the whole suite pass together. |
@@ -203,7 +227,6 @@ When it stays held, keep or reopen the issue with these figures, or record the l
 - **Single lost letters pass** up to 1%. Numbers have no tolerance, but a digit or sign read as another character passes: `7%` read as `79` is not found.
 - **More holds for numbers.** A full stop or comma dropped right beside a number holds the page, as a lost digit would.
 - **Field and label apart.** Until plan 162, a value can stand far from its label in the text.
-- **A hidden field close beside a visible one** holds the document, also when it replaces nothing the reader needs.
 - **A label and value read as one word.** When the OCR returns one box for a label and a form value, the characters of the label can hide a lost character of the value.
 - **Punctuation beside read text.** A lost mark that is not flat (a colon, a plus sign) within 2 points of a read word is not seen.
 - **Text in page headers and footers** counts as read and is not stored, as on sound pages.
@@ -213,12 +236,16 @@ When it stays held, keep or reopen the issue with these figures, or record the l
 - **Read is not read right.** A box over a word says that something was read there. OCR errors are not detected.
 - **An unknown sign holds a page,** a mere bullet too, when its symbol font gives neither a code nor a map.
 - **Labels and values in two columns** can be stored column after column, and the values of a page read by OCR as a block of their own after the other text, as Docling orders them. On the synthetic form all five values follow the signature lines. No value is lost, but the text does not say which label it belongs to.
-- **A malformed `/V` held by a parent field only** is taken for no value.
+- **A document with a hidden field is converted from a rewritten copy,** so PDFium's writer is in that path; documents without one are not rewritten.
+- **Harder to read correctly is held:** fields left by a removed page, and one widget listed on two pages, hold the document.
+- **Not detected:** a tree widget taken off its page and replaced by another of the same name at exactly the same place.
+- **The field tree comes from docling-parse.** A release that stops giving it, or gives values in another form, holds every form with parent fields; the self-test fails then.
+- **Turned pages** of a form with a broken text layer can lose field values in the text. They are held.
 - **Digits damaged in the layer and not read** pass when their box returned no digit at all and the layer does not read them as digits.
 - **A point or minus on the leader's own spacing** (`.....05`, or spaced dots) is taken for a leader dot and can be lost.
 - **Small print** (6 pt) is often held, because the OCR does misread it.
 - **A form table taken for a picture** has no text in the output. On a page read by OCR this is held; on a sound page nothing says so, as today.
-- **A value without an appearance** is missing from the text of a sound page, as today.
+- **A filled field that nothing draws** holds the document; its value is not added to the text.
 - **A map that names a box as an ordinary letter** cannot be told from that letter.
 - **Private Docling names.** `_make_ocr_model` and the order of cells can change with an update; the self-test then fails.
 - **The converter code cannot run in the test environment.** Until the CI job `convert-image` runs the self-test, phases p2 to p4 are proven by unit tests with stubs. A worker never changes an expectation of `check_form` to get it green: it stops with `status=blocked`. OCR can differ on arm64; a failure there is reported, not patched over.
@@ -342,9 +369,11 @@ phases:
       - run: .venv/bin/python -m pytest -q -m unit
     brief: |
       Read first: docs/plans/161/plan.md (sections 3.2 to 3.4)
+      Section 3.3's table of incomplete evidence is a condition of the owner's approval: it must hold as written.
       1. git apply --3way with --include for each of src/kh_convert/__init__.py, form_evidence.py, pdf_backend.py, table_marks.py, worker.py and tests/unit/test_form_evidence.py, test_kh_convert_pages.py, test_kh_convert_table_marks.py, test_pdf_backend_repair.py, from docs/plans/161/code.patch.
       2. Read the changed files against sections 3.2 to 3.4. Docling is not installed in .venv, so the tests use stubs; change nothing to make a test pass and stop with status=blocked when the code and the plan disagree.
     acceptance:
+      - "test_form_evidence.py and test_pdf_backend_repair.py prove the spec scenarios Malformed value on a parent field, Contradicting radio group, An annotation that cannot be read and A widget only one reader lists, and that no hidden value goes on when the widgets cannot be read or removed"
       - "Both test files pass and prove the spec scenarios Yes and no in one line, State that the file does not show, Value against appearance and Box typed in a symbol font without a character map at the level of the cells"
       - "grep -n '0.5.0' src/kh_convert/__init__.py prints one line"
   - id: p4-selftest
@@ -376,13 +405,13 @@ phases:
     brief: |
       Read first: docs/plans/161/plan.md (section 3.5)
       1. git apply --3way with --include for scripts/make_form_pdf.py, src/kh_convert/selftest.py, tests/unit/test_selftest_pdf.py, 'tests/fixtures/form/*' and tests/integration/test_form_retrieval.py, from docs/plans/161/code.patch.
-      2. .venv/bin/python scripts/make_form_pdf.py. The sha256 of src/kh_convert/selftest-form.pdf must be 2868b9e7a4f211e2320327f1f487bf98cd779c70c4f9e0916cb54291f66afd30; otherwise stop with status=blocked. Commit the file.
+      2. .venv/bin/python scripts/make_form_pdf.py. The sha256 of src/kh_convert/selftest-form.pdf must be 471263fcf4c871fa30439cc8c726dc9c0b9d2506045be9def66b02111aa7e323; otherwise stop with status=blocked. Commit the file.
       3. Dockerfile.convert copies src/kh_convert as a whole; when it lists files instead, stop with status=blocked.
       4. Never change an expectation of check_form.
     acceptance:
       - "test_selftest_pdf.py passes: the committed form equals a fresh run of the generator"
       - "test_form_retrieval.py passes: retrieved text holds the values and choices, never the hidden value or a contradicted state"
-      - "The CI job convert-image of the pull request prints selftest: ok on both architectures; check_form proves the spec scenarios Form with lines to write on, Filled form on a page read by OCR, Yes and no in one line and Box typed in a symbol font without a character map, and the other self-test checks prove Page with a broken font, Healthy document and the kept scenarios of the two changed requirements"
+      - "The CI job convert-image of the pull request prints selftest: ok on both architectures; check_form proves the spec scenarios Form with lines to write on, Filled form on a page read by OCR, Yes and no in one line and Box typed in a symbol font without a character map, its copies prove Malformed value on a parent field and A hidden field that draws outside its place with the real libraries, and the other self-test checks prove Page with a broken font, Healthy document and the kept scenarios of the two changed requirements"
   - id: p5-docs-retire
     title: Documentation, changelog and the spec archive
     depends_on: [p4-selftest]
