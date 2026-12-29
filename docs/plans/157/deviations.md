@@ -39,7 +39,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-retirement
 
-- pending
+- None.
 
 ## Final review
 
