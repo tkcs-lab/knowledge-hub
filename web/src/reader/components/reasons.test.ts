@@ -9,6 +9,7 @@ describe("reasonText", () => {
     ["text_recovered", "some pages were read by OCR because their text could not be read"],
     ["text_repaired", "some symbols or hyphens were restored from the font or the drawn page"],
     ["recovery_incomplete", "some pages read by OCR are missing text; compare them with the original"],
+    ["table_unclear", "some tables have column headings or checkboxes that are not confirmed; compare them with the original"],
     ["not_checked", "this text is older than the check for unreadable text"],
   ])("%s has its text", (code, start) => {
     expect(reasonText(code)).toContain(start);
