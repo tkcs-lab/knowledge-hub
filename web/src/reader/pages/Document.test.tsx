@@ -52,6 +52,22 @@ describe("Document", () => {
     expect(await screen.findByText("AI-generated, unverified")).toBeTruthy();
   });
 
+  it("shows the table line for true only", async () => {
+    const line = "Table headings or checkboxes not confirmed: check the original";
+    server.use(http.get("*/api/v1/documents/:id", () => HttpResponse.json({ ...details[markdownDoc.uuid], table_uncertain: true })));
+    const first = renderAt(`/doc/${markdownDoc.uuid}`);
+    expect(await screen.findByText(line)).toBeTruthy();
+    first.unmount();
+    for (const flag of [false, null]) {
+      queryClient.clear();
+      server.use(http.get("*/api/v1/documents/:id", () => HttpResponse.json({ ...details[markdownDoc.uuid], table_uncertain: flag })));
+      const r = renderAt(`/doc/${markdownDoc.uuid}`);
+      await screen.findByText("Document text");
+      expect(screen.queryByText(line)).toBeNull();
+      r.unmount();
+    }
+  });
+
   it("shows no AI badge without the flag", async () => {
     renderAt(`/doc/${markdownDoc.uuid}`);
     await screen.findByText("Document text");

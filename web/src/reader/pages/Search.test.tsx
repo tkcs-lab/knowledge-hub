@@ -71,6 +71,37 @@ describe("Search", () => {
     expect(document.querySelector("rules")).toBeNull();
   });
 
+  it("shows the table line only when table_uncertain is true and decodes the snippet", async () => {
+    const line = "Table headings or checkboxes not confirmed: check the original";
+    const hitsWith = (flag: boolean | null) =>
+      server.use(
+        http.get("*/api/v1/search", ({ request }) => {
+          const answer = searchAnswer(new URL(request.url).searchParams);
+          answer.hits = answer.hits.slice(0, 1).map((h) => ({ ...h, table_uncertain: flag, snippet: "| a &#124; b | &lt;LOQ |" }));
+          return HttpResponse.json(answer);
+        }),
+      );
+    hitsWith(true);
+    renderSearch("/search?q=pricing");
+    await screen.findByText(line);
+    expect(document.body.textContent).toContain("| a | b | <LOQ |");
+    expect(document.body.textContent).not.toContain("&lt;");
+    expect(document.querySelector("article [style*=\"pre-wrap\"]")).not.toBeNull();
+  });
+
+  it.each([false, null])("shows no table line when table_uncertain is %s", async (flag) => {
+    server.use(
+      http.get("*/api/v1/search", ({ request }) => {
+        const answer = searchAnswer(new URL(request.url).searchParams);
+        answer.hits = answer.hits.slice(0, 1).map((h) => ({ ...h, table_uncertain: flag }));
+        return HttpResponse.json(answer);
+      }),
+    );
+    renderSearch("/search?q=pricing");
+    await screen.findAllByRole("article");
+    expect(screen.queryByText(/not confirmed/)).toBeNull();
+  });
+
   it("the preset Find a document calls the documents list with q_title", async () => {
     const requests = renderSearch("/search?q=Pricing&preset=Find%20a%20document");
     await screen.findByRole("link", { name: "Document 01 Pricing" });

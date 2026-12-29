@@ -206,6 +206,13 @@ export default function Search() {
   );
 }
 
+const TABLE_UNCERTAIN_LINE = "Table headings or checkboxes not confirmed: check the original";
+
+/** The converter writes "<" and "|" inside table cells as entities; show them as the characters. */
+function decodeSnippet(s: string): string {
+  return s.replaceAll("&lt;", "<").replaceAll("&#124;", "|");
+}
+
 function HitView({ hit, highlight }: { hit: Hit; highlight: string[] }) {
   const link = hitLink(hit);
   const where = [
@@ -233,9 +240,10 @@ function HitView({ hit, highlight }: { hit: Hit; highlight: string[] }) {
           {where.join(" · ")}
         </Text>
       ) : null}
-      <Highlight highlight={highlight} size="sm">
-        {hit.snippet}
+      <Highlight highlight={highlight} size="sm" style={{ whiteSpace: "pre-wrap" }}>
+        {decodeSnippet(hit.snippet)}
       </Highlight>
+      {hit.table_uncertain === true ? <Text size="xs">{TABLE_UNCERTAIN_LINE}</Text> : null}
     </Stack>
   );
 }

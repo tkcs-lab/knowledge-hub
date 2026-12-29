@@ -52,3 +52,42 @@ describe("TextFigures", () => {
     expect(container.textContent).not.toMatch(/Repaired|Pages with/);
   });
 });
+
+describe("TextFigures table_structure", () => {
+  const ts = (o: Record<string, unknown>) => ({
+    table_structure: { unclear: 0, marks: 0, unclear_marks: 0, skipped: 0, failures: 0, not_split: 0, unclear_pages: [], unclear_page_count: 0, ...o },
+  });
+
+  it("shows tables not confirmed with pages and the rest count", () => {
+    show(ts({ unclear: 3, unclear_pages: [13, 15], unclear_page_count: 4 }));
+    expect(screen.getByText("Tables not confirmed: 3 (pages 13, 15 and 2 more)")).toBeTruthy();
+  });
+
+  it("shows tables not confirmed without pages", () => {
+    show(ts({ unclear: 1, unclear_pages: [13], unclear_page_count: 1 }));
+    expect(screen.getByText("Tables not confirmed: 1 (pages 13)")).toBeTruthy();
+  });
+
+  it("shows the checkbox line", () => {
+    show(ts({ marks: 12, unclear_marks: 2 }));
+    expect(screen.getByText("Checkboxes read from the page: 12, unclear: 2")).toBeTruthy();
+  });
+
+  it("adds skipped and failures", () => {
+    show(ts({ skipped: 2, failures: 1 }));
+    expect(screen.getByText("Tables whose checkboxes were not all read: 3")).toBeTruthy();
+  });
+
+  it("shows tables too large to split", () => {
+    show(ts({ not_split: 4 }));
+    expect(screen.getByText("Tables too large to split by rows: 4")).toBeTruthy();
+  });
+
+  it("shows nothing for zeros, null and a wrong shape", () => {
+    for (const m of [ts({}), { table_structure: null }, { table_structure: "x" }]) {
+      const { container, unmount } = show(m);
+      expect(container.querySelector("p")).toBeNull();
+      unmount();
+    }
+  });
+});

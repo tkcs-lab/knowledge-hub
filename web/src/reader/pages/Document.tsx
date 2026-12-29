@@ -62,6 +62,7 @@ function Preview({ doc, id, revision, hash }: { doc: Detail; id: string; revisio
           <AiBadge />
         </Group>
       ) : null}
+      {doc.table_uncertain === true ? <Text size="sm">Table headings or checkboxes not confirmed: check the original</Text> : null}
       {degraded ? (
         <Alert color="yellow" title={`Extraction is incomplete: ${reasons.map(reasonText).join(", ") || "reason unknown"}`}>
           {reasons.map((c) => (

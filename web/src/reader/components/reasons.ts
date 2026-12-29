@@ -4,6 +4,8 @@ const REASONS: Record<string, string> = {
   pages_without_text: "some pages have no text (scanned without OCR)",
   little_text: "very little text was extracted",
   table_errors: "some tables could not be read",
+  table_unclear:
+    "some tables have column headings or checkboxes that are not confirmed; compare them with the original",
   password_protected: "the file is password protected",
   corrupt: "the file is damaged",
   unsupported: "the format is not supported",

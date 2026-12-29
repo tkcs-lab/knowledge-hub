@@ -48,7 +48,16 @@ export function TextFigures({ metrics }: { metrics: unknown }) {
   const symbols = num(repair?.symbols);
   const hyphens = num(repair?.hyphens) + num(repair?.soft_hyphens);
   const repaired = symbols + hyphens > 0;
-  if (!shown && !repaired) return null;
+  const ts = obj(m.table_structure);
+  const unclear = num(ts?.unclear);
+  const tablePages = pageList(ts?.unclear_pages);
+  const tablePageCount = Math.max(num(ts?.unclear_page_count), tablePages.length);
+  const marks = num(ts?.marks);
+  const unclearMarks = num(ts?.unclear_marks);
+  const unread = num(ts?.skipped) + num(ts?.failures);
+  const notSplit = num(ts?.not_split);
+  const tableShown = unclear + marks + unclearMarks + unread + notSplit > 0;
+  if (!shown && !repaired && !tableShown) return null;
   return (
     <Stack gap="xs">
       {shown ? (
@@ -79,6 +88,21 @@ export function TextFigures({ metrics }: { metrics: unknown }) {
           ) : null}
         </>
       ) : null}
+      {unclear > 0 ? (
+        <Text size="sm">
+          Tables not confirmed: {unclear}
+          {tablePages.length > 0
+            ? ` (pages ${tablePages.join(", ")}${tablePageCount > tablePages.length ? ` and ${tablePageCount - tablePages.length} more` : ""})`
+            : ""}
+        </Text>
+      ) : null}
+      {marks > 0 || unclearMarks > 0 ? (
+        <Text size="sm">
+          Checkboxes read from the page: {marks}, unclear: {unclearMarks}
+        </Text>
+      ) : null}
+      {unread > 0 ? <Text size="sm">Tables whose checkboxes were not all read: {unread}</Text> : null}
+      {notSplit > 0 ? <Text size="sm">Tables too large to split by rows: {notSplit}</Text> : null}
       {repaired ? (
         <Text size="sm">
           Repaired: {symbols} symbols, {hyphens} hyphens
