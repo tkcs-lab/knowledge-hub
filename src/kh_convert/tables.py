@@ -350,7 +350,7 @@ def pack(
     parts = [every]
     if width > 2 and count("\n".join([head(every), *map(line, view.rows)])) > budget and not fits(every):
         lists = blocks(view.headings)
-        if not lists:
+        if not lists or any(len(g) > 2 and not fits(g) for g in lists):  # or a list cut by columns
             view.split_columns = True
             lead.append(NOTE_COLUMNS)
         parts = []

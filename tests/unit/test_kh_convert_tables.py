@@ -124,6 +124,16 @@ def test_lists_side_by_side_are_never_mixed() -> None:
     assert all("Surgery" in p for p in pieces), pieces  # the group goes with every list
 
 
+def test_a_list_cut_by_columns_is_flagged() -> None:
+    h = ["Code", *[f"Part{i}" for i in range(1, 9)]] * 2
+    assert len(t.blocks(h)) == 2
+    rows = [[f"A{i}", *["a b c d e"] * 8, f"B{i}", *["f g h i j"] * 8] for i in range(4)]
+    view = v(h, rows)
+    pieces = t.pack(view, "", count, 64)
+    assert view.split_columns and view.uncertain
+    assert any(t.NOTE_COLUMNS in p for p in pieces)
+
+
 def test_other_column_splits_are_marked() -> None:
     view = v(["Code", "Left", "Right code", "Right"], [["A1", "a b c d e", "B1", "f g h i j"]] * 4)
     pieces = t.pack(view, "", count, 64)
