@@ -311,6 +311,7 @@ The originals must not leave their host. Do this on a test installation built fr
 
 ## Risks
 
+- **Two tables can stay joined without a note** when the second starts with a row that breaks no number or date column, and neither a gap between ruled lines nor moved vertical lines shows it. The guide lists this.
 - **Scanned words inside a picture** that is not in rows and columns are counted, not stored, as today.
 - **A wrong character is not found.** OCR read `B001` as `Boo1` and `7%` as `79` on plain scans with high confidence. This plan does not flag them, except on patterns. The guide says so; codes of scanned classification lists need a check against the original.
 - **The private cases may differ** from the invented pages. D6 was reproduced only as joined rows; ma1 decides.
