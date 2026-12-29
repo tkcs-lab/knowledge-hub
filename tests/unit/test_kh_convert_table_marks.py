@@ -64,3 +64,35 @@ def test_a_table_without_detected_headings_is_marked() -> None:
         assert got.headings == ["", ""] and got.rows[0] == ["Dental", "Yes"]
         assert got.uncertain and got.note == t.NOTE_NO_HEADINGS
     assert view(True, 1).headings == ["Dental", "Yes"] and not view(True, 1).uncertain
+
+
+def test_only_the_table_area_is_drawn() -> None:
+    from types import SimpleNamespace as NS
+
+    pdfium = pytest.importorskip("pypdfium2")
+    pytest.importorskip("numpy")
+    document = pdfium.PdfDocument.new()
+    page = document.new_page(600, 800)
+    ink = m.draw(page, NS(l=100.0, t=200.0, r=300.0, b=400.0))
+    assert ink.shape == (round(200 * m.SCALE), round(200 * m.SCALE))  # not the 2400 x 1800 of the page
+
+
+def test_the_deadline_is_checked_before_the_drawing() -> None:
+    from types import SimpleNamespace as NS
+
+    class Box(NS):
+        def to_top_left_origin(self, _height):
+            return NS(l=10.0, t=10.0, r=50.0, b=50.0, model_copy=lambda update: NS(**update))
+
+    cell = NS(bbox=None, text="", start_row_offset_idx=0, start_col_offset_idx=0, col_span=1, row_span=1)
+    item = NS(
+        data=NS(num_rows=1, num_cols=1, table_cells=[], grid=[[cell]]),
+        prov=[NS(bbox=Box())],
+    )
+    page = NS(get_height=lambda: 100.0, get_width=lambda: 100.0)
+
+    def never(*_a):
+        raise AssertionError("drawn after the deadline")
+
+    with pytest.raises(m.Incomplete):
+        m._table(item, NS(first_row=0, marks={}), page, never, [10], 0.0, [])

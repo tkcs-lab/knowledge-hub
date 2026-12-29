@@ -120,8 +120,17 @@ def _spans(cells: list[Any], count: int, axis: str) -> list[tuple[float, float] 
     return out
 
 
+def draw(page: Any, area: Any) -> Any:
+    """The black-and-white picture of the part of a page inside ``area`` (points, top left origin)."""
+    import numpy as np
+
+    width, height = page.get_size()
+    cut = (area.l, max(0.0, height - area.b), max(0.0, width - area.r), area.t)
+    return np.asarray(page.render(scale=SCALE, crop=cut).to_pil().convert("L")) < 128
+
+
 def _table(
-    item: Any, view: View, page: Any, ink: Any, budget: list[int], deadline: float, found_marks: list[str]
+    item: Any, view: View, page: Any, render: Any, budget: list[int], deadline: float, found_marks: list[str]
 ) -> bool:
     """Fill ``view.marks``, in every position a merged cell covers, and add one mark per cell to
     ``found_marks``; False when a square could not be attributed to one cell."""
@@ -138,12 +147,25 @@ def _table(
     columns = _spans(cells, item.data.num_cols, "col")
     rows = _spans(cells, item.data.num_rows, "row")
     area = item.prov[0].bbox.to_top_left_origin(height)
-    y, x = max(0, int((area.t - MARGIN) * SCALE)), max(0, int((area.l - MARGIN) * SCALE))
-    found = frames(ink[y : int((area.b + MARGIN) * SCALE), x : int((area.r + MARGIN) * SCALE)], deadline)
+    width = page.get_width()
+    area = area.model_copy(
+        update={
+            "l": max(0.0, area.l - MARGIN),
+            "t": max(0.0, area.t - MARGIN),
+            "r": min(width, area.r + MARGIN),
+            "b": min(height, area.b + MARGIN),
+        }
+    )
+    if area.r <= area.l or area.b <= area.t:
+        raise Incomplete
+    if time.monotonic() > deadline:  # just before the drawing, the one costly step
+        raise Incomplete
+    y, x = area.t, area.l  # points: the picture holds this table's area only
+    found = frames(render(page, area), deadline)
     squares: dict[tuple[int, int], list[tuple[tuple[float, ...], str]]] = {}
     complete = True
     for (t, left, b, r), kind in found:
-        box = ((left + x) / SCALE, (t + y) / SCALE, (r + x) / SCALE, (b + y) / SCALE)
+        box = (left / SCALE + x, t / SCALE + y, r / SCALE + x, b / SCALE + y)
         column = place((box[0] + box[2]) / 2, columns)
         row = place((box[1] + box[3]) / 2, rows)
         if column is None or row is None:
@@ -194,7 +216,6 @@ def _table(
 def read_marks(data: bytes, document: Any, views: dict[str, View]) -> dict[str, int]:
     """Fill ``View.marks`` from the pages of a PDF. A failure or a limit never fails the conversion: the
     table is left without marks and says that they were not read."""
-    import numpy as np
     import pypdfium2
     from docling_core.types.doc import TableItem
 
@@ -203,7 +224,6 @@ def read_marks(data: bytes, document: Any, views: dict[str, View]) -> dict[str, 
     if not items:
         return counts
     deadline, pages, budget = time.monotonic() + MAX_SECONDS, set(), [MAX_CELLS]
-    picture: tuple[int, Any] = (0, None)  # the last page drawn, shared by the tables on it
     found_marks: list[str] = []
     pdf = None
     try:
@@ -224,10 +244,8 @@ def read_marks(data: bytes, document: Any, views: dict[str, View]) -> dict[str, 
             page = pdf[number - 1]
             if page.get_rotation() or max(page.get_size()) > MAX_SIDE:
                 raise Incomplete
-            if picture[0] != number:
-                picture = (number, np.asarray(page.render(scale=SCALE).to_pil().convert("L")) < 128)
             mine: list[str] = []
-            complete = _table(item, view, page, picture[1], budget, deadline, mine)
+            complete = _table(item, view, page, draw, budget, deadline, mine)
             found_marks += mine
             if not complete:
                 view.unread = True
