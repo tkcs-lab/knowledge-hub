@@ -15,6 +15,7 @@ MAX_BOXES = 20
 MAX_ENRICHMENT_ITEMS = 200
 MAX_PAGE = 100000
 MAX_REPLACED_PAGES = 10000
+MAX_TABLE_COUNT = 10_000_000  # no document comes near; it bounds what a converter may claim
 
 ErrorCategory = Literal[
     "timeout", "password_protected", "corrupt", "unsupported", "too_many_pages", "page", "table", "other"
@@ -88,12 +89,12 @@ class TextRepair(_Strict):
 class TableFigures(_Strict):
     """What the converter found in the tables (plan 154); counts and page numbers only."""
 
-    unclear: int = Field(default=0, ge=0)
-    marks: int = Field(default=0, ge=0)
-    unclear_marks: int = Field(default=0, ge=0)
-    skipped: int = Field(default=0, ge=0)
-    failures: int = Field(default=0, ge=0)
-    not_split: int = Field(default=0, ge=0)
+    unclear: int = Field(default=0, ge=0, le=MAX_TABLE_COUNT)
+    marks: int = Field(default=0, ge=0, le=MAX_TABLE_COUNT)
+    unclear_marks: int = Field(default=0, ge=0, le=MAX_TABLE_COUNT)
+    skipped: int = Field(default=0, ge=0, le=MAX_TABLE_COUNT)
+    failures: int = Field(default=0, ge=0, le=MAX_TABLE_COUNT)
+    not_split: int = Field(default=0, ge=0, le=MAX_TABLE_COUNT)
     unclear_pages: list[Annotated[int, Field(ge=1, le=MAX_PAGE)]] = Field(
         default=[], max_length=MAX_REPLACED_PAGES
     )

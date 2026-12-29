@@ -143,7 +143,8 @@ def test_table_figures_and_the_chunk_flag_are_optional_and_strict() -> None:
     from knowledge_hub.processing.contract import ConvertChunk, TableFigures
 
     assert TableFigures().unclear == 0
-    for bad in ({"unclear": -1}, {"unclear_pages": [0]}, {"carried": 1}):
+    huge = ({"unclear": 10**12}, {"not_split": 10**12})
+    for bad in (*huge, {"unclear": -1}, {"unclear_pages": [0]}, {"carried": 1}):
         with pytest.raises(ValueError):
             TableFigures(**bad)
     base = {"text": "t", "embed_text": "t", "headings": [], "page_from": 1, "page_to": 1, "table": None,
