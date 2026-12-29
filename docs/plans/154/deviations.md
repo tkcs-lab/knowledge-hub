@@ -5,7 +5,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-table-core
 
-- pending
+- worker: none
+- review: worker ran ruff and the unit tests only; the full suite and the dod role reflektor were not run for this phase
 
 ## p2-hub
 
