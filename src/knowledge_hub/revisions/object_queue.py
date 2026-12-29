@@ -6,9 +6,11 @@ next call, so a failed store call never leaves an orphan behind.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
+PREFIX_RE = re.compile(r"derived/[^/]+/")
 BATCH = 200
 
 _NEXT = """
@@ -63,6 +65,9 @@ async def drain(pool: Any, blobs: Any) -> DrainResult:
         for entry_id, kind, value, doc_id in batch:
             if (kind == "key" and value in in_use) or (kind == "prefix" and str(doc_id) in with_rendition):
                 done.append(entry_id)  # still referenced: leave the file, drop the entry
+                continue
+            if kind == "prefix" and not PREFIX_RE.fullmatch(value):
+                done.append(entry_id)  # never list a wider prefix (the whole bucket): drop the entry
                 continue
             try:
                 if kind == "key":

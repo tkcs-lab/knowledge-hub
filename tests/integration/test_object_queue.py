@@ -142,3 +142,13 @@ async def test_group_removal_queues_and_drain_deletes_every_file(world, indexer_
     result = await drain(indexer_pool, blobs)
     assert (result.deleted, result.failed) == (2, 0)
     assert sorted(blobs.objects) == sorted([f"docs/{keep}/1/sha", f"derived/{keep}/s/c/content.md"])
+
+
+async def test_a_queue_entry_that_would_name_a_wide_prefix_is_refused(world):
+    with conn_for(world) as conn:
+        for kind, value, doc in (("prefix", "", None), ("prefix", "derived/", None), ("key", "", None)):
+            with pytest.raises(psycopg.errors.CheckViolation):
+                conn.execute(
+                    "INSERT INTO kh.object_deletions (kind, value, document_id) VALUES (%s, %s, %s)",
+                    (kind, value, doc),
+                )
