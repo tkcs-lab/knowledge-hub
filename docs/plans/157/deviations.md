@@ -19,6 +19,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - worker: The no blob store refusal is decided from the S3 endpoint setting before the dependencies are built.
 - worker: Two refusals the plan does not give: --resume with ids or a mode flag, and purge with neither ids nor --resume (both exit 2).
 - worker: The kh document purge --resume command path itself has no end-to-end test; the queue drain behind it has one.
+- final: kh document purge: when a conversion starts between the check and the delete, the refusal reads 'documents: a document is being converted; try again when the job ends' instead of naming the document as plan 3.3 says.
 
 ## p4-dataset-delete
 
@@ -43,7 +44,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: final: the unnamed-document refusal of kh document purge was missing from the p3-purge section; recorded there.
 
 ## Finishing
 
