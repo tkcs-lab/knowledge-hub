@@ -225,8 +225,9 @@ def add_column(dsn: str, dataset: str, col: Column) -> Dataset:
         if ds is None:
             raise DatasetError(f"unknown dataset {dataset}")
         check_new_column(ds, col)
+        # FOR KEY SHARE: a delete of the target (FOR UPDATE) waits, so no reference appears during it
         if col.ref_dataset and conn.execute(
-            "SELECT 1 FROM kh.datasets WHERE name = %s", (col.ref_dataset,)
+            "SELECT 1 FROM kh.datasets WHERE name = %s FOR KEY SHARE", (col.ref_dataset,)
         ).fetchone() is None:
             raise DatasetError(f"unknown dataset {col.ref_dataset}")
         t = sql.Identifier("kh_data", dataset)

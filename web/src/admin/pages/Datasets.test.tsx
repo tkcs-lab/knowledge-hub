@@ -121,6 +121,28 @@ describe("Datasets", () => {
     expect(bodies[0]).toMatchObject({ op: "dataset.drop_column", dry_run: false, args: { dataset: "partners", column: "region", confirm: true } });
   });
 
+  it("deleting a dataset previews, asks to confirm and sends the digest and the saved-queries choice", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const bodies = recordPosts();
+    show(<Datasets />);
+    const d = await screen.findByRole("region", { name: "Dataset partners" });
+    fireEvent.click(within(d).getByLabelText("Also delete saved queries"));
+    const form = within(d).getByRole("form", { name: /Delete dataset dataset\.delete/ });
+    const preview = within(form).getByRole("button", { name: "Preview" }) as HTMLButtonElement;
+    await waitFor(() => expect(preview.disabled).toBe(false));
+    fireEvent.click(preview);
+    await within(form).findByText("Preview succeeded", undefined, { timeout: 4000 });
+    const del = within(form).getByRole("button", { name: "Delete dataset" }) as HTMLButtonElement;
+    await waitFor(() => expect(del.disabled).toBe(false));
+    fireEvent.click(del);
+    expect(confirm).toHaveBeenCalledWith("Delete partners with its rows, history and mirrored records? This cannot be undone.");
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toMatchObject({
+      op: "dataset.delete", dry_run: false, preview_digest: "a".repeat(64),
+      args: { dataset: "partners", delete_saved_queries: true },
+    });
+  });
+
   it("shows the empty state", async () => {
     server.use(http.get("*/api/datasets", () => HttpResponse.json({ datasets: [], audience_options: [], rules: directory.datasets.rules })));
     show(<Datasets />);

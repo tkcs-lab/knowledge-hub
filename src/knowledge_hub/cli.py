@@ -127,6 +127,7 @@ async def _daily(deps: Any) -> int:
         run_daily,
     )
     from knowledge_hub.jobs.usage import purge_usage
+    from knowledge_hub.revisions import object_queue
 
     stale = await run_daily(deps.indexer_pool)
     identity = await purge_identity(deps.indexer_pool)
@@ -156,6 +157,9 @@ async def _daily(deps: Any) -> int:
         line = f"documents purged: {documents}"
         if document_failures:
             line += f"; document blobs failed: {document_failures}"
+        waiting = await object_queue.pending(deps.indexer_pool)
+        if waiting:
+            line += f"; objects pending deletion: {waiting}"
         print(line)
         expired, consumed, upload_failures = await purge_uploads(deps.indexer_pool, deps.blobs)
         line = f"uploads purged: {expired} expired, {consumed} consumed"
@@ -248,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "api":
         return _api(argv[1:])
     admin_commands = (
-        *("label", "group", "person", "repo", "move", "records", "authority"),
+        *("label", "group", "person", "repo", "move", "records", "authority", "document"),
         *("reindex", "reprocess", "renditions", "bench-processing", "eval-search"),
     )
     if argv and argv[0] in admin_commands:

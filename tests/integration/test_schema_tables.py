@@ -26,7 +26,8 @@ EXPECTED = {
     "documents": ["id", "doc_key", "audience", "title", "labels", "review_by",
                   "stale", "indexed_at", "updated_at", "supersedes",
                   "superseded_by", "authority", "source", "source_ref", "policy",
-                  "published_revision", "source_url", "withdrawn_at", "state", "active_rendition"],
+                  "published_revision", "source_url", "withdrawn_at", "state", "active_rendition",
+                  "purged_at"],
     "records": ["id", "audience", "source", "source_ref", "source_url", "title", "blob_key", "excerpt",
                 "content_type", "occurred_at", "labels", "written_by", "created_by_sub",
                 "created_by_type", "ingested_at", "outdated", "outdated_at", "outdated_by", "outdated_note",
@@ -62,6 +63,7 @@ EXPECTED = {
                    "finished_at"],
     "uploads": ["id", "key_sub", "policy", "audience", "blob_key", "sha256", "size", "content_type",
                 "created_at", "expires_at", "consumed_at", "revision_id"],
+    "object_deletions": ["id", "kind", "value", "document_id", "queued_at", "attempts", "last_error"],
     "audit_events": ["id", "at", "actor_sub", "actor_type", "action", "target", "policy", "detail"],
 }
 

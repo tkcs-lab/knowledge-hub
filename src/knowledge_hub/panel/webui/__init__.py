@@ -19,8 +19,8 @@ from knowledge_hub.webpage import dist_file, page_headers, render_page
 DEFAULT_DIST = Path(__file__).parent / "dist"
 ADMIN_PAGE = "admin.html"
 ADMIN_ROUTES = (
-    "/", "/groups", "/people", "/labels", "/datasets", "/authority", "/processing", "/pipeline", "/keys",
-    "/audit", "/usage",
+    "/", "/groups", "/people", "/labels", "/documents", "/datasets", "/authority", "/processing", "/pipeline",
+    "/keys", "/audit", "/usage",
 )
 
 

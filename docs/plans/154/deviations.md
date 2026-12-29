@@ -26,7 +26,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p6-docs-retire
 
-- pending
+- retry: the first worker stopped before the spec archive because main had changed openspec/specs; main was merged into the feature branch early and a follow-up worker finished the phase
 
 ## Final review
 

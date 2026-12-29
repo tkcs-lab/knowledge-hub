@@ -258,6 +258,28 @@ async def test_converter_timeout_fails_the_rendition_with_timeout_total(
                          ).fetchone()[0]["reasons"] == ["timeout_total"]
 
 
+async def test_rendition_deleted_while_converting_queues_the_artifacts(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    inner = httpx.ASGITransport(app=fake.app)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/convert":
+            admin.execute("DELETE FROM kh.renditions")  # a purge removes it while the converter works
+        return await inner.handle_async_request(request)
+
+    client = ConverterClient("http://converter.test", TOKEN, transport=httpx.MockTransport(handler))
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 gone")
+    await drain(lane(indexer_pool, blobs, fake, client))
+    assert admin.execute("SELECT count(*) FROM kh.renditions").fetchone() == (0,)
+    keys = sorted(k for (k,) in admin.execute(
+        "SELECT value FROM kh.object_deletions WHERE kind = 'key' AND document_id = %s", (got["document_id"],)
+    ).fetchall())
+    assert len(keys) == 3 and set(keys) <= set(blobs.objects)
+    assert admin.execute(
+        "SELECT count(*) FROM kh.index_jobs WHERE kind = 'index_document'").fetchone() == (0,)
+
+
 async def test_same_content_reuses_rendition(admin, fresh_db, policies, blobs, fake, indexer_pool):
     data = b"%PDF-1.7 same"
     first = await publish(admin, fresh_db, blobs, indexer_pool, fake, data=data)

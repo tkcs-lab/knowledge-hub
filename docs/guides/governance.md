@@ -176,7 +176,7 @@ When a policy requires approval, the revision waits as `pending`. Approvers revi
 
 ## Audit and corrections
 
-Every decision is a row in an append-only log: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`, `rendition_held`, `rendition_failed`, `rendition_activated`. A row names the actor (a key or a person), the target, the policy and a `detail` object that never holds content.
+Every decision is a row in an append-only log: `policy_denied`, `submitted`, `published`, `rejected`, `changes_requested`, `stale`, `withdrawn`, `authority_changed`, `moved`, `purged`, `retired`, `rendition_held`, `rendition_failed`, `rendition_activated`, `dataset_deleted`. A row names the actor (a key or a person), the target, the policy and a `detail` object that never holds content.
 
 ```bash
 kh audit list --since 2026-12-01 --action policy_denied --limit 50
@@ -188,6 +188,8 @@ kh audit list --target doc:<uuid>
 `kh authority set doc:<uuid> reference --by admin@example.com` changes the authority of one document or record as an administrator (`--by` must be in `admins`). It is audited as `authority_changed`; a record that mirrors a dataset row cannot be changed.
 
 Withdrawn documents leave search at once and are deleted, with their revisions and blobs, after `KH_DOCUMENT_PURGE_DAYS` (90) by `kh daily`. A withdrawn document cannot be synced again; use a new `source_ref`.
+
+An administrator can also withdraw selected documents whatever their policy says (`kh document withdraw`, audited as `withdrawn` with the reason `administrator`; no hub key or MCP caller can) and purge withdrawn documents before retention ends (`kh document purge`, audited as `purged`). A purge deletes the content and files and keeps the empty withdrawn row until retention ends, so the source reference stays blocked. Both need a preview and its digest; `kh dataset delete` works the same way and is audited as `dataset_deleted`. The files of every deleted document and revision are queued and retried until they are gone. See the runbook, "Withdraw, purge and delete".
 
 ## Limiting a group to approved AI clients
 

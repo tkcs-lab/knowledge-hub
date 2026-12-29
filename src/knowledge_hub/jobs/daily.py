@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from knowledge_hub.revisions import object_queue
+
 log = logging.getLogger("knowledge_hub.jobs")
 
 
@@ -76,10 +78,9 @@ async def purge_records(indexer_pool: Any, blobs: Any, days: int) -> tuple[int, 
 async def purge_documents(indexer_pool: Any, blobs: Any, days: int) -> tuple[int, int]:
     """Purge documents withdrawn more than ``days`` days ago; return ``(purged, blob_failures)``.
 
-    ``kh.documents_purge`` deletes the rows (revisions and chunks with them) and returns the blob keys in
-    its own transaction; the blobs go after the commit, one by one, and so does every derived artifact
-    under ``derived/<document>/`` (plan 111, 3.15). A failed delete is logged with its key and counted: the
-    row is gone by then, so the key is the only trace of the orphan.
+    ``kh.documents_purge`` deletes the rows (revisions and chunks with them) in its own transaction; database
+    triggers queue their files (plan 157, 3.1), and ``drain`` deletes the queue after the commit. A failed
+    delete stays queued and is tried again by the next call, so no object is orphaned.
     """
     async with indexer_pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
@@ -89,29 +90,11 @@ async def purge_documents(indexer_pool: Any, blobs: Any, days: int) -> tuple[int
             (days,),
         )
         doc_ids = [str(row[0]) for row in await cur.fetchall()]
-        cur = await conn.execute("SELECT * FROM kh.documents_purge(%s::int)", (days,))
-        keys = [row[0] for row in await cur.fetchall()]
-    failed = 0
-    for key in keys:
-        try:
-            await blobs.delete(key)
-        except Exception:
-            log.warning("document blob delete failed for %s", key)
-            failed += 1
-    for doc_id in doc_ids:
-        try:
-            derived = await blobs.list_keys(f"derived/{doc_id}/")
-        except Exception:
-            log.warning("derived artifact listing failed for doc:%s", doc_id)
-            failed += 1
-            continue
-        for key in derived:
-            try:
-                await blobs.delete(key)
-            except Exception:
-                log.warning("derived artifact delete failed for %s", key)
-                failed += 1
-    return len(doc_ids), failed
+        await conn.execute("SELECT * FROM kh.documents_purge(%s::int)", (days,))
+    result = await object_queue.drain(indexer_pool, blobs)
+    if result.failed:
+        log.warning("object deletions failed: %s", result.failed)
+    return len(doc_ids), result.failed
 
 
 async def purge_uploads(indexer_pool: Any, blobs: Any, days: int = 7) -> tuple[int, int, int]:

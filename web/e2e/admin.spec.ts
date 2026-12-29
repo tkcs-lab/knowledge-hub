@@ -5,6 +5,7 @@ const ADMIN_PAGES: [string, string][] = [
   ["/groups", "Groups"],
   ["/people", "People"],
   ["/labels", "Labels"],
+  ["/documents", "Documents"],
   ["/datasets", "Datasets"],
   ["/authority", "Authority and policies"],
   ["/processing", "Processing"],

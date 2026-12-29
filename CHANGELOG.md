@@ -7,6 +7,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 ### Added
 
 - `table_uncertain` on search hits, section reads and document reads (true, false or null), the rendition reason `table_unclear` (a mark that holds nothing) and the figures `table_structure` (plan 154, issue #154).
+- `kh document list`, `kh document withdraw` and `kh document purge` (with `--resume`) and `kh dataset delete`: an administrator can list documents, withdraw them whatever their policy says, purge withdrawn documents before retention ends and delete a dataset, each after a preview and its digest, and the admin application has a Documents page and dataset deletion (issue #157).
 
 ### Changed
 
@@ -17,6 +18,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 ### Fixed
 
 - Search chunks of a table keep their column headings and whole rows, say which part of a split table they are and where headings are not confirmed; a continued table binds no headings it does not show; checkboxes drawn in PDF cells are stored as `[x]`, `[ ]` or `[unclear mark]`; values such as `<LOQ` are no longer stripped as a tag; a page holding only a table no longer counts as empty and holds a rendition (plan 154, issue #154).
+- A failed file delete after a document purge is retried, no longer orphaning the file, and `kh group remove` now deletes the files of the group's documents (issue #157).
 - Badges in the tables show their whole text instead of being cut to "auth…"; a table wider than the page scrolls sideways in its own frame (issue #155).
 
 ## [0.13.0] - 2026-12-28
