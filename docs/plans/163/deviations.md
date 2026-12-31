@@ -22,7 +22,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p3-form-corpus
 
-- pending
+- worker: form_report covers only the form file; page kinds of the mixed file are exported separately; two controls on page 3 have the truth state conflict
+- review: no CHANGELOG entry: test corpus only
 
 ## p4-native-documents
 
