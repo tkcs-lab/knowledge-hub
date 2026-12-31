@@ -80,7 +80,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p12-evidence-tables
 
-- pending
+- worker: A check that did not run goes out as not_applicable with one item naming the reason; a raising check is fail/check_error; tables are located by matching cell text to the original's words (native documents carry no boxes); D7 is found by table_groups only; thresholds are untested on real Docling output.
 
 ## p13-evidence-content
 
