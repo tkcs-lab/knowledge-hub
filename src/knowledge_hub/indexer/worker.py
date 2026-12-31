@@ -13,7 +13,9 @@ from knowledge_hub.embed.ollama import EmbeddingUnavailable
 from knowledge_hub.indexer.chunker import chunk_markdown
 from knowledge_hub.indexer.index_document import index_document
 from knowledge_hub.indexer.process_revision import process_revision
-from knowledge_hub.processing import builds, fingerprints
+from knowledge_hub.processing import builds, fingerprints, stages
+from knowledge_hub.processing.profiles import PRESET_NAMES, ProfilesConfig
+from knowledge_hub.processing.stage_client import StageBusy
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +78,8 @@ class Worker:
         processing_config: Any = None,
         describe_groups: frozenset[str] = frozenset(),
         embed_provider: str = "ollama",
+        stage_client: Any = None,
+        profiles: ProfilesConfig | None = None,
     ) -> None:
         self.pool = indexer_pool
         self.reader = reader
@@ -91,6 +95,10 @@ class Worker:
         self.processing_config = processing_config
         self.describe_groups = describe_groups
         self.embed_provider = embed_provider
+        self.stage_client = stage_client
+        self.profiles = profiles if profiles is not None else (
+            getattr(config, "processing", None) if config is not None else None
+        )
         self._identity_written = False
         self._job_id: int | None = None
         self._stop = asyncio.Event()
@@ -125,6 +133,19 @@ class Worker:
                 )
                 queued += cur.rowcount
             return queued
+
+    def profile_names(self) -> list[str]:
+        named = self.profiles.profiles if self.profiles is not None else {}
+        return [*PRESET_NAMES, *sorted(named)]
+
+    async def write_profile_state(self) -> int:
+        """Resolve every profile for every content type and store problems, effective configuration and both
+        fingerprints in ``kh.profile_state`` (plan 163, 3.3). Needs the stage client; returns the rows."""
+        if self.stage_client is None:
+            raise RuntimeError("no stage client configured")
+        return await stages.write_profile_state(
+            self.pool, self.stage_client, self.profiles, self.profile_names()
+        )
 
     async def _claim(self) -> tuple[Any, ...] | None:
         async with self.pool.connection() as conn, conn.transaction():
@@ -224,8 +245,10 @@ class Worker:
             await self._dataset_refresh(payload)
         elif kind == "build_index":
             await self._build_index(payload)
+        elif kind == "validate_profiles":
+            await self.write_profile_state()
         elif kind == "process_revision":
-            if self.converter is None or self.processing_config is None:
+            if self.stage_client is None and (self.converter is None or self.processing_config is None):
                 raise RuntimeError("no converter configured")
             await process_revision(
                 self.pool,
@@ -237,6 +260,9 @@ class Worker:
                 embedder=self.embedder,
                 describe_groups=self.describe_groups,
                 local_groups=frozenset(n for n, g in self.config.groups.items() if g.local_only),
+                stages=self.stage_client,
+                profiles=self.profiles,
+                policies=self.config.policies,
             )
         else:
             raise ValueError(f"unknown job kind {kind}")
@@ -256,9 +282,9 @@ class Worker:
         try:
             self._job_id = job_id  # a worker runs one job at a time
             await self._run(kind, payload)
-        except EmbeddingUnavailable as exc:
-            # An outage is not the job's fault: the claim counted an attempt, give it back.
-            log.warning("index job %s: embedding service unavailable: %s", job_id, exc)
+        except (EmbeddingUnavailable, StageBusy) as exc:
+            # An outage or a busy stage is not the job's fault: the claim counted an attempt, give it back.
+            log.warning("index job %s: %s: %s", job_id, type(exc).__name__, exc)
             await self._stop_heartbeat(heartbeat)
             async with self.pool.connection() as conn:
                 await conn.execute(
@@ -314,6 +340,11 @@ class Worker:
                 )
 
     async def run_forever(self) -> None:
+        if self.stage_client is not None and (self.kinds is None or "process_revision" in self.kinds):
+            try:
+                await self.write_profile_state()
+            except Exception:
+                log.exception("writing kh.profile_state at start failed")
         if (self.kinds is None or "build_index" in self.kinds) and "build_index" not in self.exclude:
             try:
                 queued = await self.queue_pending_builds()

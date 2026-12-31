@@ -14,17 +14,19 @@ import hashlib
 import json
 import logging
 import time
+from collections.abc import Mapping
 from dataclasses import asdict
 from typing import Any
 
-from knowledge_hub.embed.ollama import EmbeddingUnavailable
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.processing import builds
-from knowledge_hub.processing.artifacts import artifact_key, write_artifact
+from knowledge_hub.processing import stages as staged
+from knowledge_hub.processing.artifacts import artifact_key, hashed_name, write_artifact
 from knowledge_hub.processing.client import ConverterBadEncoding, ConverterRejected, ConverterTimeout
 from knowledge_hub.processing.config import config_hash, effective_info
 from knowledge_hub.processing.integrity import GATE, measure
 from knowledge_hub.processing.normalize import normalize_response
+from knowledge_hub.processing.profiles import DEFAULT_PROFILE, ProfilesConfig, profile_for
 from knowledge_hub.processing.quality import assess, enrichment_incomplete
 from knowledge_hub.revisions.store import read_verified
 
@@ -33,7 +35,7 @@ log = logging.getLogger(__name__)
 _REVISION = """
 SELECT r.document_id, r.blob_key, r.sha256, r.content_type, r.state, d.state,
        kh.is_processed_type(r.content_type), d.audience,
-       coalesce((SELECT g.local_only FROM kh.groups g WHERE g.name = d.audience), false)
+       coalesce((SELECT g.local_only FROM kh.groups g WHERE g.name = d.audience), false), d.policy
   FROM kh.document_revisions r JOIN kh.documents d ON d.id = r.document_id
  WHERE r.id = %s
 """
@@ -158,12 +160,9 @@ async def _index_and_ready(pool: Any, blobs: Any, embedder: Any, doc_id: Any, re
     async with pool.connection() as conn:
         cur = await conn.execute("SELECT state FROM kh.renditions WHERE id = %s", (rendition_id,))
         row = await cur.fetchone()
-    if embedder is not None and row is not None and row[0] in ("passed", "degraded"):
-        try:
-            await builds.build(pool, blobs, embedder, document_id=str(doc_id), rendition_id=str(rendition_id))
-        except EmbeddingUnavailable as exc:
-            log.warning("rendition %s: no embedding, the index is built later: %s", rendition_id, exc)
-            await builds.queue_build(pool, str(doc_id), str(rendition_id))
+    if row is not None:
+        deps = staged.StageDeps(pool, blobs, None, embedder)
+        await staged.ensure_build(deps, str(doc_id), str(rendition_id), row[0])
     await _ready(pool, rendition_id)
 
 
@@ -218,10 +217,10 @@ async def _fail(pool: Any, doc_id: Any, rendition_id: Any, reason: str, detail: 
     return True
 
 
-def _artifact_name(name: str, data: bytes, described: bool) -> str:
-    """A rendition with descriptions keeps the hash of its bytes in the name: a retried job whose model
+def _artifact_name(name: str, data: bytes) -> str:
+    """Every new file keeps the hash of its bytes in the name (plan 163, 3.4): a retried job whose converter
     answered differently must not collide with the write-once artifact of an earlier try."""
-    return f"{hashlib.sha256(data).hexdigest()[:16]}-{name}" if described else name
+    return hashed_name(name, data)
 
 
 def _record_enrichment(enrichment: Any) -> None:
@@ -230,6 +229,49 @@ def _record_enrichment(enrichment: Any) -> None:
         METRICS.enrichment_picture(item.outcome, item.prompt_tokens, item.completion_tokens)
         if item.outcome != "too_small" and item.seconds > 0:
             METRICS.enrichment_seconds(item.seconds)
+
+
+async def _process_staged(
+    pool: Any,
+    blobs: Any,
+    stages: Any,
+    profiles: ProfilesConfig | None,
+    profile: str,
+    payload: dict[str, Any],
+    *,
+    document_id: str,
+    blob_key: str,
+    sha256: str,
+    content_type: str,
+    job_id: int | None,
+    embedder: Any,
+) -> None:
+    """Every profile but ``legacy-v1``: each stage finds its finished row first, so a crash after any stage
+    repeats only the open one. A converter without v2 fails the job (``converter_too_old``) and nothing
+    published changes."""
+    if stages is None:
+        raise RuntimeError("no stage client configured")
+    await staged.check_v2(stages)
+    resolution = await staged.resolve(stages, profile, content_type, profiles)
+    named = payload.get("recognition_id")
+    ctx = staged.StageCtx(
+        document_id=document_id,
+        sha256=sha256,
+        blob_key=blob_key,
+        content_type=content_type,
+        resolution=resolution,
+        job_id=job_id,
+        recognition_id=named if isinstance(named, str) and named else None,
+        new_attempt=payload.get("new_attempt") is True,
+    )
+    deps = staged.StageDeps(pool, blobs, stages, embedder)
+    recognition = await staged.ensure_recognition(deps, ctx)
+    if recognition is None:
+        return  # another live worker owns the attempt, or the document is gone
+    rendition = await staged.ensure_rendition(deps, ctx, recognition)
+    if rendition is None:
+        return
+    await _index_and_ready(pool, blobs, embedder, document_id, rendition.id)
 
 
 async def process_revision(
@@ -243,11 +285,18 @@ async def process_revision(
     embedder: Any = None,
     describe_groups: frozenset[str] = frozenset(),
     local_groups: frozenset[str] = frozenset(),
+    stages: Any = None,
+    profiles: ProfilesConfig | None = None,
+    policies: Mapping[str, Any] | None = None,
 ) -> None:
     """Convert one revision. ``local_groups`` are the groups ``kh.yaml`` marks local-only.
 
     With an ``embedder`` the index of a passed or degraded result is built before it may publish; without
     one ``kh.rendition_ready`` queues a ``build_index`` job.
+
+    The profile of the document (3.6) decides the path. ``legacy-v1`` is the v1 call with today's rules;
+    any other profile runs the resumable stages of ``processing/stages.py`` through ``stages`` (the v2
+    client): resolve, recognize, derive, the text gate, build, ``kh.rendition_ready``.
     """
     rev_id = payload.get("revision_id") if isinstance(payload, dict) else None
     if not isinstance(rev_id, str):
@@ -257,7 +306,8 @@ async def process_revision(
         row = await cur.fetchone()
     if row is None:
         return
-    doc_id, blob_key, sha256, content_type, rev_state, doc_state, processed, audience, applied_local = row
+    (doc_id, blob_key, sha256, content_type, rev_state, doc_state, processed, audience, applied_local,
+     policy) = row
     if rev_state not in ("pending", "published") or doc_state == "withdrawn" or not processed:
         return
     if blobs is None:
@@ -270,6 +320,14 @@ async def process_revision(
             # a metadata-only revision: the active rendition, even when the converter changed since
             await _index_and_ready(pool, blobs, embedder, doc_id, reused[0])
             return
+
+    profile = profile_for(content_type, (policies or {}).get(policy), profiles)
+    if profile != DEFAULT_PROFILE:
+        await _process_staged(
+            pool, blobs, stages, profiles, profile, payload, document_id=str(doc_id), blob_key=blob_key,
+            sha256=sha256, content_type=content_type, job_id=job_id, embedder=embedder,
+        )
+        return
 
     converter_info = (await client.info()).model_dump()
     info, describe = effective_info(
@@ -363,7 +421,6 @@ async def process_revision(
     METRICS.conversion_seconds(time.monotonic() - started)
     markdown, chunks = normalize_response(resp)
     enrichment = resp.enrichment
-    with_descriptions = enrichment is not None and enrichment.described > 0
     q = assess(resp, content_type, integrity=measure(markdown, chunks))
     if enrichment is not None:
         _record_enrichment(enrichment)
@@ -405,7 +462,7 @@ async def process_revision(
             md_bytes = markdown.encode("utf-8")
 
             def key(name: str, data: bytes) -> str:
-                return artifact_key(str(doc_id), sha256, h, _artifact_name(name, data, with_descriptions))
+                return artifact_key(str(doc_id), sha256, h, _artifact_name(name, data))
 
             artifacts["markdown"] = await write_artifact(
                 blobs, key("content.md", md_bytes), md_bytes, "text/markdown"

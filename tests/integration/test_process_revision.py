@@ -400,7 +400,7 @@ async def test_listed_group_gets_marked_descriptions(admin, fresh_db, policies, 
     assert diagnostics["enrichment"]["model"] == "vlm-test"
     assert diagnostics["enrichment"]["items"][0]["outcome"] == "described"
     assert "pump" not in json.dumps(diagnostics) and "pump" not in json.dumps(quality)
-    # artifacts of a rendition with descriptions carry the hash of their bytes
+    # every artifact carries the hash of its bytes (plan 163, 3.4)
     for name in ("content.md", "document.json.gz", "chunks.json.gz"):
         key = {"content.md": "markdown", "document.json.gz": "document", "chunks.json.gz": "chunks"}[name]
         leaf = artifacts[key]["key"].rsplit("/", 1)[1]
@@ -415,12 +415,17 @@ async def test_listed_group_gets_marked_descriptions(admin, fresh_db, policies, 
                          (got["revision_id"],)).fetchone() == ("published",)
 
 
-async def test_same_bytes_of_native_artifacts_stay_unprefixed_without_descriptions(
+async def test_native_artifacts_carry_the_hash_of_their_bytes_also_without_descriptions(
     admin, fresh_db, policies, blobs, indexer_pool
 ):
     got = await process(admin, fresh_db, blobs, indexer_pool, FakeConverter("success"))
     artifacts = rendition_row(admin, got["document_id"])[3]
-    assert artifacts["chunks"]["key"].endswith(f"/{plain_hash()}/chunks.json.gz")
+    for name, key in (("content.md", "markdown"), ("document.json.gz", "document"),
+                      ("chunks.json.gz", "chunks")):
+        folder, leaf = artifacts[key]["key"].rsplit("/", 1)
+        data = blobs.objects[artifacts[key]["key"]][0]
+        assert folder.endswith(f"/{plain_hash()}")
+        assert leaf == f"{hashlib.sha256(data).hexdigest()[:16]}-{name}"
 
 
 async def test_text_free_picture_is_held(admin, fresh_db, policies, blobs, indexer_pool):
