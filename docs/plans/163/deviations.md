@@ -17,7 +17,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p2-layout-corpus
 
-- pending
+- worker: layout_report takes a plain dict per page, because the plan does not say what a document is; p4 converts a DoclingDocument to it; the truth is built inside the generator script
+- review: no CHANGELOG entry: the phase adds only a test corpus; the worker could not run the integration tests (no pgvector), the orchestrator ran the full suite after the merge: 4079 passed, 9 skipped
 
 ## p3-form-corpus
 
