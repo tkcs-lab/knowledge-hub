@@ -31,7 +31,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p5-frames
 
-- pending
+- worker: the manifest layout, which 3.14 does not fix, holds a reserved parts key with name, size and sha256; part_bytes also takes a per-name mapping; truncated and trailing gzip data share the code gzip_invalid
+- review: no CHANGELOG entry: internal module without user-visible behaviour
 
 ## p6-profile-walk
 
