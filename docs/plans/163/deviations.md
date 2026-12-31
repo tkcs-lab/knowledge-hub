@@ -162,7 +162,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p25-enhancement-queue
 
-- pending
+- worker: 0037 adds enhancements.upstream_at and enhancement_control.draining/acknowledged_at/acknowledged_by, and the definers kh.enhancement_admit_refused and kh.enhancement_reap beyond the three of the brief. The CLI is not registered in admin/cli.py (p27b).
+- scope: Edited tests/integration/test_schema_tables.py outside touches for the new columns.
 
 ## p26-document-gate
 
