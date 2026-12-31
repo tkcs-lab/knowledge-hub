@@ -12,7 +12,7 @@
 
 **Performance:** Kept indexes need about twice the chunk storage of a converted document. The second converter needs its own memory while enhancement is on.
 
-**Review focus:** the source of the KH16 values (3.6); publication and index in one transaction, and approvals that wait during an embedding outage (3.7); fixed conditions, verification and overrides (3.8, 3.9); the route to a second machine (3.10).
+**Review focus:** the reference and production profiles (3.6); publication and index in one transaction, and approvals that wait during an embedding outage (3.7); fixed conditions, verification and overrides (3.8, 3.9); the route to a second machine (3.10).
 
 ## 1. Goal
 
@@ -91,7 +91,7 @@ All new tables use `FORCE ROW LEVEL SECURITY` and `kh_migrator_all`, and referen
 - `kh_app` reads a rendition of a readable document only when it is the active one or has `first_active_at`, whatever its origin. A held native replacement is as invisible as an enhanced candidate. The migration sets `first_active_at` for old rows: the active one, every `superseded` one, and for a retired revision whose original has neither, the newest usable one that today's history shows. So the history of a document keeps working, and results that were never published disappear from it.
 - **`kh.profile_state`**: per profile and content type the problems and the redacted effective configuration, with the recognition and derived fingerprints, and one row with the catalogue; written by the hub at start and by the job `validate_profiles`. A profile that a policy names as its enhancement profile, or that uses the `vlm` pipeline, is resolved by the enhancement converter when one is configured, every other profile by the native one; without an enhancement converter its row holds the problem `enhancement_disabled` and no fingerprint. A request for an enhancement and a preview read the fingerprints there and refuse with `profile_not_resolved` without them. The panel reads this table and queues the job, so it gets neither the converter's token nor its network. `kh_indexer` may select, insert, update and delete, no other role. The findings of a candidate are read through a definer that checks the grant or the approver.
 - `kh_bi` and `PUBLIC` get no right on any new table or function. The worker role can still insert a false assessment, as it can write chunks today; this is an accepted remainder (O3).
-- **`kh.enhancements`** (3.8), **`kh.enhancement_control`** (one row: `admission`, `paused`, `note`, `updated_by`, `probe` jsonb with `passed`, `code`, `configuration_hash`, `route_hash`, `checked_at`; written by migrator definers only, each write with an audit event), **`kh.candidate_grants`** (`build_id`, `email`, `granted_by`, `expires_at`), **`kh.promotions`** (append-only: document, from and to rendition and build, action `promote`, `reject` or `rollback`, rule or person, evidence snapshot, time). `kh.promotions` and `kh.verifications` have a foreign key to the document only. They hold the ids of renditions, builds and assessments as plain values, with their own copy of the original's hash, the recognition fingerprint and the `derivation_id`. So the cleanup never fails on them, and a rejection still counts after its result was removed.
+- **`kh.enhancements`** (3.8), **`kh.enhancement_control`** (one row: `admission`, `paused`, `note`, `updated_by`, `probe` jsonb with `passed`, `code`, `configuration_hash`, `route_hash`, `checked_at`; written by migrator definers only, each write with an audit event), **`kh.candidate_grants`** (`build_id`, `email`, `granted_by`, `expires_at`), **`kh.promotions`** (append-only: document, from and to rendition and build, action `promote`, `reject`, `rollback`, `override` or `accept_native`, rule or person, evidence snapshot, time). `kh.promotions` and `kh.verifications` have a foreign key to the document only. They hold the ids of renditions, builds and assessments as plain values, with their own copy of the original's hash, the recognition fingerprint and the `derivation_id`. So the cleanup never fails on them, and a rejection still counts after its result was removed.
 
 ### 3.4 Fingerprints and identities
 
@@ -222,28 +222,78 @@ A field without a needed class answers `unclassified_option` and fails the class
 
 **Text made by a model.** When a profile lets a provisioned local model describe pictures or charts, the derivation always adds today's marker "AI-generated, unverified" to that text. Picture descriptions through the present picture gate exist only with `legacy-v1`: `kh processing validate` prints `picture_descriptions_not_available` for a policy whose group uses them and which selects another profile.
 
-**Reference profiles.** The configurations of the KH16 experiments are kept as two read-only reference profiles, `reference-kh16-native` and `reference-kh16-granite`. They exist to repeat the experiment, are listed under the heading "reference, not a recommendation" and are no default anywhere. Each has a committed file with its **complete** effective options, and a test compares every field, so an upgrade of Docling that changes a default is seen. Each value carries where it comes from:
+**Reference profiles.** The configurations of the KH16 experiments are kept as two read-only reference profiles, `reference-kh16-native` and `reference-kh16-granite`. They exist to repeat the experiment, are listed under the heading "reference, not a recommendation" and are no default anywhere. Each has a committed file with its **complete** effective options, and a test compares every field, so an upgrade of Docling that changes a default is seen. Each value carries one source:
 
-| Setting | Native reference | Granite reference | Source |
-|---|---|---|---|
-| Docling, docling-core | 2.159.2, 2.110.0 | the same | stated by the experiment |
-| Layout, table model | Egret large, TableFormer V2 | not used | stated |
-| OCR | Tesseract command line, best data, `hun`, `eng`, with the TSV configuration | not used | stated |
-| OCR `scale` | 3.0 | not used | Docling default |
-| OCR `mode`, `psm`, `replace_broken_text_layer` | default, unset, false | not used | Docling default |
-| Table `do_cell_matching` | true | not used | Docling default |
-| Form extraction, `form_field_keying` | on, `classifier` | not used | stated, Docling default |
-| `images_scale` of the pipeline | 1.0 | 1.0 | Docling default |
-| Model and revision | not used | Granite Docling V2 2B at 1188de9c73d1944d15bbd03ea8691fffe9d1ac09, unreduced | stated |
-| `vlm_options.scale`, `max_size`, `batch_size` | not used | 2.0, unset, 1 | Docling preset |
-| `max_new_tokens`, `temperature` | not used | 16384, 0.0 | Docling preset |
-| Stop strings | not used | `</doclang>`, `<\|end_of_text\|>` | Docling preset |
-| Request parameters | not used | `skip_special_tokens: false`, `include_stop_str_in_output: true` | Docling preset |
-| Prompt, answer format | not used | `<doclang>`, DocLang | Docling preset |
-| Request timeout, concurrency | not used | 180 seconds, 4 | Docling preset; cannot change the text |
-| Chunker (experiment profile C) | hybrid, `merge_peers`, `repeat_table_header`, Markdown tables, 512 tokens, bge-m3 tokenizer | the same | stated |
+| Source | Meaning |
+|---|---|
+| `captured` | the owner read it in the original setup kit of the experiment (O11) |
+| `derivation-r6` | chosen after the recognition, in R6 profile C, and used in R7b without a new recognition |
+| `docling-default` | not written in the kit; resolved from Docling 2.159.2 and docling-core 2.110.0 for this plan |
+| `pinned-here` | a revision or hash that this plan fixes; the kit does not prove that the experiment used the same one |
 
-A value from a default is what 2.159.2 does when the experiment changed nothing; the experiment's own files are not in the brief. The committed file marks such a value `docling-default`, and the owner can correct it at the review (O11). The proposed production presets differ on purpose: `native-quality` renders at 2.0, keys form fields by geometry and enables the heading hierarchy. The guide lists every difference and says that these are proposals, not results of the experiment.
+Recognition, native reference (`standard` pipeline, `PdfPipelineOptions`):
+
+| Option | Value | Source |
+|---|---|---|
+| `do_ocr`, `ocr_options` | true, `TesseractCliOcrOptions` with best language data and the TSV configuration files | captured |
+| `lang` | `[hun, eng]` | captured (the successful batch) |
+| OCR `scale` | 4.0 | captured |
+| `replace_broken_text_layer` | true | captured |
+| `force_full_page_ocr` | false; in 2.159.2 this is a deprecated name for `mode: full_page`, so the profile writes `mode: default` | captured |
+| `psm`, `embed_render_dpi` | unset, true | docling-default |
+| `do_table_structure`, `table_structure_options` | true, `TableStructureV2Options` with `do_cell_matching: false` | captured |
+| Layout | preset `layout_egret_large` | captured |
+| `extract_form_fields`, `form_field_keying` | true, `classifier` | captured |
+| PDF backend | the upstream default with its default options; no recognition repair of Knowledge Hub | captured |
+| `enable_remote_services`, `allow_external_plugins` | false, false | captured |
+| `generate_page_images`, `generate_picture_images` | false, false | captured |
+| `images_scale` | 1.0 | docling-default |
+| Heading hierarchy, enrichments and every other option | as 2.159.2 sets them | docling-default |
+| Revisions of the layout, table and form models, commit of the language data | those of 3.13 | pinned-here |
+
+Recognition, Granite reference (`vlm` pipeline, `VlmConvertOptions.from_preset("granite_docling_v2_2b")`):
+
+| Option | Value | Source |
+|---|---|---|
+| Engine | `ApiVlmEngineOptions`, engine `api` | captured |
+| Model, revision | ibm-granite/granite-docling-v2-2b at 1188de9c73d1944d15bbd03ea8691fffe9d1ac09 | captured |
+| `max_tokens` of the request (`max_new_tokens` of the model) | 16384 | captured |
+| `temperature` | 0.0 | captured |
+| `skip_special_tokens`, `include_stop_str_in_output` | false, true | captured |
+| `images_scale` of the pipeline | 2.0 | captured |
+| `force_backend_text` | false | captured |
+| `enable_remote_services` | true; in the product only through the gate of 3.10, set by the converter and not by the profile | captured |
+| `allow_external_plugins`, `generate_page_images`, `generate_picture_images` | false, false, false | captured |
+| Output | the DocLang document of the model without content repair | captured |
+| Request timeout, concurrency | 600 seconds, 1 (operational, in no fingerprint) | captured |
+| Prompt, stop strings | `<doclang>`; `</doclang>`, `<\|end_of_text\|>` | docling-default (preset) |
+| `scale`, `max_size`, `batch_size` of `vlm_options` | 2.0, unset, 1 | docling-default (preset) |
+
+Derivation. The recognition and the derivation of the experiment have different dates, so they are recorded apart:
+
+| Derivation | Settings | Source |
+|---|---|---|
+| R3 and R3a, historical | hybrid chunker, `merge_peers: true`, `repeat_table_header: true`, bge-m3 tokenizer, 512 tokens | captured |
+| | default table form, which is `TripletTableSerializer` in docling-core 2.110.0 | docling-default |
+| R6 profile C and R7b, selected later | the same chunker with `MarkdownTableSerializer`, on the unchanged recognitions | derivation-r6 |
+
+Both reference profiles carry the later derivation. The historical one is repeated by a profile that extends the reference and writes `serializer: {table: triplets}`; a test shows that this changes the derived fingerprint only, so no recognition runs again.
+
+**Operational reference.** The successful batch ran with a document timeout of 5400 seconds, a converter timeout of the hub of 6000 seconds, and 10 GB of memory and 3 CPUs for the converter. These numbers are listed beside the profiles and in the guide. They are no production default, are not applied by selecting a reference profile, and are in no fingerprint. The largest values that an administrator may set must allow them, as today's limits of 7200 seconds do; the ceilings of the converter also admit OCR `scale` 4.0, `images_scale` 2.0 and 16384 new tokens as shipped.
+
+**Reference and production differ on purpose.** The presets below are proposals and no results of the experiment:
+
+| Option | Native reference | `native-quality` |
+|---|---|---|
+| `images_scale` | 1.0 | 2.0 |
+| OCR `scale`, `mode` | 4.0, `default` | 3.0, `auto` |
+| `replace_broken_text_layer` | true | false |
+| `do_cell_matching` | false | true |
+| `form_field_keying` | `classifier` | `geometric` |
+| Heading hierarchy | off | on |
+| PDF backend | default options | `enforce_same_font` |
+
+`granite-full` asks the model for the same as the Granite reference; it differs in its operational values, which come from `deployment.yaml` (without one: 180 seconds and 4 requests of the preset). Whether a proposal is better than the reference on real documents is measured in ma3 and not claimed before.
 
 **Built-in presets.** `legacy-v1` (today's converter path, custom table and repair code included, for comparison and unchanged upgrades), `native-standard` (upstream only: default layout, TableFormer, Tesseract, form extraction, Markdown table serializer), `native-quality` (Egret large, TableFormer V2, Tesseract best data, 2.0 scale), `granite-full` (VLM), and the two reference profiles. `kh processing profiles|catalog|show|validate|effective` and the panel read the same resolver.
 
@@ -299,18 +349,26 @@ policies:
 |---|---|---|
 | no `enhancement` block, or `mode: off` (every present policy) | published by today's rules; never called provisional | none |
 | enhancement, `provisional` not written or `hold`: the enhancement is **required** | held with `awaiting_enhancement`; an earlier published text stays; when the enhancement fails it stays held with `enhancement_failed`. A finished, cancelled or rejected enhancement never releases the native text; only a promotion or an override does. For a content type that the enhancement profile does not take the reason is `enhancement_not_available`, and `kh processing validate` prints it per policy | becomes the published text by promotion |
-| enhancement, `provisional: allow` written | published by today's rules and marked provisional until the enhancement ended | a candidate beside it |
+| enhancement, `provisional: allow` written | published by today's rules and marked provisional until an enhanced text is promoted or a permitted person accepts the native one (below) | a candidate beside it |
 | `verification: required`, with or without enhancement | held with `verification_required` until a person verified this exact text. The rule covers converted documents; authored Markdown and plain text follow `publish` and `on_update` as today, and `kh processing validate` prints `verification_not_for_authored_text` for a policy that accepts them | the same for the candidate |
+
+**The state of the queue opens nothing.** A full queue, stopped admission, a runtime that is away, and a request that was cancelled, failed or whose candidate was rejected change neither a hold nor the provisional mark. The definers decide from the policy, `kh.promotions` and `kh.verifications`, never from the state of a row in `kh.enhancements`; that state only gives the reason that people see. Under `hold` the reason is `awaiting_enhancement` while a request is missing, `not_queued`, waits or runs, or its candidate waits for a decision, `enhancement_failed` after a failure and `enhancement_unresolved` after a cancellation or a rejection.
+
+**Provisional ends in two ways only.** Either an enhanced text of the same original is promoted and is the active text, or a person who is an approver and a member of `override_approvers` accepts exactly this native text without the enhancement, with a written reason. That decision `accept_native` is stored in `kh.promotions` and in the audit log as `enhancement_waived`. An override counts the same only when it was made for the same `derivation_id` and its stored unmet requirements name the enhancement. Without `override_approvers` only a promotion ends it. A finished job alone ends nothing. An ordinary approval publishes under `allow` and leaves the mark. A new derivation or original is provisional again, and so is a native text after a rollback, whatever was decided before the rollback.
+
+**A decision counts only for what it names.** The promotion of an enhanced text satisfies the enhancement requirement for that text only, never for a native text, also not for one of the same original. So under `hold` a native text that `kh.promote_candidate` or `kh.rollback_rendition` would make active is held like any other native text, and only an override publishes it. An override stores every requirement that was unmet, as the person saw them; when another one is unmet at that moment, it is refused. An override of `verification_required` does not end the provisional mark, and `accept_native` or an override of the enhancement never counts as a verification.
+
+When an administrator turns the enhancement off in `kh.yaml`, the requirement is gone for that policy; this is audited as today and publishes nothing by itself. `kh.provisional(document)` answers this for search, reads and the panel.
 
 `on_request` follows the same rows: without `provisional: allow` a text waits until somebody asks for its enhancement, and `kh processing validate` prints `on_request_holds`. `verification: required` together with `promotion: auto` is refused by the configuration check, because no automatic rule can stand for a person.
 
-**Strict rules are not opened by an ordinary approval.** An approver can approve, accept a degraded text and promote as today, but not publish against `awaiting_enhancement`, `enhancement_failed`, `enhancement_not_available` or `verification_required`. That is an override: a separate decision, possible only when the policy names `override_approvers`, for a person who is an approver and a member of that group, with a written reason. It is stored in `kh.promotions` (or the revision's event) and in the audit log as `publication_overridden` with the unmet requirement, the person, the reason and the `derivation_id`. The answers keep showing the assessment as it is.
+**Strict rules are not opened by an ordinary approval.** An approver can approve, accept a degraded text and promote as today, but not publish against `awaiting_enhancement`, `enhancement_failed`, `enhancement_unresolved`, `enhancement_not_available` or `verification_required`. That is an override: a separate decision, possible only when the policy names `override_approvers`, for a person who is an approver and a member of that group, with a written reason. It is stored in `kh.promotions` with the action `override` and in the audit log as `publication_overridden` with the unmet requirement, the person, the reason and the `derivation_id`. The answers keep showing the assessment as it is.
 
-`kh.enhancements` holds one row per `(document, original, recognition fingerprint)`: state `queued`, `running`, `waiting_runtime`, `succeeded`, `failed`, `cancelled`; `attempts`, `not_before`, `lease_until`, `lease_token`, `reason`, `requested_by`, `upstream` (`not_contacted`, `completed`, `unconfirmed`; see Drain below). Every update by a worker names its lease token, so a worker that lost its lease changes nothing. The lane runs only where `KH_WORKERS` is true (never on the local instance) and the enhancement address and token are not rendered for the local instance. Rules:
+`kh.enhancements` holds one row per `(document, original, recognition fingerprint)`: state `not_queued`, `queued`, `running`, `waiting_runtime`, `succeeded`, `failed`, `cancelled`; `attempts`, `not_before`, `lease_until`, `lease_token`, `reason`, `requested_by`, `upstream` (`not_contacted`, `completed`, `unconfirmed`; see Drain below). Every update by a worker names its lease token, so a worker that lost its lease changes nothing. The lane runs only where `KH_WORKERS` is true (never on the local instance) and the enhancement address and token are not rendered for the local instance. Rules:
 
 - Admission, pause, drain, cancel and retry are migrator-only definers, called by the command line and the admin panel, each with an audit event.
-- Above `KH_ENHANCEMENT_MAX_QUEUED` automatic requests are refused with `queue_full`; native publication goes on.
-- Admission off refuses new requests; paused claims nothing; drain lets the running one finish and claims nothing.
+- Above `KH_ENHANCEMENT_MAX_QUEUED` automatic requests are refused with `queue_full`. The refusal ends no job and decides no publication: the native text is published only when its policy allows provisional text, and is held otherwise. The need is not lost: the refused request is kept as a row in state `not_queued`, which is outside the queue and its limit. The lane looks every 15 minutes, and when a place gets free, and moves such rows to `queued`, oldest first, while admission is on. `kh enhancement status` prints their number. Only refused requests come back this way; a policy that is switched on later requests nothing for texts that are already published.
+- Admission off refuses new requests with the same consequences and the same later queueing; paused claims nothing; drain lets the running one finish and claims nothing.
 - Before a claim the worker asks the enhancement converter, whose `/v2/ready` relays the readiness of the gate; the hub itself is not on the gate's network. Not ready moves nothing to failed and uses no attempt: a circuit breaker waits 1, 2, 4 up to 15 minutes. There is no fallback to any other route.
 - When the runtime dies during a document, Docling does not fail: it returns pages without a result. So any page with an inference error while the route is not ready moves the request to `waiting_runtime` and nothing is stored as final. Otherwise it counts as an attempt; after `KH_ENHANCEMENT_MAX_ATTEMPTS` (3) it is `failed` and can be retried by hand.
 - Leases, heartbeats and take-over work as in the job worker. Every heartbeat, and the store of the result, re-checks the document's group, zone mark, policy and state; a change that removes the permission kills the child and stores nothing. A partial result (a failed page, an output cut by the token limit, a repetition stop) is stored as `partial` and never promoted automatically.
@@ -320,13 +378,13 @@ policies:
 
 | Statement | True when |
 |---|---|
-| `admission: off` | no new request is taken; running and waiting ones are untouched |
+| `admission: off` | no new request enters the queue; running and waiting ones are untouched |
 | `drained: true` | the queue is paused or draining and no row is `running`. A row whose lease ended more than 120 seconds ago goes back to `queued` with `upstream: unconfirmed` and `converter_child: unknown`, also while the queue is paused |
 | `converter_child: terminated` | the converter confirmed that the process group of the job is gone |
 | `upstream: completed` | the model server answered every request of the run in full |
 
   Before a run may contact the model its row is set to `unconfirmed`, and only a finished run whose answer counts as many full answers as requests sets `completed`. A cancelled, killed, timed out or crashed run stays `unconfirmed`: the model server may still be computing, and nothing in its interface could prove the opposite. `kh enhancement status` prints the number of such runs and the time of the last one, and the sentence "This says nothing about the memory or the load of the model server." An administrator who looked at the model server can note that with `kh enhancement acknowledge-upstream` (audited); the note is a person's statement and no measurement.
-- Withdrawal, purge, a new original or a policy that turned off cancels queued rows; a finished result of an outdated original is kept as history and cannot be promoted.
+- Withdrawal, purge, a new original or a policy that turned off cancels queued and not queued rows; a finished result of an outdated original is kept as history and cannot be promoted.
 
 ### 3.9 Evidence, assessment, candidates and promotion
 
@@ -373,7 +431,7 @@ A check that cannot run answers `not_run` with a reason. The verdict: any `faile
 | `finding_open` | no check has a finding; the function reads the single checks and not only the stored outcome |
 | `difference_unresolved` | every difference to the native reading is resolved as above; without a `succeeded` native reading of the same document and original this condition is not met |
 | `verification_required` | the policy does not require verification |
-| `person_decided` | no person rejected or rolled back a result of the same original and recognition fingerprint in this document |
+| `person_decided` | no person rejected or rolled back a result of the same original and recognition fingerprint in this document, or accepted its native text instead (`accept_native`, `override`) |
 | `outdated` | the original is still the published or the newest pending one |
 
 **Further conditions of a policy** (`auto_requires`) can only be added: `source_text_layer` (every page has a readable text layer, so digits were compared with something other than OCR), `no_form_controls` (the document has no form fields or check boxes) and `recognitions_agree` (no difference to the native reading at all, resolved ones included). An empty list is allowed.
@@ -492,6 +550,8 @@ Every phase uses exactly these names.
 ### 3.15 Boundary to the management of the model runtime
 
 Starting, stopping and scheduling the model server is not part of Knowledge Hub (KH18). The contract is: the gate's readiness says whether the runtime answers; `kh enhancement status --json` prints `waiting`, `running`, `oldest_wait_seconds`, `paused`, `admission`, `drained`, `converter_child` and the runs with an unconfirmed upstream request; `kh enhancement pause|drain|resume` are safe to call from outside. `drained` means that Knowledge Hub sends nothing more. It is no statement that the model server finished, freed its memory or may be stopped; a runtime manager must ask the model server itself.
+
+**What the runtime side must bring before production.** 3.10 needs the model server on the loopback address of its machine, behind the protected proxy. A server or adapter that was set up for an experiment may listen on the network address instead. Changing that belongs to the runtime management (KH18): the bind address, its health checks, its runtime manifest and the proxy change together. It is a prerequisite of the hardware acceptance ma2 and of production, and of no phase of this plan: the phases use a synthetic model server, and neither the run nor ma1 waits for KH18.
 
 ### 3.16 Specification and architecture model
 
@@ -641,7 +701,7 @@ The architecture and the scope were approved. Eight findings had to be corrected
 | F02 promotion eligibility | Nine fixed conditions in one database function that no policy can remove; `auto_requires` only adds; verification is a person's record for one exact text | A13, A14, 3.8, 3.9 | p13, p15, p17, p28a, p28, p28b | `test_promotion_eligibility.py` (one case per condition, every combination of `auto_requires`, what does not count as verification), `test_candidate_promotion.py` |
 | F03 derived content | Five checks on Markdown, chunks and embedding text; a notice for tables without headings that survives splitting and snippets; the build proves that it embedded the checked text | 3.4, 3.7, 3.9, 3.11 | p11, p13b, p18, p22, p29, p38 | `test_evidence_derived.py` (eight faults in derived files only), `test_index_builds.py` (`index_mismatch`), `test_search_assessment.py`, `test_e2e_failure_classes.py` |
 | F04 transport and drain | Two supported routes to a second machine, direct and through Bifrost, both with TLS and a key on every hop between machines; plain text refused for every group; four separate statements about the end of work, an unanswered request stays unconfirmed | 3.8, 3.10, 3.15 | p9, p10, p25, p26, p27, p27b, p31, p32, p32b, p34, p39 | `ci_enhancement_route.sh` with the shipped Caddyfile, `test_docvlm_gate.py`, `test_enhancement_route.py`, `test_enhancement_queue.py`, `test_enhancement_worker.py`; real machines: ma2 |
-| F05 policy defaults and isolation | Table of defaults; provisional text needs a written `allow`; an override needs a group that the policy names, a reason and an audit entry; a held native replacement is hidden like an enhanced candidate | 3.3, 3.8, 3.9 | p15, p17, p28b, p28c, p29, p35, p35b, p36 | `test_policy_holds.py`, `test_stage_tables.py`, `test_rest_confidentiality.py` (search, read, history, download, citation, count, for both kinds) |
+| F05 policy defaults and isolation | Table of defaults; provisional text needs a written `allow` and stays marked until a promotion or an audited decision; no state of the queue opens a rule; an override needs a group that the policy names, a reason and an audit entry; a held native replacement is hidden like an enhanced candidate | 3.3, 3.8, 3.9 | p15, p17, p28b, p28c, p29, p35, p35b, p36 | `test_policy_holds.py`, `test_stage_tables.py`, `test_rest_confidentiality.py` (search, read, history, download, citation, count, for both kinds) |
 | F06 early real images | Three automatic checkpoints with the real image, before any pull request | section 4 | p1, p1b, p14b, p32b | `convert/checkpoints.json` with the runs, `test_convert_checkpoints.py` |
 | F07 KH16 references | Two read-only reference profiles with their complete effective options and the source of each value, apart from the production presets | 3.6 (Reference profiles) | p8b, p10, p14b, p39 | `test_reference_profiles.py` against two committed files; `test_kh_convert_recognize.py` for the request |
 | F08 retention | The `documents.stale` error was reproduced; it stops the daily job before every deletion, so it is corrected first and alone; the whole daily command is then proven | 3.12 | p0, p37 | `test_daily.py`, `test_daily_lifecycle.py` |
@@ -660,15 +720,23 @@ The architecture and the scope were approved. Eight findings had to be corrected
 | O8 left out | approved | no verifying model, no management of the model runtime |
 | O9 issues 161 and 162 | approved | dispositions as above, nothing is closed before ma3 |
 | O10 picture descriptions | approved | they stay with `legacy-v1` (3.6) |
-| **O11 values of the KH16 references** | **to confirm** | the brief names models, engines and languages, but not every option value. The values marked "Docling default" or "Docling preset" in 3.6 are what 2.159.2 uses when nothing was changed. The owner confirms them or names the ones that differed |
+| O11 values of the KH16 references | approved, confirmed from the original setup kit | the values marked `captured` in 3.6 replace the assumed defaults of the earlier version. What the kit does not write is resolved from Docling 2.159.2 and marked so. The historical derivation (R3, R3a) and the later one (R6 profile C, R7b) are kept apart |
 
-O11 is part of the final confirmation of this plan and no gate during the run. Without an answer the values stay as they are and keep the mark `docling-default`.
+**Final amendments of 2026-12-31.** The owner approved the architecture with commit `82f7bd2` and asked for three amendments, which are worked in:
+
+| Amendment | Where in the design | Phases | Acceptance tests |
+|---|---|---|---|
+| O11, F07: actual reference configuration | 3.6 (Reference profiles, Operational reference, Reference and production) | p8b, p14b, p39 | `test_reference_profiles.py`, scenarios "Reference profile" and "Historical derivation" |
+| F05: the state of the queue opens no rule; what ends the provisional mark | 3.8 (The state of the queue opens nothing, Provisional ends in two ways only) | p25, p27, p27b, p28b, p29, p35b, p36, p38 | `test_policy_holds.py` with hold and with allow, `test_enhancement_queue.py`, scenarios "Queue is full", "Room in the queue again", "Ended job leaves the text provisional" and "Native text is accepted" |
+| Boundary to KH18: loopback address behind the proxy | 3.15, section 6 (ma2) | p39 | ma2, after the run |
+
+No owner decision is open before the run.
 
 ## 6. Manual steps
 
 ### Before implementation
 
-None. The final confirmation of this plan, with O11, is a decision and not a step of the run. Workers need the network the present environment has, plus `huggingface.co` (and GitHub's raw files for the Tesseract data) to read revisions and file hashes in p1; without it p1 stops as `blocked`.
+None. The plan is approved, O11 included. Workers need the network the present environment has, plus `huggingface.co` (and GitHub's raw files for the Tesseract data) to read revisions and file hashes in p1; without it p1 stops as `blocked`.
 
 ### After implementation
 
@@ -678,6 +746,7 @@ None. The final confirmation of this plan, with O11, is a decision and not a ste
 3. Merge, or write what is refused. Report: `ma1: pass` or `ma1: fail, <reason>`.
 
 **ma2, real model server (half a day)**
+Prerequisite, not part of this plan: the runtime side (KH18) has moved the model server to the loopback address behind the protected proxy, together with its health checks and its runtime manifest (3.15). Until then ma2 waits; ma1 does not.
 1. On a test installation set `converter.enhancement` as in the guide `document-enhancement.md` that p39 adds.
 2. Run `khctl enhancement check`; expect `passed`.
 3. Enhance the synthetic PDFs, stop the model server in the middle, and check that `kh enhancement status` shows waiting and later finishes.
@@ -687,8 +756,8 @@ None. The final confirmation of this plan, with O11, is a decision and not a ste
 7. Report: `ma2: pass`, with pages per minute and peak memory, or `ma2: fail, <step>`.
 
 **ma3, private documents (one to two days)**
-1. On the owner's own machine process the documents behind issues 161 and 162 with `native-quality`, then with the enhancement.
-2. Compare each affected page with its original: exact, marked as uncertain, or wrong without a mark.
+1. On the owner's own machine process the documents behind issues 161 and 162 with `native-quality` and with `reference-kh16-native`, then with the enhancement.
+2. Compare each affected page with its original, for both native profiles: exact, marked as uncertain, or wrong without a mark.
 3. Run the fixed questions through the MCP tools and compare the raw answers.
 4. Report only counts per class, no content: `ma3: pass`, or `ma3: fail, <class>: <number>`. One value that is wrong without a mark is a fail.
 
@@ -712,7 +781,9 @@ None. The final confirmation of this plan, with O11, is a decision and not a ste
 - **Bifrost was read from its documentation only.** The probe of p32 and step 4 of ma2 decide; the direct endpoint is the other way.
 - **Activation of a very long document is slow.** p19 measures 5,000 chunks; above 30 seconds the phase stops.
 - **A checkpoint cannot build.** The three checkpoints need GitHub Actions on a pushed branch or a local Docker daemon. If neither works p1b stops at the start of the run, and only p0, p2, p3, p5 and the database phases that do not need the image go on.
-- **The reference values are not the experiment's own files.** See O11. A wrong value would make the reference useless for a comparison, not the product wrong.
+- **A strict policy also limits the way back.** With a required enhancement only an override can return to the native text. A policy without `override_approvers` leaves only withdrawal or an earlier enhanced text; the guide says so, and `kh processing validate` prints `no_way_back_to_native` for such a policy.
+- **Not every reference value was captured.** The table in 3.6 marks what was resolved from Docling's defaults and which model revisions are pinned by this plan. A repeated run may therefore differ from the experiment in those places.
+- **The production presets are not the validated configuration.** `native-quality` differs from the native reference in the options that 3.6 lists, among them cell matching and OCR scale. ma3 compares both; until then `legacy-v1` stays the default of every installation.
 - **Automatic promotion will be rare.** The fixed conditions hold every open finding and every difference that the page itself does not decide. That is intended; most candidates go to an approver.
 - **An unconfirmed model request stays unconfirmed.** No common interface of model servers can prove the end of a cancelled request, so only a person can note it.
 - **The run is long.** 56 phases in 29 waves; every merge is a safe place to stop.
@@ -1167,13 +1238,13 @@ phases:
     brief: |
       Read first: docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
       Design: 3.6 (Reference profiles, with its table).
-      1. reference.py: both profiles as data in the profile format, and for each value of the table its source: `experiment`, `docling-default` or `owner`. They cannot be extended by accident: no preset and no default names them; the catalogue marks them "reference, not a recommendation". Values that the owner corrected at the review are in plan section 5 (O11) and win over the table.
-      2. The two fixture files hold the complete effective options (every field of the pipeline, OCR, layout, table, model and chunking options, not only the changed ones) and the request parameters that reach the gate.
-      3. Tests: the effective configuration equals the file field by field; OCR scale, cell matching, both image scales, generation budget, temperature, stop strings, `skip_special_tokens`, `include_stop_str_in_output`, prompt and answer format are asserted by name; a changed upstream default (patched in the test) fails with the name of the field; the differences between native-quality and the native reference, and between granite-full and the Granite reference, equal a list in the test.
+      1. reference.py: both profiles as data in the profile format, and for each value of the table its source: `captured`, `derivation-r6`, `docling-default` or `pinned-here`, exactly as in 3.6. No preset and no default names them; the catalogue marks them "reference, not a recommendation". OPERATIONAL_REFERENCE holds the four operational numbers with their source; resolve() does not read it, show prints it. HISTORICAL_DERIVATION holds the R3 derivation.
+      2. The two fixture files hold the complete effective options (every field of the pipeline, OCR, layout, table, model and chunking options, not only the changed ones) and the request parameters that reach the gate, each with its source. A default that was resolved is never marked `captured`.
+      3. Tests: the effective configuration equals the file field by field; OCR scale 4.0, replaced broken text layer, OCR mode, cell matching off, both image scales, the four switches for images, services and plugins, request timeout 600, concurrency 1, generation budget, temperature, stop strings, `skip_special_tokens`, `include_stop_str_in_output`, prompt and answer format are asserted by name; a changed upstream default (patched in the test) fails with the name of the field; the differences between native-quality and the native reference, and between granite-full and the Granite reference, equal the table of 3.6; the sources in reference.py equal those of 3.6; the four operational numbers are in no fingerprint input and change no resolved option; the shipped ceilings accept both references; a profile that extends a reference with the triplet form gives the same recognition_input and another derived_input.
       4. The number of built-in names in test_profile_resolve.py becomes six.
       Stop with status=blocked if a value of the table cannot be expressed in 2.159.2; name it.
     acceptance:
-      - "Named tests cover the scenarios \"Reference profile\""
+      - "Named tests cover the scenarios \"Reference profile\", \"Historical derivation\""
       - "No default, preset or example configuration selects a reference profile"
       - "docs-changed: none; the report holds a changelog: line"
   - id: p9-stage-routes
@@ -2008,7 +2079,7 @@ phases:
       1. `kh processing profiles|catalog|show <name>|validate [file]|effective <name> --type <mime>` with `--json`; validate exits 1 and prints `path: code: message` per problem.
       2. `kh processing rederive|reassess|reindex (--all | --document <id> | --group <name>) [--dry-run] [--limit N]`: prints numbers per action first, queues jobs with the start stage in the payload, never converts. `--all` needs --confirm with the digest of the dry run, as kh document purge does.
       3. reprocess_cmd.py gains `--profile`; without it nothing changes; it never queues an enhanced result.
-      4. Register the module in COMMAND_MODULES of admin/cli.py and add `processing` to admin_commands in cli.py. process_revision.py and stages.py honour the start stage of the payload. validate also prints `picture_descriptions_not_available`, `sends_pages_needs_enhancement` (an error), `on_request_holds`, `enhancement_not_available` and `verification_not_for_authored_text` as 3.6 and 3.8 say, and `kh reprocess --profile` refuses a profile that sends pages. bench_cmd.py gains `--profile` and prints seconds per stage and counts.
+      4. Register the module in COMMAND_MODULES of admin/cli.py and add `processing` to admin_commands in cli.py. process_revision.py and stages.py honour the start stage of the payload. validate also prints `picture_descriptions_not_available`, `sends_pages_needs_enhancement` (an error), `on_request_holds`, `no_way_back_to_native` (section 7), `enhancement_not_available` and `verification_not_for_authored_text` as 3.6 and 3.8 say, and `kh reprocess --profile` refuses a profile that sends pages. bench_cmd.py gains `--profile` and prints seconds per stage and counts.
       5. Tests: output and exit codes; rederive calls recognize zero times; reindex calls neither recognize nor derive; the digest; the commands run through knowledge_hub.cli.main; content of local-only groups is not printed.
       Stop with status=blocked if the job payload cannot carry a start stage without a schema change.
     acceptance:
@@ -2079,13 +2150,13 @@ phases:
     brief: |
       Read first: docs/architecture/design.md (jobs), docs/guides/runbook.md, and the named sections of docs/plans/163/plan.md
       Design: 3.8 and 3.15. Do not edit admin/cli.py; p27b registers the command.
-      1. 0037_enhancement_queue.sql: kh.enhancement_request (idempotent by document, original and recognition fingerprint; refuses while admission is off, for a withdrawn document and for a policy that is off) and kh.enhancement_control_set (admission, pause, drain, resume, cancel, retry) and kh.enhancement_probe_put(jsonb) (both migrator only, with an audit event each); `queue_full` above the limit of 3.14 for automatic requests; the acknowledgement of unconfirmed upstream requests (audited).
-      2. queue.py: request, claim (skip locked, one at a time, never while paused), heartbeat, finish, wait_for_runtime with 1, 2, 4 up to 15 minutes and no attempt; each update names the lease token.
-      3. enhancement_cmd.py: `kh enhancement request --document <id>` (for the modes on_request and automatic; refused for off, and with `profile_not_resolved` when kh.profile_state has no fingerprint) and `kh enhancement status|admission on|off|pause|drain|resume|cancel <id>|retry <id>|acknowledge-upstream` with --json as in 3.15 and the four statements of 3.8, with its fixed sentence about the model server.
-      4. Tests: two requesters give one row; two claimers get one row; a lost lease changes nothing; a runtime that is away for 10,000 simulated minutes uses no attempt and at most one check per 15 minutes; three real failures give failed and retry works; drain and pause; `drained` is false while one row runs; a crash during a drain, before and after the 120 seconds; a cancelled, killed, timed out and crashed run each stay `unconfirmed` although `drained` is true; no output contains a statement about free memory or a GPU; cancel of a running row; a process restart keeps everything; other roles cannot control and kh_indexer cannot write the probe; a request with on_request and with off; a full queue refuses and native publication goes on.
+      1. 0037_enhancement_queue.sql: kh.enhancement_request (idempotent by document, original and recognition fingerprint; refuses while admission is off, for a withdrawn document and for a policy that is off) and kh.enhancement_control_set (admission, pause, drain, resume, cancel, retry) and kh.enhancement_probe_put(jsonb) (both migrator only, with an audit event each); `queue_full` above the limit of 3.14 for automatic requests, an answer and no error; an automatic request that is refused for this or for stopped admission leaves a row `not_queued`; a request by hand is refused without a row; the acknowledgement of unconfirmed upstream requests (audited).
+      2. queue.py: request, admit_refused (moves rows from `not_queued` to `queued`, oldest first, while admission is on and there is room), claim (skip locked, one at a time, never while paused), heartbeat, finish, wait_for_runtime with 1, 2, 4 up to 15 minutes and no attempt; each update names the lease token.
+      3. enhancement_cmd.py: `kh enhancement request --document <id>` (for the modes on_request and automatic; refused for off, and with `profile_not_resolved` when kh.profile_state has no fingerprint) and `kh enhancement status|admission on|off|pause|drain|resume|cancel <id>|retry <id>|acknowledge-upstream` with --json as in 3.15 and the four statements of 3.8, with its fixed sentence about the model server, and `not_queued`.
+      4. Tests: two requesters give one row; two claimers get one row; a lost lease changes nothing; a runtime that is away for 10,000 simulated minutes uses no attempt and at most one check per 15 minutes; three real failures give failed and retry works; drain and pause; `drained` is false while one row runs; a crash during a drain, before and after the 120 seconds; a cancelled, killed, timed out and crashed run each stay `unconfirmed` although `drained` is true; no output contains a statement about free memory or a GPU; cancel of a running row; a process restart keeps everything; other roles cannot control and kh_indexer cannot write the probe; a request with on_request and with off; a full queue and stopped admission each refuse, the calling job goes on, nothing is published by the refusal, `not_queued` counts it, and admit_refused queues it once when there is room, never one that was cancelled or failed; a policy switched on later queues no published text.
       Stop with status=blocked if the audit definer cannot be called from the new one.
     acceptance:
-      - "Named tests cover the scenarios \"Runtime is offline\", \"Same request twice\", \"Drain\", \"Drained is not finished upstream\""
+      - "Named tests cover the scenarios \"Runtime is offline\", \"Same request twice\", \"Room in the queue again\", \"Drain\", \"Drained is not finished upstream\""
       - "docs-changed: none; the report holds a changelog: line"
   - id: p26-document-gate
     title: "Gate for full pages"
@@ -2164,7 +2235,7 @@ phases:
       Read first: docs/architecture/design.md (zones), docs/guides/local-confidential.md, and the named sections of docs/plans/163/plan.md
       Design: 3.10 (Local-only groups, Conformance probe) and 3.8.
       1. route.py route_allowed(document, settings) -> Decision(code): every condition of 3.10 from RouteConditions, the zone mark of kh.yaml or of the database (the stricter wins), and with a router the passed check of the second hop, the stored probe compared with the hash that /v2/ready gives now, its age and the hash of the loaded route file. Codes: `ok`, `enhancement_disabled`, `route_not_confidential`, `group_not_enabled`, `probe_invalid`, `upstream_unprotected`, `local_instance`.
-      2. worker.py and deps.py pass RouteConditions and the client of the enhancement converter to process_revision. worker.py resolves enhancement profiles through that client when it writes kh.profile_state, at start and in validate_profiles, as 3.3 says. process_revision.py: when Resolved.sends_pages is true the job ends with `sends_pages_needs_enhancement`, sends nothing and leaves what is published. It requests an enhancement after the native result for mode automatic.
+      2. worker.py and deps.py pass RouteConditions and the client of the enhancement converter to process_revision. worker.py resolves enhancement profiles through that client when it writes kh.profile_state, at start and in validate_profiles, as 3.3 says. process_revision.py: when Resolved.sends_pages is true the job ends with `sends_pages_needs_enhancement`, sends nothing and leaves what is published. It requests an enhancement after the native result for mode automatic; a refused request changes neither the job nor the decision of kh.rendition_ready.
       3. Tests: each condition removed one at a time gives its code and zero requests at the fake; a missing route file; an ordinary group; an expired and a changed probe; a changed route file with an unchanged gate; with a native fake that forbids sends_pages and an enhancement fake that allows it, kh.profile_state holds the fingerprint of granite-full and `kh enhancement request` creates one row, and without the enhancement converter it answers `profile_not_resolved`; a base profile that sends pages is refused by the job with zero requests at the fake.
       Stop with status=blocked if a condition of 3.10 is not in RouteConditions.
     acceptance:
@@ -2200,7 +2271,7 @@ phases:
       Design: 3.9 (Fixed conditions, Further conditions, What satisfies verification). Nothing calls these functions yet.
       1. 0038_promotion_eligibility.sql: kh.auto_eligibility(rendition) (internal, no role may execute it) returns the codes of all unmet conditions, fixed ones first, then those of auto_requires. It reads the single checks, kh.required_checks and the hashes; a missing, unknown or null value is an unmet condition. An unknown name in auto_requires is an unmet condition too.
       2. kh.verify_rendition (kh_review): only an approver of the policy, in a zone that serves the group, for the derivation, assessment and revision digest they saw; every open finding must be in accepted_findings; writes kh.verifications and the audit log. kh.is_verified(rendition) (internal) says whether a row with the document_id and the derivation_id of this rendition exists and no assessment with a finding that it did not accept is newer.
-      3. Tests, one per condition: everything met gives an empty list; then each condition broken alone gives exactly its code, among them a partial recognition, a page cut by the token limit, a missing native check, a missing derived check, a check with `not_run`, a finding hidden behind a stored outcome `clear`, an old quality version, an assessment of an earlier derivation, a build with another chunk hash, an unresolved number, a resolved one, no native reading, a rejection and a rollback, also followed by a new attempt with another result; a newer native result after the assessment gives `evidence_stale`, a partial native reading `difference_unresolved`. Every combination of auto_requires leaves the fixed codes in the answer.
+      3. Tests, one per condition: everything met gives an empty list; then each condition broken alone gives exactly its code, among them a partial recognition, a page cut by the token limit, a missing native check, a missing derived check, a check with `not_run`, a finding hidden behind a stored outcome `clear`, an old quality version, an assessment of an earlier derivation, a build with another chunk hash, an unresolved number, a resolved one, no native reading, a rejection, a rollback and an accepted native text, also followed by a new attempt with another result; a newer native result after the assessment gives `evidence_stale`, a partial native reading `difference_unresolved`. Every combination of auto_requires leaves the fixed codes in the answer.
       4. Tests of verification: a clear assessment, an ordinary approval and a verification of another derivation do not count; a new derivation needs a new one; a new title and a new index do not; two documents with the same original and equal derivation_id under two policies: a verification of one leaves the other unverified; an unaccepted finding is refused; the worker role cannot write one.
       Stop with status=blocked if a condition cannot be decided from stored rows.
     acceptance:
@@ -2245,7 +2316,7 @@ phases:
       2. The automatic definer promotes only when the policy says auto, kh.auto_eligibility returns an empty list and, for a pending revision, kh.publication_rule asks for no person. It stores the evidence it read and answers with the unmet codes otherwise. No parameter can skip a condition.
       3. enhancement/auto.py: try_promote(rendition_id) calls the automatic definer and returns its answer. p27b calls it.
       4. review/service.py: decisions promote_candidate, reject_candidate and rollback with the ids the person saw.
-      5. Tests: each scenario below; a degraded candidate, one without text check figures and one from a partial recognition, each with an empty and with a full auto_requires, promote nothing automatically; an approver can promote the degraded one only with accept and never the one without figures; publish by approval with automatic promotion, a revoked key and a lowered authority each hold; promote, then rederive and reprocess: the promoted text stays, and an approver can take the held native result, also one of legacy-v1 without a recognition row, while kh_indexer cannot; promote, then change the title: it stays; reject or roll back, then reassess to clear: nothing is promoted; promote, then move and change the model: the text stays and has the new index; kh_indexer cannot execute the first three definers; no approver, the public zone and a stale id each fail; a finished candidate of a pending revision does not change the review view; two promotions at once; promotion against a move; searches during promotion and rollback see one text; after a rollback the history of a retired revision with the same original shows the text that is active now.
+      5. The policies of these tests write `provisional` explicitly. Tests: each scenario below; a degraded candidate, one without text check figures and one from a partial recognition, each with an empty and with a full auto_requires, promote nothing automatically; an approver can promote the degraded one only with accept and never the one without figures; publish by approval with automatic promotion, a revoked key and a lowered authority each hold; promote, then rederive and reprocess: the promoted text stays, and an approver can take the held native result, also one of legacy-v1 without a recognition row, while kh_indexer cannot; promote, then change the title: it stays; reject or roll back, then reassess to clear: nothing is promoted; promote, then move and change the model: the text stays and has the new index; kh_indexer cannot execute the first three definers; no approver, the public zone and a stale id each fail; a finished candidate of a pending revision does not change the review view; two promotions at once; promotion against a move; searches during promotion and rollback see one text; after a rollback the history of a retired revision with the same original shows the text that is active now.
       Stop with status=blocked if the review role cannot call a definer without a new right.
     acceptance:
       - "Named tests cover the scenarios \"Approver promotes\", \"Candidate changed since the review\", \"Automatic promotion\", \"Incomplete evidence\", \"Outdated candidate\", \"Rollback\", \"Rejected text\", \"New native result after a promotion\", \"New index of a promoted text\""
@@ -2260,6 +2331,7 @@ phases:
       - src/knowledge_hub/migrations/0040_publication_policy.sql
       - src/knowledge_hub/review/service.py
       - tests/integration/test_policy_holds.py
+      - tests/integration/test_candidate_promotion.py
       - tests/unit/test_review_service.py
       - tests/integration/test_migrate_runner.py
       - tests/integration/test_migration_0017.py
@@ -2267,6 +2339,7 @@ phases:
       - src/knowledge_hub/migrations/0040_publication_policy.sql
       - src/knowledge_hub/review/service.py
       - tests/integration/test_policy_holds.py
+      - tests/integration/test_candidate_promotion.py
       - tests/unit/test_review_service.py
       - tests/integration/test_migrate_runner.py
       - tests/integration/test_migration_0017.py
@@ -2280,13 +2353,13 @@ phases:
     brief: |
       Read first: docs/guides/governance.md, and the named sections of docs/plans/163/plan.md
       Design: 3.8 (What each kind of policy does, Strict rules) and 3.9 (What satisfies verification).
-      1. 0040_publication_policy.sql: new versions of kh.rendition_ready, kh.publish_revision, kh.promote_candidate, kh.rollback_rendition and kh.revision_view, copied from their newest definition. They hold with `awaiting_enhancement`, `enhancement_failed`, `enhancement_not_available` or `verification_required` (kh.is_verified); an enhancement that is required and not promoted always holds, also in a state that no reason names; kh.rendition_ready holds a native replacement of a published text by the same rules. A held publication raises P0K18 with the reason, also when the caller sent the accept decision for a degraded text. kh.revision_view computes `hold_reason` and `may_override`.
-      2. kh.publish_with_override (kh_review): the person must be an approver and a member of the policy's override_approvers at that moment, the reason has at least ten characters, and all other checks stay (index, digest, zone, group, text check figures); writes `publication_overridden` as 3.8 says. With override_approvers null it always refuses.
-      3. review/service.py: decisions verify and override with the ids the person saw; allowed_decisions offers override only when `may_override`; P0K18 becomes `publication_held` with the reason.
-      4. Tests: each row of the table of 3.8, for a new document, an update and a reprocess of a published text; the enhancement succeeds, fails, is cancelled, is rejected and does not take the content type, each followed by a repeated kh.rendition_ready that publishes nothing; a clear assessment with verification required still waits; an ordinary approval against each of the four reasons, a DOCX under a `vlm` enhancement profile included, raises P0K18 and publishes nothing, and an override by a permitted person publishes and is audited; an ordinary approver, the accept decision, an administrator identity, a hub key and a former group member cannot override; an override without a reason; the audit row names requirement, person, reason and derivation; `mode: off` behaves as in 0.13.1.
+      1. 0040_publication_policy.sql: new versions of kh.rendition_ready, kh.publish_revision, kh.promote_candidate, kh.rollback_rendition and kh.revision_view, copied from their newest definition. They hold with `awaiting_enhancement`, `enhancement_failed`, `enhancement_unresolved`, `enhancement_not_available` or `verification_required` (kh.is_verified); the decision reads the policy, kh.promotions and kh.verifications and never the state of kh.enhancements, which only chooses the reason; a promotion of an enhanced text never satisfies the requirement for a native one, so kh.promote_candidate and kh.rollback_rendition hold a native text under `hold` too; kh.rendition_ready holds a native replacement of a published text by the same rules. A held publication raises P0K18 with the reason, also when the caller sent the accept decision for a degraded text. kh.revision_view computes `hold_reason` and `may_override`.
+      2. kh.publish_with_override (kh_review): the person must be an approver and a member of the policy's override_approvers at that moment, the reason has at least ten characters, and all other checks stay (index, digest, zone, group, text check figures); writes `publication_overridden` as 3.8 says. It takes the list of unmet requirements that the person saw, refuses when the present list differs, and stores the list in the evidence snapshot of kh.promotions. It also takes a held native replacement and the target of a rollback. With override_approvers null it always refuses. kh.accept_native (kh_review) has the same conditions, works on a published provisional text and writes the action `accept_native` and the audit event `enhancement_waived`. kh.provisional(document) (kh_app, kh_review, kh_indexer; null for a document the caller cannot read) answers by 3.8.
+      3. review/service.py: decisions verify, override and accept_native with the ids the person saw; allowed_decisions offers the last two only when `may_override`; P0K18 becomes `publication_held` with the reason.
+      4. Tests: each row of the table of 3.8, for a new document, an update and a reprocess of a published text; the enhancement succeeds, fails, is cancelled, is rejected, does not take the content type, meets a full queue, stopped admission and a runtime that is away. Each of these runs with `hold` and with `allow`: under hold a repeated kh.rendition_ready publishes nothing and an earlier accepted text, native or enhanced, stays published; under allow the native text is published and kh.provisional stays true. It turns false only after a promotion, after accept_native or after an override of the same derivation that names the enhancement; an ordinary approval, a succeeded job without a promotion, a rollback and a new derivation leave or make it true; accept_native without the group, without a reason and with override_approvers null is refused. Under hold, after an enhanced text was promoted: an ordinary approver can neither take a new native result of the same original nor roll back to a native text, and an override does both. Under allow with verification required, an override of `verification_required` alone leaves kh.provisional true. With both requirements unmet, an override that names one is refused. Verification required holds in each of these states with both policies; a clear assessment with verification required still waits; an ordinary approval against each of the five reasons, a DOCX under a `vlm` enhancement profile included, raises P0K18 and publishes nothing, and an override by a permitted person publishes and is audited; an ordinary approver, the accept decision, an administrator identity, a hub key and a former group member cannot override; an override without a reason; the audit row names requirement, person, reason and derivation; `mode: off` behaves as in 0.13.1. In test_candidate_promotion.py the cases that make a native text active under an enhancement policy write `provisional: allow`; no assertion is weakened or removed.
       Stop with status=blocked if the membership of a group cannot be read in a definer without a new right.
     acceptance:
-      - "Named tests cover the scenarios \"Provisional text is not allowed\", \"Verification is required\", \"Required enhancement fails\", \"Ordinary approval does not override\", \"Override\""
+      - "Named tests cover the scenarios \"Provisional text is not allowed\", \"Verification is required\", \"Required enhancement fails\", \"Ordinary approval does not override\", \"Override\", \"Queue is full\", \"Ended job leaves the text provisional\", \"Native text is accepted\", \"Native text after a promotion\""
       - "docs-changed: none; the report holds a changelog: line"
   - id: p28c-candidate-grants
     title: "Grants for evaluation of a candidate"
@@ -2359,6 +2432,7 @@ phases:
       - web/src/shared/api/schema.d.ts
     read:
       - src/knowledge_hub/processing/assessment.py
+      - src/knowledge_hub/migrations/0040_publication_policy.sql
       - tests/integration/test_search_leaks.py
       - tests/support/layout_truth.py
     verify:
@@ -2367,7 +2441,7 @@ phases:
     brief: |
       Read first: docs/architecture/ai-consumption.md, docs/architecture/design.md (Search), and the named sections of docs/plans/163/plan.md
       Design: 3.11.
-      1. sql.py and snippet.py: assessment, assessment_reasons (at most five), recognition, provisional and form_uncertain for each hit; the newest assessment of the chunk's rendition is joined, and the findings whose page and box touch the chunk are reported on that hit, before the snippet is cut; `build_search_query(filters, builds=None)` as in 3.9 with builds unused by the tools.
+      1. sql.py and snippet.py: assessment, assessment_reasons (at most five), recognition, provisional (from kh.provisional of 0040) and form_uncertain for each hit; the newest assessment of the chunk's rendition is joined, and the findings whose page and box touch the chunk are reported on that hit, before the snippet is cut; `build_search_query(filters, builds=None)` as in 3.9 with builds unused by the tools.
       2. tools/search.py and tools/docs.py: the same fields for hits, sections and whole reads; null for records, datasets and authored text; "not_assessed" without a row. Values that exist keep their names and meaning.
       3. The server instructions gain two sentences: what uncertain asks of the reader (say so and point to the page) and that clear means only that the stated checks found nothing.
       4. api/models.py (its answers forbid unknown fields) gets the fields; then `.venv/bin/kh api openapi --which hub --out web/openapi.json` and `npm --prefix web run gen:api`.
@@ -2419,7 +2493,7 @@ phases:
     brief: |
       Read first: docs/architecture/design.md (jobs, zones), docs/guides/local-confidential.md, and the named sections of docs/plans/163/plan.md
       Design: 3.8.
-      1. enhancement/worker.py: a lane that runs only with KH_WORKERS and an enhancement address; asks /v2/ready before a claim; reads the same verified original; runs recognize, derive and evidence on the enhancement instance, then build; the native rows are not touched.
+      1. enhancement/worker.py: a lane that runs only with KH_WORKERS and an enhancement address; asks /v2/ready before a claim; calls queue.admit_refused every 15 minutes and after each finished run; reads the same verified original; runs recognize, derive and evidence on the enhancement instance, then build; the native rows are not touched.
       2. Each heartbeat (30 seconds) and the store of the result repeat route_allowed and check the document's state, original and policy; then the lease is renewed. A change, or a database that cannot be read, calls cancel and stores nothing. The row is `unconfirmed` before the first request can leave and `completed` only when the finished answer counts as many full answers as requests; `converter_child` is `terminated` only on the converter's own statement. An inference error while /v2/ready is false means wait_for_runtime and stores nothing.
       3. When the build of an enhanced rendition is ready, in the lane or in a later build_index job, call auto.try_promote(rendition_id) and never kh.rendition_ready.
       4. Deps in mcp/server.py gains `enhancement_worker: Any = None`; deps.py builds it, app.py runs it. Register the command in admin/cli.py and add `enhancement` to admin_commands in cli.py.
@@ -2692,7 +2766,7 @@ phases:
     brief: |
       Read first: docs/guides/governance.md, and the named sections of docs/plans/163/plan.md
       Design: 3.8 (hold) and 3.9.
-      1. The review answer has `candidate` {rendition, build, assessment, differences, allowed_decisions} for approvers only, `index_ready` and `hold_reason`; decisions promote, reject, verify, override and roll back with the ids the person saw; a stale id answers 409.
+      1. The review answer has `candidate` {rendition, build, assessment, differences, allowed_decisions} for approvers only, `index_ready` and `hold_reason`; decisions promote, reject, verify, override, accept_native and roll back with the ids the person saw; a stale id answers 409.
       2. Regenerate the hub contract as in p29.
       3. Tests: 409; the CSRF check on each decision; a person who loses the approver right between two requests sees nothing and cannot promote; a non-approver.
       Stop with status=blocked if the review session cannot call the definers of 0038 to 0040.
@@ -2859,9 +2933,9 @@ phases:
     brief: |
       Read first: docs/architecture/design.md (browser application and its session), docs/guides/governance.md, and the named sections of docs/plans/163/plan.md
       Design: 3.9 and 3.11.
-      1. Assessment: the words "Not assessed", "No problem found by the checks", "Uncertain" and "Failed", the reasons in plain words, the pages with links to the original, and "Provisional: a second reading is planned" when provisional.
+      1. Assessment: the words "Not assessed", "No problem found by the checks", "Uncertain" and "Failed", the reasons in plain words, the pages with links to the original, and "Provisional: the second reading that the policy asks for is not accepted yet" when provisional, also after a failed or cancelled request.
       2. Search: the same mark on a hit whose passage has a doubt.
-      3. CandidateCompare on the review page: both texts as a difference, findings of both, promote, reject and roll back with a confirmation; verify with the original beside the text, the sentence of 3.9 and each finding to accept; override only for a person who may, with a reason field and the name of the rule that is set aside; "The index of this text is being prepared. Try again in a moment." when index_ready is false, without an approve button; the hold reason in words.
+      3. CandidateCompare on the review page: both texts as a difference, findings of both, promote, reject and roll back with a confirmation; verify with the original beside the text, the sentence of 3.9 and each finding to accept; override only for a person who may, with a reason field and the name of the rule that is set aside; "Accept without the second reading" under the same conditions for a provisional text; "The index of this text is being prepared. Try again in a moment." when index_ready is false, without an approve button; the hold reason in words.
       4. Tests for each state and for a person without approver rights.
       Stop with status=blocked if the present difference component cannot show a table row.
     acceptance:
@@ -2955,7 +3029,7 @@ phases:
       Design: 3.7 to 3.11. This phase holds tests only. Report a product fault with its failing test and the phase that made it; the orchestrator then starts a correction worker on this phase with the files of that phase, at most two rounds, each listed in the deviations file.
       1. stage_app.py: the real derive and evidence code behind the v2 routes with recognition from native_docs, the hub, the fake embedding service and a fake model endpoint.
       2. test_e2e_failure_classes.py: for each of D1 to D12, right and wrong: the raw answer of search and get_doc is exact or says uncertain with a reason on that passage; never a wrong value without a mark; for D1, D2, D10 and D12 also with the fault made in the derived files only. Classes that a check cannot find on scans are listed in `KNOWN_LIMITS` and asserted as not clear.
-      3. test_e2e_lifecycle.py: upload, native, provisional answer, enhancement, evaluation, promotion, rollback, daily cleanup, purge, with a restart after every step and exact hashes of the frozen recognition.
+      3. test_e2e_lifecycle.py: upload, native, provisional answer, a cancelled enhancement that leaves it provisional, enhancement, evaluation, promotion, rollback, daily cleanup, purge, with a restart after every step and exact hashes of the frozen recognition.
       4. test_e2e_confidential.py: ordinary and local-only groups through both instances, a second person without rights, a group moved meanwhile, a document whose text gives instructions (it reaches the MCP answer only as data and changes no other field), a malicious redirect; the fake endpoint receives nothing it should not.
       5. scripts/ci_distribution_upgrade_0131.sh (from scripts/ci_distribution_upgrade.sh, which stays) upgrades 0.13.1 and compares search results; ci.yml runs it beside the present upgrade job; the distribution job runs scripts/ci_enhancement_route.sh. The report names ci.yml under Security.
       Stop with status=blocked after the second correction round.
@@ -3005,8 +3079,8 @@ phases:
     brief: |
       Read first: docs/README.md, docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
       Design: 3.6 to 3.13 and 3.15.
-      1. processing-profiles.md: the profile format, presets, discovery, validation, the effective configuration, the two example profiles of 3.6, the reference profiles with their sources and their differences to the production presets, what is closed and why, how to add a provisioned model, what a new Docling version needs.
-      2. document-enhancement.md: enabling, the policy block, the queue, evaluation, promotion, rollback; the security conditions; the steps to verify on a router and on the model server (one provider and model, no content log, no public route); the arrangement with two machines, direct and through a router, step by step with the Caddyfile, the authority, the keys and `ca_cert_pem`; what drained, terminated and unconfirmed mean; the contract of 3.15; what only a test on real hardware can show.
+      1. processing-profiles.md: the profile format, presets, discovery, validation, the effective configuration, the two example profiles of 3.6, the reference profiles with their sources, the two derivations of the experiment, its operational numbers and the differences to the production presets, what is closed and why, how to add a provisioned model, what a new Docling version needs.
+      2. document-enhancement.md: enabling, the policy block, the queue, evaluation, promotion, rollback; the security conditions; the steps to verify on a router and on the model server (one provider and model, no content log, no public route); the arrangement with two machines, direct and through a router, step by step with the Caddyfile, the authority, the keys and `ca_cert_pem`; what drained, terminated and unconfirmed mean; the contract of 3.15; what only a test on real hardware can show, and the prerequisite of 3.15 on the runtime side; what ends the provisional mark, what a full queue does, and the way back under a strict policy.
       3. document-processing.md: stages, the four words of the assessment and their limits, commands to repeat a stage, and that picture descriptions need legacy-v1. docs/reference/processing.md: all new settings, keys and commands. processing-profiles.md also has the sections "Upgrade and backfill" (with the way back by the backup) and "Return from an experimental replay converter" (pause the sync, back up, backfill, select a supported profile, reprocess, check, resume). runbook.md, configuration.md: one link each; no file may pass 400 lines (tests/unit/test_docs_links.py). The other files: new fields and the memory of the second converter.
       4. test_guide_examples.py loads every YAML example of the two new guides through the resolver or the configuration models.
       5. Do not edit docs/README.md; report the three new files with docs-changed: lines.

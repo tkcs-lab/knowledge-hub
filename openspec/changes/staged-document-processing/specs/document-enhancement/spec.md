@@ -30,8 +30,31 @@ The system SHALL enhance a document only when the deployment enables a runtime a
 - **WHEN** a policy holds the native text and the enhancement fails
 - **THEN** the revision stays held with that reason and the earlier published revision stays searchable
 
+### Requirement: The state of the queue opens no publication rule
+The system SHALL decide a publication from the policy and from recorded promotions and decisions, never from the state of an enhancement request. A full queue, stopped admission, an absent runtime, a cancellation, a failure or a rejection SHALL NOT release a held text or end the provisional mark. The mark SHALL end only when an enhanced text is promoted or a permitted person accepts the native text with a reason, which is audited.
+
+#### Scenario: Queue is full
+- **WHEN** the queue is full or admission is stopped and a new native text is ready
+- **THEN** it is held when the policy does not allow provisional text, published as provisional when it does, and an earlier accepted text of a held document stays published
+
+#### Scenario: Room in the queue again
+- **WHEN** an automatic request was refused and the queue has room again
+- **THEN** the request is queued once without a person
+
+#### Scenario: Ended job leaves the text provisional
+- **WHEN** the enhancement of a provisional text succeeded without a promotion, failed or was cancelled, or its candidate was rejected
+- **THEN** the text stays marked as provisional
+
+#### Scenario: Native text is accepted
+- **WHEN** a person with the right to override accepts the native text without the enhancement and gives a reason
+- **THEN** the mark ends for exactly this text and the audit log names the person and the reason
+
 ### Requirement: Strict publication rules are set aside only by an override
-The system SHALL publish against a required enhancement or verification only through an override that the policy allows for a named group, by an approver who is a member of it and gives a reason, and SHALL record the rule, the person, the reason and the text. An ordinary approval SHALL NOT set such a rule aside.
+The system SHALL publish against a required enhancement or verification only through an override that the policy allows for a named group, by an approver who is a member of it and gives a reason, and SHALL record the rule, the person, the reason and the text. An ordinary approval SHALL NOT set such a rule aside. A decision SHALL count only for the text and the rules it names.
+
+#### Scenario: Native text after a promotion
+- **WHEN** an enhanced text was promoted, the policy requires the enhancement, and an approver without the right to override takes a new native result or rolls back to a native text
+- **THEN** the promoted text stays published and the answer names the rule
 
 #### Scenario: Ordinary approval does not override
 - **WHEN** an approver without the right to override approves a held revision, or accepts its degraded text
@@ -157,7 +180,7 @@ The system SHALL keep a promoted text active when the same original is converted
 The system SHALL let an approver return to an earlier text of the same original together with its index in one step, and SHALL refuse a text that was rejected or never checked.
 
 #### Scenario: Rollback
-- **WHEN** an approver rolls back a promotion
+- **WHEN** an approver rolls back a promotion to a text that the policy lets them publish
 - **THEN** search and reads return the earlier text and no answer mixes both
 
 #### Scenario: Rejected text

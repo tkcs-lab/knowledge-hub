@@ -41,7 +41,11 @@ The system SHALL keep the configurations of the earlier experiments as read-only
 
 #### Scenario: Reference profile
 - **WHEN** an administrator shows a reference profile, or an upgraded Docling changes a default that it relies on
-- **THEN** every effective option is listed with its source, and the test suite names each option that changed
+- **THEN** every effective option is listed with its source, a resolved default is not called captured, and the test suite names each option that changed
+
+#### Scenario: Historical derivation
+- **WHEN** a profile extends a reference profile and chooses the table form that the experiment used at first
+- **THEN** only the derivation differs and no recognition runs again
 
 ### Requirement: The effective configuration is visible
 The system SHALL show the configuration that a profile leads to after presets, defaults and pinned revisions, without secrets and addresses, and SHALL store it with each recognition.

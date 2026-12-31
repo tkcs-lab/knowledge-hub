@@ -20,7 +20,7 @@ package Ingestion {
         doc /* The only way from the enhancement instance of the converter to the approved local document model: it accepts one page image, builds the whole request, holds the model credential, allows only the approved private endpoint over an encrypted and authenticated connection (or on the same machine), checks the second hop behind a router, follows no redirect and logs no content. */
     }
     part def Enhancement {
-        doc /* The optional second recognition: a durable queue with admission, pause, drain, cancellation and leases that waits for an offline model runtime and hands a finished result over as a candidate. It reports stopped admission, a drained queue, an ended converter process and completed model requests separately. */
+        doc /* The optional second recognition: a durable queue with admission, pause, drain, cancellation and leases that waits for an offline model runtime and hands a finished result over as a candidate. No state of the queue opens a publication rule. It reports stopped admission, a drained queue, an ended converter process and completed model requests separately. */
     }
     part def CandidateReview {
         doc /* Lets a named person evaluate a candidate text and index under that person's own access rights, records a person's verification of an exact text, and promotes, rejects, rolls back or overrides through the governance definers, which hold the fixed conditions of an automatic promotion. */
