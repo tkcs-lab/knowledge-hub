@@ -1,0 +1,186 @@
+"""The evidence stage of contract v2 (plan 163, 3.5, 3.9 and 3.14).
+
+``run(manifest, parts, settings)`` reads the original and one or two native documents, executes the registered
+checks and answers with measurements only. A check module is ``kh_convert.evidence.<name>`` with a function
+``check(source, document) -> list[Measurement]`` (a module that compares two readings may also take
+``other=``); ``MODULES`` names the modules and the checks each one provides, so that a module that is not
+installed still answers ``not_run`` with the reason ``not_installed`` for each of its checks, and a later
+phase adds a module by adding a row. A measurement holds a place and numbers, never a word of the document:
+``validate`` refuses anything else before the answer leaves the child.
+
+On the wire (``EvidenceV2`` of the hub) a measurement has the status ``pass``, ``uncertain``, ``fail`` or
+``not_applicable``. Inside this package a check that did not run has the status ``not_run`` and a ``reason``;
+``Measurement.wire()`` writes it as ``not_applicable`` with one item that carries the reason, so the hub's
+strict model accepts it and the reason is kept.
+"""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from kh_convert import child, frames
+from kh_convert.frames import Part
+
+MAX_ITEMS = 500  # per measurement; the hub accepts 2000 in all
+MAX_NUMBERS = 20
+NATIVE_BYTES = 512 * 1024 * 1024  # a native document after decompression
+CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+WIRE_STATUSES = frozenset({"pass", "uncertain", "fail", "not_applicable"})
+
+# module -> the checks it provides (3.9); the order is the order of the answer
+MODULES: Mapping[str, tuple[str, ...]] = {
+    "tables": (
+        "table_text_coverage",
+        "table_header",
+        "table_groups",
+        "table_boundary",
+        "table_alignment",
+    ),
+    "controls": ("control_state", "label_value"),
+    "text": ("text_agreement",),
+    "headings": ("heading_scope",),
+    "compare": ("cross_recognition",),
+}
+
+
+@dataclass(frozen=True)
+class Item:
+    """A finding: a reason code, the page, the box ``(left, top, right, bottom)`` in points and numbers."""
+
+    reason: str
+    page: int | None = None
+    box: tuple[float, float, float, float] | None = None
+    numbers: tuple[float, ...] = ()
+
+    def wire(self) -> dict[str, Any]:
+        return {
+            "reason": self.reason,
+            "page": self.page,
+            "box": [round(v, 2) for v in self.box] if self.box else None,
+            "numbers": [round(float(v), 4) for v in self.numbers[:MAX_NUMBERS]],
+        }
+
+
+@dataclass(frozen=True)
+class Measurement:
+    check: str
+    version: int
+    status: str
+    items: tuple[Item, ...] = ()
+    reason: str | None = None  # of a check that did not run
+
+    def wire(self) -> dict[str, Any]:
+        if self.status == "not_run":
+            items = [Item(self.reason or "not_run").wire()]
+            return {"check": self.check, "version": self.version, "status": "not_applicable", "items": items}
+        items = [item.wire() for item in self.items[:MAX_ITEMS]]
+        if len(self.items) > MAX_ITEMS:  # said, not hidden: one item that counts the rest
+            items.append(Item("items_truncated", numbers=(float(len(self.items)),)).wire())
+        return {"check": self.check, "version": self.version, "status": self.status, "items": items}
+
+
+def not_run(check: str, version: int, reason: str) -> Measurement:
+    return Measurement(check, version, "not_run", (), reason)
+
+
+def finish(check: str, version: int, items: list[Item]) -> Measurement:
+    """``pass`` for no item, else ``uncertain``: a check finds doubt and never proves an error."""
+    return Measurement(check, version, "uncertain" if items else "pass", tuple(items))
+
+
+def validate(measurements: list[dict[str, Any]]) -> None:
+    """Refuse any measurement that could carry text: only codes, pages, four numbers and numbers."""
+    for m in measurements:
+        if set(m) != {"check", "version", "status", "items"} or not CODE.match(str(m["check"])):
+            raise ValueError("measurement")
+        if m["status"] not in WIRE_STATUSES or not isinstance(m["version"], int):
+            raise ValueError("status")
+        for item in m["items"]:
+            if set(item) != {"reason", "page", "box", "numbers"} or not CODE.match(str(item["reason"])):
+                raise ValueError("item")
+            if item["page"] is not None and not isinstance(item["page"], int):
+                raise ValueError("page")
+            box = item["box"]
+            if box is not None and (len(box) != 4 or not all(isinstance(v, int | float) for v in box)):
+                raise ValueError("box")
+            numbers = item["numbers"]
+            if len(numbers) > MAX_NUMBERS or not all(isinstance(v, int | float) for v in numbers):
+                raise ValueError("numbers")
+
+
+def _load(module: str) -> Any | None:
+    try:
+        return importlib.import_module(f"kh_convert.evidence.{module}")
+    except ModuleNotFoundError as exc:
+        name = exc.name or ""
+        if name == f"kh_convert.evidence.{module}":
+            return None
+        raise
+
+
+def execute(source: Any, document: Any, other: Any | None = None) -> list[Measurement]:
+    """Every registered check, in order. A module that is not installed gives ``not_run`` for its checks;
+    a module that fails gives ``fail`` for each of its checks, with the reason ``check_error``."""
+    out: list[Measurement] = []
+    for name, checks in MODULES.items():
+        module = _load(name)
+        if module is None:
+            out += [not_run(check, 0, "not_installed") for check in checks]
+            continue
+        function = module.check
+        kwargs = {"other": other} if "other" in inspect.signature(function).parameters else {}
+        try:
+            out += list(function(source, document, **kwargs))
+        except MemoryError:
+            raise
+        except Exception:  # noqa: BLE001 - the text of a failure never leaves the child; the code does
+            out += [Measurement(check, 0, "fail", (Item("check_error"),)) for check in checks]
+    return out
+
+
+def _document(data: bytes) -> Any:
+    from docling_core.types.doc import DoclingDocument
+
+    try:
+        return DoclingDocument.model_validate_json(frames.gunzip(data, NATIVE_BYTES))
+    except (ValueError, frames.FrameError) as exc:
+        raise child.StageFailure("document_invalid") from exc
+
+
+def run(
+    manifest: dict[str, Any], parts: Mapping[str, bytes], settings: Any
+) -> tuple[dict[str, Any], list[Part]]:
+    """The stage: ``original`` (the PDF), ``native0`` and optionally ``native1`` (gzip), answered with
+    ``{"measurements": [...]}`` and no part. The Markdown and the chunk file are for the derived checks."""
+    from kh_convert.evidence.source import Source, SourceError
+
+    original, native0 = parts.get("original"), parts.get("native0")
+    if original is None or native0 is None:
+        raise child.StageFailure("document_invalid")
+    document = _document(native0)
+    other = _document(parts["native1"]) if parts.get("native1") else None
+    try:
+        source = Source(original)
+    except SourceError as exc:
+        if exc.code == "password":
+            raise child.StageFailure("document_password") from exc
+        if exc.code == "not_a_pdf":  # a Word file or an image has no page words to compare with
+            measurements = [
+                not_run(check, 0, "source_not_pdf").wire() for checks in MODULES.values() for check in checks
+            ]
+            return {"measurements": measurements}, []
+        raise child.StageFailure("document_invalid") from exc
+    try:
+        measurements = [m.wire() for m in execute(source, document, other)]
+    finally:
+        source.close()
+    try:
+        validate(measurements)
+    except ValueError as exc:
+        raise child.StageFailure("internal") from exc
+    return {"measurements": measurements}, []
