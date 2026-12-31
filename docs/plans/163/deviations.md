@@ -130,7 +130,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p19-atomic-activation
 
-- pending
+- worker: Added kh.request_index_build (kh_review) and internal kh.fitting_build, kh.queue_build, kh.assessment_outcome. index_ready of kh.published_revision means the published revision's chunks are in the index. builds.py now computes the fingerprint with the schema version of kh.index_identity (bug fix). The 30 s activation limit is set per transaction in Python. 5,000-chunk timing test is p19b; removing builds on move or withdrawal is p20.
+- scope: Edited outside touches: web/reviews.py and api/models.py (409 index_not_ready, Retry-After 5), web/openapi*.json and web/src/shared/api/{schema.d.ts,admin-schema.d.ts,errors.ts} (regenerated contract), tests/integration/test_index_builds.py (build ends active). Accepted: the new error code needs the contract; p29, p33, p33b, p35, p35b also edit some of these and build on this base.
 
 ## p19b-reindex-and-upgrade
 
