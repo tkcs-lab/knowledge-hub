@@ -15,12 +15,9 @@ RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin khc
 # confusion): torch and torchvision from convert/requirements-torch.txt (CPU index only), everything else from
 # convert/requirements.txt (plain PyPI, --index-url explicit). PIP_CONFIG_FILE=/dev/null loads no pip.conf and
 # --isolated ignores the PIP_* variables, so neither can add an index (extra-index-url) to either step.
-# convert/requirements.txt carries hashes and is installed with --require-hashes. requirements-torch.txt has no
-# hashes yet (plan 163 p1: download.pytorch.org was not reachable when it was compiled); regenerate it with
-# `uv pip compile requirements-torch.in --python-version 3.13 --universal --generate-hashes
-# --index-url https://download.pytorch.org/whl/cpu` and add --require-hashes to the first step.
+# Both files carry hashes and are installed with --require-hashes.
 COPY convert/requirements-torch.txt convert/requirements.txt /tmp/
-RUN PIP_CONFIG_FILE=/dev/null python -m pip install --isolated --no-cache-dir --no-deps \
+RUN PIP_CONFIG_FILE=/dev/null python -m pip install --isolated --no-cache-dir --no-deps --require-hashes \
         -r /tmp/requirements-torch.txt \
     && PIP_CONFIG_FILE=/dev/null python -m pip install --isolated --no-cache-dir --no-deps --require-hashes \
         --index-url https://pypi.org/simple -r /tmp/requirements.txt \

@@ -133,14 +133,17 @@ def torch_pins() -> dict[str, str]:
     return pins(CONVERT / "requirements-torch.txt")
 
 
-def test_every_pin_of_requirements_txt_has_a_hash():
-    """Dockerfile.convert installs requirements.txt with --require-hashes: no pin may lack a hash."""
-    text = (CONVERT / "requirements.txt").read_text(encoding="utf-8").replace("\\\n", " ")
-    entries = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
+@pytest.mark.parametrize("name", ["requirements.txt", "requirements-torch.txt"])
+def test_every_pin_has_a_hash(name):
+    """Dockerfile.convert installs both files with --require-hashes: no pin may lack a hash."""
+    text = (CONVERT / name).read_text(encoding="utf-8").replace("\\\n", " ")
+    entries = [
+        ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith(("#", "--index-url "))
+    ]
     assert entries
     for entry in entries:
-        assert HASH.search(entry), f"requirements.txt: no hash for {entry.split()[0]}"
-    assert "--require-hashes" in (ROOT / "Dockerfile.convert").read_text(encoding="utf-8")
+        assert HASH.search(entry), f"{name}: no hash for {entry.split()[0]}"
+    assert (ROOT / "Dockerfile.convert").read_text(encoding="utf-8").count("--require-hashes") == 2
 
 
 def test_every_kh_convert_import_is_mapped_and_pinned(pypi_pins, torch_pins):
