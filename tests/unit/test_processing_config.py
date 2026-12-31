@@ -96,3 +96,69 @@ def test_hash_covers_the_quality_gate(monkeypatch):
     base = config_hash(CFG, INFO)
     monkeypatch.setattr(mod, "GATE", mod.GATE + 1)
     assert config_hash(CFG, INFO) != base
+
+
+# --- plan 163 3.14: the KH_ settings of the enhancement lane and the route file ---------------------------
+
+import json  # noqa: E402
+
+from knowledge_hub.processing.config import (  # noqa: E402
+    EnhancementConfig,
+    RetentionConfig,
+    RouteConditions,
+    RouteError,
+)
+
+ROUTE = {
+    "confidential": True, "endpoint": "https://gate.example:8443", "model": "granite", "router": "none",
+    "confidential_endpoints": ["https://gate.example:8443"], "router_local_only": False, "upstream": None,
+    "tls_pinned_ca": True, "same_host": False, "key": True, "groups": ["hr"],
+}
+
+
+def test_enhancement_settings_defaults_and_retention(monkeypatch):
+    s = load_settings()
+    cfg = EnhancementConfig.from_settings(s)
+    assert (cfg.url, cfg.token_file, cfg.route_file, cfg.max_queued, cfg.max_attempts) == (
+        None, None, None, 10000, 3)
+    assert RetentionConfig.from_settings(s) == RetentionConfig(1, 30)
+
+
+def test_enhancement_address_needs_its_token_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("KH_CONVERTER_ENHANCE_URL", "http://enh:8080")
+    with pytest.raises(Exception, match="KH_CONVERTER_ENHANCE_URL and KH_CONVERTER_ENHANCE_TOKEN_FILE"):
+        load_settings()
+    token = tmp_path / "t"
+    token.write_text("x")
+    monkeypatch.setenv("KH_CONVERTER_ENHANCE_TOKEN_FILE", str(token))
+    assert EnhancementConfig.from_settings(load_settings()).url == "http://enh:8080"
+    monkeypatch.setenv("KH_CONVERTER_ENHANCE_URL", "ftp://x")
+    with pytest.raises(Exception, match="http or https"):
+        load_settings()
+
+
+def test_route_conditions_load_strictly(tmp_path):
+    f = tmp_path / "route.json"
+    f.write_text(json.dumps(ROUTE))
+    route = RouteConditions.load(f)
+    assert route.groups == ["hr"] and len(route.route_hash) == 64
+    with pytest.raises(RouteError, match="not set"):
+        RouteConditions.load(None)
+    with pytest.raises(RouteError, match="cannot read"):
+        RouteConditions.load(tmp_path / "missing.json")
+    f.write_text("{")
+    with pytest.raises(RouteError, match="not valid JSON"):
+        RouteConditions.load(f)
+    for key in ROUTE:
+        f.write_text(json.dumps({k: v for k, v in ROUTE.items() if k != key}))
+        with pytest.raises(RouteError, match=key):
+            RouteConditions.load(f)
+    f.write_text(json.dumps({**ROUTE, "extra": 1}))
+    with pytest.raises(RouteError, match="extra"):
+        RouteConditions.load(f)
+    f.write_text(json.dumps({**ROUTE, "confidential": "true"}))
+    with pytest.raises(RouteError, match="confidential"):
+        RouteConditions.load(f)
+    f.write_text(json.dumps({**ROUTE, "router": "other"}))
+    with pytest.raises(RouteError, match="router"):
+        RouteConditions.load(f)

@@ -25,6 +25,7 @@ from knowledge_hub.policy.model import (
     PolicyConfig,
     default_authority,
 )
+from knowledge_hub.processing.profiles import ProfilesConfig, known_profile
 
 
 class ConfigError(ValueError):
@@ -256,6 +257,7 @@ class KhConfig(BaseModel):
     authority: dict[str, AuthorityCategory] = Field(default_factory=default_authority)
     policies: dict[str, PolicyConfig] = {}
     ui: UiConfig = UiConfig()
+    processing: ProfilesConfig = Field(default_factory=ProfilesConfig)
 
     @field_validator("hub_url")
     @classmethod
@@ -449,11 +451,26 @@ class KhConfig(BaseModel):
             if group.local_only and not self.groups[policy.group].local_only:
                 raise ValueError(f"{where}: a local-only group cannot approve for a public group")
 
+            self._validate_processing(name, policy)
+
             policy.authority = authority
             policy.max_authority = max_authority
             policy.approvers = approvers
             if policy.kind == "document" and policy.on_update is None:
                 policy.on_update = "approval"
+
+    def _validate_processing(self, name: str, policy: PolicyConfig) -> None:
+        where = f"policies.{name}"
+        named = self.processing.profiles
+        if policy.processing is not None and not known_profile(policy.processing, named):
+            raise ValueError(f"{where}.processing: unknown profile {policy.processing!r}")
+        enhancement = policy.enhancement
+        if enhancement.profile is not None and not known_profile(enhancement.profile, named):
+            raise ValueError(f"{where}.enhancement.profile: unknown profile {enhancement.profile!r}")
+        if policy.override_approvers is not None and not self.is_active(policy.override_approvers):
+            raise ValueError(
+                f"{where}.override_approvers: {policy.override_approvers!r} is not an active group"
+            )
 
     @property
     def bot_login(self) -> str:
@@ -520,11 +537,22 @@ class KhConfig(BaseModel):
         )
 
 
+def _policy_digest_form(policy: PolicyConfig) -> dict[str, Any]:
+    """The policy as dumped for the digest; processing keys that hold their defaults are left out, so a
+    ``kh.yaml`` without them keeps the digest it had before plan 163."""
+    full = policy.model_dump(mode="json")
+    changed = policy.model_dump(mode="json", exclude_defaults=True)
+    return {k: v for k, v in full.items() if k not in PROCESSING_KEYS or k in changed}
+
+
+PROCESSING_KEYS = frozenset({"processing", "verification", "override_approvers", "enhancement"})
+
+
 def governance_digest(cfg: KhConfig) -> str:
     """SHA-256 of the canonical JSON of the ``authority`` and ``policies`` sections (plan 109, 3.3)."""
     payload = {
         "authority": {k: v.model_dump(mode="json") for k, v in cfg.authority.items()},
-        "policies": {k: v.model_dump(mode="json") for k, v in cfg.policies.items()},
+        "policies": {k: _policy_digest_form(v) for k, v in cfg.policies.items()},
     }
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()

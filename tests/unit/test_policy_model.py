@@ -141,3 +141,138 @@ def test_governance_digest_stable():
     assert len(governance_digest(a)) == 64
     assert governance_digest(a) != governance_digest(cfg())
     assert governance_digest(cfg()) != governance_digest(cfg(authority={"x": {"rank": 1, "weight": 1}}))
+
+
+# --- plan 163, 3.8: processing, verification and enhancement -------------------------------------------
+
+from knowledge_hub.processing.profiles import PRESET_NAMES, profile_for  # noqa: E402
+
+REFERENCES = ("reference-kh16-native", "reference-kh16-granite")
+
+
+def test_policy_without_the_new_keys_gets_todays_defaults():
+    p = cfg(policies={"a": pol()}).policies["a"]
+    assert p.processing is None and p.verification == "none" and p.override_approvers is None
+    assert p.enhancement.mode == "off" and p.enhancement.profile is None
+    assert p.enhancement.provisional == "hold" and p.enhancement.promotion == "review"
+    assert p.enhancement.auto_requires == []
+
+
+def test_upgrade_changes_nothing_digest_of_old_config_is_unchanged():
+    """A kh.yaml without the new keys keeps the digest it had before; writing one changes it."""
+    old = cfg(policies={"a": pol()})
+    explicit = cfg(policies={"a": pol(verification="none", enhancement={"mode": "off"})})
+    assert governance_digest(old) == governance_digest(explicit)
+    assert governance_digest(cfg(policies={"a": pol(verification="required")})) != governance_digest(old)
+    assert governance_digest(cfg(policies={"a": pol(processing="native-quality")})) != governance_digest(old)
+
+
+def test_enhancement_block_without_provisional_gives_hold():
+    """Permission for provisional text is not written: only an explicit `allow` gives it."""
+    p = cfg(policies={"a": pol(enhancement={"mode": "automatic", "profile": "granite-full"})}).policies["a"]
+    assert p.enhancement.provisional == "hold"
+    block = {"mode": "on_request", "profile": "granite-full", "provisional": "allow"}
+    p = cfg(policies={"a": pol(enhancement=block)}).policies["a"]
+    assert p.enhancement.provisional == "allow"
+
+
+@pytest.mark.parametrize(
+    ("block", "verification", "provisional"),
+    [
+        (None, "none", "hold"),  # no enhancement block: today's rules
+        ({"mode": "off"}, "none", "hold"),
+        ({"mode": "automatic", "profile": "granite-full"}, "none", "hold"),
+        ({"mode": "automatic", "profile": "granite-full", "provisional": "hold"}, "none", "hold"),
+        ({"mode": "automatic", "profile": "granite-full", "provisional": "allow"}, "none", "allow"),
+        ({"mode": "on_request", "profile": "granite-full"}, "none", "hold"),
+        (None, "required", "hold"),
+        ({"mode": "automatic", "profile": "granite-full", "provisional": "allow"}, "required", "allow"),
+    ],
+)
+def test_table_of_policies(block, verification, provisional):
+    extra = {"enhancement": block} if block is not None else {}
+    p = cfg(policies={"a": pol(verification=verification, **extra)}).policies["a"]
+    assert (p.enhancement.mode if block else "off") == p.enhancement.mode
+    assert p.verification == verification and p.enhancement.provisional == provisional
+
+
+def test_round_trip():
+    data = pol(
+        processing="native-quality",
+        verification="required",
+        override_approvers="ops",
+        enhancement={
+            "mode": "automatic", "profile": "granite-full", "provisional": "allow", "promotion": "review",
+            "auto_requires": ["source_text_layer", "no_form_controls", "recognitions_agree"],
+        },
+    )
+    p = cfg(policies={"a": data}).policies["a"]
+    assert type(p)(**p.model_dump(mode="json")) == p
+    assert cfg(policies={"a": p.model_dump(mode="json")}).policies["a"] == p
+
+
+def test_auto_requires_may_be_empty_and_takes_only_the_three_names():
+    assert cfg(
+        policies={"a": pol(enhancement={"mode": "automatic", "profile": "granite-full", "auto_requires": []})}
+    ).policies["a"].enhancement.auto_requires == []
+    bad = {"mode": "automatic", "profile": "granite-full", "auto_requires": ["x"]}
+    refused("auto_requires", policies={"a": pol(enhancement=bad)})
+
+
+def test_refusals():
+    auto = {"mode": "automatic", "profile": "granite-full", "promotion": "auto"}
+    refused("verification required cannot go with promotion auto",
+            policies={"a": pol(verification="required", enhancement=auto)})
+    refused("needs a profile", policies={"a": pol(enhancement={"mode": "automatic"})})
+    refused("needs a profile", policies={"a": pol(enhancement={"mode": "on_request"})})
+    refused("policies.a.override_approvers: 'nope' is not an active group",
+            policies={"a": pol(override_approvers="nope")})
+    refused("policies.a.processing: unknown profile 'nope'", policies={"a": pol(processing="nope")})
+    refused("policies.a.enhancement.profile: unknown profile 'nope'",
+            policies={"a": pol(enhancement={"mode": "automatic", "profile": "nope"})})
+    refused("Extra inputs", policies={"a": pol(enhancement={"mode": "off", "other": 1})})
+    refused("provisional", policies={"a": pol(enhancement={"provisional": "maybe"})})
+
+
+def test_a_profile_of_the_processing_block_is_known_to_policies():
+    c = cfg(
+        policies={"a": pol(processing="mine", enhancement={"mode": "automatic", "profile": "mine"})},
+        processing={"profiles": {"mine": {"extends": "native-standard"}}},
+    )
+    assert c.policies["a"].processing == "mine"
+
+
+def test_profile_names_and_defaults():
+    refused("1-40 of a-z", processing={"profiles": {"Bad_Name": {}}})
+    refused("1-40 of a-z", processing={"profiles": {"x" * 41: {}}})
+    refused("unknown profile 'nope'", processing={"defaults": {"application/pdf": "nope"}})
+    refused("not a content type", processing={"defaults": {"pdf": "native-standard"}})
+    refused("Extra inputs", processing={"unknown": 1})
+    c = {"mine": {"anything": {"x": 1}}}
+    kw = {"defaults": {"application/pdf": "mine"}, "profiles": c}
+    assert cfg(processing=kw).processing.profiles == c
+
+
+@pytest.mark.parametrize("name", REFERENCES)
+def test_reference_profiles_are_accepted_but_never_a_users_profile_or_a_default(name):
+    assert name in PRESET_NAMES
+    c = cfg(policies={"a": pol(processing=name)})
+    assert c.policies["a"].processing == name
+    refused("belongs to a built-in profile", processing={"profiles": {name: {}}})
+    assert not c.processing.defaults
+    assert profile_for("application/pdf", c.policies["b" if "b" in c.policies else "a"].model_copy(
+        update={"processing": None}), c.processing) == "legacy-v1"
+    for preset in PRESET_NAMES:
+        refused("belongs to a built-in profile", processing={"profiles": {preset: {}}})
+
+
+def test_profile_for_order():
+    c = cfg(
+        policies={"a": pol(processing="native-quality"), "b": pol(group="ops", sources=["x"])},
+        processing={"defaults": {"application/pdf": "native-standard"}},
+    )
+    a, b = c.policies["a"], c.policies["b"]
+    assert profile_for("application/pdf", a, c.processing) == "native-quality"
+    assert profile_for("application/pdf", b, c.processing) == "native-standard"
+    assert profile_for("image/png", b, c.processing) == "legacy-v1"
+    assert profile_for("application/pdf", b) == "legacy-v1"

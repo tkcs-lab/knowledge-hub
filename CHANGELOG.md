@@ -6,6 +6,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- Configuration of processing profiles and enhancement policies (plan 163): the `processing:` block and the `processing`, `verification`, `override_approvers` and `enhancement` keys of a policy in `kh.yaml`, written to `kh.policies` by `kh setup`; the `KH_CONVERTER_ENHANCE_*`, `KH_ENHANCEMENT_*` and `KH_PROCESSING_KEEP_*` settings. Without the new keys nothing changes.
 - Migration 0032 stores recognitions, assessments and the checks each content type and pipeline must pass (`kh.recognitions`, `kh.assessments`, `kh.required_checks`), and adds the processing and enhancement columns of a policy with defaults that change nothing (plan 163).
 - The hub side of the stage contract v2: strict answer models, a stage client with caps, lease renewal and fixed error codes, and the configuration fingerprints and result identities of the staged pipeline (plan 163).
 - Migration 0033 adds the tables for index builds and their staged chunks, the index identity, the enhancement queue and its control row, promotions, verifications, candidate grants and the profile state, and the job kinds `build_index` and `validate_profiles`. The worker role writes builds but only reads promotions, verifications, grants and the queue control, and the chunks of a finished build go only with the build (plan 163).
