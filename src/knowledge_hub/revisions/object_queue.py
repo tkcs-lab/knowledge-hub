@@ -18,19 +18,28 @@ SELECT id, kind, value, document_id FROM kh.object_deletions
  WHERE id > %s AND (%s::uuid[] IS NULL OR document_id = ANY(%s::uuid[])) ORDER BY id LIMIT %s
 """
 
-# Keys of the batch that something still names: a revision, an unconsumed upload, a record or an artifact
-# of a rendition (only the renditions of the entries' documents are read).
+# Keys of the batch that something still names: a revision, an unconsumed upload, a record, or an artifact of
+# a rendition or a recognition of a document that is not purged (only the entries' documents are read). A
+# purge deletes those rows; a row that a late writer left behind for a purged document keeps nothing alive.
 _KEYS_IN_USE = """
 SELECT k FROM unnest(%(keys)s::text[]) AS k
  WHERE EXISTS (SELECT 1 FROM kh.document_revisions WHERE blob_key = k)
     OR EXISTS (SELECT 1 FROM kh.uploads WHERE blob_key = k AND consumed_at IS NULL)
     OR EXISTS (SELECT 1 FROM kh.records WHERE blob_key = k)
     OR k IN (SELECT jsonb_path_query(r.artifacts, 'strict $.**.key') #>> '{}'
-               FROM kh.renditions r WHERE r.document_id = ANY(%(docs)s::uuid[]))
+               FROM kh.renditions r JOIN kh.documents d ON d.id = r.document_id AND d.purged_at IS NULL
+              WHERE r.document_id = ANY(%(docs)s::uuid[]))
+    OR k IN (SELECT jsonb_path_query(g.artifacts, 'strict $.**.key') #>> '{}'
+               FROM kh.recognitions g JOIN kh.documents d ON d.id = g.document_id AND d.purged_at IS NULL
+              WHERE g.document_id = ANY(%(docs)s::uuid[]))
 """
 
-_DOCS_WITH_RENDITION = """
-SELECT DISTINCT document_id FROM kh.renditions WHERE document_id = ANY(%s::uuid[])
+# Documents whose derived/<id>/ prefix is still in use: not purged, with a rendition or a recognition.
+_DOCS_IN_USE = """
+SELECT d.id FROM kh.documents d
+ WHERE d.id = ANY(%s::uuid[]) AND d.purged_at IS NULL
+   AND (EXISTS (SELECT 1 FROM kh.renditions r WHERE r.document_id = d.id)
+        OR EXISTS (SELECT 1 FROM kh.recognitions g WHERE g.document_id = d.id))
 """
 
 _DROP = "DELETE FROM kh.object_deletions WHERE id = ANY(%s::bigint[])"
@@ -62,11 +71,11 @@ async def drain(pool: Any, blobs: Any, documents: list[str] | None = None) -> Dr
             docs = sorted({str(d) for _, kind, _, d in batch if d is not None})
             cur = await conn.execute(_KEYS_IN_USE, {"keys": keys, "docs": docs})
             in_use = {row[0] for row in await cur.fetchall()}
-            cur = await conn.execute(_DOCS_WITH_RENDITION, (docs,))
-            with_rendition = {str(row[0]) for row in await cur.fetchall()}
+            cur = await conn.execute(_DOCS_IN_USE, (docs,))
+            prefix_in_use = {str(row[0]) for row in await cur.fetchall()}
         done: list[int] = []
         for entry_id, kind, value, doc_id in batch:
-            if (kind == "key" and value in in_use) or (kind == "prefix" and str(doc_id) in with_rendition):
+            if (kind == "key" and value in in_use) or (kind == "prefix" and str(doc_id) in prefix_in_use):
                 done.append(entry_id)  # still referenced: leave the file, drop the entry
                 continue
             if kind == "prefix" and not PREFIX_RE.fullmatch(value):

@@ -1,7 +1,8 @@
 """Listing, preview and digest of the administrator's document operations (plan 157, 3.2 and 3.4).
 
-Reads ``documents``, ``document_revisions``, ``renditions``, ``chunks`` only (the listing needs no more),
-so the indexer role can run it too. It imports nothing from ``admin``, ``mcp`` or ``panel``.
+Reads ``documents``, ``document_revisions``, ``renditions``, ``chunks``, ``index_jobs`` and ``enhancements``
+only (the listing needs no more), so the indexer role can run it too; :func:`store_if_alive` also writes
+``object_deletions``. It imports nothing from ``admin``, ``mcp`` or ``panel``.
 """
 
 from __future__ import annotations
@@ -174,17 +175,43 @@ def digest_of(operation: str, items: Sequence[dict[str, Any]]) -> str:
 
 
 async def converting(conn: Any, ids: Sequence[uuid.UUID]) -> list[str]:
-    """The ids (``doc:<uuid>``, ordered) among ``ids`` that a conversion job holds with a live lease.
+    """The ids (``doc:<uuid>``, ordered) among ``ids`` that a conversion job or an enhancement holds with a
+    live lease.
 
     The definer of the purge refuses the same documents (SQLSTATE P0K16); this names them first.
     """
     sql = (
-        "SELECT d.id FROM kh.documents d WHERE d.id = ANY(%s) AND EXISTS ("
+        "SELECT d.id FROM kh.documents d WHERE d.id = ANY(%s) AND (EXISTS ("
         " SELECT 1 FROM kh.index_jobs j"
         " JOIN kh.document_revisions r ON r.id::text = j.payload ->> 'revision_id'"
         "  WHERE r.document_id = d.id AND j.kind = 'process_revision' AND j.state = 'running'"
-        "   AND j.lease_until > now()) ORDER BY d.id"
+        "   AND j.lease_until > now())"
+        " OR EXISTS (SELECT 1 FROM kh.enhancements e WHERE e.document_id = d.id AND e.lease_until > now()))"
+        " ORDER BY d.id"
     )
     async with conn.cursor() as cur:
         await cur.execute(sql, [list(ids)])
         return [doc_id(row[0]) for row in await cur.fetchall()]
+
+
+_ALIVE = "SELECT state = 'withdrawn' OR purged_at IS NOT NULL FROM kh.documents WHERE id = %s FOR UPDATE"
+_QUEUE_KEY = (
+    "INSERT INTO kh.object_deletions (kind, value, document_id) VALUES ('key', %s, %s) ON CONFLICT DO NOTHING"
+)
+
+
+async def store_if_alive(conn: Any, document_id: uuid.UUID | str, key: str) -> bool:
+    """After an artifact of the document was written to ``key``: True when the document may keep it.
+
+    Call it inside the transaction that records the key in a row (a recognition or a rendition). It takes
+    the document's advisory lock and then its row (the order of the definers), so a withdrawal or a purge
+    waits for that transaction or has finished before it. When the document is gone, withdrawn or purged the
+    key is queued for deletion in this transaction and False is returned: the caller records nothing.
+    """
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"doc:{document_id}",))
+    cur = await conn.execute(_ALIVE, (str(document_id),))
+    row = await cur.fetchone()
+    if row is not None and not row[0]:
+        return True
+    await conn.execute(_QUEUE_KEY, (key, str(document_id)))
+    return False
