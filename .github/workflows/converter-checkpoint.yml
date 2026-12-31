@@ -1,0 +1,60 @@
+name: converter-checkpoint
+
+# A checkpoint of the converter image (plan 163): a push to a branch named claude/*--*-checkpoint* builds
+# Dockerfile.convert for both platforms, runs the self-test and the benchmark with no network, then the optional
+# scripts/checkpoint_extra.sh. It reads the repository and nothing else: no secret, no package write, no push of
+# the image. The release workflow and the final jobs of ci.yml are unchanged.
+
+on:
+  push:
+    branches:
+      - "claude/*--*-checkpoint*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: converter-checkpoint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checkpoint:
+    name: checkpoint-converter (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build the converter image
+        run: |
+          set -euo pipefail
+          docker buildx build --load -f Dockerfile.convert -t kh-convert:checkpoint .
+
+      - name: Self-test, no network
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint python kh-convert:checkpoint -m kh_convert.selftest
+
+      - name: Benchmark, no network
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint python kh-convert:checkpoint -m kh_convert.selftest --benchmark
+
+      - name: Extra checks of the branch
+        run: |
+          set -euo pipefail
+          if [ -f scripts/checkpoint_extra.sh ]; then
+            bash scripts/checkpoint_extra.sh
+          else
+            echo "scripts/checkpoint_extra.sh does not exist: nothing more to run"
+          fi
