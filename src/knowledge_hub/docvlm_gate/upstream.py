@@ -1,0 +1,346 @@
+"""The one upstream request of a page call, and the model list of the readiness check (plan 163, 3.10).
+
+The endpoint's name is resolved once per call and must give exactly one allowed address, the same address
+as the first resolution of this process; the connection goes to that address while the host name stays in
+``Host`` and in TLS, verified against the pinned authority only. No redirect, no proxy variable, one attempt,
+one deadline. A failure before the endpoint was contacted is ``contacted=False`` (the gate answers 503),
+every later one ``contacted=True`` (424).
+Upstream text never leaves this module: every failure is a fixed category.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.client
+import json
+import socket
+import ssl
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from knowledge_hub.docvlm_gate.settings import Settings, address_allowed, literal_address, loopback_ok
+
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+READY_SECONDS = 5.0
+FINISH_REASONS = frozenset({"stop", "length"})
+BIFROST_PASSTHROUGH = "x-bf-passthrough-extra-params"
+
+Resolver = Callable[[str, int], list[str]]
+
+
+class UpstreamError(Exception):
+    """A call failed; ``category`` is what the gate reports, ``contacted`` whether the endpoint was met."""
+
+    def __init__(self, category: str, contacted: bool) -> None:
+        super().__init__(category)
+        self.category = category
+        self.contacted = contacted
+
+
+def resolve(host: str, port: int) -> list[str]:
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(str(i[4][0]) for i in infos))
+
+
+class Pin:
+    """The endpoint's address as first resolved by this process; any other address later is refused."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.address: str | None = None
+
+    def check(self, address: str) -> None:
+        with self._lock:
+            if self.address is None:
+                self.address = address
+            elif self.address != address:
+                raise UpstreamError("address_changed", False)
+
+
+def destination(settings: Settings, resolver: Resolver, pin: Pin) -> str:
+    """Resolve once: exactly one address, allowed, and the pinned one; nothing is contacted otherwise."""
+    try:
+        addresses = resolver(settings.host, settings.port_number)
+    except (OSError, UnicodeError) as exc:
+        raise UpstreamError("unreachable", False) from exc
+    if not addresses:
+        raise UpstreamError("unreachable", False)
+    if len(set(addresses)) != 1:
+        raise UpstreamError("address_ambiguous", False)
+    address = addresses[0]
+    if not address_allowed(address, loopback_ok(settings.host, settings.same_host)):
+        raise UpstreamError("forbidden_destination", False)
+    literal = literal_address(settings.host)
+    if literal is not None and literal_address(address) != literal:
+        raise UpstreamError("forbidden_destination", False)  # an address names only itself
+    pin.check(address)
+    return address
+
+
+def tls_context(ca_file: str) -> ssl.SSLContext:
+    """Only the pinned authority is trusted; the host name and the validity period are checked."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_verify_locations(cafile=ca_file)
+    return context
+
+
+def configuration_hash(settings: Settings, address: str) -> str:
+    """SHA-256 over address, resolved address, SHA-256 of the key, model, router and the gate's settings."""
+    value = {
+        "endpoint": settings.endpoint,
+        "resolved_address": address,
+        "key_sha256": settings.key_sha256,
+        "model": settings.model,
+        "router": settings.router,
+        "router_provider": settings.router_provider,
+        "gate": {
+            "ca_sha256": settings.ca_sha256,
+            "same_host": settings.same_host,
+            "prompt_hashes": sorted(settings.prompt_hashes),
+            "timeout_seconds": settings.timeout_seconds,
+            "max_image_bytes": settings.max_image_bytes,
+            "concurrency": settings.concurrency,
+        },
+    }
+    canonical = json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+class _Deadline:
+    def __init__(self, seconds: float) -> None:
+        self.end = time.monotonic() + seconds
+
+    def left(self) -> float:
+        left = self.end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("deadline")
+        return left
+
+
+class _Held(http.client.HTTPConnection):
+    """A connection over a socket opened by the gate; it is closed only when the call is done.
+
+    ``getresponse()`` closes the connection of a ``Connection: close`` answer before its body is read; the
+    socket stays open, so the deadline can still be set on it.
+    """
+
+    hold = True
+
+    def connect(self) -> None:  # never opens a connection of its own
+        raise OSError("no connection")
+
+    def close(self) -> None:
+        if not self.hold:
+            super().close()
+
+
+def _host_header(host: str, port: int, scheme: str) -> str:
+    name = f"[{host}]" if ":" in host else host
+    return name if port == (443 if scheme == "https" else 80) else f"{name}:{port}"
+
+
+def exchange(
+    settings: Settings,
+    method: str,
+    path: str,
+    body: bytes | None,
+    headers: dict[str, str],
+    seconds: float,
+    resolver: Resolver,
+    pin: Pin,
+) -> tuple[int, bytes]:
+    """One request to the endpoint; answers (status, body) or raises ``UpstreamError``."""
+    deadline = _Deadline(seconds)
+    address = destination(settings, resolver, pin)
+    host, port, scheme = settings.host, settings.port_number, settings.scheme
+    try:
+        sock = socket.create_connection((address, port), timeout=deadline.left())
+    except TimeoutError as exc:
+        raise UpstreamError("timeout", False) from exc
+    except OSError as exc:
+        raise UpstreamError("unreachable", False) from exc
+    conn: _Held | None = None
+    try:
+        try:
+            if scheme == "https":
+                sock = tls_context(settings.ca_file).wrap_socket(sock, server_hostname=host)
+        except TimeoutError as exc:
+            raise UpstreamError("timeout", True) from exc
+        except (ssl.SSLError, ssl.CertificateError, OSError, ValueError) as exc:
+            raise UpstreamError("tls", True) from exc
+        try:
+            conn = _Held(host, port, timeout=deadline.left())
+            conn.sock = sock
+            all_headers = {
+                "Host": _host_header(host, port, scheme),
+                "Authorization": f"Bearer {settings.api_key}",
+                "Accept": "application/json",
+                "Accept-Encoding": "identity",
+                "Connection": "close",
+                **headers,
+            }
+            conn.request(method, path, body=body, headers=all_headers)
+            sock.settimeout(deadline.left())
+            resp = conn.getresponse()
+            chunks: list[bytes] = []
+            size = 0
+            while True:
+                sock.settimeout(deadline.left())
+                chunk = resp.read1(65536)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_RESPONSE_BYTES:
+                    raise UpstreamError("bad_response", True)
+                chunks.append(chunk)
+            declared = resp.getheader("Content-Length")
+            if declared is not None and (not declared.isdigit() or int(declared) != size):
+                raise UpstreamError("cut", True)
+        except UpstreamError:
+            raise
+        except TimeoutError as exc:
+            raise UpstreamError("timeout", True) from exc
+        except http.client.IncompleteRead:
+            raise UpstreamError("cut", True) from None
+        except ValueError:
+            # a header value the HTTP library refuses; its message holds the value, so it is dropped
+            raise UpstreamError("bad_response", True) from None
+        except (OSError, http.client.HTTPException):
+            raise UpstreamError("unreachable", True) from None
+        return resp.status, b"".join(chunks)
+    finally:
+        if conn is not None:
+            conn.hold = False
+            conn.close()
+        sock.close()
+
+
+def request_body(settings: Settings, page: dict[str, Any]) -> bytes:
+    """The request is rebuilt from the checked page call; nothing of the caller's body is forwarded as is."""
+    url = "data:image/png;base64," + base64.b64encode(page["png"]).decode("ascii")
+    parts = {
+        "image_url": {"type": "image_url", "image_url": {"url": url}},
+        "text": {"type": "text", "text": page["prompt"]},
+    }
+    body: dict[str, Any] = {
+        "model": settings.model,
+        "messages": [{"role": "user", "content": [parts[kind] for kind in page["order"]]}],
+        "stream": False,
+    }
+    body.update(page["params"])
+    if settings.router == "bifrost":
+        body["fallbacks"] = []
+    return json.dumps(body, separators=(",", ":")).encode("utf-8")
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _check_routing(settings: Settings, data: dict[str, Any]) -> None:
+    """Bifrost: routing information must be present, name no fallback and only the configured provider."""
+    extra = data.get("extra_fields")
+    info = extra.get("routing_info") if isinstance(extra, dict) else None
+    if not isinstance(info, dict):
+        raise UpstreamError("routing_missing", True)
+    if info.get("is_fallback", False) is not False:  # an absent flag is false (omitted when false)
+        raise UpstreamError("routing_fallback", True)
+    providers = [p for p in (info.get("provider"), extra.get("provider")) if p is not None]
+    if not providers:
+        raise UpstreamError("routing_missing", True)
+    if any(p != settings.router_provider for p in providers):
+        raise UpstreamError("routing_provider", True)
+
+
+def answer(settings: Settings, raw: bytes) -> dict[str, Any]:
+    """Check the endpoint's answer and rebuild it; only the generated text and fixed fields go back."""
+    try:
+        data = json.loads(raw)
+        model = data["model"]
+        choices = data["choices"]
+        message = choices[0]["message"]
+        text = message["content"]
+        refusal = message.get("refusal")
+        finish = choices[0]["finish_reason"]
+        usage = data["usage"]
+        prompt_tokens = usage["prompt_tokens"]
+        completion_tokens = usage["completion_tokens"]
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        raise UpstreamError("bad_response", True) from None  # the parser's message may quote the answer
+    if not isinstance(data, dict) or not isinstance(choices, list) or len(choices) != 1:
+        raise UpstreamError("bad_response", True)
+    if model != settings.model:
+        raise UpstreamError("model_mismatch", True)
+    if settings.router == "bifrost":
+        _check_routing(settings, data)
+    if refusal not in (None, ""):
+        raise UpstreamError("refused", True)
+    if not isinstance(text, str) or finish not in FINISH_REASONS:
+        raise UpstreamError("bad_response", True)
+    if not _is_count(prompt_tokens) or not _is_count(completion_tokens):
+        raise UpstreamError("bad_response", True)
+    return {
+        "object": "chat.completion",
+        "model": settings.model,
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish}],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        },
+    }
+
+
+def complete(settings: Settings, page: dict[str, Any], resolver: Resolver, pin: Pin) -> dict[str, Any]:
+    """One page call; raises ``UpstreamError`` with the category on any failure."""
+    headers = {"Content-Type": "application/json"}
+    if settings.router == "bifrost":
+        headers[BIFROST_PASSTHROUGH] = "true"
+    status, raw = exchange(
+        settings,
+        "POST",
+        settings.chat_path,
+        request_body(settings, page),
+        headers,
+        settings.timeout_seconds,
+        resolver,
+        pin,
+    )
+    if not 200 <= status < 300:
+        raise UpstreamError("upstream_status", True)
+    return answer(settings, raw)
+
+
+def ready(settings: Settings, resolver: Resolver, pin: Pin) -> dict[str, Any]:
+    """Ask the endpoint's model list with a short limit: {ready, reason, configuration_hash}."""
+    try:
+        address = destination(settings, resolver, pin)
+    except UpstreamError as exc:
+        return {"ready": False, "reason": exc.category, "configuration_hash": None}
+    digest = configuration_hash(settings, address)
+    try:
+        status, raw = exchange(
+            settings,
+            "GET",
+            settings.models_path,
+            None,
+            {},
+            min(READY_SECONDS, settings.timeout_seconds),
+            lambda h, p: [address],
+            pin,
+        )
+    except UpstreamError as exc:
+        return {"ready": False, "reason": exc.category, "configuration_hash": digest}
+    if not 200 <= status < 300:
+        return {"ready": False, "reason": "upstream_status", "configuration_hash": digest}
+    try:
+        ids = [item["id"] for item in json.loads(raw)["data"]]
+    except (ValueError, KeyError, TypeError):
+        return {"ready": False, "reason": "bad_response", "configuration_hash": digest}
+    if settings.model not in ids:
+        return {"ready": False, "reason": "model_missing", "configuration_hash": digest}
+    return {"ready": True, "reason": "ok", "configuration_hash": digest}
