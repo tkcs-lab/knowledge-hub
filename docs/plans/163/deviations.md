@@ -70,7 +70,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p10-recognize
 
-- pending
+- worker: RecognitionV2 got optional models, recoveries (null figures with no_reference) and effective; output part is native; request counts are model_requests_sent/answered and sent counts every page that entered the vlm pipeline; the inventory is read from artifacts_path/models.json when present, else empty.
+- gate: Open: the hub sends recognize only the profile name, so profiles of kh.yaml cannot be resolved by the converter (only built-in presets), and the image has no models.json, so a preset needing a model fails with recognition_failed. Added to p14: put models.json in artifacts_path and send the profiles map from the hub.
+- scope: Edited src/knowledge_hub/processing/contract_v2.py outside touches.
 
 ## p11-derive
 
