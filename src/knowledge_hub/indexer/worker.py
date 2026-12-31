@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from typing import Any
 
@@ -12,7 +13,7 @@ from knowledge_hub.embed.ollama import EmbeddingUnavailable
 from knowledge_hub.indexer.chunker import chunk_markdown
 from knowledge_hub.indexer.index_document import index_document
 from knowledge_hub.indexer.process_revision import process_revision
-from knowledge_hub.processing import builds
+from knowledge_hub.processing import builds, fingerprints
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +37,24 @@ WHERE id = (
     LIMIT 1
 )
 RETURNING id, kind, payload, attempts
+"""
+
+# Pending revisions of a converted original that have a usable rendition and no build that fits (plan 163,
+# 3.7). A rendition of origin enhanced counts only as the document's active one, as in kh.request_index_build.
+_PENDING_WITHOUT_BUILD = """
+SELECT DISTINCT d.id, rn.id
+  FROM kh.document_revisions r
+  JOIN kh.documents d ON d.id = r.document_id
+  JOIN kh.renditions rn ON rn.document_id = d.id AND rn.sha256 = r.sha256
+ WHERE r.state = 'pending' AND d.state <> 'withdrawn' AND kh.is_processed_type(r.content_type)
+   AND rn.state IN ('passed', 'degraded') AND (rn.origin <> 'enhanced' OR rn.id = d.active_rendition)
+   AND NOT EXISTS (SELECT 1 FROM kh.index_builds b
+                    WHERE b.rendition_id = rn.id AND b.state IN ('ready', 'active', 'retired')
+                      AND b.audience = d.audience AND b.fingerprint = %s)
+   AND NOT EXISTS (SELECT 1 FROM kh.index_jobs j
+                    WHERE j.kind = 'build_index' AND j.payload ->> 'rendition_id' = rn.id::text
+                      AND (j.state IN ('queued', 'running') OR (j.state = 'failed' AND j.attempts < %s)))
+ ORDER BY d.id, rn.id
 """
 
 
@@ -75,6 +94,37 @@ class Worker:
         self._identity_written = False
         self._job_id: int | None = None
         self._stop = asyncio.Event()
+
+    async def queue_pending_builds(self) -> int:
+        """Queue ``build_index`` for pending revisions that have a usable rendition and no fitting build.
+
+        Runs at the start of the worker, after an upgrade or an embedding model change. It calls no converter,
+        may run any number of times and queues nothing for a rendition that has a build or a job waiting.
+        Returns the number of jobs queued.
+        """
+        if not await builds.write_identity(self.pool, self.embedder, self.embed_provider):
+            return 0
+        self._identity_written = True
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "SELECT provider, model, dimension, schema_version FROM kh.index_identity"
+            )
+            identity = await cur.fetchone()
+            if identity is None:
+                return 0
+            provider, model, dimension, schema = identity
+            fingerprint = fingerprints.index(
+                provider=provider, model=model, dimension=dimension, schema_version=schema
+            )
+            cur = await conn.execute(_PENDING_WITHOUT_BUILD, (fingerprint, MAX_ATTEMPTS))
+            queued = 0
+            for doc_id, rendition_id in await cur.fetchall():
+                cur = await conn.execute(
+                    "INSERT INTO kh.index_jobs (kind, payload) VALUES ('build_index', %s::jsonb)",
+                    (json.dumps({"document_id": str(doc_id), "rendition_id": str(rendition_id)}),),
+                )
+                queued += cur.rowcount
+            return queued
 
     async def _claim(self) -> tuple[Any, ...] | None:
         async with self.pool.connection() as conn, conn.transaction():
@@ -264,6 +314,13 @@ class Worker:
                 )
 
     async def run_forever(self) -> None:
+        if (self.kinds is None or "build_index" in self.kinds) and "build_index" not in self.exclude:
+            try:
+                queued = await self.queue_pending_builds()
+                if queued:
+                    log.info("queued %d build_index jobs for pending revisions", queued)
+            except Exception:
+                log.exception("queueing builds for pending revisions failed")
         while not self._stop.is_set():
             try:
                 worked = await self.run_once()

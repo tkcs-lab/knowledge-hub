@@ -490,3 +490,82 @@ def test_two_activations_an_approval_and_a_move_in_parallel_do_not_deadlock(admi
         assert state == "published" and audience == "hr"
         rows = chunks_of(admin, doc)
         assert rows and {r[1] for r in rows} == {active} and {r[4] for r in rows} == {"hr"}
+
+
+# --------------------------------------------------------------------------- After the upgrade
+
+
+async def test_pending_revisions_get_builds_at_the_start_of_the_worker(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    """A pending revision with a usable rendition and no build gets one build job, then is approved."""
+    got = await tp.publish(admin, fresh_db, blobs, indexer_pool, fake, policy="manual")
+    doc = got["document_id"]
+    review = tp.submit_pdf(admin, fresh_db, b"%PDF-1.7 upgrade", policy="manual", ref="drive:specs/q")
+    down = Worker(indexer_pool, None, DownEmbedder(1024), KH_CONFIG, blobs, chunker_version=1,
+                  kinds=("process_revision",), converter=fake.client(), processing_config=tp.CFG)
+    assert await tp.drain(down) >= 1
+    (rendition,) = [str(r) for (r,) in admin.execute(
+        "SELECT id FROM kh.renditions WHERE document_id = %s", (review["document_id"],)).fetchall()]
+    # what the old release left: a usable rendition, no build, no job
+    admin.execute("DELETE FROM kh.index_builds WHERE rendition_id = %s", (rendition,))
+    admin.execute("DELETE FROM kh.index_jobs WHERE kind = 'build_index'")
+    converted_before = admin.execute("SELECT count(*) FROM kh.index_jobs WHERE kind = 'process_revision'"
+                                     " AND state <> 'done'").fetchone()
+    worker = Worker(indexer_pool, None, FakeEmbedder(1024), KH_CONFIG, blobs, chunker_version=1,
+                    kinds=("build_index",))
+    assert await worker.queue_pending_builds() == 1
+    assert build_jobs(admin, rendition) == ["queued"]
+    assert await worker.queue_pending_builds() == 0  # idempotent: the job waits
+    assert admin.execute("SELECT count(*) FROM kh.index_jobs WHERE kind = 'process_revision'"
+                         " AND state <> 'done'").fetchone() == converted_before  # no converter is called
+    assert rd.revision(admin, review["revision_id"])[0] == "pending"
+    assert await tp.drain(worker) == 1
+    assert build_jobs(admin, rendition) == ["done"]
+    assert await worker.queue_pending_builds() == 0  # a fitting build exists now
+    with review_conn(fresh_db) as conn:
+        digest = rd.digest_of(admin, review["revision_id"])
+        conn.execute("SELECT kh.publish_revision(%s, %s, '', %s, false)",
+                     (review["revision_id"], digest, rendition))
+    assert doc_state(admin, review["document_id"])[1:3] == (review["revision_id"], rendition)
+    assert chunks_of(admin, review["document_id"])
+    assert doc
+
+
+# --------------------------------------------------------------------------- The largest document
+
+
+CHUNKS = 5000  # the largest allowed document (plan 163, 3.7)
+LIMIT_SECONDS = 30
+
+
+async def test_the_activation_of_5000_chunks_takes_less_than_30_seconds(
+    admin, fresh_db, policies, indexer_pool
+):
+    data = b"%PDF largest"
+    got = rd.submit_pdf(admin, fresh_db, "auto", data)
+    doc = got["document_id"]
+    rendition = str(uuid.uuid4())
+    admin.execute(
+        "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, quality,"
+        " artifacts, finished_at) VALUES (%s, %s, %s, %s, 'docling', 'passed', %s::jsonb, '{}', now())",
+        (rendition, doc, hashlib.sha256(data).hexdigest(), uuid.uuid4().hex, CHECKED),
+    )
+    texts = tuple(f"section {n} " + "lorem ipsum dolor sit amet " * 20 for n in range(CHUNKS))
+    build = add_ready_build(admin, doc, rendition, texts=texts, state="building")
+    # real size: every row carries a 1024-dimensional vector, so the vector index is part of the time
+    admin.execute(
+        "UPDATE kh.staged_chunks s SET embedding = (SELECT array_agg((random() - 0.5)::real)"
+        " FROM generate_series(1, 1024) g WHERE g > s.ordinal * 0)::vector, embedding_model = 'fake'"
+        " WHERE s.build_id = %s", (build,))
+    admin.execute("UPDATE kh.index_builds SET embedded = true, embedding_model = 'fake', dimension = 1024,"
+                  " state = 'ready' WHERE id = %s", (build,))
+    started = time.monotonic()
+    done = await builds.rendition_ready(indexer_pool, rendition)
+    seconds = time.monotonic() - started
+    print(f"activation of {CHUNKS} chunks: {seconds:.2f} s (limit {LIMIT_SECONDS} s)")
+    assert done["action"] == "published"
+    assert admin.execute("SELECT count(*) FROM kh.chunks WHERE document_id = %s",
+                         (doc,)).fetchone() == (CHUNKS,)
+    assert active_build(admin, doc) == build
+    assert seconds < LIMIT_SECONDS

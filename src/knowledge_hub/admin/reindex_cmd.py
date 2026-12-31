@@ -1,7 +1,9 @@
-"""``kh reindex [--doc ID] [--check]``: queue ``index_document`` jobs, or report documents without chunks.
+"""``kh reindex [--doc ID] [--check]``: queue the indexing of published documents, or list the bare ones.
 
-Replaces ``kh rebuild`` and ``kh check`` (plan 109, 3.11). The jobs chunk and embed the published revision
-of each document (``indexer/index_document.py``); the worker of ``kh serve`` runs them.
+Replaces ``kh rebuild`` and ``kh check`` (plan 109, 3.11). An authored text gets an ``index_document`` job
+that chunks and embeds its published revision (``indexer/index_document.py``); a converted document gets
+``build_index`` for its active rendition (plan 163, 3.7), which converts nothing. The worker of ``kh serve``
+runs them.
 """
 
 from __future__ import annotations
@@ -15,20 +17,13 @@ import psycopg
 
 from knowledge_hub.admin.cli import add_common
 from knowledge_hub.config import load_config
+from knowledge_hub.jobs.requeue import queue_documents
 from knowledge_hub.settings import Settings, load_settings
 from knowledge_hub.tools.docs import parse_id
 
 _PUBLISHED = (
     "FROM kh.documents d WHERE d.state = 'published' AND d.published_revision IS NOT NULL"
     " AND (%(doc)s::uuid IS NULL OR d.id = %(doc)s::uuid)"
-)
-
-_QUEUE = (
-    "INSERT INTO kh.index_jobs (kind, payload)"
-    " SELECT 'index_document', jsonb_build_object('revision_id', d.published_revision) "
-    + _PUBLISHED
-    + " AND NOT EXISTS (SELECT 1 FROM kh.index_jobs j WHERE j.kind = 'index_document' AND j.state = 'queued'"
-    " AND j.payload ->> 'revision_id' = d.published_revision::text) ORDER BY d.id"
 )
 
 _MISSING = (
@@ -51,8 +46,7 @@ async def reindex(settings: Settings, doc: uuid.UUID | None, check: bool) -> tup
         if check:
             cur = await conn.execute(_MISSING, params)
             return 0, [f"doc:{row[0]}: no chunks of its published revision" for row in await cur.fetchall()]
-        cur = await conn.execute(_QUEUE, params)
-        return cur.rowcount, []
+        return await queue_documents(conn, "(%(doc)s::uuid IS NULL OR d.id = %(doc)s::uuid)", params), []
 
 
 async def _run(args: argparse.Namespace) -> int:
