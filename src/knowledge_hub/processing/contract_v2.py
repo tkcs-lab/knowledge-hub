@@ -265,6 +265,9 @@ class EvidenceItem(_Strict):
 
 class EvidenceV2(_Strict):
     measurements: list[Measurement] = Field(max_length=MAX_MEASUREMENTS)
+    # the SHA-256 of the Markdown and of the chunk file that the derived checks read; absent without them
+    markdown_sha256: Hex64 | None = None
+    chunks_sha256: Hex64 | None = None
 
 
 Measurement.model_rebuild()

@@ -16,8 +16,10 @@ strict model accepts it and the reason is kept.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import inspect
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -29,6 +31,7 @@ from kh_convert.frames import Part
 MAX_ITEMS = 500  # per measurement; the hub accepts 2000 in all
 MAX_NUMBERS = 20
 NATIVE_BYTES = 512 * 1024 * 1024  # a native document after decompression
+CHUNKS_BYTES = 128 * 1024 * 1024  # a chunk file after decompression
 CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 WIRE_STATUSES = frozenset({"pass", "uncertain", "fail", "not_applicable"})
 
@@ -45,6 +48,13 @@ MODULES: Mapping[str, tuple[str, ...]] = {
     "text": ("text_agreement",),
     "headings": ("heading_scope",),
     "compare": ("cross_recognition",),
+    "derived": (
+        "derived_tables",
+        "derived_headings",
+        "derived_unknown_header",
+        "derived_coverage",
+        "derived_doubt",
+    ),
 }
 
 
@@ -123,17 +133,34 @@ def _load(module: str) -> Any | None:
         raise
 
 
-def execute(source: Any, document: Any, other: Any | None = None) -> list[Measurement]:
+def execute(
+    source: Any,
+    document: Any,
+    other: Any | None = None,
+    derived: Any | None = None,
+    only: frozenset[str] | None = None,
+) -> list[Measurement]:
     """Every registered check, in order. A module that is not installed gives ``not_run`` for its checks;
-    a module that fails gives ``fail`` for each of its checks, with the reason ``check_error``."""
+    a module that fails gives ``fail`` for each of its checks, with the reason ``check_error``.
+
+    ``derived`` (the Markdown and the chunks) goes to a module that takes it; a module that takes
+    ``findings`` gets the measurements of the modules before it. ``only`` names the modules to run; the
+    others are left out of the answer."""
     out: list[Measurement] = []
     for name, checks in MODULES.items():
+        if only is not None and name not in only:
+            continue
         module = _load(name)
         if module is None:
             out += [not_run(check, 0, "not_installed") for check in checks]
             continue
         function = module.check
-        kwargs = {"other": other} if "other" in inspect.signature(function).parameters else {}
+        wanted = inspect.signature(function).parameters
+        kwargs: dict[str, Any] = {"other": other} if "other" in wanted else {}
+        if "derived" in wanted:
+            kwargs["derived"] = derived
+        if "findings" in wanted:
+            kwargs["findings"] = list(out)
         try:
             out += list(function(source, document, **kwargs))
         except MemoryError:
@@ -152,11 +179,40 @@ def _document(data: bytes) -> Any:
         raise child.StageFailure("document_invalid") from exc
 
 
+def _derived(manifest: Mapping[str, Any], parts: Mapping[str, bytes]) -> tuple[Any | None, dict[str, str]]:
+    """The stored derivation of the parts ``markdown`` (UTF-8) and ``chunks`` (gzip, canonical JSON), with
+    the SHA-256 of both as the hub holds them; ``(None, {})`` when a part is missing."""
+    markdown, chunks = parts.get("markdown"), parts.get("chunks")
+    if markdown is None or chunks is None:
+        return None, {}
+    from kh_convert.evidence.derived import Derived
+
+    try:
+        raw = frames.gunzip(chunks, CHUNKS_BYTES)
+        value = json.loads(raw)
+        text = markdown.decode("utf-8")
+    except (ValueError, frames.FrameError, RecursionError) as exc:
+        raise child.StageFailure("document_invalid") from exc
+    if not isinstance(value, list) or not all(isinstance(c, dict) for c in value):
+        raise child.StageFailure("document_invalid")
+    budget = manifest.get("token_budget")
+    if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1:
+        budget = None
+    shas = {
+        "markdown_sha256": hashlib.sha256(markdown).hexdigest(),
+        "chunks_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    return Derived(text, value, budget), shas
+
+
 def run(
     manifest: dict[str, Any], parts: Mapping[str, bytes], settings: Any
 ) -> tuple[dict[str, Any], list[Part]]:
     """The stage: ``original`` (the PDF), ``native0`` and optionally ``native1`` (gzip), answered with
-    ``{"measurements": [...]}`` and no part. The Markdown and the chunk file are for the derived checks."""
+    ``{"measurements": [...]}`` and no part. The parts ``markdown`` and ``chunks`` are for the derived checks;
+    when both are there the answer also holds their SHA-256 (``markdown_sha256``, ``chunks_sha256``), and the
+    manifest may name the ``token_budget`` of the derivation. Without them the derived checks are
+    ``not_run``."""
     from kh_convert.evidence.source import Source, SourceError
 
     original, native0 = parts.get("original"), parts.get("native0")
@@ -164,24 +220,33 @@ def run(
         raise child.StageFailure("document_invalid")
     document = _document(native0)
     other = _document(parts["native1"]) if parts.get("native1") else None
+    derived, shas = _derived(manifest, parts)
     try:
         source = Source(original)
     except SourceError as exc:
         if exc.code == "password":
             raise child.StageFailure("document_password") from exc
         if exc.code == "not_a_pdf":  # a Word file or an image has no page words to compare with
+            # the derived checks read the recognized document, not the original: they still run
             measurements = [
-                not_run(check, 0, "source_not_pdf").wire() for checks in MODULES.values() for check in checks
-            ]
-            return {"measurements": measurements}, []
+                not_run(check, 0, "source_not_pdf").wire()
+                for name, checks in MODULES.items()
+                if name != "derived"
+                for check in checks
+            ] + [m.wire() for m in execute(None, document, None, derived, frozenset({"derived"}))]
+            try:
+                validate(measurements)
+            except ValueError as invalid:
+                raise child.StageFailure("internal") from invalid
+            return {"measurements": measurements, **shas}, []
         raise child.StageFailure("document_invalid") from exc
     source.cache["settings"] = settings  # the OCR command of ``text_agreement``
     try:
-        measurements = [m.wire() for m in execute(source, document, other)]
+        measurements = [m.wire() for m in execute(source, document, other, derived)]
     finally:
         source.close()
     try:
         validate(measurements)
     except ValueError as exc:
         raise child.StageFailure("internal") from exc
-    return {"measurements": measurements}, []
+    return {"measurements": measurements, **shas}, []

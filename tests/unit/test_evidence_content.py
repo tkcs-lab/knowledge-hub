@@ -379,5 +379,9 @@ def test_the_registered_modules_answer_every_check_in_order(pdf: Source) -> None
     pdf.cache["swap"] = True
     measurements = evidence.execute(pdf, native_docs.right(10), native_docs.right(10))
     assert [m.check for m in measurements] == [c for checks in evidence.MODULES.values() for c in checks]
-    assert {m.status for m in measurements} == {"pass"}
+    derived_checks = set(evidence.MODULES["derived"])  # no Markdown and no chunks were given
+    assert {m.status for m in measurements if m.check not in derived_checks} == {"pass"}
+    assert {(m.status, m.reason) for m in measurements if m.check in derived_checks} == {
+        ("not_run", "derived_parts_missing")
+    }
     evidence.validate([m.wire() for m in measurements])
