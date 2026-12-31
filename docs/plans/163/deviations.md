@@ -49,7 +49,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7b-profile-catalogue
 
-- pending
+- worker: file_refusal also accepts Tesseract data (*.traineddata, tessdata/configs/*) for tesseract-ocr repositories; catalog_hash(document) takes the catalogue; unprovisioned presets are listed available:false; derivation options are not catalogued (defined in p11). p8 must use Inventory.pin/check, load_inventory with KHC_SECURITY_FILE, catalog() and catalog_hash().
+- worker: No CHANGELOG entry was added; line for the final changelog check: Added the model inventory and the catalogue of profile options of the converter.
 
 ## p8-profile-resolve
 
