@@ -1,46 +1,61 @@
-"""The converter's HTTP service: GET /v1/info and POST /v1/convert (plan 111, 3.7 and 3.8).
+"""The converter's HTTP service: contract v1 (plan 111, 3.7, 3.8) and stage contract v2 (plan 163, 3.5).
 
-Every conversion runs in a fresh ``spawn`` child process. The parent watches the child's resident memory
-and its time, kills it (with its process group) past either limit, and answers contract v1 itself then.
+v1: GET /v1/info and POST /v1/convert. v2: the framed stages ``recognize``, ``derive`` and ``evidence``,
+``GET /v2/ready``, ``POST /v2/jobs/{id}/lease`` and ``DELETE /v2/jobs/{id}``. Every conversion and every
+stage runs in a fresh ``spawn`` child process (``child.py``). The parent watches the child's resident memory
+and its time, kills it (with its process group) past either limit, and answers itself then.
+
+v2 errors are ``{"code": ...}`` with a fixed code, never a text: 400 for a malformed request or frame (no
+child is started), 401 without the token, 404 ``unknown_job``, 409 for a job id that already runs, 410
+``job_gone`` or ``lease_expired`` for a job that was stopped, 413 ``too_large``, 429 when the stage's slot is
+busy, 422 for a code about the document, 500 ``internal``, ``timeout`` or ``memory``, 501
+``stage_unavailable``.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import ctypes
 import hashlib
 import hmac
 import importlib.metadata
 import json
+import logging
 import multiprocessing
-import os
 import re
-import shutil
-import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
-from collections.abc import Callable
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from starlette.applications import Starlette
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from kh_convert import __version__, worker
+from kh_convert import __version__, frames, stages, worker
+from kh_convert import child as child_process
 from kh_convert.chunks import TOKENIZER
 from kh_convert.describe import failed_enrichment
 from kh_convert.settings import DescribeSettings, Settings, load_or_exit
 
+log = logging.getLogger("kh_convert.server")
+
 POLL_SECONDS = 1.0
 GRACE_SECONDS = 30.0
-MAX_RESULT_BYTES = 256 * 1024 * 1024
+MAX_RESULT_BYTES = child_process.MAX_RESULT_BYTES
+LEASE_SECONDS = 90.0
+CANCEL_SECONDS = 30.0
+READY_SECONDS = 5.0
+DEFAULT_STAGE_SECONDS = 7200.0  # the default policy's ceiling of document_timeout
 
 OCR_LANG = re.compile(r"^[a-z]{3}(\+[a-z]{3})*$")
 # name: (default, low, high). The hub sends every value; the defaults serve manual calls.
@@ -58,20 +73,15 @@ FINAL = b"F"
 ChildFn = Callable[..., dict[str, Any]]
 
 
-# --- the child ---------------------------------------------------------------------------------------
+# --- the v1 child -------------------------------------------------------------------------------------
+
+# the watcher lives in child.py; these names stay here for the callers of v1
+read_rss = child_process.read_rss
+read_group_rss = child_process.read_group_rss
 
 
-def _child_main(conn: Connection, fn: ChildFn, args: tuple[Any, ...], tmpdir: str) -> None:
-    """Entry point of the spawned child: its own process group, one conversion, one answer."""
-    with contextlib.suppress(OSError):
-        os.setpgrp()  # the parent kills the whole group, including OCR subprocesses
-    # temporary files (page images, Tesseract input) go to the parent's fresh directory for this child,
-    # which the parent removes after the child ended, also when it killed it; OCR subprocesses inherit it
-    os.environ["TMPDIR"] = tmpdir
-    tempfile.tempdir = tmpdir
-    # the child never authenticates anything, so it is not told where the token is (it runs as the same
-    # uid and could still read the file: an accepted residual in design.md)
-    os.environ.pop("KHC_TOKEN_FILE", None)
+def _child_main(conn: Connection, fn: ChildFn, args: tuple[Any, ...]) -> None:
+    """The v1 conversion in the spawned child: one conversion, one answer in contract v1."""
     sent_native = False
 
     def emit(native: dict[str, Any]) -> None:
@@ -80,68 +90,16 @@ def _child_main(conn: Connection, fn: ChildFn, args: tuple[Any, ...], tmpdir: st
         sent_native = True
 
     try:
-        try:
-            result = fn(*args, emit=emit) if args[2].get("describe") else fn(*args)
-            payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
-        except Exception as exc:  # the answer must still be contract v1
-            if sent_native:  # the parent answers with the native answer it holds
-                return
-            result = worker.failure(
-                "other", f"conversion error: {type(exc).__name__}", peak_rss_bytes=worker.own_peak_rss_bytes()
-            )
-            payload = json.dumps(result).encode("utf-8")
-        conn.send_bytes(FINAL + payload)
-    finally:
-        conn.close()
-
-
-# --- the parent's watch over one child ----------------------------------------------------------------
-
-
-def read_rss(pid: int) -> int | None:
-    """Resident memory of a process in bytes, from /proc/<pid>/status; None when it is gone."""
-    try:
-        with open(f"/proc/{pid}/status", encoding="ascii", errors="replace") as fh:
-            for line in fh:
-                if line.startswith("VmRSS:"):
-                    parts = line.split()
-                    return int(parts[1]) * 1024  # the value is in kB
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
-
-
-def read_group_rss(pgid: int) -> int | None:
-    """Resident memory in bytes of every process in group ``pgid`` (the child and its OCR subprocesses),
-    from /proc/<pid>/stat; None when the group has no process."""
-    page = os.sysconf("SC_PAGE_SIZE")
-    total = 0
-    found = False
-    for entry in os.scandir("/proc"):
-        if not entry.name.isdigit():
-            continue
-        try:
-            with open(f"/proc/{entry.name}/stat", encoding="ascii", errors="replace") as fh:
-                stat = fh.read()
-            # the fields after the command name, which is in parentheses and may hold spaces
-            fields = stat[stat.rindex(")") + 2 :].split()
-            if int(fields[2]) != pgid:  # pgrp
-                continue
-            total += int(fields[21]) * page  # rss, in pages
-            found = True
-        except (OSError, ValueError, IndexError):
-            continue
-    return total if found else None
-
-
-def _kill(proc: multiprocessing.process.BaseProcess) -> None:
-    pid = proc.pid
-    if pid is None:
-        return
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(pid, signal.SIGKILL)
-    with contextlib.suppress(Exception):
-        proc.kill()
+        result = fn(*args, emit=emit) if args[2].get("describe") else fn(*args)
+        payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
+    except Exception as exc:  # the answer must still be contract v1
+        if sent_native:  # the parent answers with the native answer it holds
+            return
+        result = worker.failure(
+            "other", f"conversion error: {type(exc).__name__}", peak_rss_bytes=worker.own_peak_rss_bytes()
+        )
+        payload = json.dumps(result).encode("utf-8")
+    conn.send_bytes(FINAL + payload)
 
 
 def run_child(
@@ -158,72 +116,47 @@ def run_child(
     more; when that time, the memory limit or the child fails then, the native answer is returned with
     ``enrichment.status = "failed"`` (plan 130, 3.3, step 1).
     """
-    ctx = multiprocessing.get_context("spawn")
-    started = time.monotonic()
-    tmpdir = tempfile.mkdtemp(prefix="khc-")  # mode 0700, one per conversion
-    recv_conn, send_conn = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_child_main, args=(send_conn, fn, args, tmpdir), daemon=True)
-    proc.start()
-    send_conn.close()  # the child holds the only writer, so its death ends the read with EOF
-
     box: dict[str, Any] = {}
 
-    def read() -> None:
-        try:
-            while True:
-                message = recv_conn.recv_bytes(maxlength=MAX_RESULT_BYTES)
-                if message[:1] == NATIVE:
-                    box["native"] = message[1:]
-                    box["native_at"] = time.monotonic()
-                    continue
-                box["data"] = message[1:]
-                return
-        except (EOFError, OSError) as exc:
-            box["error"] = exc
+    def on_message(tag: bytes, payload: bytes) -> None:
+        if tag == NATIVE:
+            box["native"] = payload
+            box["native_at"] = time.monotonic()
 
-    reader = threading.Thread(target=read, name="kh-convert-reader", daemon=True)
-    reader.start()
-    peak = 0
-    outcome: str | None = None
-    try:
-        while True:
-            reader.join(poll_seconds)
-            if not reader.is_alive():
-                break
-            # the child leads its own group (setpgrp) as soon as it runs; until then only it counts
-            rss = (read_group_rss(proc.pid) or read_rss(proc.pid)) if proc.pid is not None else None
-            if rss is not None:
-                peak = max(peak, rss)
-                if rss > memory_bytes:
-                    outcome = "memory"
-                    break
-            native_at = box.get("native_at")
-            if native_at is not None and describe is not None:
-                if time.monotonic() - native_at >= describe.max_seconds + GRACE_SECONDS:
-                    outcome = "timeout"
-                    break
-            elif time.monotonic() - started >= deadline_seconds:
-                outcome = "timeout"
-                break
-    finally:
-        _kill(proc)
-        proc.join(10)
-        reader.join(5)
-        recv_conn.close()
-        shutil.rmtree(tmpdir, ignore_errors=True)
+    def stop(elapsed: float) -> str | None:
+        native_at = box.get("native_at")
+        if native_at is not None and describe is not None:
+            if time.monotonic() - native_at >= describe.max_seconds + GRACE_SECONDS:
+                return "timeout"
+        elif elapsed >= deadline_seconds:
+            return "timeout"
+        return None
 
-    seconds = time.monotonic() - started
+    watched = child_process.watch(
+        _child_main,
+        (fn, args),
+        memory_bytes,
+        stop,
+        final_tags=frozenset({FINAL}),
+        on_message=on_message,
+        poll_seconds=poll_seconds,
+    )
+    seconds = watched.seconds
+    peak = watched.peak
     native = box.get("native")
-    if native is not None and box.get("data") is None and describe is not None:
+    data = watched.final[1] if watched.final is not None else None
+    if native is not None and data is None and describe is not None:
         return _native_fallback(native, describe, seconds, peak)
-    if outcome == "memory":
+    if watched.reason == "memory":
         return worker.failure("other", "memory limit", seconds, peak)
-    if outcome == "timeout":
+    if watched.reason == "timeout":
         return worker.failure("timeout", f"conversion exceeded {deadline_seconds:g} s", seconds, peak)
-    data = box.get("data")
     if data is None:
         return worker.failure(
-            "other", f"conversion process ended without an answer (exit code {proc.exitcode})", seconds, peak
+            "other",
+            f"conversion process ended without an answer (exit code {watched.exitcode})",
+            seconds,
+            peak,
         )
     try:
         result = json.loads(data)
@@ -236,6 +169,128 @@ def run_child(
     child_peak = stats.get("peak_rss_bytes")
     stats["peak_rss_bytes"] = max(peak, child_peak if isinstance(child_peak, int) else 0)
     return result
+
+
+# --- v2: jobs, errors and the gate's readiness ---------------------------------------------------------
+
+JOB_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+# the status of each fixed code of a stage child (child_process.CODES)
+CODE_STATUS: Mapping[str, int] = {
+    "recognition_failed": 422,
+    "document_password": 422,
+    "document_invalid": 422,
+    "page_inference_error": 422,
+    "page_truncated": 422,
+    "page_repetition": 422,
+    "timeout": 500,
+    "memory": 500,
+    "internal": 500,
+    "stage_unavailable": 501,
+}
+# why the parent stopped a child, and what the request then answers
+STOPPED: Mapping[str, tuple[int, str]] = {
+    "cancelled": (410, "job_gone"),
+    "disconnected": (410, "job_gone"),
+    "lease_expired": (410, "lease_expired"),
+    "timeout": (500, "timeout"),
+    "memory": (500, "memory"),
+}
+
+
+def error(status: int, code: str, headers: Mapping[str, str] | None = None) -> JSONResponse:
+    return JSONResponse({"code": code}, status_code=status, headers=dict(headers or {}))
+
+
+@dataclass
+class Job:
+    """One running v2 stage child: its lease, why it was stopped, and whether its group is gone."""
+
+    id: str
+    lease_at: float = field(default_factory=time.monotonic)  # the request is the first permission
+    leased: bool = False  # the child said it sends pages
+    reason: str | None = None
+    proc: multiprocessing.process.BaseProcess | None = None
+    gone: bool = False
+    output_bytes: int = 0
+    done: threading.Event = field(default_factory=threading.Event)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def started(self, proc: multiprocessing.process.BaseProcess) -> None:
+        with self.lock:
+            self.proc = proc
+            stopped = self.reason is not None
+        if stopped:
+            child_process.kill(proc)
+
+    def stop(self, reason: str) -> None:
+        with self.lock:
+            if self.reason is None:
+                self.reason = reason
+            proc = self.proc
+        if proc is not None:
+            child_process.kill(proc)
+
+    def renew(self) -> None:
+        self.lease_at = time.monotonic()
+
+    def message(self, tag: bytes, payload: bytes) -> None:
+        if tag == child_process.LEASED:
+            self.leased = True
+        elif tag == child_process.OUTPUT and len(payload) == 8:
+            self.output_bytes = int.from_bytes(payload, "big")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None  # a redirect answers as the 3xx it is
+
+
+def gate_ready(route: str, token_file: Path | None, timeout: float = READY_SECONDS) -> dict[str, Any]:
+    """``{ready, reason, configuration_hash}`` of the gate at ``route``, from its ``GET /v1/ready``.
+
+    No proxy, no redirect, a short limit; an answer that is not the gate's shape is not relayed.
+    """
+    unready: dict[str, Any] = {"ready": False, "configuration_hash": None}
+    try:
+        token = token_file.read_bytes().strip() if token_file is not None else b""
+    except OSError:
+        token = b""
+    if not token:
+        return {**unready, "reason": "gate_token"}
+    parts = urlsplit(route)
+    url = urlunsplit((parts.scheme, parts.netloc, "/v1/ready", "", ""))
+    request = urllib.request.Request(  # noqa: S310 - the scheme was checked at start: http or https
+        url, headers={"Authorization": "Bearer " + token.decode("latin-1")}
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+    try:
+        with opener.open(request, timeout=timeout) as resp:
+            status, raw = resp.status, resp.read(65537)
+    except urllib.error.HTTPError as exc:
+        status, raw = exc.code, exc.read(65537)
+        exc.close()
+    except (OSError, ValueError):
+        return {**unready, "reason": "gate_unreachable"}
+    if status not in (200, 503) or len(raw) > 65536:
+        return {**unready, "reason": "gate_status"}
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        value = None
+    if not isinstance(value, dict):
+        return {**unready, "reason": "gate_answer"}
+    ready, reason, digest = value.get("ready"), value.get("reason"), value.get("configuration_hash")
+    if (
+        not isinstance(ready, bool)
+        or not isinstance(reason, str)
+        or not CODE.match(reason)
+        or not (digest is None or (isinstance(digest, str) and HEX64.match(digest)))
+        or (ready and status != 200)
+    ):
+        return {**unready, "reason": "gate_answer"}
+    return {"ready": ready, "reason": reason, "configuration_hash": digest}
 
 
 # --- /v1/info -----------------------------------------------------------------------------------------
@@ -344,9 +399,29 @@ def create_app(
     child: ChildFn = worker.convert,
     poll_seconds: float = POLL_SECONDS,
     grace_seconds: float = GRACE_SECONDS,
+    stage_targets: Mapping[str, str] | None = None,
+    stage_seconds: float | None = None,
+    lease_seconds: float = LEASE_SECONDS,
+    ready_check: Callable[[str, Path | None], dict[str, Any]] = gate_ready,
 ) -> Starlette:
+    """The app. ``stage_targets`` replaces the ``module:function`` of a stage (tests); ``stage_seconds`` is
+    the time limit of a stage child, by default the policy's ``document_timeout`` and the grace."""
     busy = asyncio.Semaphore(1)
     info_cache: dict[str, Any] = {}
+    slots = {name: asyncio.Semaphore(size) for name, size in stages.SLOTS.items()}
+    jobs: dict[str, Job] = {}
+    targets = {name: route.target for name, route in stages.ROUTES.items()}
+    targets.update(stage_targets or {})
+    if stage_seconds is None:
+        ceiling = DEFAULT_STAGE_SECONDS
+        if cfg.security is not None:
+            ceiling = cfg.security.ceilings.document_timeout
+        stage_seconds = ceiling + grace_seconds
+    stage_settings = stages.StageSettings(
+        artifacts_path=str(cfg.artifacts_path),
+        security_file=str(cfg.security_file) if cfg.security_file is not None else None,
+        gate_token_file=str(cfg.gate_token_file) if cfg.gate_token_file is not None else None,
+    )
 
     def authorized(request: Request) -> bool:
         scheme, _, value = request.headers.get("authorization", "").partition(" ")
@@ -398,12 +473,179 @@ def create_app(
             )
             return JSONResponse(result)
 
-    return Starlette(
-        routes=[
-            Route("/v1/info", info, methods=["GET"]),
-            Route("/v1/convert", convert, methods=["POST"]),
-        ]
-    )
+    # -- v2 ------------------------------------------------------------------------------------------
+
+    def run_job(
+        job: Job, route: stages.StageRoute, manifest: dict[str, Any], parts: dict[str, bytes]
+    ) -> Response:
+        """Run one stage child to its end; the answer of the request. Called in a worker thread."""
+
+        def stop(elapsed: float) -> str | None:
+            if job.reason is not None:
+                return job.reason
+            if job.leased and time.monotonic() - job.lease_at > lease_seconds:
+                return "lease_expired"
+            if elapsed >= stage_seconds:
+                return "timeout"
+            return None
+
+        try:
+            watched = child_process.watch(
+                child_process.stage_main,
+                (targets[route.name], manifest, parts, stage_settings),
+                cfg.memory_bytes,
+                stop,
+                final_tags=child_process.FINAL_TAGS,
+                on_message=job.message,
+                on_start=job.started,
+                poll_seconds=poll_seconds,
+            )
+        finally:
+            proc = job.proc
+            job.gone = proc is None or proc.pid is None or not child_process.group_alive(proc.pid)
+            job.done.set()
+        reason = job.reason or watched.reason
+        if reason is not None:
+            status, code = STOPPED.get(reason, (500, "internal"))
+        elif watched.final is None:
+            status, code = 500, "internal"  # the child died without an answer
+        elif watched.final[0] == child_process.ERROR:
+            code = watched.final[1].decode("ascii", "replace")
+            code = code if code in child_process.CODES else "internal"
+            status = CODE_STATUS[code]
+        else:
+            answer = watched.final[1]
+            try:
+                frames.decode(answer, route.limits_out(), frozenset(route.parts_out))
+            except frames.FrameError:
+                status, code = 500, "internal"  # the stage's answer breaks the route's frame
+            else:
+                status, code = 200, "ok"
+                response: Response = Response(answer, media_type="application/octet-stream")
+        log.info(
+            "stage=%s job=%s status=%d code=%s seconds=%.1f peak_rss_bytes=%d output_bytes=%d",
+            route.name,
+            job.id,
+            status,
+            code,
+            watched.seconds,
+            watched.peak,
+            job.output_bytes,
+        )
+        if status == 200:
+            return response
+        return error(status, code)
+
+    def framed(route: stages.StageRoute) -> Callable[[Request], Any]:
+        async def handler(request: Request) -> Response:
+            if not authorized(request):
+                return error(401, "unauthorized")
+            job_id = request.headers.get("x-kh-job", "")
+            if not JOB_ID.match(job_id):
+                return error(400, "bad_request")
+            length = request.headers.get("content-length")
+            if length is not None:
+                if not length.isdigit():
+                    return error(400, "bad_request")
+                if int(length) > route.body_cap():
+                    return error(413, "too_large")
+            target = targets[route.name]
+            if not stages.available(target):
+                return error(501, "stage_unavailable")
+            slot = slots[route.slot]
+            if slot.locked():  # no await between this check and the acquire below
+                return error(429, "stage_unavailable", {"Retry-After": "10"})
+            async with slot:
+                body = bytearray()
+                try:
+                    async for chunk in request.stream():
+                        body += chunk
+                        if len(body) > route.body_cap():
+                            return error(413, "too_large")
+                except ClientDisconnect:
+                    return error(400, "bad_request")
+                try:
+                    manifest, parts = frames.decode(bytes(body), route.limits_in(), frozenset(route.parts_in))
+                except frames.FrameError as exc:
+                    return error(400, exc.code)
+                del body
+                if not route.required <= set(parts):
+                    return error(400, "frame_parts")
+                if manifest.get("job_id") != job_id:
+                    return error(400, "bad_request")
+                if job_id in jobs:
+                    return error(409, "bad_request")
+                job = Job(job_id)
+                jobs[job_id] = job
+                try:
+                    task = asyncio.ensure_future(asyncio.to_thread(run_job, job, route, manifest, parts))
+                    del parts
+                    while True:
+                        done, _ = await asyncio.wait({task}, timeout=poll_seconds)
+                        if done:
+                            break
+                        if await request.is_disconnected():
+                            job.stop("disconnected")  # nobody reads the answer: the child must not go on
+                    return task.result()
+                finally:
+                    jobs.pop(job_id, None)
+
+        return handler
+
+    async def ready(request: Request) -> Response:
+        if not authorized(request):
+            return error(401, "unauthorized")
+        route = cfg.gate_route
+        if route is None:  # no approved route: nothing to wait for, and no gate to relay
+            return JSONResponse({"ready": True, "reason": "no_route", "configuration_hash": None})
+        return JSONResponse(await asyncio.to_thread(ready_check, route, cfg.gate_token_file))
+
+    def path_job(request: Request) -> str | None:
+        job_id = request.path_params.get("job", "")
+        return job_id if JOB_ID.match(job_id) else None
+
+    async def lease(request: Request) -> Response:
+        if not authorized(request):
+            return error(401, "unauthorized")
+        job_id = path_job(request)
+        if job_id is None:
+            return error(400, "bad_request")
+        job = jobs.get(job_id)
+        if job is None:
+            return error(404, "unknown_job")
+        if job.reason is not None:
+            return error(410, "job_gone")
+        job.renew()
+        return JSONResponse({"ok": True})
+
+    async def cancel(request: Request) -> Response:
+        if not authorized(request):
+            return error(401, "unauthorized")
+        job_id = path_job(request)
+        if job_id is None or request.headers.get("x-kh-job") != job_id:
+            return error(400, "bad_request")
+        job = jobs.get(job_id)
+        if job is None:
+            return JSONResponse({"terminated": True})  # no child of that id runs
+        job.stop("cancelled")
+        finished = await asyncio.to_thread(job.done.wait, CANCEL_SECONDS)
+        return JSONResponse({"terminated": bool(finished and job.gone)})
+
+    async def unwired(request: Request) -> Response:
+        if not authorized(request):
+            return error(401, "unauthorized")
+        return error(501, "stage_unavailable")
+
+    routes = [
+        Route("/v1/info", info, methods=["GET"]),
+        Route("/v1/convert", convert, methods=["POST"]),
+        Route("/v2/ready", ready, methods=["GET"]),
+        Route("/v2/jobs/{job}/lease", lease, methods=["POST"]),
+        Route("/v2/jobs/{job}", cancel, methods=["DELETE"]),
+    ]
+    routes += [Route(route.path, framed(route), methods=["POST"]) for route in stages.ROUTES.values()]
+    routes += [Route(path, unwired, methods=[method]) for method, path in stages.UNWIRED]
+    return Starlette(routes=routes)
 
 
 PR_SET_DUMPABLE = 4
