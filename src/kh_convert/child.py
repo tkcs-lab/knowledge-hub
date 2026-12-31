@@ -46,6 +46,8 @@ CODES = frozenset(
         "timeout",
         "memory",
         "stage_unavailable",
+        "profile_invalid",
+        "token_budget",
         "internal",
     }
 )

@@ -188,6 +188,8 @@ CODE_STATUS: Mapping[str, int] = {
     "memory": 500,
     "internal": 500,
     "stage_unavailable": 501,
+    "profile_invalid": 422,
+    "token_budget": 422,
 }
 # why the parent stopped a child, and what the request then answers
 STOPPED: Mapping[str, tuple[int, str]] = {
