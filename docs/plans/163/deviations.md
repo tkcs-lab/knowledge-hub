@@ -59,7 +59,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8b-reference-profiles
 
-- pending
+- worker: The two closed switches are omitted from the profiles (recorded false in the fixtures, Granite enable_remote_services under set_by_converter). OCR mode and backend rows cannot differ in 2.159.2. The reference label is reference.LABEL (catalog.py not touched); presets.NAMES includes the two reference names.
+- worker: Open for the final review: granite-full writes generate_page_images true (upstream) while the Granite reference has false, but the plan says they differ only in operational values; the test asserts the difference.
 
 ## p9-stage-routes
 
