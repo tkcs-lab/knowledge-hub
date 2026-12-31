@@ -15,7 +15,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1b-image-checkpoint
 
-- pending
+- worker: Added a read-only 'Image size' step to .github/workflows/converter-checkpoint.yml (name under Security in the PR); image_bytes in convert/checkpoints.json is amd64, arm64 in selftest.image_bytes_arm64. Run 53011562647 for 9baa983 succeeded on both platforms.
 
 ## p2-layout-corpus
 
