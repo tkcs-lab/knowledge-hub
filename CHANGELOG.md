@@ -7,6 +7,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 ### Added
 
 - Migration 0032 stores recognitions, assessments and the checks each content type and pipeline must pass (`kh.recognitions`, `kh.assessments`, `kh.required_checks`), and adds the processing and enhancement columns of a policy with defaults that change nothing (plan 163).
+- The hub side of the stage contract v2: strict answer models, a stage client with caps, lease renewal and fixed error codes, and the configuration fingerprints and result identities of the staged pipeline (plan 163).
 
 ### Changed
 
