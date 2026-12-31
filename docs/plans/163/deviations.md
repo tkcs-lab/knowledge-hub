@@ -117,7 +117,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p18-index-builds
 
-- pending
+- worker: Worker gained an embed_provider argument set in deps.py (the index fingerprint includes the provider). An embedder without model or dim logs a warning and writes no identity row. index_mismatch is on the exception only; the build row has no column for it.
 
 ## p18b-activation-functions
 
