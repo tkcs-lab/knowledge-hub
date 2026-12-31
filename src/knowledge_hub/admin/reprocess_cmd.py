@@ -109,12 +109,22 @@ async def reprocess(
     dry_run: bool = False,
     retry_failed: bool = False,
     retry_incomplete: bool = False,
+    new_attempt: bool = False,
     config: KhConfig | None = None,
 ) -> int:
     """Queue the conversions (returns the number queued, or that would be queued with ``dry_run``).
 
     A group local-only in ``config`` (``kh.yaml``) or in the database is never described, as in the job.
+
+    ``new_attempt`` (plan 163, 3.4) queues a new attempt of the named document, whatever results it has: a
+    job with ``new_attempt`` runs its own recognition even when a succeeded one exists, so two complete
+    results can exist side by side. It is for the documents named by ``doc`` only; ``legacy-v1`` has no
+    attempts of this kind (``--retry-incomplete`` is its retry) and the job ignores the flag there.
     """
+    if new_attempt:
+        if doc is None:
+            raise ValueError("a new attempt is queued for a named document only")
+        return await _queue_new_attempt(settings, doc, limit=limit, dry_run=dry_run)
     cfg = ProcessingConfig.from_settings(settings)
     info = (await client.info()).model_dump()
     groups = settings.converter_describe_groups_set
@@ -143,6 +153,22 @@ async def reprocess(
             if retry_failed:
                 await conn.execute(_DELETE_FAILED, (doc_id, sha, h, h))
             payload = {"revision_id": str(rev_id), **({"attempt": attempt} if retry_incomplete else {})}
+            await conn.execute(
+                "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
+                (json.dumps(payload),),
+            )
+        return len(targets)
+
+
+async def _queue_new_attempt(settings: Settings, doc: uuid.UUID, *, limit: int, dry_run: bool) -> int:
+    params = {"doc": str(doc), "ctype": None}
+    async with await psycopg.AsyncConnection.connect(settings.dsn("indexer")) as conn, conn.transaction():
+        cur = await conn.execute(_TARGETS, params)
+        targets = [row[1] for row in await cur.fetchall()][:limit]
+        if dry_run:
+            return len(targets)
+        for rev_id in targets:
+            payload = {"revision_id": str(rev_id), "new_attempt": True}
             await conn.execute(
                 "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
                 (json.dumps(payload),),
@@ -191,15 +217,18 @@ async def _run(args: argparse.Namespace) -> int:
         if args.retry_failed and args.retry_incomplete:
             print("reprocess: --retry-failed and --retry-incomplete exclude each other")
             return 2
+        if args.new_attempt and (args.retry_failed or args.retry_incomplete or args.doc is None):
+            print("reprocess: --new-attempt needs --doc and excludes --retry-failed and --retry-incomplete")
+            return 2
         selection = _selection(args)
         if selection is None:
             return 2
         try:
-            client = make_converter_client(settings)
+            client = None if args.new_attempt else make_converter_client(settings)
         except ValueError as exc:
             print(f"reprocess: {exc}")
             return 2
-        if client is None:
+        if client is None and not args.new_attempt:
             print("reprocess: KH_CONVERTER_URL is not set; the configuration hash needs the converter's info")
             return 2
         queued = await reprocess(
@@ -211,6 +240,7 @@ async def _run(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             retry_failed=args.retry_failed,
             retry_incomplete=args.retry_incomplete,
+            new_attempt=args.new_attempt,
             config=config,
         )
     except (ConverterUnavailable, ConverterRejected) as exc:
@@ -245,6 +275,11 @@ def register(sub: Any) -> None:
         "--retry-incomplete",
         action="store_true",
         help="queue again the documents whose picture descriptions failed",
+    )
+    parser.add_argument(
+        "--new-attempt",
+        action="store_true",
+        help="queue a new recognition attempt of the document named by --doc, next to its earlier results",
     )
     add_common(parser, mutating=False)
     parser.add_argument("--dry-run", action="store_true", help="count what would be queued, queue nothing")

@@ -7,6 +7,7 @@ import asyncio
 import psycopg
 
 from knowledge_hub.indexer.worker import Worker
+from tests.support.principals import KH_CONFIG
 
 DB = "kh_fresh"
 
@@ -121,3 +122,30 @@ async def test_build_index_is_claimed_by_the_main_lane_and_not_by_the_processing
     main = make_worker(indexer_pool, exclude=("process_revision",))
     claimed = await main._claim()
     assert claimed is not None and claimed[0] == job
+
+
+async def test_validate_profiles_is_a_job_of_the_processing_lane_and_needs_the_stage_client(
+    fresh_db, indexer_pool
+):
+    job = add_job(fresh_db, "validate_profiles")
+    main = make_worker(indexer_pool, exclude=("process_revision", "validate_profiles"))
+    assert await main.run_once() is False and row(fresh_db, job)[:2] == ("queued", 0)
+    processing = make_worker(indexer_pool, kinds=("process_revision", "validate_profiles"))
+    assert await processing.run_once() is True  # no stage client: the job fails and is retried later
+    assert row(fresh_db, job)[0] == "failed"
+
+
+async def test_a_busy_stage_gives_the_attempt_back(fresh_db, indexer_pool, monkeypatch):
+    from knowledge_hub.indexer import worker as worker_module
+    from knowledge_hub.processing.stage_client import StageBusy
+
+    async def busy(*args, **kwargs):
+        raise StageBusy("busy")
+
+    monkeypatch.setattr(worker_module, "process_revision", busy)
+    job = add_job(fresh_db, "process_revision")
+    worker = Worker(indexer_pool, None, _Embedder(), KH_CONFIG, None, kinds=("process_revision",),
+                    converter=object(), processing_config=object())
+    assert await worker.run_once() is True
+    state, attempts, *_ = row(fresh_db, job)
+    assert (state, attempts) == ("queued", 0)

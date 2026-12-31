@@ -75,6 +75,10 @@ class FakeStages:
         self.v2 = v2
         self.configuration_hash = configuration_hash
         self.terminated = True
+        # what /v2/resolve reports as the inputs of the two fingerprints; a test changes one of them to
+        # change that fingerprint only (a new serializer leaves ``recognition_input`` alone)
+        self.recognition_input: dict[str, Any] = {"contract": 2, "pipeline": "standard"}
+        self.derived_input: dict[str, Any] = {"serializer": "markdown", "token_budget": 512}
         self.oversize_bytes = 2 * 1024 * 1024
         self.counts: Counter[str] = Counter()
         self.jobs: list[str] = []
@@ -162,7 +166,15 @@ class FakeStages:
         if profile.get("bad"):
             problem = {"path": "bad", "code": "profile_invalid", "message": "unknown key"}
             return JSONResponse({"ok": False, "errors": [problem]})
-        return JSONResponse({"ok": True, "effective": profile, "sends_pages": False})
+        return JSONResponse(
+            {
+                "ok": True,
+                "effective": profile,
+                "recognition_input": {**self.recognition_input, "profile": profile.get("profile")},
+                "derived_input": self.derived_input,
+                "sends_pages": False,
+            }
+        )
 
     # -- framed routes -----------------------------------------------------------------------------
 
@@ -207,6 +219,8 @@ class FakeStages:
         native = json.loads(gunzip(parts["native"], _BIG))
         word = "second" if outcome == "other" else "first"
         origin = native.get("origin", "none")
+        if native.get("variant", "a") != "a":
+            origin += "-" + native["variant"]  # a derivation shows which native document it read
         chunks = [chunk(f"{word} paragraph of {origin}"), chunk(f"{word} table of {origin}", 2)]
         markdown = f"# Report\n\n{chunks[0]['text']}\n\n{chunks[1]['text']}\n".encode()
         chunks_raw = fingerprints.canonical(chunks)

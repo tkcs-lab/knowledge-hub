@@ -21,6 +21,7 @@ from knowledge_hub.oauth.store import OAuthStore
 from knowledge_hub.oauth.upstream import UpstreamClient, UpstreamConfig
 from knowledge_hub.processing.client import ConverterClient
 from knowledge_hub.processing.config import ProcessingConfig
+from knowledge_hub.processing.stage_client import StageClient
 from knowledge_hub.ratelimit import RateLimiter
 from knowledge_hub.read.app import ReadContext
 from knowledge_hub.settings import Settings
@@ -71,6 +72,21 @@ def make_converter_client(settings: Settings) -> ConverterClient | None:
     )
 
 
+def make_stage_client(settings: Settings) -> StageClient | None:
+    """The client of the converter's stage contract v2, or None when processing is off.
+
+    It reads the token from the same file as the v1 client, on every call, so a rotated token needs no
+    restart. A converter without v2 is found by the job (``converter_too_old``), not here.
+    """
+    if not settings.processing_enabled:
+        return None
+    return StageClient(
+        settings.converter_url,  # type: ignore[arg-type]
+        settings.converter_token_file,  # type: ignore[arg-type]
+        timeout_s=settings.converter_timeout_seconds,
+    )
+
+
 async def build_deps(
     settings: Settings, config: KhConfig, *, upstream_http: httpx.AsyncClient | None = None
 ) -> Deps:
@@ -107,7 +123,7 @@ async def build_deps(
             config,
             blobs,
             chunker_version=settings.chunker_version,
-            exclude=("process_revision",),
+            exclude=("process_revision", "validate_profiles"),
             embed_provider=settings.embed_provider,
         )
     processing_worker = None
@@ -119,12 +135,14 @@ async def build_deps(
             config,
             blobs,
             chunker_version=settings.chunker_version,
-            kinds=("process_revision",),
+            kinds=("process_revision", "validate_profiles"),
             lease_seconds=settings.processing_lease_seconds,
             converter=converter,
             processing_config=ProcessingConfig.from_settings(settings),
             describe_groups=settings.converter_describe_groups_set,
             embed_provider=settings.embed_provider,
+            stage_client=make_stage_client(settings),
+            profiles=config.processing,
         )
     membership = MembershipCache(app_pool, config, settings)
     provider = flow = upstream = web = read = None
