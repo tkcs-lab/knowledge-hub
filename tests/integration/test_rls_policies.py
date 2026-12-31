@@ -18,7 +18,9 @@ TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chun
           "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles",
           "authority", "policies", "governance_state", "approvers", "audit_events",
           "document_revisions", "renditions", "uploads", "object_deletions",
-          "recognitions", "assessments", "required_checks")
+          "recognitions", "assessments", "required_checks",
+          "index_builds", "staged_chunks", "index_identity", "enhancements", "enhancement_control",
+          "promotions", "verifications", "candidate_grants", "profile_state")
 
 # role -> table -> commands granted (a role or table not listed has no grant)
 ALL = {"SELECT", "INSERT", "UPDATE", "DELETE"}
@@ -40,6 +42,9 @@ GRANTS = {
         "audit_events": {"SELECT"}, "document_revisions": ALL, "renditions": ALL,
         "uploads": {"SELECT", "DELETE"}, "object_deletions": ALL,
         "recognitions": ALL, "assessments": {"SELECT", "INSERT"}, "required_checks": {"SELECT"},
+        "index_builds": ALL, "staged_chunks": ALL, "enhancements": ALL, "profile_state": ALL,
+        "index_identity": {"SELECT", "INSERT", "UPDATE"}, "promotions": {"SELECT"},
+        "verifications": {"SELECT"}, "candidate_grants": {"SELECT"}, "enhancement_control": {"SELECT"},
     },
     "kh_bi": {"datasets": {"SELECT"}, "columns": {"SELECT"}},
     "kh_review": {"authority": {"SELECT"}, "policies": {"SELECT"}, "approvers": {"SELECT"}},
@@ -57,7 +62,8 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "submit_revision", "withdraw_source_documents", "revision_view", "published_revision",
             "retire_pending", "publish_revision", "decide_revision", "pending_for_reviewer",
             "rendition_ready", "zone_audiences", "zone_allows",
-            "renditions_stage", "documents_first_active", "assessments_guard")
+            "renditions_stage", "documents_first_active", "assessments_guard",
+            "index_builds_guard", "staged_chunks_guard", "append_only_guard")
 HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 

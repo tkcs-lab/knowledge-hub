@@ -540,7 +540,7 @@ def before_0032(fresh_db):
         conn.execute("CREATE EXTENSION vector")
     dsn = fresh_db.dsn("kh_migrator", FRESH_DB)
     migrate(dsn, stop_after="0031_admin_purge.sql")
-    return lambda: migrate(dsn)
+    return lambda: migrate(dsn, stop_after="0032_processing_stages.sql")
 
 
 async def test_the_same_revision_shows_the_same_text_before_and_after_the_migration(

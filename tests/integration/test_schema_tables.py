@@ -69,6 +69,25 @@ EXPECTED = {
     "assessments": ["id", "rendition_id", "recognition_id", "result_id", "derivation_id", "chunks_sha256",
                     "compared_result_id", "quality_version", "applicable", "outcome", "checks", "created_at"],
     "required_checks": ["quality_version", "content_type", "pipeline", "checks"],
+    "index_builds": ["id", "document_id", "rendition_id", "fingerprint", "audience", "embedded",
+                     "embedding_model", "dimension", "chunks", "chunks_sha256", "state", "job_id",
+                     "created_at", "activated_at"],
+    "staged_chunks": ["id", "build_id", "document_id", "ordinal", "heading_path", "text", "content_sha",
+                      "embedding", "embedding_model", "embed_sha256", "tsv", "page_from", "page_to",
+                      "locator"],
+    "index_identity": ["id", "provider", "model", "dimension", "schema_version", "updated_at"],
+    "enhancements": ["id", "document_id", "sha256", "fingerprint", "state", "attempts", "not_before",
+                     "lease_until", "lease_token", "reason", "requested_by", "upstream", "converter_child",
+                     "created_at", "updated_at"],
+    "enhancement_control": ["id", "admission", "paused", "note", "updated_by", "probe", "updated_at"],
+    "promotions": ["id", "document_id", "action", "from_rendition", "to_rendition", "from_build",
+                   "to_build", "assessment_id", "sha256", "fingerprint", "derivation_id", "rule", "person",
+                   "reason", "evidence", "created_at"],
+    "verifications": ["id", "document_id", "rendition_id", "derivation_id", "assessment_id", "sha256",
+                      "fingerprint", "revision_digest", "person", "accepted_findings", "note", "created_at"],
+    "candidate_grants": ["id", "build_id", "email", "granted_by", "expires_at", "created_at"],
+    "profile_state": ["kind", "profile", "content_type", "converter", "problems", "effective",
+                      "recognition_fingerprint", "derived_fingerprint", "catalog", "updated_at"],
     "uploads": ["id", "key_sub", "policy", "audience", "blob_key", "sha256", "size", "content_type",
                 "created_at", "expires_at", "consumed_at", "revision_id"],
     "object_deletions": ["id", "kind", "value", "document_id", "queued_at", "attempts", "last_error"],
@@ -180,7 +199,7 @@ def test_chunks_cascade_on_owner_delete(conn):
 def test_index_job_kinds(conn):
     conn.execute(
         "INSERT INTO kh.index_jobs (kind) VALUES ('embed_record'), ('dataset_refresh'), ('index_document'),"
-        " ('process_revision')"
+        " ('process_revision'), ('build_index'), ('validate_profiles')"
     )
     for kind in ("embed_raw", "pr_event", "git_push"):
         with pytest.raises(psycopg.errors.CheckViolation):
