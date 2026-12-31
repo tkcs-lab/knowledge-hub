@@ -198,6 +198,7 @@ class ChunkV2(_Strict):
     tokens: Annotated[int, Field(ge=1, le=1_000_000)]
     ai: bool = False
     table_uncertain: bool | None = None
+    header_unknown: bool = False  # a table of the chunk has no recognized column headings
 
     @model_validator(mode="after")
     def _consistent(self) -> ChunkV2:

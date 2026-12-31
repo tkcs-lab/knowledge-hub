@@ -396,6 +396,23 @@ def _derivation(value: Any, path: str, problems: list[Problem]) -> DerivationOpt
     return derivation
 
 
+def derivation_options(name: str, profiles: Mapping[str, Any] | None = None) -> DerivationOptions:
+    """The derivation of profile ``name`` (a built-in preset or one of ``profiles``), for the derive stage.
+
+    It needs neither a content type, a policy nor an inventory: the derivation does not depend on the
+    recognition. Raises ``ProfileError`` for an unknown name or an invalid derivation.
+    """
+    book = _book(profiles)
+    here = f"processing.profiles.{name}"
+    if name not in book:
+        raise ProfileError([Problem(here, "unknown_profile", f"no profile named {name!r}")])
+    found: list[Problem] = []
+    derivation = _derivation(_derivation_of(name, book, ()), f"{here}.derivation", found)
+    if derivation is None:
+        raise ProfileError(_unique(found))
+    return derivation
+
+
 def _unique(problems: list[Problem]) -> list[Problem]:
     return list(dict.fromkeys(problems))
 
@@ -575,4 +592,4 @@ def _versions() -> dict[str, str | None]:
     return out
 
 
-__all__ = ["Built", "DerivationOptions", "resolve"]
+__all__ = ["Built", "DerivationOptions", "derivation_options", "resolve"]
