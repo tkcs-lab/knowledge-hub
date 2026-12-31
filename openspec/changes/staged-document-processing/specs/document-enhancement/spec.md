@@ -4,7 +4,7 @@ Document enhancement is an optional second recognition of an original by a local
 ## ADDED Requirements
 
 ### Requirement: Enhancement is off by default
-The system SHALL enhance a document only when the deployment enables a runtime and the policy of the document asks for it. An upgrade SHALL NOT turn it on. The policy SHALL say whether the native text may be searched before the enhancement and whether an assessment is required before publication.
+The system SHALL enhance a document only when the deployment enables a runtime and the policy of the document asks for it. An upgrade SHALL NOT turn it on. The policy SHALL say whether the native text may be published before the enhancement; when it does not say so, the text SHALL be held. The policy SHALL say whether a person must verify a text before publication.
 
 #### Scenario: Upgrade changes nothing
 - **WHEN** an installation is upgraded without a change of its configuration
@@ -19,11 +19,30 @@ The system SHALL enhance a document only when the deployment enables a runtime a
 - **THEN** the new revision stays pending and the earlier published revision stays searchable
 
 #### Scenario: Verification is required
-- **WHEN** a policy requires verification and the assessment is not clear
-- **THEN** the revision waits for an approver
+- **WHEN** a policy requires verification and no person verified this exact text
+- **THEN** the revision is held, also when its assessment is clear
+
+#### Scenario: Permission for provisional text is not written
+- **WHEN** a policy asks for enhancement and does not mention provisional text
+- **THEN** the native text is held and not published
+
+#### Scenario: Required enhancement fails
+- **WHEN** a policy holds the native text and the enhancement fails
+- **THEN** the revision stays held with that reason and the earlier published revision stays searchable
+
+### Requirement: Strict publication rules are set aside only by an override
+The system SHALL publish against a required enhancement or verification only through an override that the policy allows for a named group, by an approver who is a member of it and gives a reason, and SHALL record the rule, the person, the reason and the text. An ordinary approval SHALL NOT set such a rule aside.
+
+#### Scenario: Ordinary approval does not override
+- **WHEN** an approver without the right to override approves a held revision, or accepts its degraded text
+- **THEN** nothing is published and the answer names the rule
+
+#### Scenario: Override
+- **WHEN** a person with the right overrides a rule and gives a reason
+- **THEN** the text is published with its unchanged assessment and the audit log names the rule, the person and the reason
 
 ### Requirement: The second recognition is independent
-The system SHALL read the same verified original bytes for the second recognition, SHALL keep both native documents, and SHALL NOT change the first.
+The system SHALL read the same verified original bytes for the second recognition, SHALL keep both native documents, and SHALL NOT change the first. A profile that sends page images SHALL be usable only for this second recognition.
 
 #### Scenario: Both results are kept
 - **WHEN** an enhancement succeeds
@@ -55,8 +74,15 @@ The system SHALL let administrators allow or stop admission, pause, drain, cance
 - **WHEN** an administrator cancels a waiting or running request
 - **THEN** it ends as cancelled and stores no result
 
+### Requirement: The end of work is reported without a guess
+The system SHALL report separately that admission is stopped, that the queue is drained, that the converter process ended and that the model server answered every request. It SHALL NOT report that the model server is free or finished when an answer is missing.
+
+#### Scenario: Drained is not finished upstream
+- **WHEN** a running enhancement is cancelled while the model server still computes
+- **THEN** the queue can be drained and the converter process ended, and the request to the model server is reported as unconfirmed
+
 ### Requirement: A candidate is invisible to normal callers
-The system SHALL keep the text and the index of a candidate out of every search, read and count of a normal caller. An administrator MAY let a named person evaluate named candidates for a limited time, under that person's own access rights and zone.
+The system SHALL keep the text and the index of a candidate out of every search, read, history, download, citation and count of a normal caller. A held native result that would replace a published text is a candidate too. An administrator MAY let a named person evaluate named candidates for a limited time, under that person's own access rights and zone.
 
 #### Scenario: Normal search
 - **WHEN** a candidate holds a word that no published text holds and a caller searches for it
@@ -71,7 +97,23 @@ The system SHALL keep the text and the index of a candidate out of every search,
 - **THEN** the person sees the candidate no longer
 
 ### Requirement: Promotion needs evidence
-The system SHALL hold a candidate for an approver unless its policy promotes automatically and every named requirement is proven by stored evidence of the current checks. Missing, unknown, partial or uncertain evidence SHALL hold it. Agreement of two recognitions and a model's own confidence SHALL NOT count as proof.
+The system SHALL hold a candidate for an approver unless its policy promotes automatically and all fixed conditions and every further condition of the policy are met. A policy SHALL only add conditions. Agreement of two recognitions, a passed conversion, the absence of findings and a model's own confidence SHALL NOT count as proof that a text is correct.
+
+#### Scenario: Fixed conditions
+- **WHEN** the recognition is incomplete, the text did not pass, an applicable check did not run in its current version on exactly this text, a finding is open, two recognitions differ without a decision of the page, a verification is required or a person refused the text before
+- **THEN** nothing is promoted automatically and each unmet condition is named
+
+#### Scenario: Conditions cannot be configured away
+- **WHEN** a policy promotes automatically with an empty list of further conditions and the candidate is uncertain
+- **THEN** the candidate waits for an approver with the reason
+
+#### Scenario: Outdated evidence
+- **WHEN** the assessment belongs to an earlier derivation, to an older version of the checks, or was compared with an earlier native result
+- **THEN** the candidate is not promoted automatically
+
+#### Scenario: Unresolved difference
+- **WHEN** both recognitions give another number at one place and the page does not decide it
+- **THEN** the candidate waits for an approver and the place is named
 
 #### Scenario: Approver promotes
 - **WHEN** an approver promotes the candidate they reviewed
@@ -92,6 +134,13 @@ The system SHALL hold a candidate for an approver unless its policy promotes aut
 #### Scenario: Outdated candidate
 - **WHEN** a newer original was published before the enhancement finished
 - **THEN** the candidate cannot be promoted
+
+### Requirement: Verification is a person's statement
+The system SHALL treat a verification requirement as met only when an approver stated for exactly this derived text that they compared it with the original, and accepted each open finding.
+
+#### Scenario: What counts as verification
+- **WHEN** a text has a clear assessment, an ordinary approval or the verification of another derivation or document
+- **THEN** the requirement is not met
 
 ### Requirement: A promoted text stays until a person or a new original replaces it
 The system SHALL keep a promoted text active when the same original is converted, derived, assessed or indexed again, or when only its title or labels change.

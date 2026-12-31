@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Assessment and candidates in the application
-The system SHALL show the assessment, its reasons and places and the provisional mark in the reader, search and review pages in words and not by colour alone, and SHALL let an approver compare the published text with a candidate, promote it, reject it or roll back.
+The system SHALL show the assessment, its reasons and places and the provisional mark in the reader, search and review pages in words and not by colour alone, and SHALL let an approver compare the published text with a candidate, promote it, reject it, verify it against the original or roll back, and SHALL offer an override only to a person who may use it.
 
 #### Scenario: Reader sees a doubt
 - **WHEN** a reader opens a document with an uncertain assessment

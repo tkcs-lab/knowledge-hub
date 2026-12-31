@@ -11,6 +11,10 @@ A search hit, a section read and a whole read of a converted document SHALL carr
 - **WHEN** the active text was made before assessments existed
 - **THEN** the assessment is "not_assessed"
 
+#### Scenario: Table without headings in an answer
+- **WHEN** a hit lies in a table whose headings were not recognized
+- **THEN** the hit says so, also when the snippet does not hold the notice, and no value is presented as a heading
+
 #### Scenario: Uncertain control
 - **WHEN** a passage holds a checkbox or option field whose state is not confirmed
 - **THEN** the answer says so in `form_uncertain`

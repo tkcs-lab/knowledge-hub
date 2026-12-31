@@ -36,6 +36,13 @@ The system SHALL list, for the installed version, the options, kinds, presets, d
 - **WHEN** an administrator asks for the catalogue
 - **THEN** it lists every option of the accepted formats, and every closed one says why
 
+### Requirement: Reference configurations are kept
+The system SHALL keep the configurations of the earlier experiments as read-only reference profiles with their complete effective options and the source of each value, SHALL mark them as a reference, and SHALL NOT use them as a default.
+
+#### Scenario: Reference profile
+- **WHEN** an administrator shows a reference profile, or an upgraded Docling changes a default that it relies on
+- **THEN** every effective option is listed with its source, and the test suite names each option that changed
+
 ### Requirement: The effective configuration is visible
 The system SHALL show the configuration that a profile leads to after presets, defaults and pinned revisions, without secrets and addresses, and SHALL store it with each recognition.
 
@@ -55,7 +62,7 @@ The system SHALL keep addresses, credentials, commands, file paths, plugins, cod
 - **THEN** a profile that sets it is refused and the test suite names the option
 
 ### Requirement: Each stage has its own identity
-The system SHALL identify recognition, derivation, assessment and index by separate fingerprints that contain what can change the result of that stage and no secret or address.
+The system SHALL identify the configuration of recognition, derivation, assessment and index by separate fingerprints that contain what can change the result of that stage and no secret or address. A fingerprint SHALL NOT stand for a result.
 
 #### Scenario: Serializer change
 - **WHEN** only the serializer or the token budget of a profile changes

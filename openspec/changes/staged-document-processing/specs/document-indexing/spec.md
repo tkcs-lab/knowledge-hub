@@ -15,6 +15,21 @@ The system SHALL store recognition, derived text, assessment and index as separa
 - **WHEN** the worker stops after the recognition was stored
 - **THEN** the next run continues with the derivation
 
+### Requirement: Every result has its own identity
+The system SHALL tell the configuration of a recognition, an attempt and its result apart, SHALL bind every derived text to one exact result, and SHALL never replace a stored object. A changed original, a partial result and a different answer of a model SHALL each give a result of their own.
+
+#### Scenario: Partial result, then a complete one
+- **WHEN** a recognition ended partially and a later attempt with the same configuration succeeds
+- **THEN** both results exist, and new texts are derived from the complete one only
+
+#### Scenario: Two different results of one configuration
+- **WHEN** two attempts with the same configuration give different documents
+- **THEN** both are kept unchanged, and each derived text and assessment names the one it was made from
+
+#### Scenario: Late worker
+- **WHEN** a worker finishes an attempt that another worker already took over
+- **THEN** its result is not used and its file is deleted
+
 ### Requirement: Text and index change together
 The system SHALL switch the active text of a converted document and its searchable chunks in one transaction. While the new index is not ready the earlier text and chunks SHALL stay active.
 
@@ -31,7 +46,7 @@ The system SHALL switch the active text of a converted document and its searchab
 - **THEN** no search finds its text afterwards
 
 ### Requirement: Converted text carries an assessment
-The system SHALL assess a converted text by named and versioned checks against its source and SHALL store the outcome with reasons and places: clear only when every applicable check ran and found nothing, uncertain, or failed. A text without an assessment SHALL be reported as not assessed. The assessment SHALL be kept apart from the technical outcome of the conversion and SHALL never change the text.
+The system SHALL assess a recognition, and the Markdown, chunks and embedding texts derived from it, by named and versioned checks against their source, SHALL bind the assessment to exactly this derived text and SHALL store the outcome with reasons and places: clear only when every applicable check ran and found nothing, uncertain, or failed. A text without an assessment SHALL be reported as not assessed. An assessment SHALL stay apart from the technical outcome and SHALL never change the text.
 
 #### Scenario: Lost cell
 - **WHEN** words of the page lie inside a table and no cell holds them
@@ -61,6 +76,14 @@ The system SHALL assess a converted text by named and versioned checks against i
 - **WHEN** a value lost its label or period, or stands under a heading that is only a column label
 - **THEN** the assessment is uncertain
 
+#### Scenario: Fault in the derived text
+- **WHEN** the recognition is right and the Markdown, a chunk or its embedding text lost a heading, a row label or the notice about missing headings
+- **THEN** the assessment is uncertain and names the place
+
+#### Scenario: Assessment belongs to one text
+- **WHEN** a document is derived again
+- **THEN** the new text has no assessment until it was checked itself
+
 #### Scenario: Check that could not run
 - **WHEN** one applicable check could not run
 - **THEN** the assessment is uncertain with that reason and never clear
@@ -86,6 +109,13 @@ The system SHALL count the tokens of the stored text that is embedded, headings 
 #### Scenario: Budget holds
 - **WHEN** long tables and paragraphs are chunked with a budget
 - **THEN** no stored embedding text is above it
+
+### Requirement: The daily cleanup completes
+The daily job SHALL run to its end when a document has no review date, and SHALL remove expired processing results and their files while kept, shared and published ones stay.
+
+#### Scenario: Daily cleanup
+- **WHEN** the daily job runs on an installation with published, promoted, rolled back, partial and withdrawn results and a document without a review date
+- **THEN** it completes, exactly the expired results and files are gone, and search, reads and a rollback still work
 
 ### Requirement: Old results can be registered
 The system SHALL let an administrator register the stored native documents of earlier conversions as recognitions, with a dry run and a way back, without converting, activating or assessing anything, and SHALL continue after an interruption.

@@ -19,6 +19,14 @@ The system SHALL never send text of a local-only group to the HTTP embedding pro
 - **WHEN** a group is marked local-only while a document of it is being enhanced on a route that is not approved for it
 - **THEN** the enhancement stops and stores nothing
 
+#### Scenario: Two machines
+- **WHEN** the model server runs on another machine behind the documented encrypted and authenticated proxy, directly or through a router
+- **THEN** the check passes and a page can be enhanced
+
+#### Scenario: Plain text to another machine
+- **WHEN** the endpoint or the second hop behind a router is another machine without encryption or without a key
+- **THEN** the route is refused with a reason and no page is sent
+
 #### Scenario: Endpoint misbehaves
 - **WHEN** the endpoint redirects, answers for another model, reports a fallback, or its address changes
 - **THEN** the request fails, no other address is contacted and no content appears in a log or a stored error
