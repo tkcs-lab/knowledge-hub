@@ -4,12 +4,18 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- Migration 0032 stores recognitions, assessments and the checks each content type and pipeline must pass (`kh.recognitions`, `kh.assessments`, `kh.required_checks`), and adds the processing and enhancement columns of a policy with defaults that change nothing (plan 163).
+
 ### Changed
 
 - The converter image uses Docling 2.159.2 (docling-parse 7.29.1, docling-ibm-models 4.0.6, transformers 5.27.1). Every model is pinned by commit and file hash in `convert/models.json` and fetched by `convert/fetch_models.py` at build, which fails on any difference; the Python packages are installed with hashes. Documents are offered for reprocessing; nothing starts by itself (plan 163).
+- Readers see only a rendition that is or was a document's active text; a result that was never published no longer appears in its history (plan 163).
 
 ### Fixed
 
+- The text of an earlier revision of a converted document is shown again after a newer original was published, from the rendition that was active for it (plan 163).
 - `kh daily` no longer fails with a not-null violation on `stale` when a published document has no review date; such a document is never stale (plan 163).
 
 ## [0.13.1] - 2026-12-29
