@@ -2,8 +2,9 @@
 
 A preset is a profile that ships with the image. It uses Docling's own option names and presets
 (``preset: layout_egret_large``), never a Knowledge Hub field. ``legacy-v1`` is a marker only: it
-selects today's converter path and accepts no options. The reference profiles of the KH16 experiments
-are another phase and are not here.
+selects today's converter path and accepts no options. The two reference profiles of the KH16
+experiments (``reference.py``) are built-in names too, reserved like the presets; no preset extends them
+and no default selects them.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from . import reference
 from .catalog import DOCX, IMAGES, PPTX, XLSX
 
 PDF = "application/pdf"
@@ -21,7 +23,7 @@ NATIVE_STANDARD = "native-standard"
 NATIVE_QUALITY = "native-quality"
 GRANITE_FULL = "granite-full"
 
-NAMES = (LEGACY, NATIVE_STANDARD, NATIVE_QUALITY, GRANITE_FULL)
+NAMES = (LEGACY, NATIVE_STANDARD, NATIVE_QUALITY, GRANITE_FULL, *reference.NAMES)
 
 _PAGED = (PDF, *IMAGES)
 _SIMPLE = (DOCX, PPTX, XLSX, HTML)
@@ -95,6 +97,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "recognition": _recognition({"pipeline": "vlm", "options": _GRANITE_OPTIONS}, simple=False),
         "derivation": {"extends": NATIVE_QUALITY},
     },
+    **reference.profiles(),
 }
 
 
