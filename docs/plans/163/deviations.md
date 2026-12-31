@@ -90,7 +90,11 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p15-stage-tables
 
-- pending
+- scope: tests/integration/test_migration_0019.py edited outside touches: it tested the old kh_app rendition rule that 3.3 replaces; now makes each test rendition active first. Accepted.
+- worker: kh.required_checks rows chosen by the phase: pipelines standard/vlm for PDF and pictures, simple for DOCX/PPTX/XLSX/HTML; table_text_coverage, table_alignment, text_agreement PDF only; control_state PDF and pictures; cross_recognition vlm only; derived checks everywhere. p22 must use the same list.
+- worker: Choices 3.3 does not settle: kh.assessments has no document_id; its chunk hash is read from renditions.artifacts->chunks->sha256; a rendition whose recognition is of another document or original is refused (23514); no caller can set first_active_at; frozen recognition or assessment raises P0K14.
+- conflict: CHANGELOG.md Unreleased conflicted with p1's Changed entry; both kept.
+- worker: docs/architecture/design.md still describes the old kh_app rendition rule and does not list the new tables; left to the docs phase.
 
 ## p15b-build-tables
 
