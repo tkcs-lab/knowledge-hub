@@ -671,7 +671,7 @@ def test_the_upgrade_fills_first_active_at_for_old_rows(migrated_db):
             (published, z_active, doc),
         )
         conn.commit()
-    assert migrate(dsn) == ["0032_processing_stages.sql"]
+    assert migrate(dsn, stop_after="0032_processing_stages.sql") == ["0032_processing_stages.sql"]
     with psycopg.connect(migrated_db.admin_dsn(UPGRADE_DB)) as conn:
         marked = {
             str(r[0]) for r in conn.execute("SELECT id FROM kh.renditions WHERE first_active_at IS NOT NULL")
