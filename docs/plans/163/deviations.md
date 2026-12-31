@@ -213,7 +213,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p31-gate-distribution
 
-- pending
+- worker: Extra key converter.enhancement.router_provider (required with a router); hub additions rendered as compose.enhancement.yaml added by khctl only when present; KH_DOCVLM_UPSTREAM_CA_FILE is mounted for p32; enhancement groups need not be local_only in kh.yaml.
+- scope: Edited tests/unit/test_khctl.py outside touches (generated secret count 15 to 17).
 
 ## p32-enhancement-check
 
