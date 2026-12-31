@@ -143,7 +143,11 @@ def test_every_pin_has_a_hash(name):
     assert entries
     for entry in entries:
         assert HASH.search(entry), f"{name}: no hash for {entry.split()[0]}"
-    assert (ROOT / "Dockerfile.convert").read_text(encoding="utf-8").count("--require-hashes") == 2
+    docker = (ROOT / "Dockerfile.convert").read_text(encoding="utf-8")
+    installs = [
+        ln for ln in docker.splitlines() if "pip install" in ln or ln.strip().startswith("&& PIP_CONFIG")
+    ]
+    assert len(installs) == 2 and all("--require-hashes" in ln for ln in installs)
 
 
 def test_every_kh_convert_import_is_mapped_and_pinned(pypi_pins, torch_pins):
