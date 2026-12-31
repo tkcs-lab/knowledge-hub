@@ -4,6 +4,10 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Added
+
+- The hub side of the stage contract v2: strict answer models, a stage client with caps, lease renewal and fixed error codes, and the configuration fingerprints and result identities of the staged pipeline (plan 163).
+
 ### Fixed
 
 - `kh daily` no longer fails with a not-null violation on `stale` when a published document has no review date; such a document is never stale (plan 163).

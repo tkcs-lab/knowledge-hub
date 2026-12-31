@@ -1,0 +1,244 @@
+"""A fake converter for the stage contract v2 (plan 163, 3.5), used through ``httpx.ASGITransport``.
+
+Outcomes are scripted per route with ``script(route, *outcomes)``; each request takes the next one and
+the last scripted outcome is not repeated (an empty queue answers ``success``). Outcomes: ``success``,
+``partial``, ``other`` (another valid answer to the same request), ``busy`` (429), ``gone`` (410),
+``wrong_hash`` (a manifest claim that does not match the bytes) and ``oversize`` (a body above any cap).
+Routes: ``info``, ``ready``, ``catalog``, ``resolve``, ``recognize``, ``derive``, ``evidence``, ``lease``,
+``cancel``. ``counts`` holds a counter per route, the lease route too. ``terminated`` is the answer of the
+cancel route. ``configuration_hash`` is what ``/v2/ready`` reports. ``v2=False`` is a converter without v2:
+every v2 route answers 404.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+from collections import Counter, deque
+from pathlib import Path
+from typing import Any
+
+import httpx
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from knowledge_hub.processing import fingerprints
+from knowledge_hub.processing.frames import FrameLimits, Part, decode, encode, gunzip
+from knowledge_hub.processing.stage_client import StageClient, StageLimits
+
+TOKEN = "s" * 40
+CONFIGURATION_HASH = "c" * 64
+OUTCOMES = ("success", "partial", "other", "busy", "gone", "wrong_hash", "oversize")
+_BIG = 1 << 28
+
+INFO = {
+    "contract": 2,
+    "stages": ["recognize", "derive", "evidence"],
+    "formats": ["application/pdf"],
+    "versions": {"docling": "2.159.2", "docling_core": "2.110.0"},
+    "models": [{"id": "layout", "revision": "r1"}],
+    "catalog_hash": "a" * 64,
+    "limits": {"original_bytes": 268435456},
+}
+
+
+def tokens(text: str) -> int:
+    return len(text.split())
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def native_document(original: bytes, variant: str = "a") -> dict[str, Any]:
+    return {"schema": "fake-docling", "origin": _sha(original)[:16], "variant": variant, "score": 0.5}
+
+
+def chunk(text: str, page: int = 1) -> dict[str, Any]:
+    return {
+        "text": text,
+        "embed_text": f"Report\n{text}",
+        "headings": ["Report"],
+        "page_from": page,
+        "page_to": page,
+        "table": None,
+        "boxes": [[page, 72.0, 700.0, 520.0, 680.0]],
+        "tokens": tokens(f"Report\n{text}"),
+    }
+
+
+class FakeStages:
+    def __init__(self, *, v2: bool = True, configuration_hash: str = CONFIGURATION_HASH) -> None:
+        self.v2 = v2
+        self.configuration_hash = configuration_hash
+        self.terminated = True
+        self.oversize_bytes = 2 * 1024 * 1024
+        self.counts: Counter[str] = Counter()
+        self.jobs: list[str] = []
+        self.requests: list[dict[str, Any]] = []
+        self._script: dict[str, deque[str]] = {}
+        self.app = Starlette(
+            routes=[
+                Route("/v2/info", self._get("info", self._info), methods=["GET"]),
+                Route("/v2/ready", self._get("ready", self._ready), methods=["GET"]),
+                Route("/v2/catalog", self._get("catalog", self._catalog), methods=["GET"]),
+                Route("/v2/resolve", self._post("resolve", self._resolve), methods=["POST"]),
+                Route("/v2/recognize", self._post("recognize", self._recognize), methods=["POST"]),
+                Route("/v2/derive", self._post("derive", self._derive), methods=["POST"]),
+                Route("/v2/evidence", self._post("evidence", self._evidence), methods=["POST"]),
+                Route("/v2/jobs/{job}/lease", self._lease, methods=["POST"]),
+                Route("/v2/jobs/{job}", self._cancel, methods=["DELETE"]),
+            ]
+        )
+
+    # -- test side ---------------------------------------------------------------------------------
+
+    def script(self, route: str, *outcomes: str) -> None:
+        for outcome in outcomes:
+            assert outcome in OUTCOMES, outcome
+        self._script.setdefault(route, deque()).extend(outcomes)
+
+    def client(self, tmp_path: Path, **kw: Any) -> StageClient:
+        token_file = tmp_path / "stage.token"
+        token_file.write_text(TOKEN + "\n")
+        limits = kw.pop("limits", None) or StageLimits()
+        transport = httpx.ASGITransport(app=self.app)
+        return StageClient("http://stages.test", token_file, limits=limits, transport=transport, **kw)
+
+    # -- plumbing ----------------------------------------------------------------------------------
+
+    def _next(self, route: str) -> str:
+        queue = self._script.get(route)
+        return queue.popleft() if queue else "success"
+
+    def _guard(self, request: Request, route: str) -> tuple[Response | None, str]:
+        self.counts[route] += 1
+        if not self.v2:
+            return JSONResponse({"code": "not_found"}, status_code=404), "success"
+        if request.headers.get("authorization") != f"Bearer {TOKEN}":
+            return JSONResponse({"code": "unauthorized"}, status_code=401), "success"
+        outcome = self._next(route)
+        if outcome == "busy":
+            return JSONResponse({"code": "stage_unavailable"}, status_code=429), outcome
+        if outcome == "gone":
+            return JSONResponse({"code": "job_gone"}, status_code=410), outcome
+        if outcome == "oversize":
+            return Response(b"\0" * self.oversize_bytes, media_type="application/octet-stream"), outcome
+        return None, outcome
+
+    def _get(self, route: str, make):
+        async def handler(request: Request) -> Response:
+            early, outcome = self._guard(request, route)
+            return early or make(outcome)
+
+        return handler
+
+    def _post(self, route: str, make):
+        async def handler(request: Request) -> Response:
+            early, outcome = self._guard(request, route)
+            if early:
+                return early
+            return await make(request, outcome)
+
+        return handler
+
+    # -- plain routes ------------------------------------------------------------------------------
+
+    def _info(self, outcome: str) -> Response:
+        return JSONResponse(INFO)
+
+    def _ready(self, outcome: str) -> Response:
+        return JSONResponse({"ready": True, "configuration_hash": self.configuration_hash})
+
+    def _catalog(self, outcome: str) -> Response:
+        return JSONResponse({"formats": {"application/pdf": {}}})
+
+    async def _resolve(self, request: Request, outcome: str) -> Response:
+        profile = json.loads(await request.body())
+        self.requests.append({"route": "resolve", "profile": profile})
+        if profile.get("bad"):
+            problem = {"path": "bad", "code": "profile_invalid", "message": "unknown key"}
+            return JSONResponse({"ok": False, "errors": [problem]})
+        return JSONResponse({"ok": True, "effective": profile, "sends_pages": False})
+
+    # -- framed routes -----------------------------------------------------------------------------
+
+    async def _framed(self, request: Request, route: str, names: set[str]) -> tuple[dict, dict[str, bytes]]:
+        limits = FrameLimits(1 << 20, 5, _BIG, _BIG)
+        manifest, parts = decode(await request.body(), limits, frozenset(names))
+        job = request.headers.get("x-kh-job")
+        assert job == manifest["job_id"]
+        self.jobs.append(job)
+        sizes = {k: len(v) for k, v in parts.items()}
+        self.requests.append({"route": route, "manifest": manifest, "parts": sizes})
+        return manifest, parts
+
+    def _reply(self, manifest: dict, parts: list[Part]) -> Response:
+        return Response(encode(manifest, parts), media_type="application/octet-stream")
+
+    async def _recognize(self, request: Request, outcome: str) -> Response:
+        _, parts = await self._framed(request, "recognize", {"original"})
+        original = parts["original"]
+        document = native_document(original, "b" if outcome == "other" else "a")
+        raw = fingerprints.canonical(document)
+        digest = _sha(raw)
+        pages = [{"page": 1, "outcome": "ok"}, {"page": 2, "outcome": "ok"}]
+        state = "succeeded"
+        if outcome == "partial":
+            state, pages[1] = "partial", {"page": 2, "outcome": "model_error", "code": "corrupt"}
+        if outcome == "wrong_hash":
+            digest = "0" * 64
+        manifest = {
+            "state": state,
+            "pages": pages,
+            "diagnostics": [],
+            "versions": INFO["versions"],
+            "model_requests_sent": 2,
+            "model_requests_answered": 2 if state == "succeeded" else 1,
+            "native_sha256": digest,
+        }
+        return self._reply(manifest, [Part("native", gzip.compress(raw))])
+
+    async def _derive(self, request: Request, outcome: str) -> Response:
+        manifest_in, parts = await self._framed(request, "derive", {"native"})
+        native = json.loads(gunzip(parts["native"], _BIG))
+        word = "second" if outcome == "other" else "first"
+        origin = native.get("origin", "none")
+        chunks = [chunk(f"{word} paragraph of {origin}"), chunk(f"{word} table of {origin}", 2)]
+        markdown = f"# Report\n\n{chunks[0]['text']}\n\n{chunks[1]['text']}\n".encode()
+        chunks_raw = fingerprints.canonical(chunks)
+        manifest = {
+            "markdown_sha256": _sha(b"x") if outcome == "wrong_hash" else _sha(markdown),
+            "chunks_sha256": _sha(chunks_raw),
+            "chunk_count": len(chunks),
+            "tokenizer": "fake-tokenizer",
+            "token_budget": manifest_in["token_budget"],
+        }
+        return self._reply(manifest, [Part("markdown", markdown), Part("chunks", gzip.compress(chunks_raw))])
+
+    async def _evidence(self, request: Request, outcome: str) -> Response:
+        await self._framed(request, "evidence", {"original", "markdown", "chunks", "native0", "native1"})
+        status = "fail" if outcome == "partial" else "pass"
+        items = [{"reason": "cell_mismatch", "page": 2, "box": [1.0, 2.0, 3.0, 4.0], "numbers": [0.5]}]
+        found = items if status == "fail" else []
+        measurement = {"check": "tables", "version": 1, "status": status, "items": found}
+        return self._reply({"measurements": [measurement]}, [])
+
+    # -- job routes --------------------------------------------------------------------------------
+
+    async def _lease(self, request: Request) -> Response:
+        early, _ = self._guard(request, "lease")
+        if early:
+            return early
+        if request.path_params["job"] not in self.jobs:
+            return JSONResponse({"code": "unknown_job"}, status_code=404)
+        return JSONResponse({"ok": True})
+
+    async def _cancel(self, request: Request) -> Response:
+        early, _ = self._guard(request, "cancel")
+        if early:
+            return early
+        return JSONResponse({"terminated": self.terminated})
