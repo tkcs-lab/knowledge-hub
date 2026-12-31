@@ -148,7 +148,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p21-hub-stages
 
-- pending
+- worker: Wire shape of POST /v2/resolve chosen by this phase: body {profile: name, content_type, profiles: administrator profiles}; the answer carries recognition_input and derived_input (with token_budget, default 512). The hub hashes these itself (fingerprints.recognition/derived do not fit). Job payload keys recognition_id and new_attempt. validate_profiles runs in the processing lane.
+- worker: Open: kh reprocess --retry-failed still uses the v1 configuration hash; kh.profile_state has no enhancement_disabled problem and every row is converter native.
+- gate: The converter does not serve /v2/info, /v2/catalog or /v2/resolve yet and no phase brief wires them; without them every non-legacy profile fails with converter_too_old. Added to the brief of p14-converter-selftest.
+- scope: Edited tests/support/fake_stages.py outside touches.
 
 ## p22-assessment
 
