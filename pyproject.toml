@@ -23,7 +23,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-asyncio", "ruff==0.17.5"]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "ruff==0.17.5",
+    "docling-slim[convert-core,feat-chunking,format-pdf,format-docx,format-pptx,format-xlsx,format-html]==2.159.2",
+]
 
 [project.scripts]
 kh = "knowledge_hub.cli:main"

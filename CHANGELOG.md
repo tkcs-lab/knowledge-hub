@@ -4,6 +4,10 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Changed
+
+- The converter image uses Docling 2.159.2 (docling-parse 7.29.1, docling-ibm-models 4.0.6, transformers 5.27.1). Every model is pinned by commit and file hash in `convert/models.json` and fetched by `convert/fetch_models.py` at build, which fails on any difference; the Python packages are installed with hashes. Documents are offered for reprocessing; nothing starts by itself (plan 163).
+
 ## [0.13.1] - 2026-12-29
 
 ### Added

@@ -47,6 +47,13 @@ def test_components_file():
     assert versions.CONVERT_PLATFORMS == conv["platforms"]
 
 
+def test_converter_inputs_name_the_model_manifest_and_its_fetcher():
+    conv = json.loads((REPO / "src/knowledge_hub/distribution/components.json").read_text())["converter"]
+    assert {"convert/models.json", "convert/fetch_models.py"} <= set(conv["inputs"])
+    assert conv["docling"] == "2.159.2"
+    assert conv["build_epoch"] == 2
+
+
 def test_docling_equals_the_requirements_pin():
     pin = re.search(r"^docling-slim==(\S+)", (REPO / "convert/requirements.txt").read_text(), re.M)
     assert pin is not None
