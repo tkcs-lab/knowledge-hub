@@ -375,6 +375,7 @@ def test_local_public_url_rules():
 def pd(body):
     return f"converter: {{enabled: true, picture_description: {body}}}\n"
 
+
 ON = "{enabled: true, url: 'http://gw.lan/v1/chat/completions', model: m, groups: [eng]}"
 
 
@@ -599,3 +600,143 @@ def test_local_hub_needs_one_interface():
 def test_local_hub_messages_name_local_hub_never_local():
     lines = err(local(f"{GOOD_LOCAL}, port: 8080, bind_address: 0.0.0.0", LOCAL_HUB))
     assert lines and all("local." not in line for line in lines)
+
+
+# --- converter.enhancement (plan 163, 3.10) ---------------------------------------------------------
+
+EP = "https://model.example.internal:8443/v1/chat/completions"
+UP = "{endpoint: 'https://proxy.example.internal:8443/v1/chat/completions', ca_file: /etc/kh-ca/up.pem}"
+BASE = f"enabled: true, endpoint: '{EP}', model: placeholder-model, ca_file: /etc/kh-ca/ca.pem"
+
+
+def enh(body: str, converter: str = "enabled: true") -> str:
+    return f"version: 1\nconverter: {{{converter}, enhancement: {{{body}}}}}\n"
+
+
+def test_enhancement_defaults_off_and_names_no_model():
+    cfg = load_deployment("version: 1\n").converter.enhancement
+    assert cfg.enabled is False and cfg.model is None and cfg.endpoint is None
+    assert (cfg.router, cfg.confidential, cfg.same_host, cfg.groups) == ("none", False, False, [])
+    assert (cfg.timeout_seconds, cfg.max_image_bytes) == (180, 16 * 1024 * 1024)
+
+
+def test_enhancement_complete_block_loads():
+    cfg = load_deployment(enh(BASE)).converter.enhancement
+    assert cfg.enabled and cfg.model == "placeholder-model" and cfg.endpoint == EP
+    router = enh(BASE + f", router: bifrost, router_provider: p1, upstream: {UP}")
+    assert load_deployment(router).converter.enhancement.upstream.ca_file == "/etc/kh-ca/up.pem"
+    local = "enabled: true, endpoint: 'http://host.docker.internal:8000/v1/chat/completions', model: m"
+    local += ", same_host: true"
+    assert load_deployment(enh(local)).converter.enhancement.same_host
+
+
+@pytest.mark.parametrize(
+    ("body", "key"),
+    [
+        ("enabled: true, model: m", "converter.enhancement.endpoint is required"),
+        (f"enabled: true, endpoint: '{EP}', ca_file: /etc/ca.pem", "converter.enhancement.model is required"),
+        (
+            f"enabled: true, endpoint: '{EP}', model: m",
+            "converter.enhancement.ca_file is required with an https",
+        ),
+        (BASE + ", router: bifrost, router_provider: p", "converter.enhancement.upstream is required with"),
+        (
+            BASE + f", router: bifrost, upstream: {UP}",
+            "converter.enhancement.router_provider is required with",
+        ),
+        (BASE + ", router_provider: p", "converter.enhancement.router_provider is only valid with"),
+        (BASE + ", router_local_only: true", "converter.enhancement.router_local_only is only valid with"),
+        (BASE + f", upstream: {UP}", "converter.enhancement.upstream is only valid with"),
+        (BASE + ", ca_file: relative.pem", "converter.enhancement.ca_file must be an absolute path"),
+        (
+            BASE + ", confidential: true",
+            "converter.enhancement.confidential needs converter.enhancement.endpoint listed",
+        ),
+        (
+            BASE + f", confidential: true, confidential_endpoints: ['{EP}']",
+            "converter.enhancement.groups needs at least one",
+        ),
+        (
+            BASE + f", confidential_endpoints: ['{EP}']",
+            "converter.enhancement.confidential_endpoints is only valid with",
+        ),
+        (BASE + ", groups: [a]", "converter.enhancement.groups is only valid with"),
+        (BASE + ", same_host: true", "converter.enhancement.same_host needs an endpoint on one of"),
+        (BASE + ", timeout_seconds: 0", "converter.enhancement.timeout_seconds"),
+        (BASE + ", max_image_bytes: 10", "converter.enhancement.max_image_bytes"),
+        (BASE + ", unknown_key: 1", "converter.enhancement.unknown_key"),
+    ],
+)
+def test_enhancement_incomplete_combination_is_refused_with_its_key(body, key):
+    assert any(key in line for line in err(enh(body))), key
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://8.8.8.8/v1/chat/completions",  # public address
+        "http://10.0.0.5:8000/v1/chat/completions",  # plain text to another machine
+        "http://localhost:8000/v1/chat/completions",  # not one of the three host names
+        "https://m.internal/v1/models",  # not the chat completions path
+        "https://user:pw@m.internal/v1/chat/completions",
+        "https://m.internal/v1/chat/completions?x=1",
+    ],
+)
+def test_enhancement_public_and_plain_text_endpoints_are_refused(endpoint):
+    body = f"enabled: true, endpoint: '{endpoint}', model: m, ca_file: /etc/ca.pem, same_host: true"
+    assert any(line.startswith("deployment.yaml: converter.enhancement.endpoint") for line in err(enh(body)))
+
+
+def test_enhancement_plain_text_needs_same_host_even_for_the_three_names():
+    body = "enabled: true, endpoint: 'http://127.0.0.1:8000/v1/chat/completions', model: m"
+    assert any("same_host_required" in line for line in err(enh(body)))
+    assert load_deployment(enh(body + ", same_host: true"))
+
+
+def test_enhancement_upstream_must_be_https_and_private():
+    for endpoint in ("http://proxy.internal/v1/chat/completions", "https://8.8.8.8/v1/chat/completions"):
+        up = f"{{endpoint: '{endpoint}', ca_file: /etc/up.pem}}"
+        lines = err(enh(BASE + f", router: bifrost, router_provider: p, upstream: {up}"))
+        assert any("converter.enhancement.upstream.endpoint" in line for line in lines), endpoint
+
+
+def test_enhancement_confidential_needs_every_condition():
+    ok = BASE + f", confidential: true, confidential_endpoints: ['{EP}'], groups: [secret]"
+    assert load_deployment(enh(ok)).converter.enhancement.confidential
+    router = ok + f", router: bifrost, router_provider: p, upstream: {UP}"
+    assert any("router_local_only must be true" in line for line in err(enh(router)))
+    assert load_deployment(enh(router + ", router_local_only: true"))
+    plain = "enabled: true, endpoint: 'http://127.0.0.1:8000/v1/chat/completions', model: m"
+    plain += ", confidential: true, groups: [secret]"
+    plain += ", confidential_endpoints: ['http://127.0.0.1:8000/v1/chat/completions']"
+    assert any("same_host_required" in line for line in err(enh(plain)))
+    assert load_deployment(enh(plain + ", same_host: true"))
+
+
+def test_enhancement_switched_off_block_carries_no_setting():
+    assert load_deployment(enh("enabled: false"))
+    lines = err(enh("enabled: false, model: m, groups: [a]"))
+    assert (
+        "deployment.yaml: converter.enhancement.model is only valid with converter.enhancement.enabled"
+        in lines
+    )
+    assert (
+        "deployment.yaml: converter.enhancement.groups is only valid with converter.enhancement.enabled"
+        in lines
+    )
+
+
+def test_enhancement_needs_a_converter_and_reserves_its_aliases():
+    lines = err(enh(BASE, converter="enabled: false"))
+    assert (
+        "deployment.yaml: converter.enhancement.enabled needs converter.enabled or converter.image" in lines
+    )
+    assert load_deployment(enh(BASE, converter="image: 'kh-convert:1.0.0'"))
+    for alias in (
+        "kh-convert-enhance",
+        "kh-docvlm-gate",
+        "kh-private-convert-enhance",
+        "kh-private-docvlm-gate",
+    ):
+        text = f"version: 1\nhub: {{networks: [{{name: shared, aliases: [{alias}]}}]}}\n"
+        assert any(f"{alias} is reserved" in line for line in err(text)), alias

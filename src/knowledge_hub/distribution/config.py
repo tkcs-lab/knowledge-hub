@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from knowledge_hub.distribution import versions
+from knowledge_hub.docvlm_gate import settings as docvlm
 from knowledge_hub.settings import check_public_url
 from knowledge_hub.vlm_gate.settings import DEFAULT_PROMPT
 
@@ -66,6 +67,10 @@ RESERVED_ALIASES = (
     "kh-private-convert",
     "kh-vlm-gate",
     "kh-private-vlm-gate",
+    "kh-convert-enhance",
+    "kh-private-convert-enhance",
+    "kh-docvlm-gate",
+    "kh-private-docvlm-gate",
 )
 
 
@@ -313,11 +318,139 @@ class PictureDescriptionConfig(BaseModel):
         return self
 
 
+def _abs_path(value: str | None) -> bool:
+    return value is None or (value.startswith("/") and ".." not in value.split("/") and len(value) > 1)
+
+
+class UpstreamConfig(BaseModel):
+    """``converter.enhancement.upstream``: the second hop behind a router (plan 163, 3.10)."""
+
+    model_config = _strict()
+    endpoint: str = Field(min_length=1)
+    ca_file: str = Field(min_length=1)
+
+
+def _enhancement_endpoint_error(url: str, path: str, same_host: bool) -> str | None:
+    """Why the gate would refuse ``url``, as ``<path>: <reason>``; None when it would take it."""
+    try:
+        docvlm._check_endpoint(url, same_host)
+    except docvlm.SettingsError as exc:
+        return f"{path} is refused ({exc.code})"
+    return None
+
+
+class EnhancementConfig(BaseModel):
+    """``converter.enhancement`` (plan 163, 3.10): full-page recognition by a model, through its own gate.
+
+    Off by default. Nothing here has a default address or model name; every combination that is incomplete
+    or reaches a public address is refused with its key.
+    """
+
+    model_config = _strict()
+    enabled: bool = False
+    endpoint: str | None = Field(None, min_length=1)
+    model: str | None = Field(None, min_length=1)
+    router: Literal["none", "bifrost"] = "none"
+    router_provider: str | None = Field(None, min_length=1)
+    router_local_only: bool = False
+    upstream: UpstreamConfig | None = None
+    confidential: bool = False
+    confidential_endpoints: list[str] = []
+    same_host: bool = False
+    ca_file: str | None = Field(None, min_length=1)
+    groups: list[_GROUP] = []
+    max_image_bytes: int = Field(16 * 1024 * 1024, ge=1024, le=64 * 1024 * 1024)
+    timeout_seconds: int = Field(180, ge=1, le=1800)
+
+    @model_validator(mode="after")
+    def _rules(self) -> EnhancementConfig:
+        p = "converter.enhancement"
+        errors: list[str] = []
+        if not self.enabled:
+            # a switched-off block carries no setting that could be mistaken for a working route
+            used = [
+                k
+                for k in ("endpoint", "model", "router_provider", "upstream", "ca_file")
+                if getattr(self, k) is not None
+            ]
+            used += [k for k in ("confidential", "same_host", "router_local_only") if getattr(self, k)]
+            used += [k for k in ("confidential_endpoints", "groups") if getattr(self, k)]
+            if self.router != "none":
+                used.append("router")
+            errors += [f"{p}.{k} is only valid with {p}.enabled" for k in used]
+            if errors:
+                raise ValueError("\n".join(errors))
+            return self
+        if not self.endpoint:
+            errors.append(f"{p}.endpoint is required when {p}.enabled is true")
+        if not self.model:
+            errors.append(f"{p}.model is required when {p}.enabled is true")
+        if self.endpoint:
+            reason = _enhancement_endpoint_error(self.endpoint, f"{p}.endpoint", self.same_host)
+            if reason:
+                errors.append(reason)
+        https = bool(self.endpoint) and urlsplit(self.endpoint).scheme == "https"
+        if https and not self.ca_file:
+            errors.append(f"{p}.ca_file is required with an https {p}.endpoint")
+        if self.ca_file and not https:
+            errors.append(f"{p}.ca_file is only valid with an https {p}.endpoint")
+        if not _abs_path(self.ca_file):
+            errors.append(f"{p}.ca_file must be an absolute path")
+        if self.router == "none":
+            for key in ("router_provider", "upstream"):
+                if getattr(self, key) is not None:
+                    errors.append(f"{p}.{key} is only valid with {p}.router bifrost")
+            if self.router_local_only:
+                errors.append(f"{p}.router_local_only is only valid with {p}.router bifrost")
+        else:
+            if not self.router_provider:
+                errors.append(f"{p}.router_provider is required with {p}.router bifrost")
+            if self.upstream is None:
+                errors.append(f"{p}.upstream is required with {p}.router bifrost")
+        if self.upstream is not None:
+            up = self.upstream
+            if urlsplit(up.endpoint).scheme != "https":
+                errors.append(f"{p}.upstream.endpoint must be an https URL")
+            else:
+                reason = _enhancement_endpoint_error(up.endpoint, f"{p}.upstream.endpoint", False)
+                if reason:
+                    errors.append(reason)
+            if not _abs_path(up.ca_file):
+                errors.append(f"{p}.upstream.ca_file must be an absolute path")
+        for i, entry in enumerate(self.confidential_endpoints):
+            if _enhancement_endpoint_error(entry, f"{p}.confidential_endpoints[{i}]", self.same_host):
+                errors.append(f"{p}.confidential_endpoints[{i}] must be an address the gate accepts")
+        if self.confidential:
+            if self.endpoint and self.endpoint not in self.confidential_endpoints:
+                errors.append(f"{p}.confidential needs {p}.endpoint listed in {p}.confidential_endpoints")
+            if not self.groups:
+                errors.append(f"{p}.groups needs at least one group when {p}.confidential is true")
+            if not (https or self.same_host):
+                errors.append(f"{p}.confidential needs an https endpoint with {p}.ca_file or {p}.same_host")
+            if self.router != "none" and not self.router_local_only:
+                errors.append(f"{p}.router_local_only must be true for {p}.confidential with a router")
+        else:
+            if self.confidential_endpoints:
+                errors.append(f"{p}.confidential_endpoints is only valid with {p}.confidential")
+            if self.groups:
+                errors.append(f"{p}.groups is only valid with {p}.confidential")
+        if self.same_host and self.endpoint:
+            host = urlsplit(self.endpoint).hostname or ""
+            if host not in docvlm.SAME_HOST_NAMES:
+                errors.append(
+                    f"{p}.same_host needs an endpoint on one of: " + ", ".join(sorted(docvlm.SAME_HOST_NAMES))
+                )
+        if errors:
+            raise ValueError("\n".join(errors))
+        return self
+
+
 class ConverterConfig(BaseModel):
     model_config = _strict()
     enabled: bool = False
     image: str | None = None
     picture_description: PictureDescriptionConfig = PictureDescriptionConfig()
+    enhancement: EnhancementConfig = EnhancementConfig()
 
     @model_validator(mode="after")
     def _exclusive(self) -> ConverterConfig:
@@ -326,6 +459,8 @@ class ConverterConfig(BaseModel):
             errors.append("converter.enabled and converter.image are mutually exclusive")
         if self.picture_description.enabled and not (self.enabled or self.image):
             errors.append("converter.picture_description.enabled needs converter.enabled or converter.image")
+        if self.enhancement.enabled and not (self.enabled or self.image):
+            errors.append("converter.enhancement.enabled needs converter.enabled or converter.image")
         if errors:
             raise ValueError("\n".join(errors))
         return self
