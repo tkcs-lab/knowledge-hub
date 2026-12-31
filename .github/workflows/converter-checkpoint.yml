@@ -40,6 +40,11 @@ jobs:
           set -euo pipefail
           docker buildx build --load -f Dockerfile.convert -t kh-convert:checkpoint .
 
+      - name: Image size
+        run: |
+          set -euo pipefail
+          echo "image_bytes: $(docker image inspect --format '{{.Size}}' kh-convert:checkpoint)"
+
       - name: Self-test, no network
         run: |
           set -euo pipefail
