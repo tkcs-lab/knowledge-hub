@@ -1,4 +1,9 @@
-"""The ``process_revision`` job: convert the original of a processed revision into a rendition (plan 3.7)."""
+"""The ``process_revision`` job: convert the original of a processed revision into a rendition (plan 3.7).
+
+Plan 163, 3.7: the index of a passed or degraded rendition is built before ``kh.rendition_ready`` decides, so
+a publication or activation switches text and index in one transaction. A pending revision of the published
+original (a metadata-only revision) reuses the active rendition without a conversion.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +17,9 @@ import time
 from dataclasses import asdict
 from typing import Any
 
+from knowledge_hub.embed.ollama import EmbeddingUnavailable
 from knowledge_hub.metrics import METRICS
+from knowledge_hub.processing import builds
 from knowledge_hub.processing.artifacts import artifact_key, write_artifact
 from knowledge_hub.processing.client import ConverterBadEncoding, ConverterRejected, ConverterTimeout
 from knowledge_hub.processing.config import config_hash, effective_info
@@ -29,6 +36,18 @@ SELECT r.document_id, r.blob_key, r.sha256, r.content_type, r.state, d.state,
        coalesce((SELECT g.local_only FROM kh.groups g WHERE g.name = d.audience), false)
   FROM kh.document_revisions r JOIN kh.documents d ON d.id = r.document_id
  WHERE r.id = %s
+"""
+
+# A pending revision of the published original: the document's active rendition of that original, when it
+# is usable. Such a revision changes only metadata and never converts (3.7).
+_METADATA_ONLY = """
+SELECT a.id
+  FROM kh.document_revisions r
+  JOIN kh.documents d ON d.id = r.document_id
+  JOIN kh.document_revisions p ON p.id = d.published_revision
+  JOIN kh.renditions a ON a.id = d.active_rendition
+ WHERE r.id = %s AND r.state = 'pending' AND p.sha256 = r.sha256 AND a.sha256 = r.sha256
+   AND a.state IN ('passed', 'degraded')
 """
 
 _CLAIM_RENDITION = """
@@ -127,8 +146,25 @@ def _dump(value: Any) -> str:
 
 
 async def _ready(pool: Any, rendition_id: Any) -> None:
-    async with pool.connection() as conn, conn.transaction():
-        await conn.execute("SELECT kh.rendition_ready(%s)", (rendition_id,))
+    await builds.rendition_ready(pool, str(rendition_id))
+
+
+async def _index_and_ready(pool: Any, blobs: Any, embedder: Any, doc_id: Any, rendition_id: Any) -> None:
+    """Build the index of a passed or degraded rendition, then let ``kh.rendition_ready`` decide.
+
+    During an embedding outage the build is left to a ``build_index`` job, which retries without limit;
+    ``kh.rendition_ready`` then publishes nothing and keeps the published text and its index.
+    """
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT state FROM kh.renditions WHERE id = %s", (rendition_id,))
+        row = await cur.fetchone()
+    if embedder is not None and row is not None and row[0] in ("passed", "degraded"):
+        try:
+            await builds.build(pool, blobs, embedder, document_id=str(doc_id), rendition_id=str(rendition_id))
+        except EmbeddingUnavailable as exc:
+            log.warning("rendition %s: no embedding, the index is built later: %s", rendition_id, exc)
+            await builds.queue_build(pool, str(doc_id), str(rendition_id))
+    await _ready(pool, rendition_id)
 
 
 async def _drop_failed_retry(pool: Any, rendition_id: Any, base_hash: str) -> None:
@@ -204,10 +240,15 @@ async def process_revision(
     payload: Any,
     *,
     job_id: int | None = None,
+    embedder: Any = None,
     describe_groups: frozenset[str] = frozenset(),
     local_groups: frozenset[str] = frozenset(),
 ) -> None:
-    """Convert one revision. ``local_groups`` are the groups ``kh.yaml`` marks local-only."""
+    """Convert one revision. ``local_groups`` are the groups ``kh.yaml`` marks local-only.
+
+    With an ``embedder`` the index of a passed or degraded result is built before it may publish; without
+    one ``kh.rendition_ready`` queues a ``build_index`` job.
+    """
     rev_id = payload.get("revision_id") if isinstance(payload, dict) else None
     if not isinstance(rev_id, str):
         raise ValueError("process_revision job without a revision_id")
@@ -221,6 +262,14 @@ async def process_revision(
         return
     if blobs is None:
         raise RuntimeError("no blob store configured")
+    if rev_state == "pending":
+        async with pool.connection() as conn:
+            cur = await conn.execute(_METADATA_ONLY, (rev_id,))
+            reused = await cur.fetchone()
+        if reused is not None:
+            # a metadata-only revision: the active rendition, even when the converter changed since
+            await _index_and_ready(pool, blobs, embedder, doc_id, reused[0])
+            return
 
     converter_info = (await client.info()).model_dump()
     info, describe = effective_info(
@@ -266,7 +315,8 @@ async def process_revision(
         if state == "superseded":
             async with pool.connection() as conn, conn.transaction():
                 await conn.execute(_RESTORE, (rendition_id,))
-        await _ready(pool, rendition_id)  # idempotent: publishes or activates what an earlier run left
+        # idempotent: publishes or activates what an earlier run left
+        await _index_and_ready(pool, blobs, embedder, doc_id, rendition_id)
         return
 
     started = time.monotonic()
@@ -369,7 +419,7 @@ async def process_revision(
     quality["state"] = state_out  # a later restore of this rendition (3.6) needs it
     if not await _finish(pool, doc_id, rendition_id, state_out, quality, diagnostics, artifacts):
         return
-    await _ready(pool, rendition_id)
+    await _index_and_ready(pool, blobs, embedder, doc_id, rendition_id)
     if state_out == "failed":
         await _drop_failed_retry(pool, rendition_id, base)
     METRICS.rendition_final(state_out)

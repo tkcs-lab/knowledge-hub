@@ -112,6 +112,62 @@ def add_processed_doc(
     return doc, rendition
 
 
+def ensure_index_identity(conn, provider: str = "ollama", model: str = "fake", dimension: int = 1024) -> str:
+    """The row of ``kh.index_identity`` (written by the worker in production); returns its fingerprint.
+
+    An existing row is kept. ``conn`` must bypass row-level security.
+    """
+    from knowledge_hub.processing.builds import index_fingerprint
+
+    conn.execute(
+        "INSERT INTO kh.index_identity (id, provider, model, dimension, schema_version)"
+        " VALUES (true, %s, %s, %s, 1) ON CONFLICT (id) DO NOTHING",
+        (provider, model, dimension),
+    )
+    row = conn.execute("SELECT provider, model, dimension FROM kh.index_identity").fetchone()
+    return index_fingerprint(row[0], row[1], row[2])
+
+
+def add_ready_build(
+    conn,
+    document: str,
+    rendition: str,
+    *,
+    texts: tuple[str, ...] = ("built text",),
+    audience: str | None = None,
+    state: str = "ready",
+) -> str:
+    """A finished index build of ``rendition`` with one staged row per text (plan 163, 3.3).
+
+    It fits the document's present group and the index identity (created when missing), so a publication
+    or activation of the rendition can switch to it. ``conn`` must bypass row-level security.
+    """
+    fingerprint = ensure_index_identity(conn)
+    if audience is None:
+        audience = conn.execute("SELECT audience FROM kh.documents WHERE id = %s", (document,)).fetchone()[0]
+    build = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO kh.index_builds (id, document_id, rendition_id, fingerprint, audience, embedded)"
+        " VALUES (%s, %s, %s, %s, %s, false)",
+        (build, document, rendition, fingerprint, audience),
+    )
+    for n, text in enumerate(texts):
+        conn.execute(
+            "INSERT INTO kh.staged_chunks (build_id, document_id, ordinal, heading_path, text, content_sha,"
+            " embed_sha256, page_from, page_to, locator) VALUES (%s, %s, %s, '', %s, %s, %s, 1, 1,"
+            " '{\"table\": false}')",
+            (build, document, n, text, hashlib.sha256(f"{build}|{n}".encode()).hexdigest(),
+             hashlib.sha256(text.encode()).hexdigest()),
+        )
+    conn.execute(
+        "UPDATE kh.index_builds SET chunks = %s, chunks_sha256 = %s WHERE id = %s",
+        (len(texts), hashlib.sha256(json.dumps(list(texts)).encode()).hexdigest(), build),
+    )
+    if state != "building":
+        conn.execute("UPDATE kh.index_builds SET state = %s WHERE id = %s", (state, build))
+    return build
+
+
 def add_api_key(
     conn,
     key_id: str,

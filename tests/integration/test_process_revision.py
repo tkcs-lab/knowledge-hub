@@ -102,7 +102,8 @@ async def test_auto_policy_publishes_after_a_passed_rendition_end_to_end(
     got = submit_pdf(admin, fresh_db, b"%PDF-1.7 e2e")
     assert got["processing"] is True and got["state"] == "pending"
     assert await drain(lane(indexer_pool, blobs, fake)) == 1
-    assert await drain(main_lane(indexer_pool, blobs)) == 1
+    # the index is built and published by the conversion itself (plan 163, 3.7): no second job
+    assert await drain(main_lane(indexer_pool, blobs)) == 0
     assert [s for s, _q, _j in renditions(admin, got["document_id"])] == ["passed"]
     res = await mcp_client.call(alice_all, "search", {"query": "leltárt"})
     assert not res.is_error, res.text
@@ -451,7 +452,8 @@ async def test_approving_an_ai_only_proposal_publishes_its_description(
     with review_conn(fresh_db) as review:
         review.execute("SELECT kh.publish_revision(%s, %s, '', %s, true)",
                        (rev, digest(admin, rev), rendition_id(admin, doc)))
-    assert await drain(main_lane(indexer_pool, blobs)) == 1
+    # the approval itself writes the chunks of the build (plan 163, 3.7): no index job follows
+    assert await drain(main_lane(indexer_pool, blobs)) == 0
     ((text, _h, _pf, _pt, locator, *_),) = chunk_rows(admin, doc)
     assert text == DESCRIPTION and locator["ai"] is True
     assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone() == (

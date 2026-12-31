@@ -22,7 +22,7 @@ from knowledge_hub.db.pool import make_review_pool
 from tests.integration.conftest import PERSON, PUBLIC_URL, session_cookie, web_config
 from tests.support.blobs import MemoryBlobStore
 from tests.support.pg import FRESH_DB
-from tests.support.processed import make_upload
+from tests.support.processed import add_ready_build, make_upload
 
 pytestmark = pytest.mark.integration
 
@@ -75,9 +75,11 @@ class Rig:
 
     async def submit_pdf(
         self, data: bytes, markdown: str, state: str, checked: bool = True,
-        metrics: dict[str, Any] | None = None,
+        metrics: dict[str, Any] | None = None, built: bool = True,
     ) -> dict[str, Any]:
-        """A pending PDF revision of ``hr`` with a finished rendition; adds ``rendition`` to the answer."""
+        """A pending PDF revision of ``hr`` with a finished rendition; adds ``rendition`` to the answer.
+
+        A passed or degraded rendition gets a ready index build unless ``built`` is false (plan 163, 3.7)."""
         with self.admin() as conn:
             upload = make_upload(conn, key_sub=SUBMITTER, policy="pdf-docs", audience="hr",
                                  content_type="application/pdf", data=data)
@@ -107,6 +109,8 @@ class Rig:
                  json.dumps({"reasons": ["little_text"] if state == "degraded" else [],
                              "metrics": (metrics or {"text_integrity": {"gate": 1}}) if checked else {}}),
                  json.dumps(art)))
+            if built and state in ("passed", "degraded"):
+                add_ready_build(conn, doc_id, rid, texts=(markdown or "text",))
         return {**pending, "rendition": rid}
 
     def revision(self, rev: str) -> tuple[Any, ...]:
@@ -440,3 +444,31 @@ async def test_accept_degraded_publishes_with_rendition(rig):
             "SELECT accepted_by FROM kh.renditions WHERE id = %s", (rendition,)
         ).fetchone()[0]
     assert accepted == PERSON
+
+
+async def test_approval_waits_for_the_index(rig):
+    """Plan 163, 3.7: an approval of a converted text whose index is not built yet publishes nothing,
+    asks for the build once and answers index_not_ready; with the build ready the same decision succeeds."""
+    data = b"%PDF-1.7 not indexed yet"
+    pending = await rig.submit_pdf(data, "Waiting text", "passed", built=False)
+    rev, doc, rendition = pending["revision_id"], pending["document_id"], pending["rendition"]
+    client = rig.client()
+    d = await detail(client, rev)
+    body = approve_body(d, rendition=rendition, authority=None)
+    for _ in range(2):
+        resp = await decide(client, rev, body)
+        assert resp.status_code == 409 and resp.headers["retry-after"] == "5"
+        assert resp.json() == {"error": "index_not_ready",
+                               "message": "The index of this text is being prepared. Try again in a moment."}
+        assert rig.revision(rev)[0] == "pending"
+    with rig.admin() as conn:
+        jobs = conn.execute("SELECT payload FROM kh.index_jobs WHERE kind = 'build_index'").fetchall()
+        assert jobs == [({"document_id": doc, "rendition_id": rendition},)]
+        count = conn.execute("SELECT count(*) FROM kh.chunks WHERE document_id = %s", (doc,)).fetchone()
+        assert count == (0,)
+        add_ready_build(conn, doc, rendition, texts=("Waiting text",))
+    done = await decide(client, rev, body)
+    assert done.status_code == 200 and done.json()["state"] == "published"
+    with rig.admin() as conn:
+        assert conn.execute("SELECT text, revision_id::text FROM kh.chunks WHERE document_id = %s",
+                            (doc,)).fetchall() == [("Waiting text", rev)]

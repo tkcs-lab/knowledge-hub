@@ -346,4 +346,5 @@ async def test_build_index_job_builds_and_an_outage_leaves_it_building(admin, in
     admin.execute("UPDATE kh.index_jobs SET run_after = now() WHERE id = %s", (job,))
     assert await worker.run_once() is True
     assert admin.execute("SELECT state FROM kh.index_jobs WHERE id = %s", (job,)).fetchone()[0] == "done"
-    assert admin.execute("SELECT state, chunks FROM kh.index_builds").fetchone() == ("ready", 3)
+    # the job ends as plan 163, 3.7 says: the build of the active rendition refreshes the index (p19)
+    assert admin.execute("SELECT state, chunks FROM kh.index_builds").fetchone() == ("active", 3)
