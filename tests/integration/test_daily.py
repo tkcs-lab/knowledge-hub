@@ -44,6 +44,24 @@ async def test_stale_flips_both_ways_and_reaches_chunks(world, indexer_pool):
     assert await run_daily(indexer_pool) == 0
 
 
+async def test_daily_runs_with_documents_that_have_no_review_date(world, deps, capsys):
+    from knowledge_hub.cli import _daily
+
+    deps.blobs = None
+    with conn_for(world) as conn:
+        undated = add_doc(conn, review_by=None, stale=False)
+        lost = add_doc(conn, review_by=None, stale=True)  # was stale, lost its date
+        past = add_doc(conn, review_by=date.today() - timedelta(days=1), stale=False)
+        ok = add_doc(conn, review_by=date.today() + timedelta(days=30), stale=False)
+    assert await _daily(deps) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines[0].startswith("stale flags changed: 2;")
+    assert lines[-1] == "uploads purged: skipped (no blob store)"
+    with conn_for(world) as conn:
+        got = dict(conn.execute("SELECT id::text, stale FROM kh.documents").fetchall())
+    assert got == {undated: False, lost: False, past: True, ok: False}
+
+
 async def test_requeue_inserts_a_job_per_record_without_chunks(world, indexer_pool):
     with conn_for(world) as conn:
         bare = add_record(conn)

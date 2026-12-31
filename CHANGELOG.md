@@ -4,6 +4,10 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Fixed
+
+- `kh daily` no longer fails with a not-null violation on `stale` when a published document has no review date; such a document is never stale (plan 163).
+
 ## [0.13.1] - 2026-12-29
 
 ### Added

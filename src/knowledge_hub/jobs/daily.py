@@ -11,15 +11,17 @@ log = logging.getLogger("knowledge_hub.jobs")
 
 
 async def run_daily(indexer_pool: Any) -> int:
-    """Set ``stale = (review_by < current_date)``.
+    """Set ``stale = coalesce(review_by < current_date, false)``.
+
+    A document without a review date is never stale.
 
     Returns the number of documents whose stale flag changed. The chunk rows follow the
     document through the ``owner_propagate_to_chunks`` trigger.
     """
     async with indexer_pool.connection() as conn, conn.transaction():
         flipped = await conn.execute(
-            "UPDATE kh.documents SET stale = (review_by < current_date)"
-            " WHERE stale IS DISTINCT FROM (review_by < current_date)"
+            "UPDATE kh.documents SET stale = coalesce(review_by < current_date, false)"
+            " WHERE stale IS DISTINCT FROM coalesce(review_by < current_date, false)"
         )
         return flipped.rowcount
 
