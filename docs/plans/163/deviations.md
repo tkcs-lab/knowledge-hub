@@ -1,0 +1,236 @@
+# Deviations: staged-document-processing
+
+Written by the implement orchestrator after each phase merge; workers never edit this file.
+Every deviation from the plan is listed under its phase. "None." means the phase followed the plan.
+
+## p0-daily-stale
+
+- pending
+
+## p1-docling-upgrade
+
+- pending
+
+## p1b-image-checkpoint
+
+- pending
+
+## p2-layout-corpus
+
+- pending
+
+## p3-form-corpus
+
+- pending
+
+## p4-native-documents
+
+- pending
+
+## p5-frames
+
+- pending
+
+## p6-profile-walk
+
+- pending
+
+## p7-profile-security
+
+- pending
+
+## p7b-profile-catalogue
+
+- pending
+
+## p8-profile-resolve
+
+- pending
+
+## p8b-reference-profiles
+
+- pending
+
+## p9-stage-routes
+
+- pending
+
+## p10-recognize
+
+- pending
+
+## p11-derive
+
+- pending
+
+## p12-evidence-tables
+
+- pending
+
+## p13-evidence-content
+
+- pending
+
+## p13b-evidence-derived
+
+- pending
+
+## p14-converter-selftest
+
+- pending
+
+## p14b-stages-checkpoint
+
+- pending
+
+## p15-stage-tables
+
+- pending
+
+## p15b-build-tables
+
+- pending
+
+## p16-hub-stage-client
+
+- pending
+
+## p17-hub-config
+
+- pending
+
+## p18-index-builds
+
+- pending
+
+## p18b-activation-functions
+
+- pending
+
+## p19-atomic-activation
+
+- pending
+
+## p19b-reindex-and-upgrade
+
+- pending
+
+## p20-stage-lifecycle
+
+- pending
+
+## p21-hub-stages
+
+- pending
+
+## p22-assessment
+
+- pending
+
+## p23-processing-commands
+
+- pending
+
+## p24-backfill
+
+- pending
+
+## p25-enhancement-queue
+
+- pending
+
+## p26-document-gate
+
+- pending
+
+## p27-enhancement-route
+
+- pending
+
+## p28a-promotion-eligibility
+
+- pending
+
+## p28-candidate-promotion
+
+- pending
+
+## p28b-publication-policy
+
+- pending
+
+## p28c-candidate-grants
+
+- pending
+
+## p29-retrieval-fields
+
+- pending
+
+## p27b-enhancement-lane
+
+- pending
+
+## p30-candidate-evaluation
+
+- pending
+
+## p31-gate-distribution
+
+- pending
+
+## p32-enhancement-check
+
+- pending
+
+## p32b-enhancement-checkpoint
+
+- pending
+
+## p35-reader-api
+
+- pending
+
+## p35b-candidate-api
+
+- pending
+
+## p33-panel-reads
+
+- pending
+
+## p33b-panel-operations
+
+- pending
+
+## p34-panel-pages
+
+- pending
+
+## p36-reader-pages
+
+- pending
+
+## p37-retention-metrics
+
+- pending
+
+## p38-end-to-end
+
+- pending
+
+## p39-guides
+
+- pending
+
+## p40-retire
+
+- pending
+
+## Final review
+
+- pending
+
+## Finishing
+
+- pending
