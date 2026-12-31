@@ -39,7 +39,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p6-profile-walk
 
-- pending
+- worker: walk.merge handles the top-level extends only (a nested one such as derivation.extends is left for the resolve phase) and expects presets and profiles in one map. Added dump(), AmbiguousKindError and the problem codes missing_kind, unknown_preset, unknown_profile, unknown_extends, extends_cycle.
+- worker: A full dump cannot be built again (media_asr_options defaults to a subclass without a kind); the round trip uses exclude_unset.
 
 ## p7-profile-security
 
