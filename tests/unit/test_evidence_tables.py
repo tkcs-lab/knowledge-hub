@@ -7,6 +7,7 @@ whose page ``n`` is the page that the document's page ``n`` was built from.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 from collections.abc import Iterator
@@ -252,7 +253,9 @@ def stage_parts(document: DoclingDocument) -> dict[str, bytes]:
 
 def test_run_answers_with_measurements_and_no_part() -> None:
     manifest, parts = evidence.run({"job_id": "j1"}, stage_parts(native_docs.wrong("D2")), None)
-    assert parts == [] and set(manifest) == {"measurements"}
+    assert parts == [] and set(manifest) == {"measurements", "markdown_sha256", "chunks_sha256"}
+    assert manifest["markdown_sha256"] == hashlib.sha256(b"").hexdigest()
+    assert manifest["chunks_sha256"] == hashlib.sha256(b"[]").hexdigest()
     by_check = {m["check"]: m for m in manifest["measurements"]}
     assert [m["check"] for m in manifest["measurements"][:5]] == list(TABLE_CHECKS)
     assert by_check["table_groups"]["status"] == "uncertain"
