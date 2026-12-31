@@ -64,7 +64,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p9-stage-routes
 
-- pending
+- worker: Hub processing/contract_v2.py edited (ReadyV2.reason, eight child error codes); new setting KHC_GATE_TOKEN_FILE; recognize output part is named native (not document); a stage that sends pages must call child.declare_sends_pages(); a dropped connection kills every v2 job.
+- worker: Open: Dockerfile.convert deletes convert/models.json, so load_inventory is not wired and /v2/info, /v2/catalog, /v2/resolve and /v2/probe answer 501; a later phase must keep the manifest in the image and wire them. design.md and the configuration reference do not list the v2 routes and settings.
+- scope: Edited src/knowledge_hub/processing/contract_v2.py outside touches so the hub accepts the converter's answers.
 
 ## p10-recognize
 
