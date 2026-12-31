@@ -102,7 +102,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p16-hub-stage-client
 
-- pending
+- worker: Plan fixes no v2 wire shapes: framed calls carry job_id in the manifest and X-KH-Job; recognize sends part original and gets gzip native; derive sends gzip native and gets markdown and gzip chunks; evidence sends original, markdown, gzip chunks and native0/native1 and gets a manifest only; errors are {code} from ERROR_CODES. Converter phases must match contract_v2.py and stage_client.py.
+- worker: Parameters of result_id, derivation_id and rendition_hash chosen by the phase; native_sha256, markdown_sha256, chunks_sha256, build_key and sha256_hex added to fingerprints.py beyond 3.14.
+- conflict: CHANGELOG.md Unreleased entries combined.
 
 ## p17-hub-config
 
