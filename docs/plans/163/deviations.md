@@ -44,7 +44,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p7-profile-security
 
-- pending
+- worker: check() also returns invalid_value for a wrong type in a typed map and skips unknown keys (the walk reports them). Closed beyond 3.6: extra_config, request_parameters, font_path, rec_font_path, taxonomy, do_media_conversion, keep_media, the deprecated ChartExtractionModelOptions.model and the HTML render_* fields. images_scale also caps scale of the non-OCR stages (shipped 4.0).
+- worker: Added check_effective, check_operational, sends_pages, load_policy, require. p8 must call check() on the merged profile before build and check_effective() after; p9 must wire KHC_SECURITY_FILE; p7b checks revisions against the model inventory.
 
 ## p7b-profile-catalogue
 
