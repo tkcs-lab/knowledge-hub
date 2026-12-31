@@ -43,6 +43,7 @@ STAGE_BUILDS = "0033_stage_builds.sql"
 ACTIVATION_FUNCTIONS = "0034_activation_functions.sql"
 BUILD_ACTIVATION = "0035_build_activation.sql"
 STAGE_LIFECYCLE = "0036_stage_lifecycle.sql"
+ENHANCEMENT_QUEUE = "0037_enhancement_queue.sql"
 
 
 def _empty_db(cluster, name: str) -> str:
@@ -61,7 +62,8 @@ def test_eight_migrations_are_shipped():
             DROP_GIT, JOB_LANES, RENDITIONS, SUBMIT_PROCESSING, RENDITION_DEFINERS,
             RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE, LOCAL_CLIENTS,
             TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW, ADMIN_PURGE, PROCESSING_STAGES,
-            STAGE_BUILDS, ACTIVATION_FUNCTIONS, BUILD_ACTIVATION, STAGE_LIFECYCLE]
+            STAGE_BUILDS, ACTIVATION_FUNCTIONS, BUILD_ACTIVATION, STAGE_LIFECYCLE,
+            ENHANCEMENT_QUEUE]
 
 
 def test_apply_twice_is_noop(fresh_db):
@@ -80,7 +82,7 @@ def test_schema_migrations_lists_all_migrations(fresh_db):
                  RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE,
                  LOCAL_CLIENTS, TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW, ADMIN_PURGE,
                  PROCESSING_STAGES, STAGE_BUILDS, ACTIVATION_FUNCTIONS,
-                 BUILD_ACTIVATION, STAGE_LIFECYCLE):
+                 BUILD_ACTIVATION, STAGE_LIFECYCLE, ENHANCEMENT_QUEUE):
         text = resources.files("knowledge_hub").joinpath(f"migrations/{name}").read_text()
         want.append((name, hashlib.sha256(text.encode()).hexdigest()))
     assert rows == want
@@ -101,7 +103,8 @@ def test_missing_schema_migrations_means_nothing_applied(migrated_db):
             DROP_GIT, JOB_LANES, RENDITIONS, SUBMIT_PROCESSING, RENDITION_DEFINERS,
             RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE, LOCAL_CLIENTS,
             TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW, ADMIN_PURGE, PROCESSING_STAGES,
-            STAGE_BUILDS, ACTIVATION_FUNCTIONS, BUILD_ACTIVATION, STAGE_LIFECYCLE]
+            STAGE_BUILDS, ACTIVATION_FUNCTIONS, BUILD_ACTIVATION, STAGE_LIFECYCLE,
+            ENHANCEMENT_QUEUE]
 
 
 def test_foreign_schema_migrations_name_is_refused(fresh_db):

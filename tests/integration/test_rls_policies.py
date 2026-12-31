@@ -63,7 +63,9 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "retire_pending", "publish_revision", "decide_revision", "pending_for_reviewer",
             "rendition_ready", "zone_audiences", "zone_allows",
             "renditions_stage", "documents_first_active", "assessments_guard",
-            "index_builds_guard", "staged_chunks_guard", "append_only_guard")
+            "index_builds_guard", "staged_chunks_guard", "append_only_guard",
+            "enhancement_request", "enhancement_admit_refused", "enhancement_reap",
+            "enhancement_control_set", "enhancement_probe_put")
 HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 
