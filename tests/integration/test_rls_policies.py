@@ -17,7 +17,8 @@ TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chun
           "api_keys", "oauth_clients", "oauth_pending", "oauth_codes", "oauth_tokens", "oauth_consents",
           "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles",
           "authority", "policies", "governance_state", "approvers", "audit_events",
-          "document_revisions", "renditions", "uploads", "object_deletions")
+          "document_revisions", "renditions", "uploads", "object_deletions",
+          "recognitions", "assessments", "required_checks")
 
 # role -> table -> commands granted (a role or table not listed has no grant)
 ALL = {"SELECT", "INSERT", "UPDATE", "DELETE"}
@@ -29,6 +30,7 @@ GRANTS = {
         "policies": {"SELECT"}, "governance_state": {"SELECT"},
         "saved_queries": {"SELECT", "INSERT", "UPDATE"}, "dataset_syncs": {"SELECT", "INSERT", "UPDATE"},
         "renditions": {"SELECT"}, "uploads": {"SELECT", "INSERT"},
+        "recognitions": {"SELECT"}, "assessments": {"SELECT"},
     },
     "kh_indexer": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": ALL, "records": {"SELECT"},
@@ -37,6 +39,7 @@ GRANTS = {
         "authority": {"SELECT"}, "policies": {"SELECT"}, "governance_state": {"SELECT"},
         "audit_events": {"SELECT"}, "document_revisions": ALL, "renditions": ALL,
         "uploads": {"SELECT", "DELETE"}, "object_deletions": ALL,
+        "recognitions": ALL, "assessments": {"SELECT", "INSERT"}, "required_checks": {"SELECT"},
     },
     "kh_bi": {"datasets": {"SELECT"}, "columns": {"SELECT"}},
     "kh_review": {"authority": {"SELECT"}, "policies": {"SELECT"}, "approvers": {"SELECT"}},
@@ -53,7 +56,8 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "audit_put", "approvers_put",
             "submit_revision", "withdraw_source_documents", "revision_view", "published_revision",
             "retire_pending", "publish_revision", "decide_revision", "pending_for_reviewer",
-            "rendition_ready", "zone_audiences", "zone_allows")
+            "rendition_ready", "zone_audiences", "zone_allows",
+            "renditions_stage", "documents_first_active", "assessments_guard")
 HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 

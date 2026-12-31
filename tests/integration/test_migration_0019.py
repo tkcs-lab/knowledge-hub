@@ -70,6 +70,10 @@ def test_kh_app_sees_renditions_of_readable_documents_only(mig, fresh_db):
     want = {_rendition(mig, visible)}
     _rendition(mig, hidden)
     _rendition(mig, draft)
+    # since 0032 kh_app reads only a rendition that is or was active; make each one active
+    mig.execute(
+        "UPDATE kh.documents d SET active_rendition = r.id FROM kh.renditions r WHERE r.document_id = d.id"
+    )
     mig.commit()
     with _as(fresh_db, "kh_app") as app:
         got = {r[0] for r in app.execute("SELECT id::text FROM kh.renditions").fetchall()}
