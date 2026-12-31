@@ -123,7 +123,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p18b-activation-functions
 
-- pending
+- worker: Added kh.index_fingerprint() (no role may run it) and error code P0K19; kh.publication_rule returns {rule, reason} with reasons null, policy_changed, submitter_revoked or review_required. kh.activate_build requires the build to be of the active rendition, so p19 and p28 must set active_rendition first.
+- worker: For p19: the 30-second statement limit for activation and the 5,000-chunk test of 3.7 are not in this phase; kh.rendition_ready still locks the row before the advisory lock; a refresh writes no audit event.
 
 ## p19-atomic-activation
 
