@@ -54,7 +54,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p8-profile-resolve
 
-- pending
+- worker: OCR mode 'auto' does not exist in 2.159.2; native-quality uses 'default' with scale 3.0. _local_defaults sets load_in_8bit false for the transformers engine. Revision 'main' is pinned only for inventoried models. OCR engines other than tesseract/tesserocr fail with model_unavailable.
+- worker: Derivation options, NORMALIZATION_VERSION=1 and CONTRACT_MAJOR=2 are defined in resolve.py; extra codes unsupported_content_type, reserved_name, extends_cycle, unknown_extends; operational values are moved out of the effective configuration. p9 must wire KHC_SECURITY_FILE and load_inventory.
 
 ## p8b-reference-profiles
 
