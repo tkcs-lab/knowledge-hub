@@ -141,7 +141,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p20-stage-lifecycle
 
-- pending
+- worker: The retention purge skips a leased document instead of raising P0K16; cancelled enhancements keep their lease (later phases treat cancelled as stop writing); kh.append_only_guard redefined so a purge can delete verifications and clear promotion content; new helpers kh.drop_document_builds, kh.document_leased; store_if_alive(conn, document_id, key).
+- worker: Open: jobs/daily.purge_documents counts a document skipped for a lease as purged (file outside touches); deleting a rendition or recognition row alone queues no files (p37 must).
 
 ## p21-hub-stages
 
