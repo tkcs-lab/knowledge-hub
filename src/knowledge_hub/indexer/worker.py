@@ -12,6 +12,7 @@ from knowledge_hub.embed.ollama import EmbeddingUnavailable
 from knowledge_hub.indexer.chunker import chunk_markdown
 from knowledge_hub.indexer.index_document import index_document
 from knowledge_hub.indexer.process_revision import process_revision
+from knowledge_hub.processing import builds
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +56,7 @@ class Worker:
         converter: Any = None,
         processing_config: Any = None,
         describe_groups: frozenset[str] = frozenset(),
+        embed_provider: str = "ollama",
     ) -> None:
         self.pool = indexer_pool
         self.reader = reader
@@ -69,6 +71,8 @@ class Worker:
         self.converter = converter
         self.processing_config = processing_config
         self.describe_groups = describe_groups
+        self.embed_provider = embed_provider
+        self._identity_written = False
         self._job_id: int | None = None
         self._stop = asyncio.Event()
 
@@ -146,6 +150,22 @@ class Worker:
             if after is None:
                 return
 
+    async def _build_index(self, payload: Any) -> None:
+        """Build the index of one rendition (the document's active one when the payload names none)."""
+        doc_id = payload.get("document_id") if isinstance(payload, dict) else None
+        if not isinstance(doc_id, str):
+            raise ValueError("build_index job without a document_id")
+        rendition_id = payload.get("rendition_id")
+        if isinstance(rendition_id, str) and rendition_id:
+            await builds.build(
+                self.pool, self.blobs, self.embedder,
+                document_id=doc_id, rendition_id=rendition_id, job_id=self._job_id,
+            )
+        else:
+            await builds.rebuild_from_artifact(
+                self.pool, self.blobs, self.embedder, doc_id, job_id=self._job_id
+            )
+
     async def _run(self, kind: str, payload: Any = None) -> None:
         if kind == "embed_record":
             await self._embed_record(payload)
@@ -153,6 +173,8 @@ class Worker:
             await index_document(self.pool, self.blobs, self.embedder, self.chunker_version, payload)
         elif kind == "dataset_refresh":
             await self._dataset_refresh(payload)
+        elif kind == "build_index":
+            await self._build_index(payload)
         elif kind == "process_revision":
             if self.converter is None or self.processing_config is None:
                 raise RuntimeError("no converter configured")
@@ -171,6 +193,11 @@ class Worker:
 
     async def run_once(self) -> bool:
         """Run one queued job; False when there was none."""
+        if not self._identity_written:
+            # before the first job, so that a build can tell whether it fits (plan 3.3)
+            self._identity_written = await builds.write_identity(
+                self.pool, self.embedder, self.embed_provider
+            )
         job = await self._claim()
         if job is None:
             return False
