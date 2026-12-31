@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import tarfile
 from typing import BinaryIO
@@ -151,6 +152,121 @@ def _picture_description(
     return gate, convert, hub
 
 
+# The prompt of the granite-full preset's model; the gate's hash list holds exactly this text. A test
+# compares it with the preset of the pinned Docling.
+GRANITE_FULL_PROMPTS = ("<doclang>",)
+DOCVLM_PORT = 8092
+CONVERT_ENHANCE_URL = "http://kh-private-convert-enhance:8090"
+DOCVLM_ROUTE = f"http://kh-private-docvlm-gate:{DOCVLM_PORT}/v1/chat/completions"
+ENHANCEMENT_FILES = (
+    "compose.enhancement.yaml",
+    "convert-enhance.env",
+    "docvlm-gate.env",
+    "docvlm-prompts.txt",
+    "docvlm-security.json",
+    "enhancement-route.json",
+)
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, indent=2, sort_keys=True) + "\n"
+
+
+def _enhancement(
+    deployment: DeploymentConfig, kh: KhConfig, converter: str | None
+) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """(files, compose variables, hub environment) of ``converter.enhancement``; empty when it is off.
+
+    The address, the model and the two tokens reach the gate, the enhancement converter and the hub's route
+    file only: no variable here is named like a converter or picture variable, so the local instance, which
+    copies those, gets none of them.
+    """
+    cfg = deployment.converter.enhancement
+    if not (cfg.enabled and converter):
+        return {}, {}, {}
+    p = "converter.enhancement"
+    unknown = [g for g in cfg.groups if g not in kh.groups]
+    if unknown:
+        raise DeploymentError(
+            f"deployment.yaml: {p}.groups names a group that kh.yaml does not define: " + ", ".join(unknown)
+        )
+    endpoint = _safe(f"{p}.endpoint", cfg.endpoint)
+    model = _safe(f"{p}.model", cfg.model)
+    https = endpoint.startswith("https://")
+    gate = {
+        "KHD_ENDPOINT": endpoint,
+        "KHD_MODEL": model,
+        "KHD_API_KEY_FILE": _secret("kh_docvlm_api_key"),
+        "KHD_TOKEN_FILE": _secret("kh_docvlm_gate_token"),
+        "KHD_PROMPT_HASHES_FILE": "/etc/kh-docvlm/prompts.txt",
+        "KHD_PORT": str(DOCVLM_PORT),
+        "KHD_SAME_HOST": _bool(cfg.same_host),
+        "KHD_ROUTER": cfg.router,
+        "KHD_TIMEOUT_SECONDS": str(cfg.timeout_seconds),
+        "KHD_MAX_IMAGE_BYTES": str(cfg.max_image_bytes),
+    }
+    if https:
+        gate["KHD_CA_FILE"] = "/etc/kh-docvlm/ca.pem"
+    if cfg.router != "none":
+        gate["KHD_ROUTER_PROVIDER"] = _safe(f"{p}.router_provider", cfg.router_provider)
+    convert = {
+        "KHC_TOKEN_FILE": _secret("kh_convert_enhance_token"),
+        "KHC_ARTIFACTS_PATH": "/opt/kh-convert/models",
+        "KHC_MAX_BYTES": "52428800",
+        "KHC_MEMORY_BYTES": str(memory_bytes(deployment.resources.converter_memory) - 1024**3),
+        "KHC_PORT": "8090",
+        "KHC_SECURITY_FILE": "/etc/kh-convert/security.json",
+        "KHC_GATE_TOKEN_FILE": _secret("kh_docvlm_gate_token"),
+    }
+    route = {
+        "confidential": cfg.confidential,
+        "endpoint": endpoint,
+        "model": model,
+        "confidential_endpoints": [
+            _safe(f"{p}.confidential_endpoints", e) for e in cfg.confidential_endpoints
+        ],
+        "router": cfg.router,
+        "router_local_only": cfg.router_local_only,
+        "upstream": _safe(f"{p}.upstream.endpoint", cfg.upstream.endpoint) if cfg.upstream else None,
+        "tls_pinned_ca": https and bool(cfg.ca_file),
+        "same_host": cfg.same_host,
+        "key": True,  # the key file is required and checked non-empty by khctl
+        "groups": [_safe(f"{p}.groups", g) for g in cfg.groups],
+    }
+    prompts = "# SHA-256 of the prompts of the granite-full preset\n" + "".join(
+        hashlib.sha256(text.encode()).hexdigest() + "\n" for text in GRANITE_FULL_PROMPTS
+    )
+    override = {
+        "services": {
+            "knowledge-hub": {
+                "networks": ["convert-enhance"],
+                "secrets": ["kh_convert_enhance_token"],
+                "volumes": ["./generated/enhancement-route.json:/etc/kh-enhancement/route.json:ro"],
+            }
+        }
+    }
+    files = {
+        "compose.enhancement.yaml": HEADER + yaml.safe_dump(override, sort_keys=False),
+        "convert-enhance.env": _env(convert),
+        "docvlm-gate.env": _env(gate),
+        "docvlm-prompts.txt": prompts,
+        "docvlm-security.json": _json({"vlm_available": True, "gate_route": DOCVLM_ROUTE}),
+        "enhancement-route.json": _json(route),
+    }
+    variables = {
+        "KH_DOCVLM_CA_FILE": _safe(f"{p}.ca_file", cfg.ca_file or "/dev/null"),
+        "KH_DOCVLM_UPSTREAM_CA_FILE": _safe(
+            f"{p}.upstream.ca_file", cfg.upstream.ca_file if cfg.upstream else "/dev/null"
+        ),
+    }
+    hub = {
+        "KH_CONVERTER_ENHANCE_URL": CONVERT_ENHANCE_URL,
+        "KH_CONVERTER_ENHANCE_TOKEN_FILE": _secret("kh_convert_enhance_token"),
+        "KH_ENHANCEMENT_ROUTE_FILE": "/etc/kh-enhancement/route.json",
+    }
+    return files, variables, hub
+
+
 def _check_directory(deployment: DeploymentConfig, kh: KhConfig) -> None:
     d = deployment.directory
     if kh.directory.provider == "google" and not d.google_subject:
@@ -204,6 +320,9 @@ def render(
     gate_env, describe_convert, describe_hub = _picture_description(deployment, kh, converter)
     if gate_env:
         profiles.append("vlm")
+    enhance_files, enhance_vars, enhance_hub = _enhancement(deployment, kh, converter)
+    if enhance_files:
+        profiles.append("enhancement")
     embedding = deployment.embedding
     managed = embedding.mode == "managed"
     if managed:
@@ -243,6 +362,7 @@ def render(
             "resources.postgres_shared_buffers", deployment.resources.postgres_shared_buffers
         ),
         "KH_BACKUP_KEEP": str(deployment.backup.keep),
+        **enhance_vars,
         "COMPOSE_PROFILES": ",".join(profiles),
     }
 
@@ -327,6 +447,7 @@ def render(
         **services,
         "KH_ALLOWED_HOSTS": allowed_hosts,
         **optional,
+        **enhance_hub,
         **embed_optional,
         **sign_in,
         **private,
@@ -444,6 +565,9 @@ def render(
     if gate_env:
         external.append(("kh_vlm_api_key", "converter.picture_description"))
 
+    if enhance_files:
+        external.append(("kh_docvlm_api_key", "converter.enhancement"))
+
     required = "".join(f"{name} {setting}\n" for name, setting in external)
     network_files: dict[str, str] = {}
     if hub.networks:
@@ -457,6 +581,7 @@ def render(
         network_files["networks.txt"] = "".join(f"{net.name}\n" for net in hub.networks)
     return {
         **network_files,
+        **enhance_files,
         "compose.env": _env(compose),
         "hub.env": _env(hub_env),
         "panel.env": _env(panel_env),

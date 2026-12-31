@@ -29,8 +29,8 @@ kh_panel_session_key:token kh_metrics_token:token kh_convert_token:token kh_loca
 # a lost kh_local_session_key only signs users out: it is generated, but never blocks (check_lost_secrets)
 NONBLOCKING_SECRETS="kh_local_session_key"
 # not in GENERATED_SECRETS: check_lost_secrets would refuse every upgrade of an install that lacks it
-RECREATABLE_SECRETS="kh_vlm_gate_token:token"
-EXTERNAL_SECRETS="kh_oidc_client_secret kh_panel_oidc_client_secret kh_directory_google_key kh_directory_keycloak_secret kh_vlm_api_key"
+RECREATABLE_SECRETS="kh_vlm_gate_token:token kh_convert_enhance_token:token kh_docvlm_gate_token:token"
+EXTERNAL_SECRETS="kh_oidc_client_secret kh_panel_oidc_client_secret kh_directory_google_key kh_directory_keycloak_secret kh_vlm_api_key kh_docvlm_api_key"
 
 die() { c="$1"; shift; echo "$*" >&2; exit "$c"; }
 
@@ -42,13 +42,11 @@ version_key() {
   sed -n "s/^ *\"$2\": *\"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$1"
 }
 
-# compose: the second -f (the hub's external networks, plan 131 3.3) is added only when the render wrote it.
+# compose: a further -f (the hub's external networks, plan 131 3.3; the enhancement's hub additions, plan 163 3.10) is added only when the render wrote it.
 compose() {
-  if [ -f "$H/generated/compose.networks.yaml" ]; then
-    docker compose --project-directory "$H" -f "$H/current/compose.yaml" -f "$H/generated/compose.networks.yaml" --env-file "$H/generated/compose.env" "$@"
-  else
-    docker compose --project-directory "$H" -f "$H/current/compose.yaml" --env-file "$H/generated/compose.env" "$@"
-  fi
+  set -- --env-file "$H/generated/compose.env" "$@"
+  for x in enhancement networks; do [ ! -f "$H/generated/compose.$x.yaml" ] || set -- -f "$H/generated/compose.$x.yaml" "$@"; done
+  docker compose --project-directory "$H" -f "$H/current/compose.yaml" "$@"
 }
 
 # preflight_networks <generated dir>: every network of networks.txt exists, is internal and is not ours; returns 2 with the message otherwise.
@@ -248,7 +246,7 @@ profile_on() {
 embedding_managed() { profile_on managed-ollama; }
 
 # a service whose profile is off is not stopped by --remove-orphans or down; it would keep serving with its old environment
-remove_off_services() { profile_on vlm || compose --profile vlm rm -sf kh-vlm-gate; profile_on local || compose --profile local rm -sf knowledge-hub-local; }
+remove_off_services() { profile_on vlm || compose --profile vlm rm -sf kh-vlm-gate; profile_on enhancement || compose --profile enhancement rm -sf kh-convert-enhance kh-docvlm-gate; profile_on local || compose --profile local rm -sf knowledge-hub-local; }
 
 embed_check() { compose run --rm -T kh-embed-check distribution embed-check "$@" </dev/null; }
 

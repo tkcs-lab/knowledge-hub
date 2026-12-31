@@ -285,6 +285,59 @@ def test_upgrade_of_an_install_with_volumes_creates_the_gate_token(installed: En
     assert (secrets / "kh_vlm_api_key").read_text() == ""
 
 
+def test_upgrade_of_an_install_without_the_enhancement_secrets_succeeds(installed: Env) -> None:
+    secrets = installed.home / "secrets"
+    secrets.mkdir()
+    for name in (  # the secrets of a release before the enhancement services
+        *("pg_superuser_password", "pg_kh_migrator", "pg_kh_app", "pg_kh_indexer", "pg_kh_review"),
+        *("garage_rpc_secret", "garage_admin_token", "kh_s3_access_key", "kh_s3_secret_key"),
+        *("kh_cursor_key", "kh_session_key", "kh_panel_session_key", "kh_metrics_token", "kh_convert_token"),
+        *("kh_local_session_key", "kh_vlm_gate_token"),
+    ):
+        (secrets / name).write_text("old\n")
+    (secrets / "kh_vlm_api_key").write_text("")
+    r = installed.run("upgrade", NEW, FAKE_DOCKER_VOLUMES="knowledge-hub_pgdata knowledge-hub_garage-meta")
+    assert r.returncode == 0, r.stderr
+    assert "is missing but volume" not in r.stderr
+    assert (secrets / "kh_convert_enhance_token").read_text() == "secret-token\n"
+    assert (secrets / "kh_docvlm_gate_token").read_text() == "secret-token\n"
+    assert (
+        secrets / "kh_docvlm_api_key"
+    ).read_text() == ""  # an external key: created empty, never generated
+    assert (secrets / "kh_cursor_key").read_text() == "old\n"
+    assert (secrets / "kh_vlm_gate_token").read_text() == "old\n"
+    assert os.readlink(installed.home / "current") == f"releases/{NEW}"
+
+
+def test_the_enhancement_override_is_a_further_compose_file_only_when_rendered(installed: Env) -> None:
+    (installed.home / "generated").mkdir(exist_ok=True)
+    (installed.home / "generated/compose.env").write_text("")
+    first = installed.run("logs")
+    assert first.returncode == 0, first.stderr
+    plain = [c for c in installed.calls() if " logs " in c][-1]
+    assert "compose.enhancement.yaml" not in plain and "compose.networks.yaml" not in plain
+    (installed.home / "generated/compose.enhancement.yaml").write_text("services: {}\n")
+    (installed.home / "generated/compose.networks.yaml").write_text("services: {}\n")
+    assert installed.run("logs").returncode == 0
+    both = [c for c in installed.calls() if " logs " in c][-1]
+    names = [part for part in both.split() if part.endswith(".yaml")]
+    assert [Path(n).name for n in names] == [
+        "compose.yaml",
+        "compose.networks.yaml",
+        "compose.enhancement.yaml",
+    ]
+    assert both.index("--env-file") > both.index("compose.enhancement.yaml")
+
+
+def test_setup_removes_the_enhancement_services_when_the_profile_is_off(env: Env) -> None:
+    env.configured()
+    assert env.run("setup").returncode == 0
+    assert any("--profile enhancement rm -sf kh-convert-enhance kh-docvlm-gate" in c for c in env.calls())
+    env.log.write_text("")
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="enhancement").returncode == 0
+    assert all("kh-docvlm-gate" not in c for c in env.calls() if " rm " in c)
+
+
 def test_khctl_stays_short() -> None:
     assert len(KHCTL.read_text().splitlines()) <= 710
 
