@@ -175,6 +175,7 @@ def run(
             ]
             return {"measurements": measurements}, []
         raise child.StageFailure("document_invalid") from exc
+    source.cache["settings"] = settings  # the OCR command of ``text_agreement``
     try:
         measurements = [m.wire() for m in execute(source, document, other)]
     finally:

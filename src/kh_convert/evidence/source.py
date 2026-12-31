@@ -114,6 +114,7 @@ class Source:
         except Exception as exc:  # noqa: BLE001 - docling-parse raises its own types; the code says enough
             self._sizes.close()
             raise SourceError("invalid") from exc
+        self.data = data  # a check that reads the form fields opens its own handle
         self.pages = len(self._sizes)
         self._read: dict[int, SourcePage] = {}
         self.cache: dict[str, Any] = {}  # a check may keep what it derived from this source
