@@ -68,6 +68,15 @@ ERROR_CODES = frozenset(
         "too_large",
         "redirect",
         "rejected",
+        # the fixed codes of a converter stage child (kh_convert/child.py)
+        "recognition_failed",
+        "document_password",
+        "document_invalid",
+        "page_inference_error",
+        "page_truncated",
+        "page_repetition",
+        "timeout",
+        "memory",
     }
 )
 
@@ -102,6 +111,7 @@ class InfoV2(_Strict):
 
 class ReadyV2(_Strict):
     ready: bool
+    reason: Code | None = None
     configuration_hash: Hex64 | None = None
 
 

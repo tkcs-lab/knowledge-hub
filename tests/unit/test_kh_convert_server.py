@@ -556,3 +556,84 @@ async def test_info_has_picture_description_without_url_or_token(tmp_path):
     assert "kh-private-vlm-gate" not in r.text and DESCRIBE_TOKEN.decode() not in r.text
     assert "url" not in block and "token" not in block
     assert ConverterInfo.model_validate(info).picture_description == block
+
+
+# --- the security policy (plan 163, 3.6) ----------------------------------------------------------------
+
+
+def _security_env(tmp_path: Path, policy: bytes | None, **extra: str) -> dict[str, str]:
+    token_file = tmp_path / "token"
+    token_file.write_bytes(TOKEN)
+    env = {"KHC_TOKEN_FILE": str(token_file), "KHC_SECURITY_FILE": str(tmp_path / "security.json")}
+    if policy is not None:
+        (tmp_path / "security.json").write_bytes(policy)
+    return {**env, **extra}
+
+
+def test_settings_without_a_security_file_use_the_default_policy(tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_bytes(TOKEN)
+    cfg = load({"KHC_TOKEN_FILE": str(token_file)})
+    assert cfg.security is None and cfg.security_file is None and cfg.gate_route is None
+
+
+def test_settings_read_the_security_file(tmp_path):
+    cfg = load(_security_env(tmp_path, b'{"ceilings": {"pages": 100}}'))
+    assert cfg.security is not None and cfg.security.ceilings.pages == 100
+    assert cfg.security_file == tmp_path / "security.json"
+    assert cfg.gate_route is None and cfg.gate_token_file is None
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [None, b"", b"{not json", b'{"unknown": 1}', b'{"vlm_available": "yes"}', b"[]", b'{"gate_route": ""}'],
+)
+def test_service_does_not_start_with_an_unreadable_or_invalid_security_file(tmp_path, policy):
+    env = _security_env(tmp_path, policy)
+    with pytest.raises(SettingsError, match="KHC_SECURITY_FILE"):
+        load(env)
+    with pytest.raises(SystemExit) as exc:
+        load_or_exit(env)
+    assert str(exc.value.code).startswith("kh-convert: KHC_SECURITY_FILE")
+    assert "unknown" not in str(exc.value.code) and "yes" not in str(exc.value.code)  # no file content
+
+
+def test_a_gate_route_needs_an_http_url_and_a_gate_token_file(tmp_path):
+    route = b'{"vlm_available": true, "gate_route": "%s"}'
+    gate_token = tmp_path / "gate.token"
+    with pytest.raises(SettingsError, match="KHC_GATE_TOKEN_FILE is required"):
+        load(_security_env(tmp_path, route % b"http://kh-docvlm-gate:8092/v1/chat/completions"))
+    with pytest.raises(SettingsError, match="gate_route must be an http or https URL"):
+        load(_security_env(tmp_path, route % b"file:///etc/passwd", KHC_GATE_TOKEN_FILE=str(gate_token)))
+    with pytest.raises(SettingsError, match="KHC_GATE_TOKEN_FILE cannot be read"):
+        load(_security_env(tmp_path, route % b"http://gate:8092/v1/chat/completions",
+                           KHC_GATE_TOKEN_FILE=str(gate_token)))
+    gate_token.write_bytes(b"short")
+    with pytest.raises(SettingsError, match="at least 32 bytes"):
+        load(_security_env(tmp_path, route % b"http://gate:8092/v1/chat/completions",
+                           KHC_GATE_TOKEN_FILE=str(gate_token)))
+    gate_token.write_bytes(b"g" * 40)
+    cfg = load(_security_env(tmp_path, route % b"https://gate:8092/v1/chat/completions",
+                             KHC_GATE_TOKEN_FILE=str(gate_token)))
+    assert cfg.gate_route == "https://gate:8092/v1/chat/completions"
+    assert cfg.gate_token_file == gate_token
+    assert "g" * 40 not in repr(cfg)
+
+
+def stage_settings_echo(manifest: dict, parts: dict, settings) -> tuple[dict, list]:
+    return {"security_file": settings.security_file, "artifacts_path": settings.artifacts_path}, []
+
+
+async def test_stage_children_get_the_policy_path_and_never_the_token(tmp_path):
+    from kh_convert.frames import Part, encode
+
+    cfg = load(_security_env(tmp_path, b"{}"))
+    targets = {"derive": f"{__name__}:stage_settings_echo"}
+    app = server.create_app(cfg, poll_seconds=0.05, stage_targets=targets)
+
+    body = encode({"job_id": "job-0001"}, [Part("native", b"x")])
+    async with _client(app) as client:
+        r = await client.post("/v2/derive", content=body, headers={**AUTH, "X-KH-Job": "job-0001"})
+    assert r.status_code == 200
+    assert str(tmp_path / "security.json").encode() in r.content
+    assert TOKEN not in r.content
