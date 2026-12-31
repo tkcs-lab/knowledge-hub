@@ -13,6 +13,7 @@ DB = "kh_fresh"
 
 class _Embedder:
     model = "fake"
+    dim = 1024
 
     def may_embed(self, audience):
         return False
@@ -100,3 +101,23 @@ async def test_claim_skips_running_job_with_live_lease(fresh_db, indexer_pool):
     worker = make_worker(indexer_pool)
     assert await worker._claim() is None
     assert row(fresh_db, job)[:2] == ("running", 0)
+
+
+async def test_worker_writes_the_index_identity_before_its_first_job(fresh_db, indexer_pool):
+    with conn_for(fresh_db) as conn:
+        conn.execute("DELETE FROM kh.index_identity")
+    worker = make_worker(indexer_pool, embed_provider="fake")
+    assert await worker.run_once() is False  # no job; the identity is written first
+    with conn_for(fresh_db) as conn:
+        got = conn.execute("SELECT provider, model, dimension FROM kh.index_identity").fetchone()
+    assert got == ("fake", "fake", 1024)
+
+
+async def test_build_index_is_claimed_by_the_main_lane_and_not_by_the_processing_lane(fresh_db, indexer_pool):
+    job = add_job(fresh_db, "build_index")
+    processing = make_worker(indexer_pool, kinds=("process_revision",))
+    assert await processing.run_once() is False
+    assert row(fresh_db, job)[:2] == ("queued", 0)
+    main = make_worker(indexer_pool, exclude=("process_revision",))
+    claimed = await main._claim()
+    assert claimed is not None and claimed[0] == job

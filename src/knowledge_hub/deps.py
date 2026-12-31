@@ -108,6 +108,7 @@ async def build_deps(
             blobs,
             chunker_version=settings.chunker_version,
             exclude=("process_revision",),
+            embed_provider=settings.embed_provider,
         )
     processing_worker = None
     if converter is not None and settings.workers:
@@ -123,6 +124,7 @@ async def build_deps(
             converter=converter,
             processing_config=ProcessingConfig.from_settings(settings),
             describe_groups=settings.converter_describe_groups_set,
+            embed_provider=settings.embed_provider,
         )
     membership = MembershipCache(app_pool, config, settings)
     provider = flow = upstream = web = read = None

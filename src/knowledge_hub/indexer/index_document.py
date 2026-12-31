@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import json
 import logging
 from typing import Any
 
 from knowledge_hub.indexer.chunker import chunk_markdown
-from knowledge_hub.processing.artifacts import read_artifact
+from knowledge_hub.processing.builds import read_chunk_file
 from knowledge_hub.revisions.store import read_verified
 
 log = logging.getLogger(__name__)
@@ -101,7 +100,7 @@ async def _index_rendition(
     ref = (artifacts or {}).get("chunks")
     if ref is None:
         raise RuntimeError(f"rendition {rendition_id} has no chunks artifact")
-    chunks = json.loads(gzip.decompress(await read_artifact(blobs, ref)))
+    chunks = await read_chunk_file(blobs, ref)
     embeddable = bool(embedder.may_embed(audience))
     vectors: list[list[float] | None] = [None] * len(chunks)
     if embeddable and chunks:
