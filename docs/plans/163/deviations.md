@@ -98,7 +98,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p15b-build-tables
 
-- pending
+- scope: tests/integration/test_rest_content.py and test_stage_tables.py edited outside touches (they collide with p15 and p35): their 0031-to-0032 upgrade tests now stop at 0032 so that 0033 does not change what they assert. Accepted.
+- worker: Schema choices beyond 3.3: a finished build can never return to building or failed and its content columns cannot change; staged chunks of a finished build go only with the build or document; promotions and verifications are append-only and need a rule or a person.
+- conflict: CHANGELOG.md Unreleased entries combined.
 
 ## p16-hub-stage-client
 
