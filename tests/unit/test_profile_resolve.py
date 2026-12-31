@@ -79,9 +79,17 @@ def base():
 # ---------------------------------------------------------------------------------------------
 
 
-def test_exactly_the_four_built_in_presets_exist() -> None:
-    assert set(presets.PRESETS) == {"legacy-v1", "native-standard", "native-quality", "granite-full"}
-    assert presets.NAMES == ("legacy-v1", "native-standard", "native-quality", "granite-full")
+def test_exactly_the_six_built_in_names_exist() -> None:
+    names = (
+        "legacy-v1",
+        "native-standard",
+        "native-quality",
+        "granite-full",
+        "reference-kh16-native",
+        "reference-kh16-granite",
+    )
+    assert set(presets.PRESETS) == set(names)
+    assert presets.NAMES == names
 
 
 def test_legacy_v1_is_a_marker_and_accepts_no_options() -> None:

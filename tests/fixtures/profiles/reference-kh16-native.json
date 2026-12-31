@@ -1,0 +1,483 @@
+{
+  "profile": "reference-kh16-native",
+  "label": "reference, not a recommendation",
+  "content_type": "application/pdf",
+  "pipeline": "standard",
+  "options": {
+    "enable_remote_services": false,
+    "allow_external_plugins": false,
+    "do_picture_classification": false,
+    "picture_classification_options": {
+      "kind": "document_picture_classifier",
+      "engine_options": {
+        "engine_type": "transformers",
+        "top_k": null,
+        "torch_dtype": null,
+        "compile_model": false
+      },
+      "model_spec": {
+        "name": "document_figure_classifier_v2",
+        "repo_id": "docling-project/DocumentFigureClassifier-v2.5",
+        "revision": "main",
+        "engine_overrides": {}
+      }
+    },
+    "do_picture_description": false,
+    "picture_description_options": {
+      "kind": "picture_description_vlm_engine",
+      "scale": 2.0,
+      "picture_area_threshold": 0.05,
+      "classification_allow": null,
+      "classification_deny": null,
+      "classification_min_confidence": 0.0,
+      "engine_options": {
+        "engine_type": "auto_inline",
+        "prefer_vllm": false,
+        "trust_remote_code": false
+      },
+      "model_spec": {
+        "name": "SmolVLM-256M-Instruct",
+        "default_repo_id": "HuggingFaceTB/SmolVLM-256M-Instruct",
+        "revision": "main",
+        "prompt": "Describe this image in a few sentences.",
+        "response_format": "plaintext",
+        "supported_engines": null,
+        "engine_overrides": {
+          "mlx": {
+            "repo_id": "moot20/SmolVLM-256M-Instruct-MLX",
+            "revision": null,
+            "torch_dtype": null,
+            "min_engine_version": null,
+            "extra_config": {}
+          },
+          "transformers": {
+            "repo_id": null,
+            "revision": null,
+            "torch_dtype": "bfloat16",
+            "min_engine_version": null,
+            "extra_config": {
+              "transformers_model_type": "automodel-imagetexttotext"
+            }
+          }
+        },
+        "api_overrides": {
+          "api_lmstudio": {}
+        },
+        "trust_remote_code": false,
+        "stop_strings": [],
+        "temperature": 0.0,
+        "max_new_tokens": 4096,
+        "extra_generation_config": {}
+      },
+      "prompt": "Describe this image in a few sentences.",
+      "generation_config": {
+        "max_new_tokens": 200,
+        "do_sample": false
+      }
+    },
+    "do_chart_extraction": false,
+    "chart_extraction_options": {
+      "kind": "chart_extraction_vlm_engine",
+      "engine_options": {
+        "engine_type": "auto_inline",
+        "prefer_vllm": false,
+        "trust_remote_code": false
+      },
+      "model_spec": {
+        "name": "Granite-Vision-4.1-4B",
+        "default_repo_id": "ibm-granite/granite-vision-4.1-4b",
+        "revision": "dd48e97503de471803850df70843cf9eb5da8712",
+        "prompt": "<chart2csv>",
+        "response_format": "plaintext",
+        "supported_engines": [
+          "api_lmstudio",
+          "api_ollama",
+          "api_openai",
+          "mlx",
+          "transformers"
+        ],
+        "engine_overrides": {
+          "transformers": {
+            "repo_id": null,
+            "revision": null,
+            "torch_dtype": "bfloat16",
+            "min_engine_version": null,
+            "extra_config": {
+              "transformers_model_type": "automodel-imagetexttotext"
+            }
+          },
+          "mlx": {
+            "repo_id": null,
+            "revision": null,
+            "torch_dtype": null,
+            "min_engine_version": "0.7.0",
+            "extra_config": {}
+          }
+        },
+        "api_overrides": {
+          "api_lmstudio": {},
+          "api_ollama": {},
+          "api_openai": {}
+        },
+        "trust_remote_code": true,
+        "stop_strings": [],
+        "temperature": 0.0,
+        "max_new_tokens": 4096,
+        "extra_generation_config": {}
+      },
+      "chart2csv": true,
+      "chart2summary": false,
+      "chart2code": false,
+      "scale": 4.0,
+      "output_format": "granite_vision_charts",
+      "use_natural_language_prompts": false
+    },
+    "do_media_conversion": false,
+    "keep_media": false,
+    "media_asr_options": {
+      "kind": "inline_model_options",
+      "repo_id": "tiny",
+      "verbose": true,
+      "timestamps": true,
+      "temperature": 0.0,
+      "max_new_tokens": 256,
+      "max_time_chunk": 30.0,
+      "torch_dtype": null,
+      "supported_devices": [
+        "cpu",
+        "cuda"
+      ],
+      "inference_framework": "whisper",
+      "language": null,
+      "word_timestamps": true,
+      "beam_size": null,
+      "condition_on_previous_text": null
+    },
+    "images_scale": 1.0,
+    "generate_page_images": false,
+    "generate_picture_images": false,
+    "do_table_structure": true,
+    "extract_form_fields": true,
+    "form_field_keying": "classifier",
+    "do_ocr": true,
+    "do_code_enrichment": false,
+    "do_formula_enrichment": false,
+    "force_backend_text": false,
+    "table_structure_options": {
+      "kind": "docling_tableformer_v2",
+      "do_cell_matching": false
+    },
+    "ocr_options": {
+      "kind": "tesseract",
+      "mode": "default",
+      "lang": [
+        "hun",
+        "eng"
+      ],
+      "scale": 4.0,
+      "replace_broken_text_layer": true,
+      "psm": null,
+      "embed_render_dpi": true
+    },
+    "layout_options": {
+      "kind": "layout_object_detection",
+      "keep_empty_clusters": false,
+      "skip_cell_assignment": false,
+      "create_orphan_clusters": true,
+      "engine_options": {
+        "engine_type": "transformers",
+        "score_threshold": 0.3,
+        "torch_dtype": null,
+        "compile_model": false
+      },
+      "model_spec": {
+        "name": "layout_egret_large",
+        "repo_id": "docling-project/docling-layout-egret-large",
+        "revision": "fff417c78abd6bab338c87706c95a8d79dc68f1e",
+        "engine_overrides": {}
+      }
+    },
+    "code_formula_options": {
+      "engine_options": {
+        "engine_type": "auto_inline",
+        "prefer_vllm": false,
+        "trust_remote_code": false
+      },
+      "model_spec": {
+        "name": "CodeFormulaV2",
+        "default_repo_id": "docling-project/CodeFormulaV2",
+        "revision": "main",
+        "prompt": "",
+        "response_format": "plaintext",
+        "supported_engines": null,
+        "engine_overrides": {
+          "transformers": {
+            "repo_id": null,
+            "revision": null,
+            "torch_dtype": null,
+            "min_engine_version": null,
+            "extra_config": {
+              "transformers_model_type": "automodel-imagetexttotext",
+              "extra_generation_config": {
+                "skip_special_tokens": false
+              },
+              "torch_dtype": "bfloat16"
+            }
+          }
+        },
+        "api_overrides": {},
+        "trust_remote_code": false,
+        "stop_strings": [
+          "</doctag>",
+          "<end_of_utterance>"
+        ],
+        "temperature": 0.0,
+        "max_new_tokens": 4096,
+        "extra_generation_config": {}
+      },
+      "scale": 2.0,
+      "max_size": null,
+      "extract_code": true,
+      "extract_formulas": true,
+      "expansion_factor": 0.18,
+      "stop_on_repetition": true
+    },
+    "use_embedded_picture_images": false,
+    "generate_table_images": false,
+    "generate_parsed_pages": false,
+    "use_reading_order_separators": true,
+    "heading_hierarchy_options": {
+      "enabled": false,
+      "use_bookmarks": true,
+      "use_numbering": true,
+      "use_style": true,
+      "use_font_style": true,
+      "style_size_tolerance": 0.05,
+      "numbering_schemes": null,
+      "numbering_keywords": {},
+      "numbering_number_words": [],
+      "max_level": 6,
+      "bookmark_match_threshold": 0.8
+    },
+    "script_position_options": {
+      "enabled": false
+    }
+  },
+  "backend": {
+    "enable_remote_fetch": false,
+    "enable_local_fetch": false,
+    "kind": "pdf",
+    "enforce_same_font": true,
+    "do_char_normalization": true,
+    "include_bitmap_images": false,
+    "max_image_pixels": 89478485
+  },
+  "derivation": {
+    "chunker": {
+      "kind": "hybrid",
+      "merge_peers": true,
+      "repeat_table_header": true,
+      "max_tokens": 512
+    },
+    "serializer": {
+      "kind": "chunking",
+      "table": "markdown",
+      "params": {
+        "compact_tables": false
+      }
+    },
+    "tokenizer": {
+      "id": "bge-m3"
+    }
+  },
+  "sources": {
+    "enable_remote_services": "captured",
+    "allow_external_plugins": "captured",
+    "do_picture_classification": "docling-default",
+    "picture_classification_options.kind": "docling-default",
+    "picture_classification_options.engine_options.engine_type": "docling-default",
+    "picture_classification_options.engine_options.top_k": "docling-default",
+    "picture_classification_options.engine_options.torch_dtype": "docling-default",
+    "picture_classification_options.engine_options.compile_model": "docling-default",
+    "picture_classification_options.model_spec.name": "docling-default",
+    "picture_classification_options.model_spec.repo_id": "docling-default",
+    "picture_classification_options.model_spec.revision": "pinned-here",
+    "picture_classification_options.model_spec.engine_overrides": "docling-default",
+    "do_picture_description": "docling-default",
+    "picture_description_options.kind": "docling-default",
+    "picture_description_options.scale": "docling-default",
+    "picture_description_options.picture_area_threshold": "docling-default",
+    "picture_description_options.classification_allow": "docling-default",
+    "picture_description_options.classification_deny": "docling-default",
+    "picture_description_options.classification_min_confidence": "docling-default",
+    "picture_description_options.engine_options.engine_type": "docling-default",
+    "picture_description_options.engine_options.prefer_vllm": "docling-default",
+    "picture_description_options.engine_options.trust_remote_code": "docling-default",
+    "picture_description_options.model_spec.name": "docling-default",
+    "picture_description_options.model_spec.default_repo_id": "docling-default",
+    "picture_description_options.model_spec.revision": "pinned-here",
+    "picture_description_options.model_spec.prompt": "docling-default",
+    "picture_description_options.model_spec.response_format": "docling-default",
+    "picture_description_options.model_spec.supported_engines": "docling-default",
+    "picture_description_options.model_spec.engine_overrides.mlx.repo_id": "docling-default",
+    "picture_description_options.model_spec.engine_overrides.mlx.revision": "docling-default",
+    "picture_description_options.model_spec.engine_overrides.mlx.torch_dtype": "docling-default",
+    "picture_description_options.model_spec.engine_overrides.mlx.min_engine_version": "docling-default",
+    "picture_description_options.model_spec.engine_overrides.mlx.extra_config": "docling-default",
+    "picture_description_options.model_spec.engine_overrides.transformers.repo_id": "docling-default",
+    "picture_description_options.model_spec.engine_overrides.transformers.revision": "docling-default",
+    "picture_description_options.model_spec.engine_overrides.transformers.torch_dtype": "docling-default",
+    "picture_description_options.model_spec.engine_overrides.transformers.min_engine_version": "docling-default",
+    "picture_description_options.model_spec.engine_overrides.transformers.extra_config.transformers_model_type": "docling-default",
+    "picture_description_options.model_spec.api_overrides.api_lmstudio": "docling-default",
+    "picture_description_options.model_spec.trust_remote_code": "docling-default",
+    "picture_description_options.model_spec.stop_strings": "docling-default",
+    "picture_description_options.model_spec.temperature": "docling-default",
+    "picture_description_options.model_spec.max_new_tokens": "docling-default",
+    "picture_description_options.model_spec.extra_generation_config": "docling-default",
+    "picture_description_options.prompt": "docling-default",
+    "picture_description_options.generation_config.max_new_tokens": "docling-default",
+    "picture_description_options.generation_config.do_sample": "docling-default",
+    "do_chart_extraction": "docling-default",
+    "chart_extraction_options.kind": "docling-default",
+    "chart_extraction_options.engine_options.engine_type": "docling-default",
+    "chart_extraction_options.engine_options.prefer_vllm": "docling-default",
+    "chart_extraction_options.engine_options.trust_remote_code": "docling-default",
+    "chart_extraction_options.model_spec.name": "docling-default",
+    "chart_extraction_options.model_spec.default_repo_id": "docling-default",
+    "chart_extraction_options.model_spec.revision": "pinned-here",
+    "chart_extraction_options.model_spec.prompt": "docling-default",
+    "chart_extraction_options.model_spec.response_format": "docling-default",
+    "chart_extraction_options.model_spec.supported_engines": "docling-default",
+    "chart_extraction_options.model_spec.engine_overrides.transformers.repo_id": "docling-default",
+    "chart_extraction_options.model_spec.engine_overrides.transformers.revision": "docling-default",
+    "chart_extraction_options.model_spec.engine_overrides.transformers.torch_dtype": "docling-default",
+    "chart_extraction_options.model_spec.engine_overrides.transformers.min_engine_version": "docling-default",
+    "chart_extraction_options.model_spec.engine_overrides.transformers.extra_config.transformers_model_type": "docling-default",
+    "chart_extraction_options.model_spec.engine_overrides.mlx.repo_id": "docling-default",
+    "chart_extraction_options.model_spec.engine_overrides.mlx.revision": "docling-default",
+    "chart_extraction_options.model_spec.engine_overrides.mlx.torch_dtype": "docling-default",
+    "chart_extraction_options.model_spec.engine_overrides.mlx.min_engine_version": "docling-default",
+    "chart_extraction_options.model_spec.engine_overrides.mlx.extra_config": "docling-default",
+    "chart_extraction_options.model_spec.api_overrides.api_lmstudio": "docling-default",
+    "chart_extraction_options.model_spec.api_overrides.api_ollama": "docling-default",
+    "chart_extraction_options.model_spec.api_overrides.api_openai": "docling-default",
+    "chart_extraction_options.model_spec.trust_remote_code": "docling-default",
+    "chart_extraction_options.model_spec.stop_strings": "docling-default",
+    "chart_extraction_options.model_spec.temperature": "docling-default",
+    "chart_extraction_options.model_spec.max_new_tokens": "docling-default",
+    "chart_extraction_options.model_spec.extra_generation_config": "docling-default",
+    "chart_extraction_options.chart2csv": "docling-default",
+    "chart_extraction_options.chart2summary": "docling-default",
+    "chart_extraction_options.chart2code": "docling-default",
+    "chart_extraction_options.scale": "docling-default",
+    "chart_extraction_options.output_format": "docling-default",
+    "chart_extraction_options.use_natural_language_prompts": "docling-default",
+    "do_media_conversion": "docling-default",
+    "keep_media": "docling-default",
+    "media_asr_options.kind": "docling-default",
+    "media_asr_options.repo_id": "docling-default",
+    "media_asr_options.verbose": "docling-default",
+    "media_asr_options.timestamps": "docling-default",
+    "media_asr_options.temperature": "docling-default",
+    "media_asr_options.max_new_tokens": "docling-default",
+    "media_asr_options.max_time_chunk": "docling-default",
+    "media_asr_options.torch_dtype": "docling-default",
+    "media_asr_options.supported_devices": "docling-default",
+    "media_asr_options.inference_framework": "docling-default",
+    "media_asr_options.language": "docling-default",
+    "media_asr_options.word_timestamps": "docling-default",
+    "media_asr_options.beam_size": "docling-default",
+    "media_asr_options.condition_on_previous_text": "docling-default",
+    "images_scale": "docling-default",
+    "generate_page_images": "captured",
+    "generate_picture_images": "captured",
+    "do_table_structure": "captured",
+    "extract_form_fields": "captured",
+    "form_field_keying": "captured",
+    "do_ocr": "captured",
+    "do_code_enrichment": "docling-default",
+    "do_formula_enrichment": "docling-default",
+    "force_backend_text": "docling-default",
+    "table_structure_options.kind": "captured",
+    "table_structure_options.do_cell_matching": "captured",
+    "ocr_options.kind": "captured",
+    "ocr_options.mode": "captured",
+    "ocr_options.lang": "captured",
+    "ocr_options.scale": "captured",
+    "ocr_options.replace_broken_text_layer": "captured",
+    "ocr_options.psm": "docling-default",
+    "ocr_options.embed_render_dpi": "docling-default",
+    "layout_options.kind": "captured",
+    "layout_options.keep_empty_clusters": "docling-default",
+    "layout_options.skip_cell_assignment": "docling-default",
+    "layout_options.create_orphan_clusters": "docling-default",
+    "layout_options.engine_options.engine_type": "docling-default",
+    "layout_options.engine_options.score_threshold": "docling-default",
+    "layout_options.engine_options.torch_dtype": "docling-default",
+    "layout_options.engine_options.compile_model": "docling-default",
+    "layout_options.model_spec.name": "captured",
+    "layout_options.model_spec.repo_id": "docling-default",
+    "layout_options.model_spec.revision": "pinned-here",
+    "layout_options.model_spec.engine_overrides": "docling-default",
+    "code_formula_options.engine_options.engine_type": "docling-default",
+    "code_formula_options.engine_options.prefer_vllm": "docling-default",
+    "code_formula_options.engine_options.trust_remote_code": "docling-default",
+    "code_formula_options.model_spec.name": "docling-default",
+    "code_formula_options.model_spec.default_repo_id": "docling-default",
+    "code_formula_options.model_spec.revision": "pinned-here",
+    "code_formula_options.model_spec.prompt": "docling-default",
+    "code_formula_options.model_spec.response_format": "docling-default",
+    "code_formula_options.model_spec.supported_engines": "docling-default",
+    "code_formula_options.model_spec.engine_overrides.transformers.repo_id": "docling-default",
+    "code_formula_options.model_spec.engine_overrides.transformers.revision": "docling-default",
+    "code_formula_options.model_spec.engine_overrides.transformers.torch_dtype": "docling-default",
+    "code_formula_options.model_spec.engine_overrides.transformers.min_engine_version": "docling-default",
+    "code_formula_options.model_spec.engine_overrides.transformers.extra_config.transformers_model_type": "docling-default",
+    "code_formula_options.model_spec.engine_overrides.transformers.extra_config.extra_generation_config.skip_special_tokens": "docling-default",
+    "code_formula_options.model_spec.engine_overrides.transformers.extra_config.torch_dtype": "docling-default",
+    "code_formula_options.model_spec.api_overrides": "docling-default",
+    "code_formula_options.model_spec.trust_remote_code": "docling-default",
+    "code_formula_options.model_spec.stop_strings": "docling-default",
+    "code_formula_options.model_spec.temperature": "docling-default",
+    "code_formula_options.model_spec.max_new_tokens": "docling-default",
+    "code_formula_options.model_spec.extra_generation_config": "docling-default",
+    "code_formula_options.scale": "docling-default",
+    "code_formula_options.max_size": "docling-default",
+    "code_formula_options.extract_code": "docling-default",
+    "code_formula_options.extract_formulas": "docling-default",
+    "code_formula_options.expansion_factor": "docling-default",
+    "code_formula_options.stop_on_repetition": "docling-default",
+    "use_embedded_picture_images": "docling-default",
+    "generate_table_images": "docling-default",
+    "generate_parsed_pages": "docling-default",
+    "use_reading_order_separators": "docling-default",
+    "heading_hierarchy_options.enabled": "docling-default",
+    "heading_hierarchy_options.use_bookmarks": "docling-default",
+    "heading_hierarchy_options.use_numbering": "docling-default",
+    "heading_hierarchy_options.use_style": "docling-default",
+    "heading_hierarchy_options.use_font_style": "docling-default",
+    "heading_hierarchy_options.style_size_tolerance": "docling-default",
+    "heading_hierarchy_options.numbering_schemes": "docling-default",
+    "heading_hierarchy_options.numbering_keywords": "docling-default",
+    "heading_hierarchy_options.numbering_number_words": "docling-default",
+    "heading_hierarchy_options.max_level": "docling-default",
+    "heading_hierarchy_options.bookmark_match_threshold": "docling-default",
+    "script_position_options.enabled": "docling-default",
+    "backend.enable_remote_fetch": "captured",
+    "backend.enable_local_fetch": "captured",
+    "backend.kind": "captured",
+    "backend.enforce_same_font": "captured",
+    "backend.do_char_normalization": "captured",
+    "backend.include_bitmap_images": "captured",
+    "backend.max_image_pixels": "captured",
+    "derivation.chunker.kind": "derivation-r6",
+    "derivation.chunker.merge_peers": "derivation-r6",
+    "derivation.chunker.repeat_table_header": "derivation-r6",
+    "derivation.chunker.max_tokens": "derivation-r6",
+    "derivation.serializer.kind": "derivation-r6",
+    "derivation.serializer.table": "derivation-r6",
+    "derivation.serializer.params.compact_tables": "derivation-r6",
+    "derivation.tokenizer.id": "derivation-r6"
+  }
+}

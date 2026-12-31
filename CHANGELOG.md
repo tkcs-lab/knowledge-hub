@@ -6,6 +6,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Added
 
+- The two KH16 reference profiles of the converter, `reference-kh16-native` and `reference-kh16-granite` (reference, not a recommendation; no default, preset or example selects them): each value carries its source, a committed file holds the complete effective options, and the operational numbers of the successful batch are listed beside them and in no fingerprint (plan 163).
 - The built-in presets of the converter (`legacy-v1`, `native-standard`, `native-quality`, `granite-full`) and the profile resolver: it merges `extends`, checks options against Docling and the security policy, pins model revisions to the inventory, and returns the redacted effective configuration, the operational values and the inputs of the recognition and derived fingerprints (plan 163).
 - Configuration of processing profiles and enhancement policies (plan 163): the `processing:` block and the `processing`, `verification`, `override_approvers` and `enhancement` keys of a policy in `kh.yaml`, written to `kh.policies` by `kh setup`; the `KH_CONVERTER_ENHANCE_*`, `KH_ENHANCEMENT_*` and `KH_PROCESSING_KEEP_*` settings. Without the new keys nothing changes.
 - Migration 0032 stores recognitions, assessments and the checks each content type and pipeline must pass (`kh.recognitions`, `kh.assessments`, `kh.required_checks`), and adds the processing and enhancement columns of a policy with defaults that change nothing (plan 163).
