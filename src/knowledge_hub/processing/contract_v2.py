@@ -151,6 +151,21 @@ class Diagnostic(_Strict):
     page: Page | None = None
 
 
+class RecoveryV2(_Strict):
+    """A page read by OCR because its text layer was broken; the figures are null without a reference."""
+
+    page: Page
+    before: Count | None = None
+    after: Count | None = None
+    reason: Code | None = None
+
+    @model_validator(mode="after")
+    def _reasoned(self) -> RecoveryV2:
+        if (self.before is None or self.after is None) and self.reason is None:
+            raise ValueError("an unavailable figure needs its reason")
+        return self
+
+
 class RecognitionV2(_Strict):
     """What ``recognize`` says about a native document that arrives as a part."""
 
@@ -162,6 +177,11 @@ class RecognitionV2(_Strict):
     model_requests_answered: Count = 0
     failure_code: Code | None = None
     native_sha256: Hex64 | None = None
+    # what the converter also says (p10): the models it used, the pages read by OCR from a broken text
+    # layer (figures null with a reason when the earlier layer is no reference) and the effective profile
+    models: list[ModelEntry] = Field(default=[], max_length=MAX_MAP)
+    recoveries: list[RecoveryV2] = Field(default=[], max_length=MAX_PAGES)
+    effective: dict[str, Any] = Field(default={}, max_length=MAX_MAP)
 
     @model_validator(mode="after")
     def _consistent(self) -> RecognitionV2:
