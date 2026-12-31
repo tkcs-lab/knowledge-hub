@@ -136,7 +136,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p19b-reindex-and-upgrade
 
-- pending
+- worker: A converted document without an active rendition gets no job from kh reindex or a model change. The worker's pending pass repeats the fitting-build rule of 0035 in SQL and Python, runs only in run_forever and only when its kinds include build_index. New shared helper jobs.requeue.queue_documents. design.md and embedding.md not updated. 5,000-chunk activation measured 0.61 s.
 
 ## p20-stage-lifecycle
 
