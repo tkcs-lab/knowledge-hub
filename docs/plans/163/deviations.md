@@ -29,7 +29,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p4-native-documents
 
-- pending
+- worker: Not every wrong(d_class) yields exactly one report item: D2, D4, D5, D7, D8, D9 give one; D10 and D11 give two; D1 and D3 cascade because the table shifts or merges. All stay confined to the faulted page.
+- worker: docling-core has no label for an unanswered or conflicting control (the form cell holds the state word); the p20 text layer is a custom field on the table meta; the form variant of wrong covers D8 and D9 only.
 
 ## p5-frames
 
