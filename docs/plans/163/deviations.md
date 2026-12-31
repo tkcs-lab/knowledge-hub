@@ -76,7 +76,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p11-derive
 
-- pending
+- worker: child.py and server.py accept the codes token_budget and profile_invalid; ChunkV2 has header_unknown; resolve.derivation_options() is public; upstream drops over-budget headings from stored headings and embed_text (p13b derived_headings will see it).
+- gate: Open: the hub sends derive only the profile name, so a custom profile's derivation options reach the converter only through an optional derivation map in the manifest, which the hub does not send yet. Added to p14.
+- scope: Edited child.py, server.py, profiles/resolve.py, contract_v2.py and test_kh_convert_stages.py outside touches.
 
 ## p12-evidence-tables
 
