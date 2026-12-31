@@ -110,7 +110,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p17-hub-config
 
-- pending
+- worker: governance_digest leaves out the new policy keys while they hold their defaults, so an unchanged kh.yaml plans no change on upgrade.
+- worker: profile_for takes an extra optional argument (profiles). The KH_ENHANCEMENT_ROUTE_FILE format, not given in 3.10, is strict JSON with the keys of RouteConditions; the route phases must check it against their needs.
+- review: The worker did not rerun the full suite after fixing its own failing test; the full suite passed after the merge (4374 passed, 3 skipped).
+- worker: docs/reference/configuration.md does not describe the new settings and keys; left to the docs phase.
 
 ## p18-index-builds
 
