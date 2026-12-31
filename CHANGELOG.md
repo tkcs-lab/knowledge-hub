@@ -20,6 +20,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 - The converter image uses Docling 2.159.2 (docling-parse 7.29.1, docling-ibm-models 4.0.6, transformers 5.27.1). Every model is pinned by commit and file hash in `convert/models.json` and fetched by `convert/fetch_models.py` at build, which fails on any difference; the Python packages are installed with hashes. Documents are offered for reprocessing; nothing starts by itself (plan 163).
 - Readers see only a rendition that is or was a document's active text; a result that was never published no longer appears in its history (plan 163).
+- A converted text and its search index are published in one transaction (migration 0035): `kh.rendition_ready` and `kh.publish_revision` switch the chunks of a finished index build together with the text, so a search never sees the new text and the old index or a mix of both. The worker builds the index before a conversion may publish; during an embedding outage the published text and its index stay and the publication waits. Approving a converted text whose index is not built yet answers `index_not_ready` ("The index of this text is being prepared. Try again in a moment."), asks for the build and succeeds once it is ready; a metadata-only revision and a restored authority reuse the active text and its index without a conversion. An `index_document` job for a converted document runs as `build_index`, and the review and reader views add `assessment`, `index_ready`, `hold_reason` and `candidate` (plan 163).
 
 ### Fixed
 

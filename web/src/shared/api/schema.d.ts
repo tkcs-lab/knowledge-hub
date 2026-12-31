@@ -705,7 +705,7 @@ export interface components {
              * Error
              * @enum {string}
              */
-            error: "unauthorized" | "reauth" | "csrf" | "forbidden" | "not_found" | "bad_request" | "proposal_changed" | "rate_limited" | "internal";
+            error: "unauthorized" | "reauth" | "csrf" | "forbidden" | "not_found" | "bad_request" | "proposal_changed" | "index_not_ready" | "rate_limited" | "internal";
             /** Message */
             message: string;
             /**

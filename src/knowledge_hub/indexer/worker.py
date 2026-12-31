@@ -151,26 +151,25 @@ class Worker:
                 return
 
     async def _build_index(self, payload: Any) -> None:
-        """Build the index of one rendition (the document's active one when the payload names none)."""
+        """Build the index of one rendition (the document's active one when the payload names none) and
+        end it as plan 163, 3.7 says: refresh, publication or activation."""
         doc_id = payload.get("document_id") if isinstance(payload, dict) else None
         if not isinstance(doc_id, str):
             raise ValueError("build_index job without a document_id")
         rendition_id = payload.get("rendition_id")
-        if isinstance(rendition_id, str) and rendition_id:
-            await builds.build(
-                self.pool, self.blobs, self.embedder,
-                document_id=doc_id, rendition_id=rendition_id, job_id=self._job_id,
-            )
-        else:
-            await builds.rebuild_from_artifact(
-                self.pool, self.blobs, self.embedder, doc_id, job_id=self._job_id
-            )
+        await builds.build_index(
+            self.pool, self.blobs, self.embedder, document_id=doc_id,
+            rendition_id=rendition_id if isinstance(rendition_id, str) and rendition_id else None,
+            job_id=self._job_id,
+        )
 
     async def _run(self, kind: str, payload: Any = None) -> None:
         if kind == "embed_record":
             await self._embed_record(payload)
         elif kind == "index_document":
-            await index_document(self.pool, self.blobs, self.embedder, self.chunker_version, payload)
+            await index_document(
+                self.pool, self.blobs, self.embedder, self.chunker_version, payload, job_id=self._job_id
+            )
         elif kind == "dataset_refresh":
             await self._dataset_refresh(payload)
         elif kind == "build_index":
@@ -185,6 +184,7 @@ class Worker:
                 self.processing_config,
                 payload,
                 job_id=self._job_id,
+                embedder=self.embedder,
                 describe_groups=self.describe_groups,
                 local_groups=frozenset(n for n, g in self.config.groups.items() if g.local_only),
             )

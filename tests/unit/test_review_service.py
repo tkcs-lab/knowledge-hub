@@ -71,3 +71,10 @@ def test_degraded_extraction_cannot_be_approved_plainly():
 @pytest.mark.parametrize("state", [None, "passed", "degraded", "failed"])
 def test_unchecked_extraction_offers_only_reject_and_changes(state):
     assert service.allowed_decisions(state, checked=False) == ("reject", "changes")
+
+
+def test_index_not_ready_carries_the_code_and_text_of_plan_163():
+    exc = service.IndexNotReady("rev")
+    assert isinstance(exc, service.ReviewError)
+    assert exc.code == "index_not_ready"
+    assert exc.text == "The index of this text is being prepared. Try again in a moment."

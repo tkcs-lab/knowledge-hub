@@ -90,6 +90,16 @@ class ExtractionUnusable(ReviewError):
     """P0K15, or no rendition given for a processed original."""
 
 
+INDEX_NOT_READY = "The index of this text is being prepared. Try again in a moment."
+
+
+class IndexNotReady(ReviewError):
+    """P0K17: the index of the text is not built yet (plan 163, 3.7); its build was asked for."""
+
+    code = "index_not_ready"
+    text = INDEX_NOT_READY
+
+
 # --- data --------------------------------------------------------------------------------------------
 
 
@@ -417,9 +427,17 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
 # --- deciding ----------------------------------------------------------------------------------------
 
 
+async def _request_index(ctx: ReviewContext, who: Reviewer, rev: str, rendition: str) -> None:
+    """Ask for the build of the rendition the person saw, in its own transaction (the refused publication
+    rolled back its own). ``kh.request_index_build`` queues one ``build_index`` job at most."""
+    async with review_tx(ctx, who) as conn:
+        await conn.execute("SELECT kh.request_index_build(%s::uuid, %s::uuid)", (rev, rendition))
+
+
 async def decide(ctx: ReviewContext, email: str, rev: str, decision: Decision) -> DecisionOutcome:
     """Apply a decision as the person. Raises ``NotFound``, ``InvalidDecision``, ``ProposalChanged``,
-    ``AuthorityNotPermitted`` or ``ExtractionUnusable``; other database failures propagate."""
+    ``AuthorityNotPermitted``, ``ExtractionUnusable`` or ``IndexNotReady`` (after asking for the build);
+    other database failures propagate."""
     choice = decision.decision
     if choice not in DECISION_STATES:
         raise InvalidDecision(choice)
@@ -439,6 +457,8 @@ async def decide(ctx: ReviewContext, email: str, rev: str, decision: Decision) -
                 if processed:
                     if not decision.rendition:
                         raise ExtractionUnusable(rev)
+                    # activation copies the whole index of the text; plan 163, 3.7 bounds it
+                    await conn.execute("SET LOCAL statement_timeout = '30s'")
                     cur = await conn.execute(
                         "SELECT kh.publish_revision(%s::uuid, %s, %s, %s::uuid, %s)",
                         (rev, decision.digest, authority, decision.rendition, choice == "accept_degraded"),
@@ -465,6 +485,9 @@ async def decide(ctx: ReviewContext, email: str, rev: str, decision: Decision) -
             raise ExtractionUnusable(rev) from exc
         if state == "P0K10":
             raise AuthorityNotPermitted(rev) from exc
+        if state == "P0K17":
+            await _request_index(ctx, who, rev, decision.rendition)
+            raise IndexNotReady(rev) from exc
         raise
     return DecisionOutcome(
         state=DECISION_STATES[choice],

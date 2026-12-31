@@ -6,6 +6,7 @@ export type ApiErrorCode =
   | "not_found"
   | "bad_request"
   | "proposal_changed"
+  | "index_not_ready"
   | "rate_limited"
   | "internal"
   | "network";

@@ -133,6 +133,9 @@ def _failure(exc: service.ReviewError) -> Response:
         return error_response(400, "bad_request", AUTHORITY_ABOVE)
     if isinstance(exc, service.ExtractionUnusable):
         return error_response(400, "bad_request", EXTRACTION_UNUSABLE)
+    if isinstance(exc, service.IndexNotReady):
+        # plan 163, 3.7: the build was asked for; the same decision succeeds once it is ready
+        return error_response(409, exc.code, exc.text, retry_after=5)
     if isinstance(exc, service.InvalidDecision):
         return error_response(400, "bad_request", BAD_DECISION)
     if isinstance(exc, service.Unavailable):

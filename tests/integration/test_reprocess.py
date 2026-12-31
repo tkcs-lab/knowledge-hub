@@ -106,7 +106,8 @@ async def test_reprocess_with_a_new_configuration_activates_a_passed_rendition(
     assert queued_jobs(admin) == [got["revision_id"]]
 
     assert await drain(lane_for(indexer_pool, blobs, converter)) == 1
-    assert await drain(main_lane(indexer_pool, blobs)) == 1
+    # the conversion builds the index and activates it (plan 163, 3.7): no second job
+    assert await drain(main_lane(indexer_pool, blobs)) == 0
     states = admin.execute("SELECT id, state FROM kh.renditions WHERE document_id = %s ORDER BY created_at",
                            (doc,)).fetchall()
     assert [s for _i, s in states] == ["superseded", "passed"]

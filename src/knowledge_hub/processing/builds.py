@@ -134,11 +134,14 @@ async def _begin(
         identity = await cur.fetchone()
         if identity is None:
             raise RuntimeError("no index identity: the worker writes it before its first job")
-        provider, model, dimension, _schema = identity
+        provider, model, dimension, schema = identity
         embedded = bool(embedder.may_embed(audience))
         if embedded and getattr(embedder, "model", model) != model:
             raise RuntimeError("the embedder differs from kh.index_identity; restart the worker")
-        fingerprint = index_fingerprint(provider, model, dimension)
+        # the fingerprint of the stored identity, as kh.index_fingerprint() computes it, so a build fits
+        fingerprint = fingerprints.index(
+            provider=provider, model=model, dimension=dimension, schema_version=schema
+        )
         await conn.execute(
             "INSERT INTO kh.index_builds (document_id, rendition_id, fingerprint, audience, embedded,"
             " embedding_model, dimension, job_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
@@ -301,3 +304,88 @@ async def rebuild_from_artifact(
     return await build(
         pool, blobs, embedder, document_id=document_id, rendition_id=str(row[0]), job_id=job_id
     )
+
+
+# --- the end of a build (plan 163, 3.7) ------------------------------------------------------------------
+
+# Activation copies every row of a build in one statement; the largest allowed document (5,000 chunks) must
+# fit in this limit (3.7).
+ACTIVATION_TIMEOUT = "30s"
+
+_SETTLE = """
+SELECT d.active_rendition, d.state, r.origin, r.sha256,
+       EXISTS (SELECT 1 FROM kh.document_revisions n
+                WHERE n.document_id = d.id AND n.state = 'pending' AND n.sha256 = r.sha256
+                  AND n.base_revision IS NOT DISTINCT FROM d.published_revision
+                  AND n.publish_rule IN ('now', 'reduced'))
+  FROM kh.renditions r JOIN kh.documents d ON d.id = r.document_id
+ WHERE r.id = %s
+"""
+
+
+async def _definer(pool: Any, sql: str, arg: str) -> dict[str, Any]:
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute(f"SET LOCAL statement_timeout = '{ACTIVATION_TIMEOUT}'")
+        cur = await conn.execute(sql, (arg,))
+        row = await cur.fetchone()
+    return row[0] if row and isinstance(row[0], dict) else {}
+
+
+async def queue_build(pool: Any, document_id: str, rendition_id: str) -> None:
+    """Queue ``build_index`` for a rendition unless a job for it waits or runs already."""
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute(
+            "INSERT INTO kh.index_jobs (kind, payload) SELECT 'build_index', %s::jsonb"
+            " WHERE NOT EXISTS (SELECT 1 FROM kh.index_jobs WHERE kind = 'build_index'"
+            " AND payload ->> 'rendition_id' = %s AND state IN ('queued', 'running'))",
+            (json.dumps({"document_id": document_id, "rendition_id": rendition_id}), rendition_id),
+        )
+
+
+async def rendition_ready(pool: Any, rendition_id: str) -> dict[str, Any]:
+    """``kh.rendition_ready``: publish or activate the rendition when its index is ready."""
+    return await _definer(pool, "SELECT kh.rendition_ready(%s)", str(rendition_id))
+
+
+async def settle(pool: Any, b: Build) -> dict[str, Any]:
+    """End a finished build as 3.7 says.
+
+    The build of the active rendition refreshes the index (``kh.refresh_active_build``) and then lets a
+    pending revision of the same original that may publish on its own go (a metadata-only revision). An
+    enhanced rendition that is not active waits for the promotion rule (3.9), which is not built yet. Any
+    other rendition goes to ``kh.rendition_ready``, which decides whether it publishes or activates.
+    """
+    async with pool.connection() as conn:
+        cur = await conn.execute(_SETTLE, (b.rendition_id,))
+        row = await cur.fetchone()
+    if row is None:
+        return {"action": "none"}
+    active, doc_state, origin, _sha, pending = row
+    if doc_state == "withdrawn":
+        return {"action": "none"}
+    if active is not None and str(active) == b.rendition_id:
+        done = await _definer(pool, "SELECT kh.refresh_active_build(%s)", b.id)
+        if pending:
+            done = await rendition_ready(pool, b.rendition_id)
+        return done
+    if origin == "enhanced":
+        return {"action": "none"}
+    return await rendition_ready(pool, b.rendition_id)
+
+
+async def build_index(
+    pool: Any, blobs: Any, embedder: Any, *, document_id: str, rendition_id: str | None = None,
+    job_id: int | None = None,
+) -> dict[str, Any]:
+    """The job ``build_index``: build the index of a rendition (the active one when none is named), then
+    end it with :func:`settle`. An embedding outage raises ``EmbeddingUnavailable`` and changes nothing
+    that a reader sees."""
+    if rendition_id:
+        b = await build(
+            pool, blobs, embedder, document_id=document_id, rendition_id=rendition_id, job_id=job_id
+        )
+    else:
+        b = await rebuild_from_artifact(pool, blobs, embedder, document_id, job_id=job_id)
+    if b is None:
+        return {"action": "none"}
+    return await settle(pool, b)
