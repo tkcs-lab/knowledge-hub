@@ -92,7 +92,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p13b-evidence-derived
 
-- pending
+- worker: EvidenceV2 has optional markdown_sha256 and chunks_sha256; derived_doubt receives earlier measurements; derived checks also run for non-PDF originals; the hub's stage_client.evidence does not send token_budget (without it derived_coverage gives budget_unknown): p22 must send it.
+- gate: Open bug: docling-core writes a key-value item as a missing-key-value-item comment in Markdown and chunks, so its key and value texts are lost from the derived text (derive.py, p11); derived_coverage does not count such items. Fix in a follow-up before the final review.
+- scope: Edited contract_v2.py and tests/unit/test_evidence_tables.py and test_evidence_content.py outside touches (assertions stricter for the new fields and checks).
 
 ## p14-converter-selftest
 
