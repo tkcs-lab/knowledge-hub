@@ -161,7 +161,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p26-document-gate
 
-- pending
+- worker: KHD_ENDPOINT is the full chat completions URL (models path derived from it). Extra settings KHD_PORT (8092), errors ca_unused and router_provider_unused; a resolved address change needs a restart; a TLS failure answers 424; /v1/ready needs the gate token.
+- worker: The Bifrost answer fields (is_fallback, routing_info.provider, extra_fields.provider) are unverified against Bifrost documentation; check against a real Bifrost before p32b. Nothing starts the gate yet (p31).
 
 ## p27-enhancement-route
 
