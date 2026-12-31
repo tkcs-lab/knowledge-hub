@@ -9,7 +9,9 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from knowledge_hub.processing.profiles import EnhancementPolicy
 
 AUTHORITY_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,30}")
 POLICY_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
@@ -54,6 +56,16 @@ class PolicyConfig(BaseModel):
     reduced_authority: str | None = None
     on_source_delete: Literal["withdraw", "keep"] = "withdraw"
     approvers: str | None = None
+    processing: str | None = None
+    verification: Literal["none", "required"] = "none"
+    override_approvers: str | None = None
+    enhancement: EnhancementPolicy = Field(default_factory=EnhancementPolicy)
+
+    @model_validator(mode="after")
+    def _processing_rules(self) -> PolicyConfig:
+        if self.verification == "required" and self.enhancement.promotion == "auto":
+            raise ValueError("verification required cannot go with promotion auto")
+        return self
 
 
 @dataclass(frozen=True)

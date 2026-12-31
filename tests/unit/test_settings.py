@@ -579,3 +579,13 @@ def test_dsn_requires_scram_for_a_network_host(monkeypatch, tmp_path):
     )
     monkeypatch.delenv("KH_DB_APP_PASSWORD_FILE")
     assert "require_auth" not in Settings().dsn("app")
+
+
+def test_processing_lane_settings_defaults(monkeypatch):
+    s = load_settings()
+    assert s.enhancement_max_queued == 10000 and s.enhancement_max_attempts == 3
+    assert s.processing_keep_builds == 1 and s.processing_keep_days == 30
+    assert s.enhancement_route_file is None and s.converter_enhance_url is None
+    monkeypatch.setenv("KH_ENHANCEMENT_MAX_ATTEMPTS", "0")
+    with pytest.raises(ValidationError):
+        load_settings()

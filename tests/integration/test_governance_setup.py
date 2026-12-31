@@ -136,3 +136,36 @@ async def test_approvers_mapped_to_email(fresh_db, capsys):
 
 def test_digest_is_sha256_hex():
     assert hashlib.sha256(b"x").hexdigest() and len(governance_digest(cfg())) == 64
+
+
+async def test_processing_columns_are_written_and_a_change_is_planned(fresh_db, capsys):
+    pol = {"group": "all", "kind": "document", "sources": ["git2"], "verification": "required",
+           "override_approvers": "mgmt", "processing": "native-quality",
+           "enhancement": {"mode": "automatic", "profile": "granite-full", "provisional": "allow",
+                           "auto_requires": ["no_form_controls"]}}
+    config = parse_config({**BASE, "policies": {**BASE["policies"], "scan": pol}})
+    s = step(fresh_db, config)
+    assert await run([s], "apply") == 0
+    (row,) = rows(
+        fresh_db,
+        "SELECT processing, enhancement, enhancement_profile, provisional, verification,"
+        " override_approvers, promotion, auto_requires FROM kh.policies WHERE name = 'scan'",
+    )
+    assert row == (
+        "native-quality", "automatic", "granite-full", "allow", "required", "mgmt", "review",
+        ["no_form_controls"],
+    )
+    # the policies of an old kh.yaml get today's defaults
+    (notes,) = rows(
+        fresh_db,
+        "SELECT processing IS NULL, enhancement, provisional, verification, promotion, auto_requires"
+        " FROM kh.policies WHERE name = 'notes'",
+    )
+    assert notes == (True, "off", "hold", "none", "review", [])
+    assert await run([s], "plan") == 0
+    capsys.readouterr()
+    more = {**BASE["policies"], "scan": {**pol, "verification": "none"}}
+    changed = parse_config({**BASE, "policies": more})
+    assert await run([step(fresh_db, changed)], "plan") == 1
+    out = capsys.readouterr().out
+    assert "~ governance: policy scan" in out and "~ governance: digest" in out

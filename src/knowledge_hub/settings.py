@@ -143,6 +143,13 @@ class Settings(BaseSettings):
     processing_document_timeout: int = Field(600, ge=30, le=7200)
     processing_lease_seconds: int = Field(1200, ge=120, le=14400)
     converter_describe_groups: str = ""
+    enhancement_route_file: Path | None = None
+    enhancement_max_queued: int = Field(10000, ge=1, le=1000000)
+    enhancement_max_attempts: int = Field(3, ge=1, le=10)
+    converter_enhance_url: str | None = None
+    converter_enhance_token_file: Path | None = None
+    processing_keep_builds: int = Field(1, ge=1, le=20)
+    processing_keep_days: int = Field(30, ge=1, le=3650)
 
     @field_validator("dev_identity", mode="before")
     @classmethod
@@ -220,6 +227,13 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "KH_PROCESSING_DOCUMENT_TIMEOUT must be below KH_CONVERTER_TIMEOUT_SECONDS"
                 )
+        if self.converter_enhance_url == "":
+            self.converter_enhance_url = None
+        if (self.converter_enhance_url is None) != (self.converter_enhance_token_file is None):
+            raise ValueError("KH_CONVERTER_ENHANCE_URL and KH_CONVERTER_ENHANCE_TOKEN_FILE are set together")
+        enhance = self.converter_enhance_url
+        if enhance is not None and not re.match(r"^https?://[^/\s]+", enhance):
+            raise ValueError("KH_CONVERTER_ENHANCE_URL must be an http or https URL")
         return self
 
     def _check_public_url(self, url: str) -> None:
