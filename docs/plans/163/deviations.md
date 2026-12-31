@@ -86,7 +86,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p13-evidence-content
 
-- pending
+- worker: cross_recognition carries what the page supports as the suffix of its reason code (_enhanced, _native, _none); evidence native0 is read as the assessed (enhanced) reading and native1 as the native one.
+- worker: Open: text_agreement reads tesseract_cmd and ocr_lang with defaults tesseract and eng, which StageSettings does not have; the real OCR path was not exercised (no Tesseract in the container). Added to p14.
+- scope: Edited evidence/__init__.py and evidence/source.py outside touches.
 
 ## p13b-evidence-derived
 
