@@ -9,7 +9,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p1-docling-upgrade
 
-- pending
+- worker: sha256 and size of the 9 Hugging Face LFS model files come from the Hugging Face tree API, not from a download, because the LFS host is refused; the image was not built (no Docker), the checkpoint p1b builds it
+- retry: first run blocked: the PyTorch CPU index was refused, so torch and torchvision had no hashes; the owner allowed download.pytorch.org and download-r2.pytorch.org in the TLD environment and the same worker added the hashes
+- conflict: CHANGELOG.md: the Changed entry of p1 and the Fixed entry of p0 were both kept
 
 ## p1b-image-checkpoint
 
