@@ -193,7 +193,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p27-enhancement-route
 
-- pending
+- worker: Route checked when the request is made (a refused route creates no row); a native profile that sends pages fails the job for good; the stored probe format is defined in enhancement/route.py for p32; p27b must re-check the route before sending.
+- scope: Integration test named test_enhancement_route_jobs.py (the manifest's two equal basenames cannot both be collected).
 
 ## p28a-promotion-eligibility
 
