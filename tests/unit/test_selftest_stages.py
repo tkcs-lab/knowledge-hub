@@ -462,3 +462,19 @@ def test_engines_are_registered_in_the_image(artifacts: Path):
     pytest.importorskip("torch")  # the layout and table engines of Docling import it; the image has it
     problem = selftest_stages.engines_problem(selftest_stages.stage_settings(artifacts))
     assert "not registered" not in (problem or "")
+
+
+def test_extra_plain_text_is_no_claim_but_an_extra_heading_is_wrong():
+    from kh_convert.selftest_stages import layout_report
+
+    truth = {1: {"headings": ["Title"], "not_headings": [], "tables": [], "controls": [], "pairs": []}}
+    extra_text = {1: {"headings": ["Title"], "not_headings": ["Background"], "tables": []}}
+    extra_heading = {1: {"headings": ["Title", "Item Price"], "not_headings": [], "tables": []}}
+    assert layout_report(extra_text, truth).wrong == []
+    assert layout_report(extra_heading, truth).wrong == [Finding(1, "heading")]
+    lines = {1: {"headings": ["Title"], "not_headings": ["Code"], "tables": []}}
+    truth_line = {1: {"headings": ["Title"], "not_headings": ["Code"], "tables": []}}
+    assert layout_report({1: {"headings": ["Title", "Code"], "not_headings": []}}, truth_line).wrong == [
+        Finding(1, "heading")
+    ]
+    assert layout_report(lines, truth_line).wrong == []

@@ -95,7 +95,17 @@ KIND_CHECKS: Mapping[str, frozenset[str]] = {
 # lists here what the models get wrong, so a miss is seen as one and never counted as a passed cell.
 # A page that is listed must be marked by one of its checks; a page that is listed and has no miss is said in
 # the summary (``expected_unused``).
-EXPECTED_DOUBT: Mapping[tuple[str, int], frozenset[str]] = {}
+# selftest-layout.pdf pages 8, 13 and 19 (D1 at the page level): the real table models did not recognize the
+# table of the page (the first row of native-standard and the reference profile comes back as a heading, its
+# rows as plain text). No check of the evidence stage watches a heading that is a table's first row; the
+# page is marked by derived_coverage (native-standard, reference) and by heading_scope or derived_doubt
+# (native-quality), which is what the entry lists. Found by the first run of the image (checkpoint 2).
+_LOST_TABLE = frozenset({"derived_coverage", "derived_doubt", "heading_scope"})
+EXPECTED_DOUBT: Mapping[tuple[str, int], frozenset[str]] = {
+    ("selftest-layout.pdf", 8): _LOST_TABLE,
+    ("selftest-layout.pdf", 13): _LOST_TABLE,
+    ("selftest-layout.pdf", 19): _LOST_TABLE,
+}
 
 
 # --- the documents ------------------------------------------------------------------------------------
@@ -326,7 +336,7 @@ def _graph(item: Any) -> dict[Any, str]:
     return {cell.label: cell.text for cell in item.graph.cells}
 
 
-def _read_table(doc: Any, item: Any, previous: Any) -> dict[str, Any]:
+def _read_table(doc: Any, item: Any, previous: Any, subheading: bool) -> dict[str, Any]:
     from docling_core.types.doc import SectionHeaderItem
 
     data = item.data
@@ -346,7 +356,7 @@ def _read_table(doc: Any, item: Any, previous: Any) -> dict[str, Any]:
     count = len(header_rows)
     spans = [{**s, "row": s["row"] - count} for s in spans]
     caption = "".join(ref.resolve(doc).text for ref in item.captions)
-    scope = previous.text if isinstance(previous, SectionHeaderItem) and previous.level >= 2 else ""
+    scope = previous.text if isinstance(previous, SectionHeaderItem) and subheading else ""
     return {
         "head": [grid[r] for r in sorted(header_rows)],
         "rows": grid[count:],
@@ -376,7 +386,12 @@ def read_layout(doc: Any) -> dict[int, dict[str, Any]]:
         if isinstance(item, SectionHeaderItem | TitleItem):
             page["headings"].append(item.text)
         elif isinstance(item, TableItem):
-            page["tables"].append(_read_table(doc, item, previous))
+            # Docling gives a PDF's section headers one level; a heading that follows another on the page is a
+            # subheading (the scope of the table below it), as is any header of level 2 or more
+            sub = isinstance(previous, SectionHeaderItem) and (
+                previous.level >= 2 or len(page["headings"]) >= 2
+            )
+            page["tables"].append(_read_table(doc, item, previous, sub))
         elif isinstance(item, KeyValueItem):
             cells = _graph(item)
             label, value = cells.get(GraphCellLabel.KEY, ""), cells.get(GraphCellLabel.VALUE, "")
@@ -480,6 +495,8 @@ def layout_report(
                     Finding(number, key[0], f"{key!r}: expected {value!r}, found {found[key]!r}")
                 )
         for key, value in found.items():
+            if key[0] == "not_heading":
+                continue  # the truth names the lines that must not be headings; other text makes no claim
             if key not in expected and not (key[0] in ("scope", "unit") and not value):
                 report.wrong.append(Finding(number, key[0], f"{key!r}: not in the truth, found {value!r}"))
     return report
