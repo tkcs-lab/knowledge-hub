@@ -284,7 +284,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p37-retention-metrics
 
-- pending
+- worker: Metrics are gauges read from the database, not counters. The documents-purged count still includes a leased document (p20). A text replaced only by a promotion is not kept. Documents with running or waiting work are skipped.
+- review: Orchestrator review: ended grants were not deleted (no delete right). Fixed by migration 0044, a definer that deletes only grants ended by the database clock.
+- scope: src/knowledge_hub/app.py, distribution/cli.py, migrations/0044_expired_grants.sql, tests/unit/test_cli_rebuild.py, the migration-list tests and CHANGELOG.md.
+- retry: test_hidden_id_looks_unknown_through_routes failed once in a full run again; passed 12 isolated runs; cause unknown, test untouched. Open for the final review.
 
 ## p38-end-to-end
 
