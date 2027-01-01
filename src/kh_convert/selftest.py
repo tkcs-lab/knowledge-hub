@@ -2,6 +2,8 @@
 
 Run as ``python -m kh_convert.selftest`` (CI: ``docker run --network none --entrypoint python``). Exits 0 and
 prints ``selftest: ok``, the /v1/info JSON and the peak resident memory, or exits with a message.
+``--stages`` runs the self-test of the stages (``selftest_stages``) after this one and prints the v1 result of
+``legacy-v1`` for the table file next to the numbers of ``selftest_expected``.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from kh_convert.settings import DEFAULT_ARTIFACTS_PATH, DescribeSettings, load_d
 PDF = Path(__file__).with_name("selftest.pdf")
 BROKEN_PDF = Path(__file__).with_name("selftest-broken.pdf")
 SYMBOLS_PDF = Path(__file__).with_name("selftest-symbols.pdf")
+V1_RESULTS: dict[str, dict[str, Any]] = {}  # the v1 conversions that --stages compares with (by mode)
 OPTIONS = {"timeout": 600, "max_pages": 10, "max_tokens": 512, "ocr_lang": "eng+hun"}
 MEMORY_BYTES = 6442450944
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -702,6 +705,7 @@ def check_tables(artifacts: Path) -> str | None:
         result = server.run_child(
             worker.convert, (file, "application/pdf", options, str(artifacts)), MEMORY_BYTES, 630
         )
+        V1_RESULTS[name] = result
         problem = tables_problem(result, scanned)
         if problem:
             return f"{name}: {problem}"
@@ -863,7 +867,19 @@ def fail(text: str) -> int:
     return 1
 
 
+def main(argv: list[str]) -> int:
+    artifacts = Path(os.environ.get("KHC_ARTIFACTS_PATH") or DEFAULT_ARTIFACTS_PATH)
+    if argv == ["--benchmark"]:
+        return benchmark(artifacts)
+    if argv not in ([], ["--stages"]):
+        return fail(f"unknown arguments {argv}; use --benchmark or --stages")
+    code = run()
+    if code != 0 or argv != ["--stages"]:
+        return code
+    from kh_convert import selftest_stages
+
+    return selftest_stages.run(artifacts, V1_RESULTS.get("text"))
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--benchmark"]:
-        raise SystemExit(benchmark(Path(os.environ.get("KHC_ARTIFACTS_PATH") or DEFAULT_ARTIFACTS_PATH)))
-    raise SystemExit(run())
+    raise SystemExit(main(sys.argv[1:]))

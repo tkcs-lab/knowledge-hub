@@ -1,6 +1,8 @@
 # The kh-convert image (plan 111, 3.8): Docling, Tesseract, the layout, table and tokenizer models.
 # Build: docker build -f Dockerfile.convert -t kh-convert:test .
 # Self-test: docker run --rm --network none --entrypoint python kh-convert:test -m kh_convert.selftest
+# Self-test with the stages (recognize, derive, evidence), run after the one above:
+#   docker run --rm --network none --entrypoint python kh-convert:test -m kh_convert.selftest --stages
 # Nothing is downloaded at run time. The token is a file named by KHC_TOKEN_FILE; none is baked in.
 # base image pinned by digest (plan 118)
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
@@ -28,9 +30,13 @@ RUN PIP_CONFIG_FILE=/dev/null python -m pip install --isolated --no-cache-dir --
 # /opt/kh-convert/models: Docling's folders (<owner>--<name>), which is also where docling-core looks for the
 # tokenizer (get_tokenizer_folder) and where kh_convert.chunks loads it from; /opt/kh/tessdata-best: eng and hun
 # best data and the TSV configuration (the Debian data above stays for legacy-v1).
+# The manifest itself stays at /opt/kh-convert/models/models.json: the converter reads its model list there
+# (kh_convert.recognize._inventory, GET /v2/info, /v2/catalog and /v2/resolve) and verifies every file against it
+# at start (kh_convert.server.verify_models); inventory.json, written by the fetch, records its hash.
 COPY convert/fetch_models.py convert/models.json /tmp/convert/
 RUN python /tmp/convert/fetch_models.py --manifest /tmp/convert/models.json \
         --models /opt/kh-convert/models --tessdata /opt/kh/tessdata-best \
+    && cp /tmp/convert/models.json /opt/kh-convert/models/models.json \
     && rm -rf /tmp/convert /root/.cache \
     && find /opt/kh-convert/models /opt/kh/tessdata-best -type f -exec sha256sum {} + | sort > /opt/kh-convert/models.sha256 \
     && chmod -R a-w /opt/kh-convert /opt/kh
@@ -39,9 +45,12 @@ ENV HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1 \
     DOCLING_ARTIFACTS_PATH=/opt/kh-convert/models \
     KHC_ARTIFACTS_PATH=/opt/kh-convert/models \
+    KHC_TESSDATA_PATH=/opt/kh/tessdata-best \
     PYTHONPATH=/app \
     PYTHONUNBUFFERED=1
 
+# the whole package: the stages (recognize, derive, evidence, control), the profiles and evidence packages, the
+# self-test with the committed synthetic PDFs, and selftest_stages with the truth it needs as data
 COPY src/kh_convert /app/kh_convert
 
 USER 10001

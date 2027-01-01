@@ -483,7 +483,8 @@ def load_tokenizer(artifacts_path: str, tokenizer_id: str) -> Any:
 
 def derivation_of(manifest: Mapping[str, Any]) -> Any:
     """The ``DerivationOptions`` of the request: the manifest's own ``derivation`` map when it has one, else
-    that of the named profile."""
+    that of the named profile, looked up in the manifest's ``profiles`` map (the administrator's profiles of
+    ``kh.yaml``, which the hub sends for a profile defined there) and the built-in presets."""
     from kh_convert.profiles import resolve
     from kh_convert.profiles.model import ProfileError
 
@@ -494,7 +495,10 @@ def derivation_of(manifest: Mapping[str, Any]) -> Any:
         name = manifest.get("profile")
         if not isinstance(name, str):
             raise StageFailure("profile_invalid")
-        return resolve.derivation_options(name)
+        book = manifest.get("profiles")
+        if book is not None and not isinstance(book, dict):
+            raise StageFailure("profile_invalid")
+        return resolve.derivation_options(name, book)
     except (ProfileError, ValueError) as exc:
         raise StageFailure("profile_invalid") from exc
 

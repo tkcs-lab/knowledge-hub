@@ -88,6 +88,9 @@ class Resolution:
     derived_fingerprint: str
     token_budget: int
     effective: dict[str, Any]
+    # the administrator's profiles of kh.yaml, only when ``profile`` is one of them: the converter resolves
+    # a profile that is not a built-in preset from this map (the stages send it with every request)
+    profiles: dict[str, Any] | None = None
 
 
 @dataclass
@@ -183,6 +186,7 @@ async def resolve(
         derived_fingerprint=_fingerprint("derived", answer.derived_input),
         token_budget=budget,
         effective=answer.effective,
+        profiles=dict(profiles.profiles) if profiles is not None and profile in profiles.profiles else None,
     )
 
 
@@ -410,7 +414,7 @@ async def ensure_recognition(deps: StageDeps, ctx: StageCtx) -> Recognition | No
     original = await read_verified(deps.blobs, ctx.blob_key, ctx.sha256)
     try:
         got = await deps.stages.recognize(
-            original, ctx.content_type, res.profile, job_id=uuid.UUID(attempt_id).hex
+            original, ctx.content_type, res.profile, job_id=uuid.UUID(attempt_id).hex, profiles=res.profiles
         )
     except StageRejected as exc:
         code = exc.code
@@ -610,7 +614,11 @@ async def ensure_rendition(deps: StageDeps, ctx: StageCtx, rec: Recognition) -> 
     native = await read_native(deps.blobs, ref, rec.native_sha256)
     try:
         derived = await deps.stages.derive(
-            native, ctx.profile, ctx.resolution.token_budget, job_id=uuid.UUID(rendition_id).hex
+            native,
+            ctx.profile,
+            ctx.resolution.token_budget,
+            job_id=uuid.UUID(rendition_id).hex,
+            profiles=ctx.resolution.profiles,
         )
     except StageRejected as exc:
         if not await _fail(pool, ctx, rec, rendition_id, exc.code):
