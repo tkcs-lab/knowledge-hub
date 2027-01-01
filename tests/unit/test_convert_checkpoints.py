@@ -108,5 +108,6 @@ def test_checkpoint_3_names_a_run_of_every_format_original():
         pytest.skip("checkpoint 3 is not recorded yet")
     numbers = third[0]["selftest"]
     assert set(numbers["formats_run"]) == FORMATS
-    assert numbers["stage_seconds_by_format"].keys() >= FORMATS
-    assert numbers["stage_peak_rss_bytes_by_format"].keys() >= FORMATS
+    for arch in third[0]["platforms"]:  # seconds and peak memory of each format, by platform
+        assert numbers["stage_seconds_by_format"][arch].keys() >= FORMATS
+        assert numbers["stage_peak_rss_bytes_by_format"][arch].keys() >= FORMATS
