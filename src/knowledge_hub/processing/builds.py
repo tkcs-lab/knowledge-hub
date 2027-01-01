@@ -353,8 +353,9 @@ async def settle(pool: Any, b: Build) -> dict[str, Any]:
 
     The build of the active rendition refreshes the index (``kh.refresh_active_build``) and then lets a
     pending revision of the same original that may publish on its own go (a metadata-only revision). An
-    enhanced rendition that is not active waits for the promotion rule (3.9), which is not built yet. Any
-    other rendition goes to ``kh.rendition_ready``, which decides whether it publishes or activates.
+    enhanced rendition that is not active goes to ``auto.try_promote`` (3.9), never to ``kh.rendition_ready``:
+    the database decides whether it may become the text without a person. Any other rendition goes to
+    ``kh.rendition_ready``, which decides whether it publishes or activates.
     """
     async with pool.connection() as conn:
         cur = await conn.execute(_SETTLE, (b.rendition_id,))
@@ -370,7 +371,9 @@ async def settle(pool: Any, b: Build) -> dict[str, Any]:
             done = await rendition_ready(pool, b.rendition_id)
         return done
     if origin == "enhanced":
-        return {"action": "none"}
+        from knowledge_hub.enhancement import auto  # auto imports this module
+
+        return await auto.try_promote(pool, b.rendition_id)
     return await rendition_ready(pool, b.rendition_id)
 
 

@@ -262,10 +262,10 @@ class BusyWorker:
             raise
 
 
-async def test_two_busy_workers_share_one_drain(tmp_path, monkeypatch):
+async def test_three_busy_workers_share_one_drain(tmp_path, monkeypatch):
     path = tmp_path / "kh.yaml"
     path.write_text(BASE)
-    workers = [BusyWorker(), BusyWorker()]
+    workers = [BusyWorker(), BusyWorker(), BusyWorker()]
     settings = _settings(config_file=path)
     deps = Deps(
         settings=settings,
@@ -274,6 +274,7 @@ async def test_two_busy_workers_share_one_drain(tmp_path, monkeypatch):
         indexer_pool=None,
         worker=workers[0],
         processing_worker=workers[1],
+        enhancement_worker=workers[2],
     )
     monkeypatch.setattr(knowledge_hub.app, "DRAIN_SECONDS", 0.5)
     app = knowledge_hub.app.build_app(settings, deps)

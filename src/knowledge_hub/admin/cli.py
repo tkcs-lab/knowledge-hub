@@ -29,6 +29,7 @@ COMMAND_MODULES = (
     "renditions_cmd",
     "bench_cmd",
     "eval_cmd",
+    "enhancement_cmd",
 )
 
 

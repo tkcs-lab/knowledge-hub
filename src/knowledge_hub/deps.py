@@ -14,6 +14,7 @@ from knowledge_hub.db.pool import make_app_pool, make_indexer_pool, make_review_
 from knowledge_hub.directory.store import MembershipCache
 from knowledge_hub.embed.factory import make_embedder, read_applied_local_groups
 from knowledge_hub.enhancement.route import RouteContext, load_route
+from knowledge_hub.enhancement.worker import EnhancementLane
 from knowledge_hub.indexer.worker import Worker
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.oauth.flow import AuthorizationFlow
@@ -155,8 +156,9 @@ async def build_deps(
             exclude=("process_revision", "validate_profiles"),
             embed_provider=settings.embed_provider,
         )
-    processing_worker = None
+    processing_worker = enhancement_worker = None
     if converter is not None and settings.workers:
+        enhancement = make_enhancement_context(settings)
         processing_worker = Worker(
             indexer_pool,
             None,
@@ -172,8 +174,19 @@ async def build_deps(
             embed_provider=settings.embed_provider,
             stage_client=make_stage_client(settings),
             profiles=config.processing,
-            enhancement=make_enhancement_context(settings),
+            enhancement=enhancement,
         )
+        if enhancement.client is not None:
+            # the second recognition: its own lane and converter, so native conversion never waits for it
+            enhancement_worker = EnhancementLane(
+                indexer_pool,
+                blobs,
+                embedder,
+                config,
+                enhancement,
+                profiles=config.processing,
+                max_attempts=settings.enhancement_max_attempts,
+            )
     membership = MembershipCache(app_pool, config, settings)
     provider = flow = upstream = web = read = None
     own_http: httpx.AsyncClient | None = None
@@ -249,6 +262,7 @@ async def build_deps(
         ),
         worker=worker,
         processing_worker=processing_worker,
+        enhancement_worker=enhancement_worker,
         bearer=bearer,
         membership=membership,
         web=web,
@@ -264,6 +278,8 @@ async def close_deps(deps: Deps) -> None:
         deps.worker.stop()
     if deps.processing_worker is not None:
         deps.processing_worker.stop()
+    if deps.enhancement_worker is not None:
+        deps.enhancement_worker.stop()
     if deps.web is not None and deps.web.review_pool is not None:
         await deps.web.review_pool.close()
     if deps.oauth and deps.oauth.get("http") is not None:
