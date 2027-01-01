@@ -310,7 +310,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p39-guides
 
-- pending
+- worker: The guides follow the code where the plan differs: there is no processing retry-failed (it is kh reprocess --retry-failed); the example profiles have other names; command line backfill has no confirm or digest; khctl cannot provision an extra model.
+- worker: Noticed: reassess and rederive skip by the configured profile legacy-v1; the panel waits 30 s for a validation and kh profile set 60 s.
 
 ## p40-retire
 
