@@ -191,6 +191,20 @@ def test_the_probe_takes_the_opening_tag_with_attributes_as_docling_does() -> No
     assert probe.judge(MODEL, 200, json.dumps(answer).encode()) == "open_tag_missing"
 
 
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("<text>a</text></doclang>", "open_tag_missing"),  # no opening tag at all
+        ("<doclang><text>a</text>", "close_tag_missing"),  # no closing tag, not cut
+        ('<doclang version="0.11"><text>a</text>', "close_tag_missing"),  # attributes change nothing there
+        ('<doclang version="0.11">a b c</doclang>', "special_tokens_missing"),
+    ],
+)
+def test_the_probe_still_refuses_an_answer_without_its_tags_or_tokens(text: str, code: str) -> None:
+    answer = {"model": MODEL, "choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
+    assert probe.judge(MODEL, 200, json.dumps(answer).encode()) == code
+
+
 def test_the_model_server_refuses_a_request_without_its_key_and_counts_only_pages(
     tmp_path: Path, serve: Any
 ) -> None:
@@ -443,6 +457,8 @@ def test_the_checkpoint_deployment_renders_the_direct_route_and_the_router_route
     route = json.loads(files["enhancement-route.json"])
     assert route["endpoint"].startswith("https://") and route["tls_pinned_ca"] and route["confidential"]
     assert "KHD_UPSTREAM_ENDPOINT" not in files["docvlm-gate.env"]
+    # every page of the route names the route's model (p32b), not the name of Docling's preset
+    assert json.loads(files["docvlm-security.json"])["gate_model"] == raw["converter"]["enhancement"]["model"]
     e = raw["converter"]["enhancement"]
     router = "http://host.docker.internal:8095/v1/chat/completions"
     e.update(

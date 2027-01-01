@@ -254,7 +254,10 @@ def _enhancement(
         "convert-enhance.env": _env(convert),
         "docvlm-gate.env": _env(gate),
         "docvlm-prompts.txt": prompts,
-        "docvlm-security.json": _json({"vlm_available": True, "gate_route": DOCVLM_ROUTE}),
+        # gate_model: every page names the route's model, as the probe does (p32b)
+        "docvlm-security.json": _json(
+            {"vlm_available": True, "gate_route": DOCVLM_ROUTE, "gate_model": model}
+        ),
         "enhancement-route.json": _json(route),
     }
     variables = {

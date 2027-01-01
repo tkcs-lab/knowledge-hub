@@ -203,6 +203,79 @@ def test_granite_reference_builds_the_vlm_pipeline_with_the_route_of_the_policy(
     assert options.allow_external_plugins is False
 
 
+ROUTE_MODEL = "route-model-ci"  # the route's name (converter.enhancement.model), not the preset's
+
+
+def _route_engine(tmp_path: Path, artifacts: Path, token_file: str, converter: type[FakeConverter],
+                  profile: str, **policy: Any) -> Any:
+    settings = StageSettings(
+        artifacts_path=str(artifacts), gate_token_file=token_file,
+        security_file=write_policy(tmp_path, vlm_available=True, gate_route=GATE, **policy),
+    )
+    converter.result = conversion(native_docs.right(4), pages=[page(1, VlmStopReason.END_OF_SEQUENCE)])
+    recognize.run(manifest(profile), {"original": ORIGINAL}, settings)
+    return converter.built[-1].format_options[InputFormat.PDF].pipeline_options
+
+
+@pytest.mark.parametrize("profile", ["granite-full", "reference-kh16-granite"])
+def test_a_page_request_to_the_route_carries_the_routes_model_name(
+    tmp_path: Path, artifacts: Path, token_file: str, fake_converter: type[FakeConverter],
+    monkeypatch: pytest.MonkeyPatch, profile: str,
+) -> None:
+    """p32b: Docling's preset names its own repository; a page to the gate names the configured route's model,
+    as the conformance probe does, so the gate's exact match decides both the same way."""
+    from docling.datamodel.accelerator_options import AcceleratorOptions
+    from docling.models.inference_engines.vlm import api_openai_compatible_engine as api
+    from docling.models.inference_engines.vlm.base import VlmEngineInput
+    from docling.models.inference_engines.vlm.factory import create_vlm_engine
+    from PIL import Image
+
+    options = _route_engine(tmp_path, artifacts, token_file, fake_converter, profile, gate_model=ROUTE_MODEL)
+    preset = options.vlm_options.model_spec.default_repo_id
+    assert preset != ROUTE_MODEL
+    engine_options = options.vlm_options.engine_options
+    assert engine_options.params["model"] == ROUTE_MODEL
+    sent: list[dict[str, Any]] = []
+
+    def request(**kwargs: Any) -> Any:  # what Docling's API engine would send to the gate
+        sent.append(kwargs)
+        return SimpleNamespace(text="<doclang></doclang>", num_tokens=1, error=None, usage=None,
+                               logprobs=None, stop_reason=VlmStopReason.END_OF_SEQUENCE)
+
+    monkeypatch.setattr(api, "api_image_request", request)
+    engine = create_vlm_engine(options=engine_options, model_spec=options.vlm_options.model_spec,
+                               enable_remote_services=True, artifacts_path=None,
+                               accelerator_options=AcceleratorOptions())
+    extra = {"api_params": {"skip_special_tokens": False}}
+    engine.predict_batch([VlmEngineInput(image=Image.new("RGB", (8, 8)), prompt="<doclang>",
+                                         extra_generation_config=extra)])
+    (call,) = sent
+    assert call["model"] == ROUTE_MODEL and call["url"] is not None
+    assert call["skip_special_tokens"] is False  # the request-level parameters of the preset stay
+
+
+def test_without_a_route_model_the_preset_name_is_left_as_docling_has_it(
+    tmp_path: Path, artifacts: Path, token_file: str, fake_converter: type[FakeConverter]
+) -> None:
+    options = _route_engine(tmp_path, artifacts, token_file, fake_converter, "granite-full")
+    # the gate refuses a name it does not have
+    assert "model" not in options.vlm_options.engine_options.params
+
+
+def test_the_route_model_reaches_only_the_gate_route_of_the_vlm_pipeline(
+    tmp_path: Path, artifacts: Path, token_file: str, fake_converter: type[FakeConverter]
+) -> None:
+    settings = StageSettings(
+        artifacts_path=str(artifacts), gate_token_file=token_file,
+        security_file=write_policy(tmp_path, vlm_available=True, gate_route=GATE, gate_model=ROUTE_MODEL),
+    )
+    fake_converter.result = conversion(native_docs.right(4))
+    recognize.run(manifest("native-standard"), {"original": ORIGINAL}, settings)
+    options = fake_converter.built[-1].format_options[InputFormat.PDF].pipeline_options
+    assert options.enable_remote_services is False  # a native profile sends nothing, so names no model
+    assert ROUTE_MODEL not in json.dumps(options.model_dump(mode="json"), default=str)
+
+
 def test_image_and_office_formats_get_their_own_format_options(
     native_settings: StageSettings, fake_converter: type[FakeConverter]
 ) -> None:

@@ -101,6 +101,10 @@ class SecurityPolicy(BaseModel):
 
     vlm_available: bool = False
     gate_route: str | None = Field(None, min_length=1)
+    # the model name of the approved route (converter.enhancement.model): every page to ``gate_route`` names
+    # it, whatever name the profile's Docling preset has, so a page and the conformance probe name the same
+    # model and the gate's exact match decides both (p32b); only with ``gate_route``
+    gate_model: str | None = Field(None, min_length=1, max_length=256)
     model_paths: tuple[str, ...] = ()
     extra_manifest_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
     ceilings: Ceilings = Ceilings()
