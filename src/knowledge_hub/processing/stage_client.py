@@ -284,12 +284,17 @@ class StageClient:
         chunks: list[dict[str, Any]],
         *,
         job_id: str | None = None,
+        token_budget: int | None = None,
     ) -> Evidenced:
+        """``token_budget`` is the budget of the derivation; without it ``derived_coverage`` cannot say
+        whether an embedding text is above it (``budget_unknown``)."""
         job_id = _job(job_id)
         lim = self._limits
         if not 1 <= len(natives) <= 2 or len(original) > lim.original_bytes:
             raise ValueError("one or two native documents, an original within the limit")
-        manifest = {"job_id": job_id, "natives": len(natives)}
+        manifest: dict[str, Any] = {"job_id": job_id, "natives": len(natives)}
+        if token_budget is not None:
+            manifest["token_budget"] = token_budget
         parts = [
             Part("original", original),
             Part("markdown", markdown.encode("utf-8")),

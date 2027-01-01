@@ -271,7 +271,8 @@ async def build(
     try:
         chunks = await read_chunk_file(blobs, ref)
         file_hash = fingerprints.chunks_sha256(chunks)
-        await _check_artifact(pool, rendition_id, file_hash)
+        # an assessment names the stored chunk file by the hash of its bytes (kh.assessments_guard)
+        await _check_artifact(pool, rendition_id, ref["sha256"])
         vectors: list[list[float] | None] = [None] * len(chunks)
         model = None
         if current.embedded:

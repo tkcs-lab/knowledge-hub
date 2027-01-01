@@ -271,6 +271,10 @@ async def _process_staged(
     rendition = await staged.ensure_rendition(deps, ctx, recognition)
     if rendition is None:
         return
+    # step 3 of 3.7: assess the stored text; evidence that is not available gives ``uncertain``
+    # (incomplete_checks) and the publication follows the policy as before
+    await staged.ensure_assessment(deps, ctx, rendition.id)
+    await staged.assess_open_candidates(deps, ctx)
     await _index_and_ready(pool, blobs, embedder, document_id, rendition.id)
 
 

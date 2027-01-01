@@ -31,9 +31,13 @@ from typing import Any
 
 from knowledge_hub.embed.ollama import EmbeddingUnavailable
 from knowledge_hub.metrics import METRICS
+from knowledge_hub.processing import assessment as verdicts
 from knowledge_hub.processing import builds, fingerprints
 from knowledge_hub.processing.artifacts import (
+    CHUNKS_CAP,
+    read_gz,
     read_native,
+    read_text,
     recognition_key,
     rendition_key,
     write_artifact,
@@ -41,7 +45,13 @@ from knowledge_hub.processing.artifacts import (
 from knowledge_hub.processing.integrity import GATE, measure
 from knowledge_hub.processing.normalize import normalize_extracted
 from knowledge_hub.processing.profiles import ProfilesConfig
-from knowledge_hub.processing.stage_client import StageClient, StageRejected
+from knowledge_hub.processing.stage_client import (
+    StageBusy,
+    StageClient,
+    StageRejected,
+    StageUnavailable,
+    new_job_id,
+)
 from knowledge_hub.revisions.lifecycle import store_if_alive
 from knowledge_hub.revisions.store import read_verified
 
@@ -461,6 +471,8 @@ async def ensure_recognition(deps: StageDeps, ctx: StageCtx) -> Recognition | No
         "codes": [d.model_dump(exclude_none=True) for d in answer.diagnostics],
         "model_requests_sent": answer.model_requests_sent,
         "model_requests_answered": answer.model_requests_answered,
+        # pages read by OCR from a broken text layer; a figure of null has no reference (3.9, assessment)
+        "recoveries": [r.model_dump() for r in answer.recoveries],
     }
     if failure:
         diagnostics["failure_code"] = failure
@@ -673,6 +685,194 @@ async def ensure_rendition(deps: StageDeps, ctx: StageCtx, rec: Recognition) -> 
         return None
     METRICS.rendition_final(state)
     return Rendition(rendition_id, state, h, quality)
+
+
+# --- stage 3: assessment --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AssessmentRow:
+    id: str | None  # None when nothing was stored (the evidence stage was busy or unreachable)
+    outcome: str  # clear, uncertain or failed
+    quality_version: int
+    compared_result_id: str | None
+    created: bool  # this call stored the row
+
+
+_ASSESSED_RENDITION = """
+SELECT r.state, r.artifacts, r.derivation_id, r.config, r.recognition_id, c.kind, c.result_id,
+       c.native_sha256, c.artifacts, c.diagnostics
+  FROM kh.renditions r JOIN kh.recognitions c ON c.id = r.recognition_id
+ WHERE r.id = %s AND r.document_id = %s
+"""
+_NEWEST_NATIVE = """
+SELECT id, result_id, native_sha256, artifacts FROM kh.recognitions
+ WHERE document_id = %s AND sha256 = %s AND kind = 'native' AND state = 'succeeded'
+   AND artifacts <> '{}'::jsonb
+ ORDER BY finished_at DESC NULLS LAST, created_at DESC, id LIMIT 1
+"""
+_FIND_ASSESSMENT = """
+SELECT id, outcome FROM kh.assessments
+ WHERE rendition_id = %s AND quality_version = %s AND compared_result_id IS NOT DISTINCT FROM %s
+"""
+_INSERT_ASSESSMENT = """
+INSERT INTO kh.assessments (id, rendition_id, recognition_id, result_id, derivation_id, chunks_sha256,
+                            compared_result_id, quality_version, applicable, outcome, checks)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+ON CONFLICT DO NOTHING
+RETURNING id
+"""
+_OPEN_CANDIDATES = """
+SELECT r.id FROM kh.renditions r JOIN kh.recognitions c ON c.id = r.recognition_id
+ WHERE r.document_id = %s AND r.sha256 = %s AND c.kind = 'enhanced' AND r.state IN ('passed', 'degraded')
+   AND r.artifacts -> 'chunks' IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM kh.documents d WHERE d.id = r.document_id AND d.active_rendition = r.id)
+   AND NOT EXISTS (SELECT 1 FROM kh.promotions p WHERE p.document_id = r.document_id
+                    AND p.action = 'reject' AND r.id IN (p.from_rendition, p.to_rendition))
+ ORDER BY r.created_at, r.id
+"""
+
+
+class ForeignAssessment(Exception):
+    """An assessment row that does not name the result, derivation and chunk file of its rendition. The
+    database refuses it as well (``kh.assessments_guard``); the hub refuses it first."""
+
+
+def refuse_foreign(row: dict[str, Any], rendition: dict[str, Any]) -> None:
+    """Raise ``ForeignAssessment`` unless ``row`` names exactly the text of ``rendition``."""
+    for key in ("recognition_id", "result_id", "derivation_id", "chunks_sha256"):
+        if row.get(key) != rendition.get(key):
+            raise ForeignAssessment(key)
+
+
+async def _store_assessment(
+    pool: Any, ctx: StageCtx, rendition_id: str, row: dict[str, Any], rendition: dict[str, Any]
+) -> tuple[str | None, str, bool]:
+    """``(id, outcome, created)``; ``(None, ...)`` when the document or the rendition is gone."""
+    refuse_foreign(row, rendition)
+    new_id = str(uuid.uuid4())
+    async with pool.connection() as conn, conn.transaction():
+        if not await _lock(conn, ctx.document_id):
+            return None, row["outcome"], False
+        cur = await conn.execute(
+            _FIND_ASSESSMENT, (rendition_id, row["quality_version"], row["compared_result_id"])
+        )
+        found = await cur.fetchone()
+        if found is not None:
+            return str(found[0]), found[1], False
+        cur = await conn.execute(
+            _INSERT_ASSESSMENT,
+            (new_id, rendition_id, row["recognition_id"], row["result_id"], row["derivation_id"],
+             row["chunks_sha256"], row["compared_result_id"], row["quality_version"], row["applicable"],
+             row["outcome"], json.dumps(row["checks"])),
+        )
+        stored = await cur.fetchone()
+    return (str(stored[0]) if stored is not None else None), row["outcome"], stored is not None
+
+
+async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -> AssessmentRow | None:
+    """The assessment of one rendition in the newest quality version (3.9). None when the rendition has no
+    files to assess or the document is gone.
+
+    One row per rendition, quality version and compared native result: a row that exists is returned without
+    a converter call, and a new version adds a row beside the old one. The text of the rendition is sent as
+    it is stored (original, native document, Markdown, chunk file); nothing is recognized or derived again and
+    no text or chunk ever changes. An answer that names other hashes than the stored text is refused.
+
+    Evidence that is not available gives the outcome ``uncertain`` (``incomplete_checks``): a converter
+    without the stage or an answer that is refused is stored as such; a busy or unreachable stage stores
+    nothing (the text stays ``not assessed`` and ``kh processing reassess`` can run it later). Publication
+    follows the policy as before.
+    """
+    pool = deps.pool
+    async with pool.connection() as conn:
+        cur = await conn.execute(_ASSESSED_RENDITION, (rendition_id, ctx.document_id))
+        row = await cur.fetchone()
+    if row is None:
+        return None
+    state, artifacts, derivation, config, rec_id, kind, result_id, native_sha, native_ref, diag = row
+    artifacts = artifacts or {}
+    if state not in ("passed", "degraded") or derivation is None or "chunks" not in artifacts:
+        return None
+    compared: tuple[str, str, dict[str, Any]] | None = None
+    if kind == "enhanced":
+        async with pool.connection() as conn:
+            cur = await conn.execute(_NEWEST_NATIVE, (ctx.document_id, ctx.sha256))
+            other = await cur.fetchone()
+        if other is not None and other[2] is not None:
+            compared = (other[1], other[2], (other[3] or {}).get("document"))
+    compared_id = compared[0] if compared else None
+    version = verdicts.QUALITY_VERSION
+    async with pool.connection() as conn:
+        cur = await conn.execute(_FIND_ASSESSMENT, (rendition_id, version, compared_id))
+        found = await cur.fetchone()
+    if found is not None:
+        return AssessmentRow(str(found[0]), found[1], version, compared_id, False)
+
+    pipeline = "vlm"
+    if kind != "enhanced":
+        pipeline = verdicts.pipeline_of(ctx.content_type, ctx.resolution.effective)
+    applicable = verdicts.applicable_checks(ctx.content_type, pipeline)
+    binding = {
+        "recognition_id": str(rec_id), "result_id": result_id, "derivation_id": derivation,
+        "chunks_sha256": artifacts["chunks"]["sha256"], "compared_result_id": compared_id,
+        "quality_version": version, "applicable": list(applicable),
+    }
+    measured = None
+    reason = "evidence_unavailable"
+    try:
+        original = await read_verified(deps.blobs, ctx.blob_key, ctx.sha256)
+        ref = (native_ref or {}).get("document")
+        if ref is None or native_sha is None:
+            raise RuntimeError(f"recognition {rec_id} has no native document")
+        natives = [await read_native(deps.blobs, ref, native_sha)]
+        if compared is not None and compared[2] is not None:
+            natives.append(await read_native(deps.blobs, compared[2], compared[1]))
+        markdown = await read_text(deps.blobs, artifacts["markdown"])
+        chunks = json.loads(await read_gz(deps.blobs, artifacts["chunks"], CHUNKS_CAP))
+        budget = (config or {}).get("token_budget", ctx.resolution.token_budget)
+        got = await deps.stages.evidence(
+            original, natives, markdown, chunks, job_id=new_job_id(), token_budget=budget
+        )
+        answer = got.answer
+        if (
+            answer.markdown_sha256 != artifacts["markdown"]["sha256"]
+            or answer.chunks_sha256 != fingerprints.sha256_hex(fingerprints.canonical(chunks))
+        ):
+            measured, reason = None, "evidence_hash_mismatch"  # it speaks about other text: not used
+        else:
+            measured = answer
+    except (StageBusy, StageUnavailable) as exc:
+        log.warning("rendition %s: no evidence now, it stays not assessed: %s", rendition_id, exc)
+        return AssessmentRow(None, "uncertain", version, compared_id, False)
+    except StageRejected as exc:
+        log.warning("rendition %s: the evidence stage refused: %s", rendition_id, exc.code)
+        reason = "evidence_rejected"
+    if measured is None:
+        result = verdicts.unavailable(applicable, reason)
+    else:
+        recoveries = (diag or {}).get("recoveries") or []
+        result = verdicts.assess(applicable, measured.measurements, recoveries=recoveries)
+    stored = {**binding, "outcome": result.outcome, "checks": result.rows()}
+    new_id, outcome, created = await _store_assessment(pool, ctx, rendition_id, stored, binding)
+    return AssessmentRow(new_id, outcome, version, compared_id, created)
+
+
+async def assess_open_candidates(deps: StageDeps, ctx: StageCtx) -> list[AssessmentRow]:
+    """Assess each open enhanced candidate of this original against the newest native result.
+
+    Called after a native result was stored: a candidate whose newest assessment compared another native
+    result (or none) gets a new row beside it, and one that is up to date costs no converter call. There is
+    no job kind for it yet, so the run that stored the native result does it itself."""
+    async with deps.pool.connection() as conn:
+        cur = await conn.execute(_OPEN_CANDIDATES, (ctx.document_id, ctx.sha256))
+        ids = [str(r[0]) for r in await cur.fetchall()]
+    out = []
+    for candidate in ids:
+        done = await ensure_assessment(deps, ctx, candidate)
+        if done is not None:
+            out.append(done)
+    return out
 
 
 # --- stage 4: build -------------------------------------------------------------------------------
