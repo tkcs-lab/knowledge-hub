@@ -160,7 +160,6 @@ class Cleanup:
     attempts: int = 0
     orphans: int = 0
     grants: int = 0
-    grants_left: int = 0  # ended grants that this role may not delete (see ``purge_grants``)
     busy: int = 0  # documents left for the next run: a job or a lease of the document is running
     errors: int = 0  # documents or steps that failed; nothing of theirs was deleted
     failed: int = 0  # object deletions that failed and stay queued
@@ -171,8 +170,6 @@ class Cleanup:
             f"{head}: builds {self.builds}; renditions {self.renditions}; recognitions {self.recognitions}"
             f"; attempts {self.attempts}; objects without a row {self.orphans}; expired grants {self.grants}"
         )
-        if self.grants_left:
-            text += f" (left in place: {self.grants_left})"
         if self.busy:
             text += f"; documents busy: {self.busy}"
         if self.errors:
@@ -578,31 +575,22 @@ async def purge_results(
     return out
 
 
-async def purge_grants(
-    indexer_pool: Any, *, now: datetime | None = None, dry_run: bool = False
-) -> tuple[int, int]:
-    """Delete candidate grants that ended before ``now``; return ``(deleted, left)``.
+async def purge_grants(indexer_pool: Any, *, now: datetime | None = None, dry_run: bool = False) -> int:
+    """Delete candidate grants that ended before ``now``; return their number.
 
-    ``kh_indexer`` may only read the grants (0033: a definer of the migrator writes them), so until a
-    migration gives it a way to delete, the statement is refused: the grants stay, they are counted as left,
-    and nothing else is affected. An ended grant is inert (``kh.staged_visible`` reads ``expires_at``) and
-    goes with its build.
+    ``kh.candidate_grants_purge`` (0044) never deletes a grant that the database clock does not call ended,
+    whatever time is passed, and audits the number.
     """
     now = now or clock()
-    async with indexer_pool.connection() as conn:
-        cur = await conn.execute("SELECT count(*) FROM kh.candidate_grants WHERE expires_at < %s", (now,))
-        due = int((await cur.fetchone())[0])
-        if due == 0:
-            return 0, 0
-        cur = await conn.execute("SELECT has_table_privilege('kh.candidate_grants', 'DELETE')")
-        if not (await cur.fetchone())[0]:
-            log.warning("expired grants stay: kh_indexer may not delete kh.candidate_grants")
-            return 0, due
+    async with indexer_pool.connection() as conn, conn.transaction():
         if dry_run:
-            return due, 0
-        async with conn.transaction():
-            cur = await conn.execute("DELETE FROM kh.candidate_grants WHERE expires_at < %s", (now,))
-            return cur.rowcount, due - cur.rowcount
+            cur = await conn.execute(
+                "SELECT count(*) FROM kh.candidate_grants WHERE expires_at < least(%s::timestamptz, now())",
+                (now,),
+            )
+        else:
+            cur = await conn.execute("SELECT kh.candidate_grants_purge(%s)", (now,))
+        return int((await cur.fetchone())[0])
 
 
 async def purge_orphans(
@@ -674,7 +662,7 @@ async def purge_processing(
     now = now or clock()
     out = await purge_results(indexer_pool, keep_builds, keep_days, now=now, dry_run=dry_run)
     try:
-        out.grants, out.grants_left = await purge_grants(indexer_pool, now=now, dry_run=dry_run)
+        out.grants = await purge_grants(indexer_pool, now=now, dry_run=dry_run)
     except Exception as exc:
         log.warning("expired grants not removed: %s", type(exc).__name__)
         out.errors += 1

@@ -31,6 +31,7 @@ from tests.integration.test_candidate_promotion import add_recognition as add_na
 from tests.integration.test_candidate_promotion import add_text
 from tests.integration.test_candidate_promotion import world as staged_world
 from tests.support.blobs import SEEDED_BODIES, MemoryBlobStore
+from tests.support.pg import FRESH_DB
 from tests.support.processed import make_upload
 from tests.support.seed import add_chunk, add_doc, add_policy, add_record, add_usage
 
@@ -622,3 +623,36 @@ def test_the_dry_run_flag_reaches_the_daily_job_and_excludes_every(monkeypatch, 
     with pytest.raises(SystemExit) as exc:
         cli.main(["daily", "--dry-run", "--every", "60"])
     assert exc.value.code == 2 and "cannot be combined" in capsys.readouterr().err
+
+
+async def test_only_ended_grants_go_and_kh_indexer_has_no_other_way(db, fresh_db, indexer_pool):
+    w = staged_world(db, fresh_db)
+    held = promotion.candidate(db, w, "held", fingerprint="fp-held")
+    for email, until in (("old@example.test", "now() - interval '1 hour'"), ("new@example.test",
+                                                                             "now() + interval '2 days'")):
+        db.execute(
+            f"INSERT INTO kh.candidate_grants (build_id, email, granted_by, expires_at)"  # noqa: S608
+            f" VALUES (%s, %s, 'admin', {until})",
+            (held["build"], email),
+        )
+    left = lambda: sorted(r[0] for r in db.execute("SELECT email FROM kh.candidate_grants").fetchall())  # noqa: E731
+    far = datetime.now(UTC) + timedelta(days=400)
+    assert await daily.purge_grants(indexer_pool, now=far, dry_run=True) == 1 and len(left()) == 2
+    # a later time than the database clock never reaches an unexpired grant
+    assert await daily.purge_grants(indexer_pool, now=far) == 1
+    assert left() == ["new@example.test"]
+    assert await daily.purge_grants(indexer_pool, now=far) == 0
+    events = db.execute(
+        "SELECT detail FROM kh.audit_events WHERE action = 'candidate_grants_expired'").fetchall()
+    assert events == [({"count": 1},)]
+    # no direct statement: the right is the function, not the table
+    with psycopg.connect(fresh_db.dsn("kh_indexer", FRESH_DB)) as conn:
+        for sql in (
+            "DELETE FROM kh.candidate_grants",
+            "DELETE FROM kh.candidate_grants WHERE expires_at < now()",
+            "UPDATE kh.candidate_grants SET expires_at = now() - interval '1 day'",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(sql)
+            conn.rollback()
+    assert left() == ["new@example.test"]

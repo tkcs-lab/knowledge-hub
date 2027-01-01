@@ -268,7 +268,10 @@ async def build_lab(db, fresh_db, blobs) -> tuple[Lab, dict]:
     n1 = add_text(db, w, "n1", rec=n1_rec, compared=None)
     await lab.files(doc, "N1", n1, n1_rec["key"])
     out["n1"] = n1
-    for email, until in (("pat@example.test", start + 2 * DAY), ("kim@example.test", start + 200 * DAY)):
+    for email, until in (
+        ("pat@example.test", start - timedelta(hours=1)),  # ended: the first run removes it
+        ("kim@example.test", start + 200 * DAY),
+    ):
         db.execute(
             "INSERT INTO kh.candidate_grants (build_id, email, granted_by, expires_at)"
             " VALUES (%s, %s, 'admin', %s)",
@@ -443,6 +446,7 @@ async def test_daily_cleanup_removes_exactly_what_has_expired(db, fresh_db, deps
     assert any(
         line.startswith(
             "processing cleanup: builds 0; renditions 0; recognitions 0; attempts 0; objects without a row 2;"
+            " expired grants 1"
         )
         for line in lines
     ), lines
@@ -451,7 +455,7 @@ async def test_daily_cleanup_removes_exactly_what_has_expired(db, fresh_db, deps
         expect(
             **kept_after_first_run(),
             assessments={"E0", "E1", "E2", "N1", "X"},
-            grants={"pat@example.test", "kim@example.test"},
+            grants={"kim@example.test"},
             objects=objects - {"abandoned.native", "orphan-old"},
         ),
     )
@@ -471,8 +475,7 @@ async def test_daily_cleanup_removes_exactly_what_has_expired(db, fresh_db, deps
     assert "recognitions 1;" in summary and "attempts 4;" in summary, (
         summary
     )  # r:x; partial, twin, abandoned, failed
-    # kh_indexer may not delete a grant (0033): it is counted as left, and it is inert
-    assert "expired grants 0 (left in place: 1)" in summary, summary
+    assert "expired grants 0" in summary, summary
     assert "object deletions failed: 1" in summary, summary
     agree(
         lab,
@@ -483,7 +486,7 @@ async def test_daily_cleanup_removes_exactly_what_has_expired(db, fresh_db, deps
             # r:n0 stays: the assessments of E1 and E2 compared it; r:failed goes (no rendition)
             recognitions={"r:n0", "r:e0", "r:e1", "r:e2", "r:n1", "r:f2", "r:n2", "r:n3"},
             assessments={"E0", "E1", "E2", "N1"},
-            grants={"pat@example.test", "kim@example.test"},
+            grants={"kim@example.test"},
             # the file of a partial attempt stays: the store refused it; what the twin shared with the held
             # result stays because a row names it; the file of N0's recognition stays for the same reason
             objects={
@@ -538,7 +541,7 @@ async def test_daily_cleanup_removes_exactly_what_has_expired(db, fresh_db, deps
             builds={"b:E1", "b:E2", "b:N1", "b:N2", "b:F2"},
             recognitions={"r:n0", "r:e0", "r:e1", "r:e2", "r:n1", "r:f2", "r:n2"},
             assessments={"E0", "E1", "E2", "N1"},
-            grants={"pat@example.test", "kim@example.test"},
+            grants={"kim@example.test"},
             objects={
                 "n0.native",
                 "E0.md",
