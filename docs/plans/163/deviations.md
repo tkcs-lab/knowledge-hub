@@ -179,7 +179,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p24-backfill
 
-- pending
+- review: Open for the final review: kh processing rederive and process_revision skip legacy-v1, so no command rechunks a registered document yet.
 
 ## p25-enhancement-queue
 
