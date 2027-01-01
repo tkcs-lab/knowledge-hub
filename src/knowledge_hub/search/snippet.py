@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
+from typing import Any
 
 CHARS = 400
 TABLE_CHARS = 1200  # the most a table snippet holds
@@ -130,3 +132,153 @@ def snippet(text: str, query: str, *, context: bool = True) -> str:
     if len(result) <= TABLE_CHARS:
         return result
     return snippet(text, query, context=False) if prose else "\n".join([*notes, TOO_LONG])
+
+
+# --- doubt beside a passage (plan 163, 3.11) ---------------------------------------------------------------
+#
+# The findings of an assessment stay in ``kh.assessments``. An answer reads the checks of the newest
+# assessment of the chunk's rendition (for the derivation it shows) and reports, before any snippet is cut,
+# the findings whose page and box touch the chunk. A finding without a page lies on every passage of its
+# rendition (3.18). All values are read from the stored chunk and never from the snippet.
+
+NOTICE = "(table without recognized column headings)"  # what the converter writes in front of such a table
+HEADER_UNKNOWN = "header_unknown"
+INCOMPLETE = "incomplete_checks"
+MAX_REASONS = 5
+TOLERANCE = 1.0  # points around a chunk box, as the derived checks use
+_DOUBT = ("uncertain", "failed", "unavailable")  # the outcomes of a check that count as a finding
+NOT_ASSESSED = "not_assessed"
+CONTROLS = "control_state"
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where a passage lies: its pages, the boxes ``[page, l, t, r, b]`` of its chunk and its text."""
+
+    page_from: int | None = None
+    page_to: int | None = None
+    boxes: tuple[tuple[float, ...], ...] = ()
+    text: str = ""
+    header_unknown: bool = False
+
+
+@dataclass(frozen=True)
+class Doubt:
+    """The retrieval fields that an assessment adds to a passage (``None``: not converted)."""
+
+    assessment: str | None = None
+    reasons: tuple[str, ...] = ()
+    recognition: str | None = None
+    form_uncertain: bool | None = None
+
+    def fields(self) -> dict[str, Any]:
+        return {
+            "assessment": self.assessment,
+            "assessment_reasons": list(self.reasons) if self.assessment is not None else None,
+            "recognition": self.recognition,
+            "form_uncertain": self.form_uncertain,
+        }
+
+
+def place_of(text: str, locator: Any, page_from: int | None, page_to: int | None) -> Place:
+    """The place of a stored chunk; the locator is the chunk's ``locator`` column."""
+    loc = locator if isinstance(locator, dict) else {}
+    boxes = tuple(
+        tuple(float(x) for x in b)
+        for b in loc.get("boxes") or []
+        if isinstance(b, list) and len(b) == 5 and all(isinstance(x, int | float) for x in b)
+    )
+    return Place(page_from, page_to, boxes, text, loc.get("header_unknown") is True)
+
+
+def _overlap(a: list[float], b: tuple[float, ...]) -> bool:
+    t = TOLERANCE
+    return a[0] <= b[2] + t and b[0] <= a[2] + t and a[1] <= b[3] + t and b[1] <= a[3] + t
+
+
+def _touches(locator: dict[str, Any], place: Place | None) -> bool:
+    """Whether a finding lies on the passage. No place means the whole rendition (a whole read)."""
+    page = locator.get("page")
+    if place is None or not isinstance(page, int):
+        return True  # a finding of the whole document (Word, PowerPoint, Excel, HTML have no page, 3.18)
+    on = [b for b in place.boxes if int(b[0]) == page]
+    spans = place.page_from is not None and place.page_to is not None
+    if not (on or (spans and place.page_from <= page <= place.page_to) or (not spans and not place.boxes)):
+        return False
+    box = locator.get("box")
+    if not on or not isinstance(box, list) or len(box) != 4:
+        return True  # a finding of the page, or a chunk without a box on it
+    # A box with the origin at the bottom (top below bottom) cannot be set against the top-left box of a
+    # finding without the page size: it counts as touching, so doubt is never lost to a coordinate system.
+    return any(b[2] > b[4] or _overlap(box, b[1:]) for b in on)
+
+
+def _findings(checks: list[dict[str, Any]], place: Place | None) -> tuple[list[str], bool | None]:
+    """The reason codes of the findings that touch ``place`` in check order, and the state of the controls."""
+    reasons: list[str] = []
+    control: bool | None = None
+    for check in checks:
+        outcome = check.get("outcome")
+        name = check.get("check")
+        if outcome == "not_run":
+            continue
+        found = outcome in _DOUBT
+        hits = [
+            loc
+            for loc in (check.get("locators") or [])
+            if found and isinstance(loc, dict) and not loc.get("resolved") and _touches(loc, place)
+        ]
+        if found and not check.get("locators"):
+            hits = [{"reason": check.get("reason") or name}]  # a finding with no place lies everywhere
+        if name == CONTROLS:
+            control = bool(hits)
+        for loc in hits:
+            code = loc.get("reason")
+            if isinstance(code, str) and code == "no_header" and HEADER_UNKNOWN not in reasons:
+                reasons.insert(0, HEADER_UNKNOWN)
+            if isinstance(code, str) and code not in reasons:
+                reasons.append(code)
+    return reasons, control
+
+
+def doubt(
+    *,
+    converted: bool,
+    outcome: str | None,
+    checks: Any,
+    recognition: str | None,
+    place: Place | None,
+    notice: bool = False,
+) -> Doubt:
+    """The fields of one passage (``place``) or, with ``place`` of ``None``, of a whole rendition.
+
+    ``converted`` is false for authored text, records and datasets (every field null); ``outcome`` is the
+    outcome of the newest assessment of the shown derivation, or ``None`` when there is none (not assessed).
+    ``notice`` says that the text read as a whole holds the notice of a table without headings.
+    """
+    if not converted:
+        return Doubt()
+    rec = recognition  # "legacy" for a text made before recognitions were stored (the query says so)
+    unknown = notice or (place is not None and (place.header_unknown or NOTICE in place.text))
+    if outcome is None or not isinstance(checks, list):
+        return Doubt(NOT_ASSESSED, (HEADER_UNKNOWN,) if unknown else (), rec)
+    rows = [c for c in checks if isinstance(c, dict)]
+    reasons, control = _findings(rows, place)
+    if unknown and HEADER_UNKNOWN not in reasons:
+        reasons.insert(0, HEADER_UNKNOWN)
+    if outcome != "clear" and any(c.get("outcome") == "not_run" for c in rows) and INCOMPLETE not in reasons:
+        reasons.append(INCOMPLETE)
+    ran = any(c.get("check") == CONTROLS and c.get("outcome") != "not_run" for c in rows)
+    return Doubt(outcome, tuple(reasons[:MAX_REASONS]), rec, control if ran else None)
+
+
+def merge(parts: list[Doubt]) -> Doubt:
+    """One answer over several passages (a section): the worst assessment is the one of the rendition,
+    reasons are joined in order, a control in doubt anywhere is in doubt."""
+    if not parts:
+        return Doubt()
+    reasons = list(dict.fromkeys(r for p in parts for r in p.reasons))
+    known = [p.form_uncertain for p in parts if p.form_uncertain is not None]
+    first = parts[0]
+    form = any(known) if known else None
+    return Doubt(first.assessment, tuple(reasons[:MAX_REASONS]), first.recognition, form)

@@ -480,6 +480,16 @@ export interface components {
             ai_generated_content: boolean | null;
             /** Approved By */
             approved_by: string | null;
+            /**
+             * Assessment
+             * @default null
+             */
+            assessment: ("not_assessed" | "clear" | "uncertain" | "failed") | null;
+            /**
+             * Assessment Reasons
+             * @default null
+             */
+            assessment_reasons: string[] | null;
             /** Audience */
             audience: string;
             /** Authority */
@@ -492,6 +502,11 @@ export interface components {
             content_type: string;
             /** Derived From */
             derived_from: string[];
+            /**
+             * Form Uncertain
+             * @default null
+             */
+            form_uncertain: boolean | null;
             /** History Count */
             history_count: number;
             /** Hub Url */
@@ -519,8 +534,18 @@ export interface components {
             original_size: number | null;
             /** Policy */
             policy: string;
+            /**
+             * Provisional
+             * @default null
+             */
+            provisional: boolean | null;
             /** Published At */
             published_at: string | null;
+            /**
+             * Recognition
+             * @default null
+             */
+            recognition: ("native" | "enhanced" | "legacy") | null;
             /** @default null */
             rendition: components["schemas"]["RenditionSummary"] | null;
             /** Review By */
@@ -657,6 +682,16 @@ export interface components {
         };
         /** DocumentRow */
         DocumentRow: {
+            /**
+             * Assessment
+             * @default null
+             */
+            assessment: ("not_assessed" | "clear" | "uncertain" | "failed") | null;
+            /**
+             * Assessment Reasons
+             * @default null
+             */
+            assessment_reasons: string[] | null;
             /** Authority */
             authority: string;
             /** Content Type */
@@ -671,6 +706,16 @@ export interface components {
             labels: string[];
             /** Local Only */
             local_only: boolean;
+            /**
+             * Provisional
+             * @default null
+             */
+            provisional: boolean | null;
+            /**
+             * Recognition
+             * @default null
+             */
+            recognition: ("native" | "enhanced" | "legacy") | null;
             /** Review By */
             review_by: string | null;
             /** Revision */
@@ -1020,6 +1065,16 @@ export interface components {
         SearchHit: {
             /** Ai Generated */
             ai_generated: boolean;
+            /**
+             * Assessment
+             * @default null
+             */
+            assessment: ("not_assessed" | "clear" | "uncertain" | "failed") | null;
+            /**
+             * Assessment Reasons
+             * @default null
+             */
+            assessment_reasons: string[] | null;
             /** Audience */
             audience: string;
             /** Authority */
@@ -1034,6 +1089,11 @@ export interface components {
             dataset_row: string;
             /** Extraction */
             extraction: ("passed" | "degraded") | null;
+            /**
+             * Form Uncertain
+             * @default null
+             */
+            form_uncertain: boolean | null;
             /** Heading Path */
             heading_path: unknown;
             /** Hub Url */
@@ -1057,8 +1117,18 @@ export interface components {
             page_from: number | null;
             /** Page To */
             page_to: number | null;
+            /**
+             * Provisional
+             * @default null
+             */
+            provisional: boolean | null;
             /** Published At */
             published_at: string;
+            /**
+             * Recognition
+             * @default null
+             */
+            recognition: ("native" | "enhanced" | "legacy") | null;
             /** Rendition */
             rendition: string | null;
             /** Replaced By */

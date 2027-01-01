@@ -47,6 +47,10 @@ function makeDocument(i: number): DocumentRow {
     superseded_by: superseded ? `doc:00000000-0000-4000-8000-${String(i + 10).padStart(12, "0")}` : null,
     url: `/doc/${uuid}`,
     local_only: group === "hr",
+    assessment: null,
+    assessment_reasons: null,
+    recognition: null,
+    provisional: null,
   };
 }
 

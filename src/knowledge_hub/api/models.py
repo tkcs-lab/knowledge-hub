@@ -27,6 +27,8 @@ DocumentState = Literal["draft", "published", "withdrawn"]
 RevisionState = Literal["published", "retired"]
 RenditionState = Literal["queued", "running", "passed", "degraded", "failed", "superseded"]
 Extraction = Literal["passed", "degraded"]
+AssessmentValue = Literal["not_assessed", "clear", "uncertain", "failed"]
+RecognitionKind = Literal["native", "enhanced", "legacy"]
 DocumentSort = Literal["updated_desc", "updated_asc", "title_asc", "title_desc", "review_by_asc"]
 DecisionValue = Literal["approve", "accept_degraded", "reject", "changes"]
 ContentFormat = Literal["markdown", "text"]
@@ -164,6 +166,12 @@ class DocumentRow(Answer):
     superseded_by: str | None
     url: str | None
     local_only: bool
+    # plan 163, 3.11: the assessment of the active text; null for authored text ("clear" means only that
+    # the stated checks found nothing)
+    assessment: AssessmentValue | None = None
+    assessment_reasons: list[str] | None = None
+    recognition: RecognitionKind | None = None
+    provisional: bool | None = None
 
 
 class DocumentPage(Answer):
@@ -213,6 +221,11 @@ class DocumentDetail(Answer):
     rendition: RenditionSummary | None = None  # only for a processed original
     ai_generated_content: bool | None = None  # only for a processed original: the text holds AI descriptions
     table_uncertain: bool | None = None  # false: nothing detected, not verified; null: not assessed
+    assessment: AssessmentValue | None = None  # null: authored text, not converted (3.11)
+    assessment_reasons: list[str] | None = None  # at most five codes
+    recognition: RecognitionKind | None = None
+    provisional: bool | None = None
+    form_uncertain: bool | None = None  # true: a check box or option field is not confirmed; null: unknown
     url: str | None
     superseded_by_title: str | None
     history_count: int
@@ -297,6 +310,11 @@ class SearchHit(Answer):
     heading_path: Any  # tools/search.py _hit: row["heading_path"], the chunk's heading trail from SQL
     ai_generated: bool  # the hit's chunk is an AI picture description (chunk locator "ai")
     table_uncertain: bool | None  # false: nothing detected, not verified; null: not assessed
+    assessment: AssessmentValue | None = None  # null: not converted (records, datasets, authored text)
+    assessment_reasons: list[str] | None = None  # at most five codes, the findings on this passage
+    recognition: RecognitionKind | None = None
+    provisional: bool | None = None
+    form_uncertain: bool | None = None  # true: a check box or option field here is not confirmed
     url: str | None
     hub_url: str
     authority_rank: int | None

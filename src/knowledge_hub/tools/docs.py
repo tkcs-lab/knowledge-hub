@@ -28,6 +28,8 @@ from knowledge_hub.mcp.errors import ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.processing.artifacts import read_artifact
 from knowledge_hub.revisions.store import read_verified
+from knowledge_hub.search.snippet import NOTICE, Doubt, Place, doubt, merge, place_of
+from knowledge_hub.search.sql import ASSESSED_SQL, PROVISIONAL_SQL
 from knowledge_hub.usage import UsageEvent
 
 MAX_LIST_LIMIT = 50
@@ -209,7 +211,52 @@ def _table_uncertain(quality: Any) -> bool | None:
     return _has_reason(quality, "table_unclear")
 
 
-async def _extracted(call: ToolCall, rev: dict[str, Any]) -> dict[str, Any]:
+Assessed = tuple[str | None, Any, str | None]  # outcome (None: not assessed), checks, kind of recognition
+
+
+async def assessed_many(call: ToolCall, renditions: Iterable[Any]) -> dict[str, Assessed]:
+    """The newest assessment of the derivation each rendition shows, by rendition id. A rendition the caller
+    cannot read is absent (the row policy shows a caller only the active one), a readable one without an
+    assessment has the outcome ``None``."""
+    ids = sorted({str(r) for r in renditions if r is not None})
+    if not ids:
+        return {}
+    async with call.conn.cursor() as cur:
+        await cur.execute(ASSESSED_SQL, {"renditions": ids})
+        return {str(row[0]): (row[1], row[2], row[3]) for row in await cur.fetchall()}
+
+
+async def _assessed(call: ToolCall, rendition_id: Any) -> Assessed:
+    if rendition_id is None:
+        return None, None, None
+    return (await assessed_many(call, [rendition_id])).get(str(rendition_id), (None, None, None))
+
+
+async def provisional_many(call: ToolCall, documents: Iterable[Any]) -> dict[str, bool | None]:
+    """``kh.provisional`` of each document: null for one the caller cannot read."""
+    ids = sorted({str(d) for d in documents if d is not None})
+    if not ids:
+        return {}
+    async with call.conn.cursor() as cur:
+        await cur.execute(PROVISIONAL_SQL, {"documents": ids})
+        return {str(row[0]): row[1] for row in await cur.fetchall()}
+
+
+async def _provisional(call: ToolCall, document_id: uuid.UUID) -> bool | None:
+    return (await provisional_many(call, [document_id])).get(str(document_id))
+
+
+def _doubt_fields(shown: Doubt, provisional: bool | None) -> dict[str, Any]:
+    """The five fields of 3.11; every one is ``None`` for text that is not converted."""
+    fields = shown.fields()
+    fields["provisional"] = provisional if shown.assessment is not None else None
+    return fields
+
+
+NO_DOUBT = _doubt_fields(Doubt(), None)  # authored text: nothing was converted, nothing was assessed
+
+
+async def _extracted(call: ToolCall, rev: dict[str, Any], document_id: uuid.UUID) -> dict[str, Any]:
     """The extracted-text fields of a processed document: the active rendition's Markdown and provenance."""
     rendition = rev.get("rendition")
     blobs = call.deps.blobs
@@ -222,8 +269,12 @@ async def _extracted(call: ToolCall, rev: dict[str, Any]) -> dict[str, Any]:
         got = await cur.fetchone()
     ref = {"key": rendition["markdown_key"], "sha256": rendition["markdown_sha256"]}
     markdown = await read_artifact(blobs, ref)
-    body, truncated = _cut(
-        markdown.decode("utf-8", errors="replace"), call.deps.settings.mcp_max_body_bytes
+    text = markdown.decode("utf-8", errors="replace")
+    body, truncated = _cut(text, call.deps.settings.mcp_max_body_bytes)
+    outcome, checks, recognition = await _assessed(call, rendition["id"])
+    shown = doubt(
+        converted=True, outcome=outcome, checks=checks, recognition=recognition, place=None,
+        notice=NOTICE in text,
     )
     out: dict[str, Any] = {
         "body": body,
@@ -240,6 +291,7 @@ async def _extracted(call: ToolCall, rev: dict[str, Any]) -> dict[str, Any]:
         },
         "ai_generated_content": _has_reason(rendition["quality"], "ai_descriptions"),
         "table_uncertain": _table_uncertain(rendition["quality"]),
+        **_doubt_fields(shown, await _provisional(call, document_id)),
     }
     if truncated:
         out["truncated"] = True
@@ -255,7 +307,7 @@ async def _rank(call: ToolCall, authority: str) -> int | None:
 
 async def _section_text(
     call: ToolCall, key: uuid.UUID, revision_id: Any, section: str
-) -> tuple[str, int | None, int | None, bool, bool | None]:
+) -> tuple[str, int | None, int | None, bool, bool | None, Any, list[Place]]:
     """The text of the published revision's chunks in ``section``, the page span they cover and whether
     any of them is an AI picture description."""
     if section.startswith("page:"):
@@ -272,7 +324,7 @@ async def _section_text(
         await cur.execute(
             "SELECT c.text, c.page_from, c.page_to,"
             " coalesce(c.locator @> jsonb_build_object('ai', true), false),"
-            " (c.locator ->> 'table_uncertain')::boolean"
+            " (c.locator ->> 'table_uncertain')::boolean, c.rendition_id, c.locator"
             " FROM kh.chunks c"
             " WHERE c.document_id = %s AND c.revision_id = %s AND " + condition + " ORDER BY c.ordinal",
             (key, revision_id, *params),
@@ -288,6 +340,8 @@ async def _section_text(
         max(lasts) if lasts else None,
         any(r[3] for r in rows),
         _any_known([r[4] for r in rows]),
+        next((r[5] for r in rows if r[5] is not None), None),
+        [place_of(r[0], r[6], r[1], r[2]) for r in rows],
     )
 
 
@@ -306,16 +360,16 @@ async def _get_document(call: ToolCall, key: uuid.UUID, section: str = "") -> di
     if blobs is None:
         raise RuntimeError("no blob store configured")
     if section:  # the chunks are read below; the whole body is not
-        extra: dict[str, Any] = {"content_type": rev["content_type"]}
+        extra: dict[str, Any] = {"content_type": rev["content_type"], **NO_DOUBT}
         body = ""
     elif rev["content_type"] in NATIVE_TYPES:
-        extra = {"content_type": rev["content_type"]}
+        extra = {"content_type": rev["content_type"], **NO_DOUBT}
         text = (await read_verified(blobs, rev["blob_key"], rev["sha256"])).decode("utf-8", errors="replace")
         body, cut = _cut(text, call.deps.settings.mcp_max_body_bytes)
         if cut:
             extra["truncated"] = True
     else:  # the original's bytes are never returned: the body is the extracted Markdown
-        extra = await _extracted(call, rev)
+        extra = await _extracted(call, rev, row["id"])
         body = extra.pop("body")
     derived = await _visible_links(call, rev["derived_from"])
     hub = links.hub_url(call.deps.settings, f"doc:{row['id']}")
@@ -350,7 +404,9 @@ async def _get_document(call: ToolCall, key: uuid.UUID, section: str = "") -> di
         **extra,
     }
     if section:
-        text, page_from, page_to, ai, uncertain = await _section_text(call, key, rev["id"], section)
+        text, page_from, page_to, ai, uncertain, rendition_id, places = await _section_text(
+            call, key, rev["id"], section
+        )
         body, cut = _cut(text, call.deps.settings.mcp_max_body_bytes)
         answer["body"] = body
         answer.pop("truncated", None)
@@ -360,6 +416,16 @@ async def _get_document(call: ToolCall, key: uuid.UUID, section: str = "") -> di
         if rev["content_type"] not in NATIVE_TYPES:
             answer["ai_generated_content"] = ai
             answer["table_uncertain"] = uncertain
+            outcome, checks, recognition = await _assessed(call, rendition_id)
+            shown = merge(
+                [
+                    doubt(
+                        converted=True, outcome=outcome, checks=checks, recognition=recognition, place=place
+                    )
+                    for place in places
+                ]
+            )
+            answer.update(_doubt_fields(shown, await _provisional(call, key)))
         answer["pages"] = [page_from, page_to] if page_from is not None and page_to is not None else []
         for gone in ("original_sha256", "original_size", "rendition"):
             answer.pop(gone, None)

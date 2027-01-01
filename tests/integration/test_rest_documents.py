@@ -284,3 +284,52 @@ async def test_search_filters_and_errors(client_for, db):
     assert bad.status_code == 400 and bad.json()["error"] == "bad_request"
     foreign = await client.get("/api/v1/search", params={"q": "alpha", "cursor": "garbage"})
     assert foreign.status_code == 400
+
+
+# --- the assessment beside a converted text (plan 163, 3.11) ---
+
+
+def _converted(db, title: str, text: str, *, reason: str | None = "no_header") -> str:
+    """A converted document; its assessment has one finding, or is clear when ``reason`` is null."""
+    from tests.integration.test_search_assessment import check, chunk, converted, finding
+
+    checks = (
+        [check("table_header", "uncertain", finding(reason, 1, [50.0, 100.0, 300.0, 200.0]))]
+        if reason
+        else [check("table_header", "pass")]
+    )
+    doc, _ = converted(db, title, [chunk(1, text, heading="Rates")], checks=checks,
+                       outcome="uncertain" if reason else "clear")
+    db.commit()
+    return doc
+
+
+async def test_detail_search_and_list_carry_the_assessment(client_for, db):
+    doc = _converted(db, "Scanned rates", "| Code | Rate |\n| - | - |\n| heron | 3 |")
+    clear = _converted(db, "Clean rates", "| Code | Rate |\n| - | - |\n| egret | 4 |", reason=None)
+    authored = add_chunked_doc(db, "authored heron note", title="Authored")
+    for one in (doc, clear, authored):
+        _decide(db, one)
+    db.commit()
+    client = client_for(["all"])
+    res = await client.get(f"/api/v1/documents/{doc}")
+    assert res.status_code == 200, res.text
+    detail = models.DocumentDetail.model_validate(res.json())
+    assert (detail.assessment, detail.assessment_reasons) == ("uncertain", ["header_unknown", "no_header"])
+    assert detail.recognition == "native" and detail.form_uncertain is None
+    plain = models.DocumentDetail.model_validate((await client.get(f"/api/v1/documents/{authored}")).json())
+    assert plain.assessment is None and plain.assessment_reasons is None and plain.provisional is None
+    hits = models.SearchAnswer.model_validate(
+        (await client.get("/api/v1/search", params={"q": "heron"})).json()
+    ).hits
+    by_id = {h.id: h for h in hits}
+    shown = by_id[f"doc:{doc}"]
+    assert shown.assessment == "uncertain" and shown.recognition == "native"
+    assert shown.assessment_reasons == ["header_unknown", "no_header"]
+    assert by_id[f"doc:{authored}"].assessment is None and by_id[f"doc:{authored}"].provisional is None
+    page = models.DocumentPage.model_validate((await client.get("/api/v1/documents")).json())
+    rows = {r.id: r for r in page.items}
+    assert rows[f"doc:{doc}"].assessment == "uncertain" and rows[f"doc:{doc}"].recognition == "native"
+    assert rows[f"doc:{doc}"].assessment_reasons == ["header_unknown", "no_header"]
+    assert rows[f"doc:{clear}"].assessment == "clear" and rows[f"doc:{clear}"].assessment_reasons == []
+    assert rows[f"doc:{authored}"].assessment is None and rows[f"doc:{authored}"].provisional is None

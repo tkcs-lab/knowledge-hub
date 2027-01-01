@@ -21,7 +21,11 @@ INSTRUCTIONS = (
     "model observation of a picture, not a statement of the document. When table_uncertain is true, the "
     "column headings or checkboxes of a table in that text are not confirmed: say so and point to the "
     "original page instead of stating which heading a value belongs to. false means only that no structural "
-    "problem was detected, not that the table was read correctly; null means no table or not assessed."
+    "problem was detected, not that the table was read correctly; null means no table or not assessed. "
+    "When assessment is uncertain or failed, or assessment_reasons or form_uncertain names a doubt "
+    "(header_unknown included), say so and point to the page of the citation instead of stating the "
+    "doubtful value; not_assessed means that no check ran. Clear means only that the stated checks found "
+    "nothing, not that the text is correct."
 )
 
 if TYPE_CHECKING:
