@@ -49,6 +49,7 @@ HTML = "text/html"
 PNG = "image/png"
 
 PROFILES = ("native-standard", "native-quality")
+REFERENCE = "reference-kh16-native"  # the native reference profile, run on the layout corpus
 TOKEN_BUDGET = 512
 HERE = Path(__file__).parent
 REMOTE = "http://203.0.113.7/remote.png"  # TEST-NET-3: never routed, and nothing may try it
@@ -113,7 +114,7 @@ class Document:
 
 # the committed PDFs; the first three have a truth, the others are run for their numbers
 PDF_FILES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
-    ("selftest-layout.pdf", "layout", PROFILES),
+    ("selftest-layout.pdf", "layout", (*PROFILES, REFERENCE)),
     ("selftest-form.pdf", "form", PROFILES),
     ("selftest-tables.pdf", "tables", PROFILES),
     ("selftest.pdf", None, PROFILES[:1]),
@@ -680,6 +681,8 @@ class Run:
     chunks: int
     measurements: list[dict[str, Any]]
     seconds: float
+    stage_seconds: Mapping[str, float] = field(default_factory=dict)  # recognize, derive, evidence
+    peak_rss_bytes: int = 0  # of this process so far
 
 
 def stage_settings(artifacts: Path) -> Any:
@@ -690,6 +693,12 @@ def stage_settings(artifacts: Path) -> Any:
         tesseract_cmd=os.environ.get("KHC_TESSERACT_CMD") or "tesseract",
         ocr_lang=os.environ.get("KHC_OCR_LANG") or "eng+hun",
     )
+
+
+def peak_rss_bytes() -> int:
+    import resource
+
+    return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024  # KiB on Linux
 
 
 def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None = None) -> Run:
@@ -704,14 +713,17 @@ def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None =
         {**job, "profile": profile, "content_type": doc.content_type}, {"original": doc.data}, settings
     )
     native = parts[0].data
+    recognized = time.monotonic()
     derived_manifest, derived_parts = derive.run(
         {**job, "profile": profile, "token_budget": TOKEN_BUDGET}, {"native": native}, settings
     )
     out = {p.name: p.data for p in derived_parts}
+    derived = time.monotonic()
     given = {"original": doc.data, "markdown": out["markdown"], "chunks": out["chunks"], "native0": native}
     if other is not None:
         given["native1"] = other
     answer, _ = evidence.run({**job, "token_budget": TOKEN_BUDGET}, given, settings)
+    finished = time.monotonic()
     document = DoclingDocument.model_validate_json(frames.gunzip(native, 1 << 30))
     return Run(
         manifest,
@@ -721,6 +733,12 @@ def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None =
         int(derived_manifest["chunk_count"]),
         answer["measurements"],
         time.monotonic() - started,
+        {
+            "recognize": round(recognized - started, 1),
+            "derive": round(derived - recognized, 1),
+            "evidence": round(finished - derived, 1),
+        },
+        peak_rss_bytes(),
     )
 
 
@@ -758,6 +776,8 @@ def numbers_line(doc: Document, profile: str, run: Run) -> dict[str, Any]:
         "checks": dict(sorted(statuses.items())),
         "doubt": doubt,
         "seconds": round(run.seconds, 1),
+        "stage_seconds": dict(run.stage_seconds),
+        "peak_rss_bytes": run.peak_rss_bytes,
     }
 
 
