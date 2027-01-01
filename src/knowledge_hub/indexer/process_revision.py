@@ -26,11 +26,15 @@ from knowledge_hub.processing.client import ConverterBadEncoding, ConverterRejec
 from knowledge_hub.processing.config import config_hash, effective_info
 from knowledge_hub.processing.integrity import GATE, measure
 from knowledge_hub.processing.normalize import normalize_response
-from knowledge_hub.processing.profiles import DEFAULT_PROFILE, ProfilesConfig, profile_for
+from knowledge_hub.processing.profiles import DEFAULT_PROFILE, ProfilesConfig, known_profile, profile_for
 from knowledge_hub.processing.quality import assess, enrichment_incomplete
 from knowledge_hub.revisions.store import read_verified
 
 log = logging.getLogger(__name__)
+
+# ``payload["start"]``: the stage a job starts at (plan 163, 3.7, re-running one stage). Without it the job
+# runs from the first stage and finds each finished stage itself.
+START_STAGES = ("derive", "assess", "index")
 
 _REVISION = """
 SELECT r.document_id, r.blob_key, r.sha256, r.content_type, r.state, d.state,
@@ -253,6 +257,7 @@ async def _process_staged(
         raise RuntimeError("no stage client configured")
     await staged.check_v2(stages)
     resolution = await staged.resolve(stages, profile, content_type, profiles)
+    start = payload.get("start")
     named = payload.get("recognition_id")
     ctx = staged.StageCtx(
         document_id=document_id,
@@ -265,7 +270,23 @@ async def _process_staged(
         new_attempt=payload.get("new_attempt") is True,
     )
     deps = staged.StageDeps(pool, blobs, stages, embedder)
-    recognition = await staged.ensure_recognition(deps, ctx)
+    if start == "assess":
+        # from the stored text: no recognition, no derivation
+        stored = await staged.existing_rendition(deps, ctx)
+        if stored is None:
+            log.warning("document %s has no stored text to assess again", document_id)
+            return
+        await staged.ensure_assessment(deps, ctx, stored.id)
+        await _index_and_ready(pool, blobs, embedder, document_id, stored.id)
+        return
+    if start == "derive":
+        # from the stored recognition: the recognizer is never called
+        recognition = await staged.existing_recognition(deps, ctx)
+        if recognition is None:
+            log.warning("document %s has no stored recognition to derive from", document_id)
+            return
+    else:
+        recognition = await staged.ensure_recognition(deps, ctx)
     if recognition is None:
         return  # another live worker owns the attempt, or the document is gone
     rendition = await staged.ensure_rendition(deps, ctx, recognition)
@@ -325,7 +346,26 @@ async def process_revision(
             await _index_and_ready(pool, blobs, embedder, doc_id, reused[0])
             return
 
+    start = payload.get("start")
+    if start is not None and start not in START_STAGES:
+        raise ValueError(f"process_revision job with an unknown start stage {start!r}")
+    if start == "index":
+        # the embedding only: the stored chunk file of the active text is embedded again; nothing is
+        # recognized, derived or assessed, and no converter is asked
+        if embedder is None:
+            raise RuntimeError("no embedder configured")
+        await builds.build_index(pool, blobs, embedder, document_id=str(doc_id), job_id=job_id)
+        return
     profile = profile_for(content_type, (policies or {}).get(policy), profiles)
+    chosen = payload.get("profile")
+    if chosen is not None:
+        # kh reprocess --profile: one run with this profile (native result only, never an enhancement)
+        if not isinstance(chosen, str) or not known_profile(chosen, profiles.profiles if profiles else {}):
+            raise ValueError("process_revision job with an unknown profile")
+        profile = chosen
+    if start is not None and profile == DEFAULT_PROFILE:
+        log.warning("document %s uses legacy-v1, which has no stages to start at: %s", doc_id, start)
+        return
     if profile != DEFAULT_PROFILE:
         await _process_staged(
             pool, blobs, stages, profiles, profile, payload, document_id=str(doc_id), blob_key=blob_key,

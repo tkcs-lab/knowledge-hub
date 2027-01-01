@@ -23,9 +23,12 @@ import psycopg
 
 from knowledge_hub.admin.cli import add_common
 from knowledge_hub.config import KhConfig, load_config
-from knowledge_hub.deps import make_converter_client
+from knowledge_hub.deps import make_converter_client, make_stage_client
+from knowledge_hub.processing import stages as staged
 from knowledge_hub.processing.client import ConverterRejected, ConverterUnavailable
 from knowledge_hub.processing.config import ProcessingConfig, config_hash, effective_info
+from knowledge_hub.processing.profiles import known_profile
+from knowledge_hub.processing.stage_client import StageRejected, StageUnavailable
 from knowledge_hub.settings import Settings, load_settings
 from knowledge_hub.tools.docs import parse_id
 
@@ -111,6 +114,8 @@ async def reprocess(
     retry_incomplete: bool = False,
     new_attempt: bool = False,
     config: KhConfig | None = None,
+    profile: str | None = None,
+    stages: Any = None,
 ) -> int:
     """Queue the conversions (returns the number queued, or that would be queued with ``dry_run``).
 
@@ -120,7 +125,21 @@ async def reprocess(
     job with ``new_attempt`` runs its own recognition even when a succeeded one exists, so two complete
     results can exist side by side. It is for the documents named by ``doc`` only; ``legacy-v1`` has no
     attempts of this kind (``--retry-incomplete`` is its retry) and the job ignores the flag there.
+
+    ``profile`` (plan 163, 3.6) queues one run of the documents with this profile instead of the one their
+    policy selects: the job's payload names it, the result is a native one and nothing is enhanced. A profile
+    that sends pages is refused (``staged.ProfileProblem``), as the job refuses it again. Without ``profile``
+    nothing here changes.
     """
+    if profile is not None:
+        if retry_failed or retry_incomplete:
+            raise ValueError("--profile excludes --retry-failed and --retry-incomplete")
+        if new_attempt and doc is None:
+            raise ValueError("a new attempt is queued for a named document only")
+        return await _queue_profile(
+            settings, config, stages, profile, doc=doc, content_type=content_type, limit=limit,
+            dry_run=dry_run, new_attempt=new_attempt,
+        )
     if new_attempt:
         if doc is None:
             raise ValueError("a new attempt is queued for a named document only")
@@ -153,6 +172,44 @@ async def reprocess(
             if retry_failed:
                 await conn.execute(_DELETE_FAILED, (doc_id, sha, h, h))
             payload = {"revision_id": str(rev_id), **({"attempt": attempt} if retry_incomplete else {})}
+            await conn.execute(
+                "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
+                (json.dumps(payload),),
+            )
+        return len(targets)
+
+
+async def _queue_profile(
+    settings: Settings,
+    config: KhConfig | None,
+    stages: Any,
+    profile: str,
+    *,
+    doc: uuid.UUID | None,
+    content_type: str | None,
+    limit: int,
+    dry_run: bool,
+    new_attempt: bool,
+) -> int:
+    """One job per target that names the profile. The resolver is asked for every content type first, so a
+    profile that sends pages or does not resolve queues nothing."""
+    processing = None if config is None else config.processing
+    if not known_profile(profile, {} if processing is None else processing.profiles):
+        raise ValueError(f"unknown profile {profile!r}")
+    if stages is None:
+        raise ValueError("no converter is configured to resolve the profile")
+    params = {"doc": None if doc is None else str(doc), "ctype": content_type}
+    async with await psycopg.AsyncConnection.connect(settings.dsn("indexer")) as conn, conn.transaction():
+        cur = await conn.execute(_TARGETS, params)
+        targets = [(row[1], row[4]) for row in await cur.fetchall()][:limit]
+        for ctype in sorted({t for _, t in targets}):
+            await staged.resolve(stages, profile, ctype, processing)
+        if dry_run:
+            return len(targets)
+        for rev_id, _ctype in targets:
+            payload: dict[str, Any] = {"revision_id": str(rev_id), "profile": profile}
+            if new_attempt:
+                payload["new_attempt"] = True
             await conn.execute(
                 "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
                 (json.dumps(payload),),
@@ -223,6 +280,8 @@ async def _run(args: argparse.Namespace) -> int:
         selection = _selection(args)
         if selection is None:
             return 2
+        if args.profile is not None:
+            return await _run_profile(args, settings, config, selection)
         try:
             client = None if args.new_attempt else make_converter_client(settings)
         except ValueError as exc:
@@ -245,6 +304,43 @@ async def _run(args: argparse.Namespace) -> int:
         )
     except (ConverterUnavailable, ConverterRejected) as exc:
         print(f"reprocess: converter: {' '.join(str(exc).split())}")
+        return 2
+    except (psycopg.Error, OSError) as exc:
+        print(f"reprocess: {' '.join(str(exc).split())}")
+        return 2
+    print(f"queued {queued}" if not args.dry_run else f"would queue {queued}")
+    return 0
+
+
+async def _run_profile(
+    args: argparse.Namespace, settings: Settings, config: KhConfig, selection: tuple[Any, Any]
+) -> int:
+    if args.retry_failed or args.retry_incomplete:
+        print("reprocess: --profile excludes --retry-failed and --retry-incomplete")
+        return 2
+    if args.new_attempt and args.doc is None:
+        print("reprocess: --new-attempt needs --doc and excludes --retry-failed and --retry-incomplete")
+        return 2
+    stages = make_stage_client(settings)
+    if stages is None:
+        print("reprocess: --profile needs the converter; KH_CONVERTER_URL is not set")
+        return 2
+    try:
+        queued = await reprocess(
+            settings, None, doc=selection[0], content_type=selection[1], limit=args.limit,
+            dry_run=args.dry_run, new_attempt=args.new_attempt, config=config, profile=args.profile,
+            stages=stages,
+        )
+    except staged.ProfileProblem as exc:
+        print(f"reprocess: {exc}")
+        for problem in exc.problems:
+            print(f"{problem.get('path') or args.profile}: {problem.get('code')}: {problem.get('message')}")
+        return 2
+    except ValueError as exc:
+        print(f"reprocess: {exc}")
+        return 2
+    except (StageRejected, StageUnavailable) as exc:
+        print(f"reprocess: converter: {exc}")
         return 2
     except (psycopg.Error, OSError) as exc:
         print(f"reprocess: {' '.join(str(exc).split())}")
@@ -280,6 +376,10 @@ def register(sub: Any) -> None:
         "--new-attempt",
         action="store_true",
         help="queue a new recognition attempt of the document named by --doc, next to its earlier results",
+    )
+    parser.add_argument(
+        "--profile",
+        help="run the selection once with this profile instead of its policy's (native result only)",
     )
     add_common(parser, mutating=False)
     parser.add_argument("--dry-run", action="store_true", help="count what would be queued, queue nothing")
