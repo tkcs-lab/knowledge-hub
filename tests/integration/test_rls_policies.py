@@ -20,7 +20,8 @@ TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chun
           "document_revisions", "renditions", "uploads", "object_deletions",
           "recognitions", "assessments", "required_checks",
           "index_builds", "staged_chunks", "index_identity", "enhancements", "enhancement_control",
-          "promotions", "verifications", "candidate_grants", "profile_state")
+          "promotions", "verifications", "candidate_grants", "profile_state", "source_facts",
+          "fact_versions")
 
 # role -> table -> commands granted (a role or table not listed has no grant)
 ALL = {"SELECT", "INSERT", "UPDATE", "DELETE"}
@@ -33,6 +34,7 @@ GRANTS = {
         "saved_queries": {"SELECT", "INSERT", "UPDATE"}, "dataset_syncs": {"SELECT", "INSERT", "UPDATE"},
         "renditions": {"SELECT"}, "uploads": {"SELECT", "INSERT"},
         "recognitions": {"SELECT"}, "assessments": {"SELECT"}, "staged_chunks": {"SELECT"},
+        "source_facts": {"SELECT"},
     },
     "kh_indexer": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": ALL, "records": {"SELECT"},
@@ -45,6 +47,7 @@ GRANTS = {
         "index_builds": ALL, "staged_chunks": ALL, "enhancements": ALL, "profile_state": ALL,
         "index_identity": {"SELECT", "INSERT", "UPDATE"}, "promotions": {"SELECT"},
         "verifications": {"SELECT"}, "candidate_grants": {"SELECT"}, "enhancement_control": {"SELECT"},
+        "source_facts": {"SELECT", "INSERT"}, "fact_versions": {"SELECT"},
     },
     "kh_bi": {"datasets": {"SELECT"}, "columns": {"SELECT"}},
     "kh_review": {"authority": {"SELECT"}, "policies": {"SELECT"}, "approvers": {"SELECT"}},
@@ -67,7 +70,7 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "enhancement_request", "enhancement_admit_refused", "enhancement_reap",
             "enhancement_control_set", "enhancement_probe_put",
             "candidate_grant_put", "candidate_grant_revoke", "staged_visible", "candidate_findings",
-            "candidate_evaluated")
+            "candidate_evaluated", "source_facts_guard")
 HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 

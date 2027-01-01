@@ -8,6 +8,10 @@ Routes: ``info``, ``ready``, ``catalog``, ``resolve``, ``recognize``, ``derive``
 ``cancel``. ``counts`` holds a counter per route, the lease route too. ``terminated`` is the answer of the
 cancel route. ``configuration_hash`` is what ``/v2/ready`` reports. ``v2=False`` is a converter without v2:
 every v2 route answers 404.
+
+The evidence route answers with the hashes of the Markdown and chunk file it received (``wrong_hash``: another
+Markdown hash) and with the source facts of ``facts`` (3.17; default: both facts of version 1 ``confirmed``).
+A subclass that answers evidence itself gets the same facts added when its answer names none.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ TOKEN = "s" * 40
 CONFIGURATION_HASH = "c" * 64
 OUTCOMES = ("success", "partial", "other", "busy", "gone", "wrong_hash", "oversize")
 _BIG = 1 << 28
+FACT_NAMES = ("source_text_layer", "no_form_controls")
 
 INFO = {
     "contract": 2,
@@ -55,6 +60,18 @@ def _sha(data: bytes) -> str:
 
 def native_document(original: bytes, variant: str = "a") -> dict[str, Any]:
     return {"schema": "fake-docling", "origin": _sha(original)[:16], "variant": variant, "score": 0.5}
+
+
+def fact(
+    name: str, state: str = "confirmed", *, version: int = 1, reason: str | None = None
+) -> dict[str, Any]:
+    """One source fact of an evidence answer (contract_v2.SourceFact): codes and counts only."""
+    return {"fact": name, "version": version, "state": state, "reason": reason,
+            "pages": [{"page": 1, "state": state, "reason": reason}], "numbers": [1.0]}
+
+
+def confirmed_facts() -> list[dict[str, Any]]:
+    return [fact(name) for name in FACT_NAMES]
 
 
 def chunk(text: str, page: int = 1) -> dict[str, Any]:
@@ -80,6 +97,8 @@ class FakeStages:
         self.recognition_input: dict[str, Any] = {"contract": 2, "pipeline": "standard"}
         self.derived_input: dict[str, Any] = {"serializer": "markdown", "token_budget": 512}
         self.oversize_bytes = 2 * 1024 * 1024
+        # the source facts the evidence route answers with; a test replaces them
+        self.facts: list[dict[str, Any]] = confirmed_facts()
         self.counts: Counter[str] = Counter()
         self.jobs: list[str] = []
         self.requests: list[dict[str, Any]] = []
@@ -92,7 +111,7 @@ class FakeStages:
                 Route("/v2/resolve", self._post("resolve", self._resolve), methods=["POST"]),
                 Route("/v2/recognize", self._post("recognize", self._recognize), methods=["POST"]),
                 Route("/v2/derive", self._post("derive", self._derive), methods=["POST"]),
-                Route("/v2/evidence", self._post("evidence", self._evidence), methods=["POST"]),
+                Route("/v2/evidence", self._post("evidence", self._evidence_route), methods=["POST"]),
                 Route("/v2/jobs/{job}/lease", self._lease, methods=["POST"]),
                 Route("/v2/jobs/{job}", self._cancel, methods=["DELETE"]),
             ]
@@ -233,13 +252,30 @@ class FakeStages:
         }
         return self._reply(manifest, [Part("markdown", markdown), Part("chunks", gzip.compress(chunks_raw))])
 
+    async def _evidence_route(self, request: Request, outcome: str) -> Response:
+        """``_evidence`` (which a subclass may replace), with ``facts`` added to an answer that names none."""
+        response = await self._evidence(request, outcome)
+        if response.status_code != 200:
+            return response
+        limits = FrameLimits(1 << 20, 5, _BIG, _BIG)
+        manifest, parts = decode(bytes(response.body), limits, frozenset())
+        if "facts" in manifest:
+            return response
+        return self._reply({**manifest, "facts": self.facts}, [Part(k, v) for k, v in parts.items()])
+
     async def _evidence(self, request: Request, outcome: str) -> Response:
-        await self._framed(request, "evidence", {"original", "markdown", "chunks", "native0", "native1"})
+        _, parts = await self._framed(
+            request, "evidence", {"original", "markdown", "chunks", "native0", "native1"}
+        )
         status = "fail" if outcome == "partial" else "pass"
         items = [{"reason": "cell_mismatch", "page": 2, "box": [1.0, 2.0, 3.0, 4.0], "numbers": [0.5]}]
         found = items if status == "fail" else []
         measurement = {"check": "tables", "version": 1, "status": status, "items": found}
-        return self._reply({"measurements": [measurement]}, [])
+        markdown_sha = "0" * 64 if outcome == "wrong_hash" else _sha(parts["markdown"])
+        chunks_sha = _sha(gunzip(parts["chunks"], _BIG))
+        body = {"measurements": [measurement], "markdown_sha256": markdown_sha, "chunks_sha256": chunks_sha,
+                "facts": self.facts}
+        return self._reply(body, [])
 
     # -- job routes --------------------------------------------------------------------------------
 

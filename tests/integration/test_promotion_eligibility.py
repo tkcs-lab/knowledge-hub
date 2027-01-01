@@ -319,6 +319,16 @@ def add_assessment(db, c: dict, *, checks, outcome="clear", compared=None, quali
     return aid
 
 
+def add_fact(db, c: dict, fact: str, state: str = "confirmed") -> None:
+    """A source fact (migration 0042) of the candidate's document, result and original."""
+    db.execute(
+        "INSERT INTO kh.source_facts (document_id, recognition_id, result_id, sha256, fact, version, state)"
+        " SELECT c.document_id, c.id, c.result_id, c.sha256, %s, v.version, %s"
+        " FROM kh.recognitions c, kh.fact_versions v WHERE c.id = %s AND v.fact = %s",
+        (fact, state, c["rec"], fact),
+    )
+
+
 def codes(db, rendition: str) -> list[str]:
     return db.execute("SELECT kh.auto_eligibility(%s)", (rendition,)).fetchone()[0]
 
@@ -649,18 +659,21 @@ def test_the_original_of_the_newest_pending_revision_is_not_outdated(db):
 FURTHER = ["source_text_layer", "no_form_controls", "recognitions_agree", "no_such_condition"]
 
 
-def _expected_further(subset) -> list[str]:
+def _expected_further(subset, facts: bool) -> list[str]:
     out = []
     for name in subset:
         if name in ("source_text_layer", "no_form_controls"):
-            out.append(name)  # no stored fact meets them
+            if not facts:
+                out.append(name)  # only a confirmed source fact meets them
         elif name == "no_such_condition":
             out.append("unknown_requirement:no_such_condition")
     return out
 
 
+@pytest.mark.parametrize("facts", [False, True], ids=["without_facts", "confirmed_facts"])
 @pytest.mark.parametrize("size", range(len(FURTHER) + 1))
-def test_every_combination_of_auto_requires_keeps_the_fixed_codes(db, size):
+def test_every_combination_of_auto_requires_keeps_the_fixed_codes(db, size, facts):
+    """source_text_layer and no_form_controls are unmet without a confirmed source fact and met with one."""
     met = candidate(db, base(db))
     uncertain = candidate(
         db,
@@ -673,13 +686,17 @@ def test_every_combination_of_auto_requires_keeps_the_fixed_codes(db, size):
         outcome="uncertain",
     )
     db.execute("UPDATE kh.renditions SET state = 'degraded' WHERE id = %s", (uncertain["rendition"],))
+    if facts:
+        for c in (met, uncertain):
+            add_fact(db, c, "source_text_layer")
+            add_fact(db, c, "no_form_controls")
     for subset in itertools.combinations(FURTHER, size):
         db.execute(
             "UPDATE kh.policies SET promotion = 'auto', enhancement = 'automatic', auto_requires = %s"
             " WHERE name = 'wf-all'",
             (list(subset),),
         )
-        further = _expected_further(subset)
+        further = _expected_further(subset, facts)
         assert codes(db, met["rendition"]) == further, subset
         assert codes(db, uncertain["rendition"]) == ["not_passed", "finding_open", *further], subset
 

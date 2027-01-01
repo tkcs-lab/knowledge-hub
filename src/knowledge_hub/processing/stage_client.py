@@ -285,9 +285,13 @@ class StageClient:
         *,
         job_id: str | None = None,
         token_budget: int | None = None,
+        content_type: str | None = None,
+        reading: dict[str, Any] | None = None,
     ) -> Evidenced:
         """``token_budget`` is the budget of the derivation; without it ``derived_coverage`` cannot say
-        whether an embedding text is above it (``budget_unknown``)."""
+        whether an embedding text is above it (``budget_unknown``). ``content_type`` is the content type the
+        hub stored for the original and ``reading`` how the rendition's recognition read it (``pipeline`` and
+        ``ocr_engine``, 3.17); a converter that gets no content type detects the format from the bytes."""
         job_id = _job(job_id)
         lim = self._limits
         if not 1 <= len(natives) <= 2 or len(original) > lim.original_bytes:
@@ -295,6 +299,10 @@ class StageClient:
         manifest: dict[str, Any] = {"job_id": job_id, "natives": len(natives)}
         if token_budget is not None:
             manifest["token_budget"] = token_budget
+        if content_type is not None:
+            manifest["content_type"] = content_type
+        if reading is not None:
+            manifest["reading"] = reading
         parts = [
             Part("original", original),
             Part("markdown", markdown.encode("utf-8")),
