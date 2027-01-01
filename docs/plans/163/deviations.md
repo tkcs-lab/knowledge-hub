@@ -303,7 +303,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p38-end-to-end
 
-- pending
+- retry: Correction round 1 fixed two faults the end-to-end tests found: a heading finding above a table gave its passage no reason (p13b, p29), and processing reassess skipped open candidates (p23).
+- worker: Limitation: only heading checks are carried to passages at read time. A finding of another check that no chunk box covers can leave a passage uncertain without a named reason. stage_app.anchor can hide such a case.
+- worker: The new CI jobs (0.13.1 upgrade, enhancement route in the distribution job) have not run: CI runs only on pull requests and main.
+- scope: search/snippet.py, tools/docs.py, indexer/process_revision.py, tests/unit/test_search_snippet.py, CHANGELOG.md.
 
 ## p39-guides
 
