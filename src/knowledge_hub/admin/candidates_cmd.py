@@ -100,12 +100,13 @@ async def _search(args: argparse.Namespace) -> int:
     _admin(config, args)
     applied = read_applied_local_groups(settings) if settings.embed_provider == "http" else frozenset()
     embedder = make_embedder(settings, config, applied)
+    membership = await service.present_membership(config, settings)
     pool = make_app_pool(settings)
     await pool.open(wait=True)
     try:
         try:
             rows = await service.search_as(
-                pool, settings, config, embedder, args.as_, args.query, list(args.build)
+                pool, settings, config, embedder, args.as_, args.query, list(args.build), membership
             )
         except service.EvaluationRefused as exc:
             raise CandidatesError(str(exc)) from None
@@ -118,11 +119,12 @@ async def _search(args: argparse.Namespace) -> int:
 async def _compare(args: argparse.Namespace) -> int:
     config, settings = _load(args)
     _admin(config, args)
+    membership = await service.present_membership(config, settings)
     pool = make_app_pool(settings)
     await pool.open(wait=True)
     try:
         try:
-            out = await service.compare(pool, settings, config, args.as_, args.rendition)
+            out = await service.compare(pool, settings, config, args.as_, args.rendition, membership)
         except service.EvaluationRefused as exc:
             raise CandidatesError(str(exc)) from None
     finally:

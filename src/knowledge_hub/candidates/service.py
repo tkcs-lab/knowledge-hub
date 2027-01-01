@@ -26,6 +26,7 @@ from knowledge_hub.auth.claims import Caller
 from knowledge_hub.config import KhConfig
 from knowledge_hub.db.caller_tx import caller_tx
 from knowledge_hub.directory.model import Membership
+from knowledge_hub.directory.store import load_membership
 from knowledge_hub.embed.base import EmbeddingProvider
 from knowledge_hub.search.sql import ASSESSED_SQL, SearchFilters, build_search_query
 from knowledge_hub.settings import Settings
@@ -48,20 +49,23 @@ class BuildRef:
     rendition: uuid.UUID
 
 
-def person_caller(
-    config: KhConfig, settings: Settings, email: str, membership: Membership | None = None
-) -> Caller:
-    """The caller for ``email``: a person of the configuration only. A hub key or an administrator identity
-    never equals an address (their names hold a colon), and an address that is nobody's is refused. The
-    groups are those of the person's present membership that this zone serves."""
+async def present_membership(config: KhConfig, settings: Settings) -> Membership:
+    """The membership that holds now: the directory snapshot when it is fresh, else the static one (the rule
+    of every request, ``load_membership``)."""
+    return (await load_membership(config, settings))[0]
+
+
+def person_caller(config: KhConfig, settings: Settings, email: str, membership: Membership) -> Caller:
+    """The caller for ``email``: a person of the present ``membership`` only (there is no static default).
+    A hub key or an administrator identity never equals an address (their names hold a
+    colon), and an address that is nobody's is refused. The groups are those of the person's present membership that this zone serves."""
     address = (email or "").strip().lower()
     if not _ADDRESS.match(address):
         raise EvaluationRefused("--as needs the e-mail address of a person")
-    if address not in {e.lower() for e in config.people.values()}:
+    if address not in {e.lower() for e in membership.people.values()}:
         raise EvaluationRefused("that address belongs to no person of this hub")
     zone = settings.trust_zone
-    current = membership or Membership.from_config(config)
-    groups = current.audiences_for_email(address, lambda g: config.is_served(g, zone))
+    groups = membership.audiences_for_email(address, lambda g: config.is_served(g, zone))
     return Caller(sub=f"u:{address}", principal_type="claude_client", email=address, audiences=groups,
                   token_id=None, zone=zone)
 
@@ -162,8 +166,7 @@ async def search_as(
     email: str,
     query: str,
     builds: list[uuid.UUID],
-    *,
-    membership: Membership | None = None,
+    membership: Membership,
 ) -> list[dict[str, Any]]:
     """The normal search statement with the staged rows of ``builds``, as ``email`` (3.9). Hits of staged
     rows carry the findings of their candidate (``kh.candidate_findings``); the rest are ordinary hits."""
@@ -267,8 +270,7 @@ async def compare(
     config: KhConfig,
     email: str,
     rendition: uuid.UUID,
-    *,
-    membership: Membership | None = None,
+    membership: Membership,
 ) -> dict[str, Any]:
     """The candidate ``rendition`` against the document's active text, as ``email``: differences by section,
     the findings of both and numbers. Refused (without saying why) when the person sees no build of it."""

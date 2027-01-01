@@ -14,8 +14,9 @@ import psycopg
 import pytest
 
 from knowledge_hub.candidates import service
-from knowledge_hub.config import GroupConfig, KhConfig
-from knowledge_hub.directory.model import Membership
+from knowledge_hub.config import DirectoryConfig, GroupConfig, KhConfig
+from knowledge_hub.directory import store
+from knowledge_hub.directory.model import DirectoryUser, GroupFetch, Membership
 from knowledge_hub.embed.base import FakeEmbedder
 from tests.integration.test_candidate_grants import (
     APPROVER,
@@ -70,7 +71,8 @@ async def search(app_pool, db_settings, c, *, email: str = GRANTEE, zone: str = 
                  builds: list[str] | None = None):
     return await service.search_as(
         app_pool, settings_for(db_settings, zone), cfg or config(), FakeEmbedder(), email, query,
-        [uuid.UUID(b) for b in (builds or [c["build"]])], membership=membership)
+        [uuid.UUID(b) for b in (builds or [c["build"]])],
+        membership or Membership.from_config(cfg or config()))
 
 
 def staged(rows: list[dict]) -> list[dict]:
@@ -186,7 +188,8 @@ async def test_an_expired_grant_ends_the_evaluation(admin, fresh_db, app_pool, d
     admin.execute("UPDATE kh.candidate_grants SET expires_at = now() - interval '1 second'")
     assert staged(await search(app_pool, db_settings, c)) == []
     with pytest.raises(service.EvaluationRefused):
-        await service.compare(app_pool, settings_for(db_settings, "local"), config(), GRANTEE, c["rendition"])
+        await service.compare(app_pool, settings_for(db_settings, "local"), config(), GRANTEE, c["rendition"],
+                              Membership.from_config(config()))
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -247,7 +250,7 @@ async def test_compare_reports_differences_by_section_findings_and_numbers(
     admin.execute("ALTER TABLE kh.staged_chunks ENABLE TRIGGER USER")
     grant(fresh_db, c["build"])
     out = await service.compare(app_pool, settings_for(db_settings, "local"), config(), GRANTEE,
-                                uuid.UUID(c["rendition"]))
+                                uuid.UUID(c["rendition"]), Membership.from_config(config()))
     assert out["candidate"] is True and out["document"] == f"doc:{c['doc']}"
     assert out["sections"][0]["status"] == "changed"
     assert out["sections"][0]["numbers_only_active"] == ["108.3"]
@@ -258,7 +261,7 @@ async def test_compare_reports_differences_by_section_findings_and_numbers(
     assert evaluated(admin, c["build"]) == [(f"u:{GRANTEE}", "cli_compare")]
     with pytest.raises(service.EvaluationRefused):  # a member without a grant gets nothing
         await service.compare(app_pool, settings_for(db_settings, "local"), config(), MEMBER,
-                              uuid.UUID(c["rendition"]))
+                              uuid.UUID(c["rendition"]), Membership.from_config(config()))
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -273,3 +276,43 @@ async def test_list_shows_ready_candidate_builds_with_live_grants_and_marks_each
     assert [g["email"] for g in rows[0]["grants"]] == [GRANTEE]
     admin.execute("UPDATE kh.candidate_grants SET expires_at = now() - interval '1 minute'")
     assert (await service.list_candidates(db_settings))[0]["grants"] == []
+
+
+# ------------------------------------------------------------------------------ the present membership
+
+
+def directory_config() -> KhConfig:
+    """``pat`` is in no static group or people list: only the directory knows them."""
+    return KhConfig(
+        people={"ann": APPROVER},
+        groups={"all": GroupConfig(members=["ann"], approvers=["ann"])},
+        directory=DirectoryConfig(provider="keycloak", domains=["example.test"], refresh_seconds=60,
+                                  max_stale_seconds=600),
+    )
+
+
+async def test_a_person_the_directory_adds_is_evaluated_and_one_it_no_longer_lists_is_not(
+    admin, fresh_db, app_pool, indexer_pool, db_settings
+):
+    c = candidate(admin, "enhanced")
+    grant(fresh_db, c["build"])
+    cfg = directory_config()
+    settings = settings_for(db_settings, "local")
+    static = await service.present_membership(cfg, settings)  # no snapshot yet: the static membership
+    with pytest.raises(service.EvaluationRefused):
+        await search(app_pool, db_settings, c, cfg=cfg, membership=static)
+    fetched = {"all": GroupFetch(members=(DirectoryUser(GRANTEE, True, True, "pat"),), approvers=())}
+    async with indexer_pool.connection() as conn:
+        await store.put_snapshot(conn, store.fetched_to_snapshot("keycloak", fetched))
+        await conn.commit()
+    present = await service.present_membership(cfg, settings)
+    assert present.audiences_for_email(GRANTEE, lambda g: True) == frozenset({"all"})
+    assert len(staged(await search(app_pool, db_settings, c, cfg=cfg, membership=present))) == 1
+    async with indexer_pool.connection() as conn:  # the next snapshot no longer lists them
+        await store.put_snapshot(conn, store.fetched_to_snapshot("keycloak", {"all": GroupFetch((), ())}))
+        await conn.commit()
+    gone = await service.present_membership(cfg, settings)
+    with pytest.raises(service.EvaluationRefused):
+        await search(app_pool, db_settings, c, cfg=cfg, membership=gone)
+    with pytest.raises(service.EvaluationRefused):
+        await service.compare(app_pool, settings, cfg, GRANTEE, uuid.UUID(c["rendition"]), gone)
