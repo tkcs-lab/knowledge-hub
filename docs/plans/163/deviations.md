@@ -98,7 +98,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p14-converter-selftest
 
-- pending
+- worker: Scope extended by the orchestrator: the image keeps models.json and verifies it at start; /v2/info, /v2/catalog and /v2/resolve are served by a new control.py stage in the watched child; the hub sends the kh.yaml profile map; new settings KHC_TESSERACT_CMD, KHC_OCR_LANG, KHC_TESSDATA_PATH; ci.yml self-test step runs --stages.
+- gate: The image self-test (real models, real OCR, registered engines) was not run: it is unproven until the convert-image CI job. EXPECTED_DOUBT starts empty. release.md, document-processing.md and the configuration reference do not list --stages, the v2 routes or the new settings (p39).
+- scope: Edited files outside touches for the added scope: control.py, server.py, settings.py, stages.py, recognize.py, derive.py, the hub's stage_client.py and stages.py, test_hub_converter_app.py.
 
 ## p14b-stages-checkpoint
 
