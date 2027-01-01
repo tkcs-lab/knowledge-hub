@@ -32,7 +32,7 @@ GRANTS = {
         "policies": {"SELECT"}, "governance_state": {"SELECT"},
         "saved_queries": {"SELECT", "INSERT", "UPDATE"}, "dataset_syncs": {"SELECT", "INSERT", "UPDATE"},
         "renditions": {"SELECT"}, "uploads": {"SELECT", "INSERT"},
-        "recognitions": {"SELECT"}, "assessments": {"SELECT"},
+        "recognitions": {"SELECT"}, "assessments": {"SELECT"}, "staged_chunks": {"SELECT"},
     },
     "kh_indexer": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": ALL, "records": {"SELECT"},
@@ -65,7 +65,9 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "renditions_stage", "documents_first_active", "assessments_guard",
             "index_builds_guard", "staged_chunks_guard", "append_only_guard",
             "enhancement_request", "enhancement_admit_refused", "enhancement_reap",
-            "enhancement_control_set", "enhancement_probe_put")
+            "enhancement_control_set", "enhancement_probe_put",
+            "candidate_grant_put", "candidate_grant_revoke", "staged_visible", "candidate_findings",
+            "candidate_evaluated")
 HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 
@@ -153,6 +155,8 @@ def test_policy_texts(fresh_db):
     assert by[("documents", "kh_app_select")] == (
         "SELECT", "(kh.can_read(audience) AND (state = 'published'::text))", None)
     assert by[("chunks", "kh_app_select")] == ("SELECT", "kh.can_read(audience)", None)
+    # 0041: a staged row only through an unexpired grant of its ready build (3.9)
+    assert by[("staged_chunks", "kh_app_select")] == ("SELECT", "kh.staged_visible(build_id)", None)
     assert by[("records", "kh_app_select")] == ("SELECT", "kh.can_read(audience)", None)
     cmd, q, check = by[("records", "kh_app_insert")]
     assert cmd == "INSERT" and q is None
