@@ -58,7 +58,8 @@ async def present_membership(config: KhConfig, settings: Settings) -> Membership
 def person_caller(config: KhConfig, settings: Settings, email: str, membership: Membership) -> Caller:
     """The caller for ``email``: a person of the present ``membership`` only (there is no static default).
     A hub key or an administrator identity never equals an address (their names hold a
-    colon), and an address that is nobody's is refused. The groups are those of the person's present membership that this zone serves."""
+    colon), and an address that is nobody's is refused. The groups are those of the person's
+    present membership that this zone serves."""
     address = (email or "").strip().lower()
     if not _ADDRESS.match(address):
         raise EvaluationRefused("--as needs the e-mail address of a person")
