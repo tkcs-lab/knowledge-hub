@@ -109,6 +109,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - worker: Three new heuristic findings (table_header continued_header_differs; heading_scope heading_in_columns and caption_in_heading_type; Word records its font); two reader rules in the self-test judge (extra plain text makes no claim; a heading after a heading is the table scope); checkpoint time limit 170 minutes.
 - review: Open: the new checks and thresholds are tuned on the synthetic corpus only; the real-model run has 746 wrong facts, all marked, but marking is per page and check group, so it says little about how precise a mark is.
 - scope: Edited tests/unit/test_evidence_tables.py and test_evidence_content.py outside touches (added twin tests).
+- review: Fix outside the manifest (fix-kv-items): key-value and form texts are written to Markdown and chunks and counted by derived_coverage. Not yet run with the real models. derive.py has no version in the derived fingerprint.
 
 ## p15-stage-tables
 
