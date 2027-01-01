@@ -71,7 +71,7 @@ on_exit() {
     dcompose ps --all || true
     dcompose logs --tail 200 knowledge-hub kh-convert-enhance kh-docvlm-gate || true
     docker logs --tail 50 kh-ci-model-proxy 2>&1 || true
-    docker logs --tail 50 kh-ci-router 2>&1 || true
+    for c in kh-ci-model-server kh-ci-router kh-ci-open-model; do docker logs --tail 50 "$c" 2>&1 || true; done
     echo "::endgroup::"
   fi
   [ ! -x "$H/khctl" ] || khctl reset --yes >/dev/null 2>&1 || true
@@ -146,7 +146,8 @@ step "a throwaway authority, a certificate for $MODEL_HOST, a wrong authority, t
 )
 
 # --- the images -------------------------------------------------------------------------------------------
-if [ -n "${KH_CI_IMAGE:-}" ]; then docker pull "$HUB_IMAGE"; else docker build -q -t "$HUB_IMAGE" "$ROOT"; fi
+if [ -n "${KH_CI_IMAGE:-}" ]; then docker pull "$HUB_IMAGE"; else docker buildx build -q --load -t "$HUB_IMAGE" "$ROOT"; fi
+docker image inspect "$HUB_IMAGE" >/dev/null || fail "the hub image $HUB_IMAGE is missing"
 docker image inspect "$CONVERTER_IMAGE" >/dev/null || fail "the converter image $CONVERTER_IMAGE is missing"
 docker pull -q "$CADDY_IMAGE"
 
@@ -170,7 +171,8 @@ fake kh-ci-model-server --network container:kh-ci-model-proxy -v "$STATE/model:/
   serve --bind 127.0.0.1 --port 8000 --model "$MODEL" --state /state
 printf 'header = "Authorization: Bearer %s"\n' "$(cat "$PKI/model.key")" >"$PKI/curl-key.cfg"
 status() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$@" || true; }
-wait_for 60 "the TLS proxy" test "$(status --cacert "$PKI/model-ca.pem" -K "$PKI/curl-key.cfg" "https://$MODEL_HOST:8443/v1/models")" = 200
+proxy_serves() { [ "$(status --cacert "$PKI/model-ca.pem" -K "$PKI/curl-key.cfg" "https://$MODEL_HOST:8443/v1/models")" = 200 ]; }
+wait_for 60 "the TLS proxy" proxy_serves
 [ "$(status --cacert "$PKI/model-ca.pem" "https://$MODEL_HOST:8443/v1/models")" = 401 ] || fail "the proxy served a request without the key"
 [ "$(status "http://$MODEL_HOST:8443/v1/models")" = 400 ] || fail "the proxy answered plain text"
 [ "$(pages)" -eq 0 ] || fail "a model listing counted as a page"
@@ -304,7 +306,8 @@ step "a cancel during a slow answer of the model server"
 mode slow
 before="$(pages)"
 PDF_ROW="$(request "$PDF_DOC")"
-wait_for 900 "a page request of the PDF at the model server" test "$(pages)" -gt "$before"
+more_pages() { [ "$(pages)" -gt "$1" ]; }
+wait_for 900 "a page request of the PDF at the model server" more_pages "$before"
 kh enhancement cancel "$PDF_ROW" --by "$BY"
 cancelled() {
   local st
@@ -399,7 +402,7 @@ check_passes "the router route" "enhancement: probe passed (ok, second hop ok)"
 record '{"route": "router", "check": "passed", "second_hop": "ok"}'
 
 step "the enhancement of the PNG on the router route"
-kh enhancement retry "$PNG_ROW" --by "$BY"
+kh enhancement retry "$PNG_ROW" --by "$BY" || row "$PNG_ROW" # a row that is still queued is claimed again
 wait_for 1800 "the enhancement of the PNG" succeeded "$PNG_ROW"
 record "{\"route\": \"router\", \"enhanced\": \"image/png\", \"row\": \"$PNG_ROW\"}"
 
@@ -418,7 +421,8 @@ openssl_open() {
 openssl_open
 fake kh-ci-open-model --network "$NET" -p "$MODEL_HOST:9443:9443" -v "$STATE/open:/state" -v "$PKI:/pki:ro" -- \
   serve --bind 0.0.0.0 --port 9443 --model "$MODEL" --state /state --tls-cert /pki/open.pem --tls-key /pki/open.key
-wait_for 60 "the model server without a key check" test "$(status --cacert "$PKI/model-ca.pem" "$OPEN" -X GET)" != 000
+open_serves() { [ "$(status --cacert "$PKI/model-ca.pem" "$OPEN")" != 000 ]; }
+wait_for 60 "the model server without a key check" open_serves
 router "$OPEN"
 deployment "$ROUTED; e['upstream']['endpoint'] = '$OPEN'"
 khctl setup
