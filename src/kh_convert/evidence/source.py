@@ -27,7 +27,8 @@ _LOCK = threading.Lock()
 
 
 class SourceError(Exception):
-    """The original cannot be read; ``code`` is ``not_a_pdf``, ``password`` or ``invalid``."""
+    """The original cannot be read; ``code`` is ``not_a_pdf``, ``password``, ``invalid``,
+    ``source_unreadable`` or ``source_too_large``."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -66,6 +67,14 @@ class Area:
     box: Box
 
 
+@dataclass(frozen=True)
+class Mark:
+    """A drawn box of control size and the share of dark pixels inside it."""
+
+    box: Box
+    ink: float
+
+
 @dataclass
 class SourcePage:
     number: int
@@ -75,10 +84,16 @@ class SourcePage:
     rules: list[Rule] = field(default_factory=list)
     areas: list[Area] = field(default_factory=list)
     truncated: bool = False
+    origin: str = "text_layer"  # ``ocr`` for the words of a picture
+    marks: list[Mark] = field(default_factory=list)
+
+    @property
+    def has_words(self) -> bool:
+        return bool(self.words)
 
     @property
     def has_text_layer(self) -> bool:
-        return bool(self.words)
+        return bool(self.words) and self.origin == "text_layer"
 
 
 def _top_left(box: Any, height: float) -> Box:
@@ -99,6 +114,8 @@ def _segments(points: list[tuple[float, float]]) -> list[Rule]:
 
 class Source:
     """One PDF; ``page(n)`` reads page ``n`` (1-based) once. ``pages`` is the number of pages."""
+
+    kind = "pdf"
 
     def __init__(self, data: bytes) -> None:
         if not data.lstrip()[:5] == b"%PDF-":

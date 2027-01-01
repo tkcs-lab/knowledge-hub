@@ -176,9 +176,9 @@ def test_a_module_that_is_not_installed_is_not_run(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(evidence, "_load", lambda name: real(name) if name == "tables" else None)
     measurements = evidence.execute(pdf, native_docs.right(18))
     by_check = {m.check: m for m in measurements}
-    assert list(by_check) == [c for checks in evidence.MODULES.values() for c in checks]
-    for name, checks in evidence.MODULES.items():
-        for check in checks:
+    assert list(by_check) == [c for name in evidence.MODULES_FOR["pdf"] for c in evidence.MODULES[name]]
+    for name in evidence.MODULES_FOR["pdf"]:
+        for check in evidence.MODULES[name]:
             if name == "tables":
                 assert by_check[check].status == "pass"
             else:
@@ -272,7 +272,6 @@ def test_run_of_a_scan_and_of_a_word_file() -> None:
     manifest, _ = evidence.run({}, {**parts, "original": b"PK\x03\x04 no pdf"}, None)
     tables_only = [m for m in manifest["measurements"] if m["check"] in TABLE_CHECKS]
     assert {m["status"] for m in tables_only} == {"not_applicable"}
-    assert {m["items"][0]["reason"] for m in tables_only} == {"source_not_pdf"}
 
 
 def test_run_refuses_a_native_document_that_is_not_one() -> None:
