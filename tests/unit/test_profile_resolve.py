@@ -16,10 +16,11 @@ from typing import Any
 import pytest
 
 from kh_convert.profiles import classes, presets
+from kh_convert.profiles import resolve as resolve_module
 from kh_convert.profiles.catalog import DOCX
 from kh_convert.profiles.inventory import Inventory, ModelEntry, load_manifest
 from kh_convert.profiles.model import ProfileError
-from kh_convert.profiles.resolve import HIDDEN_NAMES, resolve
+from kh_convert.profiles.resolve import DERIVE_VERSION, HIDDEN_NAMES, resolve
 from kh_convert.profiles.security import DEFAULT_POLICY, SecurityPolicy
 
 pytestmark = pytest.mark.unit
@@ -512,3 +513,12 @@ def test_the_recognition_input_names_the_versions_and_the_page_cap(base) -> None
     cap = run(policy=SecurityPolicy(ceilings={"pages": 10}))
     assert cap.recognition_input["page_cap"] == 10
     assert not same_recognition(base, cap)
+
+
+def test_the_derived_input_holds_the_derive_version_and_only_it_moves(base, monkeypatch) -> None:
+    assert base.derived_input["derive_version"] == DERIVE_VERSION
+    monkeypatch.setattr(resolve_module, "DERIVE_VERSION", DERIVE_VERSION + 1)
+    other = run()
+    assert other.derived_input["derive_version"] == DERIVE_VERSION + 1
+    assert not same_derived(base, other)
+    assert same_recognition(base, other)

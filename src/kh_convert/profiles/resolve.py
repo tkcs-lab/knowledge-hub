@@ -28,6 +28,7 @@ from .security import DEFAULT_POLICY, SecurityPolicy
 
 CONTRACT_MAJOR = 2
 NORMALIZATION_VERSION = 1  # the version of the text normalization the chunk files promise
+DERIVE_VERSION = 1  # raised with every change of what derive.py writes (plan 163, 3.18)
 
 UNSUPPORTED_COMBINATION = "unsupported_combination"
 UNSUPPORTED_CONTENT_TYPE = "unsupported_content_type"
@@ -232,6 +233,7 @@ def resolve(
         "tokenizer": tokenizer,
         "token_budget": budget,
         "normalization_version": NORMALIZATION_VERSION,
+        "derive_version": DERIVE_VERSION,
         "docling_core": _versions()["docling-core"],
     }
     effective = {
