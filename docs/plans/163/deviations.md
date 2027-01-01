@@ -313,7 +313,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p28d-source-facts
 
-- pending
+- review: Orchestrator review: 1 blocking. no_form_controls of Office and HTML was confirmed from what MarkupSource reads, which skips w:sym, headers, footers, notes, shapes and script-made controls. Fixed: the fact now scans every raw part; what cannot be inspected is unknown.
+- worker: Extra reasons drawn_shapes, unread_content, embedded_objects, page_not_in_reading, page_count_differs, pages_truncated. html_table holds a script, so it is unknown. Symbol characters in numbering.xml (bullet definitions) are skipped on purpose.
+- scope: tests/unit/test_evidence_tables.py and CHANGELOG.md as reported by the worker.
 
 ## p22g-derive-version
 
