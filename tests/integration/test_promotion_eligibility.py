@@ -95,7 +95,8 @@ def sqlstate(conn, query, params=(), *, keep: bool = False) -> str | None:
 
 
 def required() -> list[str]:
-    """The checks of quality version 1 for an enhanced PDF (kh.required_checks, migration 0032)."""
+    """The checks of the current quality version for an enhanced PDF (kh.required_checks; the PDF rows of
+    migration 0043 equal those of 0032)."""
     return list(verdicts.applicable_checks(PDF, "vlm"))
 
 
@@ -208,7 +209,7 @@ def candidate(
     checks=None,
     outcome="clear",
     compared="native",
-    quality_version=1,
+    quality_version=verdicts.QUALITY_VERSION,
     build_sha="same",
     created=None,
 ) -> dict:
@@ -296,7 +297,10 @@ def candidate(
     return ids
 
 
-def add_assessment(db, c: dict, *, checks, outcome="clear", compared=None, quality_version=1, created=None):
+def add_assessment(
+    db, c: dict, *, checks, outcome="clear", compared=None, quality_version=verdicts.QUALITY_VERSION,
+    created=None,
+):
     aid = uid()
     db.execute(
         "INSERT INTO kh.assessments (id, rendition_id, recognition_id, result_id, derivation_id,"
@@ -419,10 +423,11 @@ def _republished(db, c):
 
 
 def _quality_v2(db, c):
+    """A quality version newer than the candidate's assessment."""
     db.execute(
         "INSERT INTO kh.required_checks (quality_version, content_type, pipeline, checks)"
-        " VALUES (2, %s, 'vlm', %s)",
-        (PDF, required()),
+        " VALUES (%s, %s, 'vlm', %s)",
+        (verdicts.QUALITY_VERSION + 1, PDF, required()),
     )
 
 
@@ -900,7 +905,12 @@ def test_a_newer_assessment_with_a_new_finding_ends_it_and_one_without_does_not(
     later = datetime.now(UTC) + timedelta(minutes=5)
     # a new quality version finds nothing new: still verified
     add_assessment(
-        db, c, checks=passing_checks(), compared=c["native_result"], quality_version=2, created=later
+        db,
+        c,
+        checks=passing_checks(),
+        compared=c["native_result"],
+        quality_version=verdicts.QUALITY_VERSION + 1,
+        created=later,
     )
     assert verified(db, c["rendition"]) is True
     add_assessment(
@@ -916,7 +926,7 @@ def test_a_newer_assessment_with_a_new_finding_ends_it_and_one_without_does_not(
         ),
         outcome="uncertain",
         compared=c["native_result"],
-        quality_version=3,
+        quality_version=verdicts.QUALITY_VERSION + 2,
         created=later,
     )
     assert verified(db, c["rendition"]) is False

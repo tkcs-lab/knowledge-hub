@@ -269,11 +269,135 @@ def test_a_known_recovery_figure_adds_no_doubt():
 def test_the_checks_that_apply_follow_content_type_and_pipeline():
     assert "cross_recognition" not in a.applicable_checks(PDF, "standard")
     assert "cross_recognition" in a.applicable_checks(PDF, "vlm")
-    assert "text_agreement" not in a.applicable_checks("text/html", "simple")
+    assert "table_alignment" not in a.applicable_checks("text/html", "simple")
     assert set(a.DERIVED) <= set(a.applicable_checks("text/html", "simple"))
     assert a.pipeline_of(PDF, {"pipeline": "vlm"}) == "vlm"
     assert a.pipeline_of("text/html", {"pipeline": "legacy"}) == "simple"
     assert a.applicable_checks("application/x-unknown", "standard") == a.DERIVED
+
+
+# --- quality version 2: the check set per format and pipeline (3.18) ----------------------------------
+
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+HTML = "text/html"
+PNG = "image/png"
+BASE_V1 = (
+    "table_text_coverage", "table_header", "table_groups", "table_boundary", "table_alignment",
+    "control_state", "label_value", "text_agreement", "heading_scope",
+)
+# the PDF rows of quality version 1, as migration 0032 wrote them
+PDF_V1 = {
+    "standard": (*BASE_V1, *a.DERIVED),
+    "vlm": (*BASE_V1, "cross_recognition", *a.DERIVED),
+}
+# (content type, pipeline) of the formats that must be able to reach clear
+FORMATS = [(DOCX, "simple"), (PPTX, "simple"), (XLSX, "simple"), (HTML, "simple"), (PNG, "vlm"),
+           (PDF, "standard"), (PDF, "vlm")]
+NOT_RUN_REASONS = ("grid_from_source", "source_kind_unsupported", "ocr_not_independent", "no_ocr_words")
+
+
+def test_quality_version_2_is_current():
+    assert a.QUALITY_VERSION == 2
+    assert set(a.NOT_APPLICABLE) == set(a.APPLICABLE)
+
+
+@pytest.mark.parametrize("key", sorted(a.APPLICABLE))
+def test_every_check_is_applicable_or_not_applicable_with_a_reason(key):
+    applicable, skipped = a.APPLICABLE[key], a.NOT_APPLICABLE[key]
+    assert len(applicable) == len(set(applicable)), key
+    assert not set(applicable) & set(skipped), key
+    assert set(applicable) | set(skipped) == set(a.CHECK_VERSIONS), key
+    assert all(isinstance(r, str) and r for r in skipped.values()), key
+    assert a.applicable_checks(*key) == applicable and a.not_applicable_checks(*key) == skipped
+
+
+def test_the_pdf_rows_of_version_2_equal_version_1():
+    for pipeline, checks in PDF_V1.items():
+        assert a.APPLICABLE[(PDF, pipeline)] == checks
+    assert a.NOT_APPLICABLE[(PDF, "standard")] == {"cross_recognition": "no_second_reading"}
+    assert a.NOT_APPLICABLE[(PDF, "vlm")] == {}
+
+
+def test_the_rows_name_only_the_reasons_of_the_design():
+    """3.18: pictures lack only a second reading under a standard profile; Office and HTML lack box geometry
+    for table_alignment and a second reading. Nothing else is ever not applicable."""
+    for (content_type, pipeline), skipped in a.NOT_APPLICABLE.items():
+        want: dict[str, str] = {}
+        if content_type in (DOCX, PPTX, XLSX, HTML):
+            want["table_alignment"] = "grid_from_source"
+        if pipeline != "vlm":
+            want["cross_recognition"] = "no_second_reading"
+        assert dict(skipped) == want, (content_type, pipeline)
+
+
+def test_applicable_equals_the_converter_selftest():
+    from kh_convert import selftest_stages as st
+
+    for (content_type, pipeline), applicable in a.APPLICABLE.items():
+        row = st.APPLICABLE_V2[(st.family_of(content_type), pipeline)]
+        assert set(applicable) == row.applicable, (content_type, pipeline)
+        assert dict(a.NOT_APPLICABLE[(content_type, pipeline)]) == dict(row.not_applicable)
+    families = {(st.family_of(ct), p) for ct, p in a.APPLICABLE}
+    assert families == set(st.APPLICABLE_V2)
+
+
+def test_not_applicable_checks_falls_back_like_applicable_checks():
+    assert a.not_applicable_checks(HTML, "legacy") == a.not_applicable_checks(HTML, "simple")
+    assert a.not_applicable_checks("application/x-unknown", "standard") == {}
+    returned = a.not_applicable_checks(PDF, "standard")
+    returned["table_header"] = "changed"  # a copy: the table itself never changes
+    assert "table_header" not in a.not_applicable_checks(PDF, "standard")
+
+
+@pytest.mark.parametrize(("content_type", "pipeline"), FORMATS)
+def test_every_applicable_check_without_an_item_is_clear(content_type, pipeline):
+    """Scenarios "Office document and HTML" and "Picture": every applicable check ran and found nothing."""
+    checks = a.applicable_checks(content_type, pipeline)
+    result = verdict(checks)
+    assert (result.outcome, result.reason) == ("clear", None)
+    assert [c.check for c in result.checks] == list(checks)
+
+
+@pytest.mark.parametrize(("content_type", "pipeline"), FORMATS)
+@pytest.mark.parametrize("reason", NOT_RUN_REASONS)
+def test_an_applicable_check_answered_not_applicable_stays_not_run(content_type, pipeline, reason):
+    """Scenario "Inapplicable and not run": the converter's not_applicable for a check that the fixed list
+    names as applicable is a check that did not run, never a check that does not apply."""
+    checks = a.applicable_checks(content_type, pipeline)
+    for check in checks:
+        result = verdict(checks, **{check: not_run(check, reason)})
+        assert (result.outcome, result.reason) == ("uncertain", "incomplete_checks"), check
+        assert (only(result, check).outcome, only(result, check).reason) == ("not_run", reason), check
+
+
+def test_a_picture_read_by_the_same_ocr_stays_uncertain():
+    """Scenario "Picture": Tesseract read the picture, so it is no independent witness of its characters."""
+    checks = a.applicable_checks(PNG, "standard")
+    assert "text_agreement" in checks and "cross_recognition" not in checks
+    result = verdict(checks, text_agreement=not_run("text_agreement", "ocr_not_independent"))
+    assert (result.outcome, result.reason) == ("uncertain", "incomplete_checks")
+    assert only(result, "text_agreement").reason == "ocr_not_independent"
+
+
+def test_a_missing_applicable_check_of_a_docx_is_not_clear():
+    checks = a.applicable_checks(DOCX, "simple")
+    result = a.assess(checks, answer(checks[1:]))
+    assert (result.outcome, result.reason) == ("uncertain", "incomplete_checks")
+    assert only(result, checks[0]).reason == "missing"
+
+
+def test_a_finding_of_a_check_that_does_not_apply_is_kept():
+    """table_alignment does not apply to a DOCX, but a doubt it found is never dropped."""
+    checks = a.applicable_checks(DOCX, "simple")
+    assert "table_alignment" not in checks
+    measured = [*answer(checks), *answer(["table_alignment"], table_alignment=found("table_alignment",
+                                                                                    "row_shift"))]
+    result = a.assess(checks, measured)
+    assert (result.outcome, result.reason) == ("uncertain", "findings")
+    assert only(result, "table_alignment").outcome == "uncertain"
+    assert "table_alignment" not in result.applicable
 
 
 # --- an assessment belongs to one text ------------------------------------------------------------

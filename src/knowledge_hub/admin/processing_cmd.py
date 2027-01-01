@@ -28,6 +28,7 @@ from knowledge_hub.admin.cli import add_common
 from knowledge_hub.config import KhConfig, load_config
 from knowledge_hub.db.pool import make_indexer_pool
 from knowledge_hub.deps import make_blob_store, make_stage_client
+from knowledge_hub.processing import assessment as verdicts
 from knowledge_hub.processing import backfill as registration
 from knowledge_hub.processing.profiles import DEFAULT_PROFILE, PRESET_NAMES, profile_for
 from knowledge_hub.processing.stage_client import StageRejected, StageUnavailable
@@ -309,6 +310,19 @@ async def _catalog(args: argparse.Namespace) -> int:
     return 0
 
 
+def effective_checks(content_type: str, effective: Any) -> dict[str, Any]:
+    """The check set of the current quality version for what the profile resolved to (3.18): the checks that
+    apply, and those that do not with the property of the format that they lack. The pipeline is read from
+    the effective configuration as the assessment reads it."""
+    pipeline = verdicts.pipeline_of(content_type, effective if isinstance(effective, dict) else None)
+    return {
+        "quality_version": verdicts.QUALITY_VERSION,
+        "pipeline": pipeline,
+        "applicable": list(verdicts.applicable_checks(content_type, pipeline)),
+        "not_applicable": dict(verdicts.not_applicable_checks(content_type, pipeline)),
+    }
+
+
 async def _effective(args: argparse.Namespace) -> int:
     settings, config = _load(args)
     stages = _stage_client(settings)
@@ -325,6 +339,7 @@ async def _effective(args: argparse.Namespace) -> int:
         texts = [f"{p['path']}: {p['code']}: {p['message']}" for p in problems]
         _emit(args, {"ok": False, "problems": problems}, texts)
         return 1
+    checks = effective_checks(args.type, answer.effective)
     result = {
         "ok": True,
         "profile": args.name,
@@ -334,12 +349,17 @@ async def _effective(args: argparse.Namespace) -> int:
         "derived_fingerprint": staged._fingerprint("derived", answer.derived_input),
         "effective": answer.effective,
         "operational": answer.operational,
+        "checks": checks,
     }
     lines = [
         f"{args.name} for {args.type}",
         f"recognition fingerprint {result['recognition_fingerprint']}",
         f"derived fingerprint {result['derived_fingerprint']}",
         "sends pages: " + ("yes" if answer.sends_pages else "no"),
+        f"checks of quality version {checks['quality_version']} ({checks['pipeline']}):",
+        "  applicable: " + ", ".join(checks["applicable"]),
+        "  not applicable: "
+        + (", ".join(f"{c} ({r})" for c, r in checks["not_applicable"].items()) or "none"),
         *json.dumps(answer.effective, indent=2, sort_keys=True).splitlines(),
     ]
     _emit(args, result, lines)

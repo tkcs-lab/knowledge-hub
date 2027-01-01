@@ -12,6 +12,9 @@ numbers, never a word of the document, so an assessment holds no text either. Th
   needs every other applicable check. A difference between the readings is resolved only when the page itself
   supports the enhanced reading (the reason code ends in ``_enhanced``); every other difference is a finding.
 * a recovery figure without an independent reference is ``unavailable`` and never a verified recovery.
+* which checks apply is fixed per quality version, content type and pipeline (``APPLICABLE``, and
+  ``NOT_APPLICABLE`` with the reason for each check that does not, 3.18). A converter status
+  ``not_applicable`` for an applicable check is stored as not run with its reason, never as not applicable.
 
 "Clear" means "these checks found nothing", not "correct".
 """
@@ -22,7 +25,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-QUALITY_VERSION = 1
+QUALITY_VERSION = 2
 
 # the source facts of the further conditions (3.17) and their current versions; equal to ``kh.fact_versions``
 # (migration 0042, compared by tests/integration/test_source_facts.py). They are no checks: they add nothing
@@ -55,26 +58,44 @@ CHECK_VERSIONS: Mapping[str, int] = {
 DERIVED = (
     "derived_tables", "derived_headings", "derived_unknown_header", "derived_coverage", "derived_doubt",
 )
-_PDF = (
+_BASE = (
     "table_text_coverage", "table_header", "table_groups", "table_boundary", "table_alignment",
     "control_state", "label_value", "text_agreement", "heading_scope",
 )
-_PICTURE = ("table_header", "table_groups", "table_boundary", "control_state", "label_value", "heading_scope")
-_STRUCTURED = ("table_header", "table_groups", "table_boundary", "label_value", "heading_scope")
+_MARKUP = tuple(c for c in _BASE if c != "table_alignment")
 COMPARE = "cross_recognition"
 
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 _XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_PICTURES = ("image/png", "image/jpeg", "image/tiff")
+_MARKUPS = (_DOCX, _PPTX, _XLSX, "text/html")
 
-# (content type, pipeline) -> the checks that apply; the same list as ``kh.required_checks`` of quality
-# version 1 (migration 0032, compared by tests/integration/test_assessment_store.py)
+# the reasons of 3.18: the property of the format (and pipeline) that a check needs and it lacks
+NO_SECOND_READING = {COMPARE: "no_second_reading"}
+GRID_FROM_SOURCE = {"table_alignment": "grid_from_source"}
+
+# (content type, pipeline) -> the checks that apply in quality version 2; the same lists as
+# ``kh.required_checks`` of that version (migration 0043, compared by
+# tests/integration/test_assessment_store.py). The PDF rows are those of version 1. Pictures are compared with
+# the image itself, the Office formats and HTML with their markup (3.18).
 APPLICABLE: Mapping[tuple[str, str], tuple[str, ...]] = {
-    ("application/pdf", "standard"): (*_PDF, *DERIVED),
-    ("application/pdf", "vlm"): (*_PDF, COMPARE, *DERIVED),
-    **{(t, "standard"): (*_PICTURE, *DERIVED) for t in ("image/png", "image/jpeg", "image/tiff")},
-    **{(t, "vlm"): (*_PICTURE, COMPARE, *DERIVED) for t in ("image/png", "image/jpeg", "image/tiff")},
-    **{(t, "simple"): (*_STRUCTURED, *DERIVED) for t in (_DOCX, _PPTX, _XLSX, "text/html")},
+    ("application/pdf", "standard"): (*_BASE, *DERIVED),
+    ("application/pdf", "vlm"): (*_BASE, COMPARE, *DERIVED),
+    **{(t, "standard"): (*_BASE, *DERIVED) for t in _PICTURES},
+    **{(t, "vlm"): (*_BASE, COMPARE, *DERIVED) for t in _PICTURES},
+    **{(t, "simple"): (*_MARKUP, *DERIVED) for t in _MARKUPS},
+}
+
+# the same keys -> the checks that do not apply, each with its reason (``kh.required_checks.not_applicable``).
+# Fixed per quality version: nothing that happens at run time makes a check not applicable; an applicable
+# check that gives no answer is *not run* and keeps the assessment from being clear.
+NOT_APPLICABLE: Mapping[tuple[str, str], Mapping[str, str]] = {
+    ("application/pdf", "standard"): NO_SECOND_READING,
+    ("application/pdf", "vlm"): {},
+    **{(t, "standard"): NO_SECOND_READING for t in _PICTURES},
+    **{(t, "vlm"): {} for t in _PICTURES},
+    **{(t, "simple"): {**GRID_FROM_SOURCE, **NO_SECOND_READING} for t in _MARKUPS},
 }
 
 _FIRST_PIPELINE = {content_type: pipeline for (content_type, pipeline) in reversed(list(APPLICABLE))}
@@ -96,6 +117,16 @@ def applicable_checks(content_type: str, pipeline: str) -> tuple[str, ...]:
     if found is None:
         found = APPLICABLE.get((content_type, _FIRST_PIPELINE.get(content_type, "")), DERIVED)
     return found
+
+
+def not_applicable_checks(content_type: str, pipeline: str) -> Mapping[str, str]:
+    """The checks that do not apply to this content type and pipeline, each with the property of the format
+    that it lacks. It falls back like ``applicable_checks``; an unknown combination names none, so no check is
+    ever left out for a format that the table does not know."""
+    found = NOT_APPLICABLE.get((content_type, pipeline))
+    if found is None:
+        found = NOT_APPLICABLE.get((content_type, _FIRST_PIPELINE.get(content_type, "")), {})
+    return dict(found)
 
 
 # --- the result -----------------------------------------------------------------------------------
