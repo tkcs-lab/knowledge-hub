@@ -9,6 +9,7 @@ Issue #163 splits document processing into separate stages, opens Docling's conf
 - New part `DocumentGate`: the only way to the approved local document model.
 - New part `CandidateReview`: evaluation, promotion and rollback of candidates.
 - `DocumentProcessing` and `Converter` describe their separate stages.
+- Amendment 1: `Converter` measures evidence against the original of each format and source facts; `DocumentProcessing` applies the checks per format and pipeline and stores the facts; `CandidateReview` names the facts the further conditions read.
 
 ## Impact
 

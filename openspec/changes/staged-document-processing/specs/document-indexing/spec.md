@@ -103,6 +103,25 @@ The system SHALL store a recovery figure as unavailable when the earlier text gi
 - **WHEN** a page is read by OCR because its text layer is broken and the lost amount is unknown
 - **THEN** the figure is unavailable and the assessment is not clear on that account
 
+### Requirement: Assessment compares with the source of each format
+The system SHALL assess PDFs, pictures, Word, PowerPoint, Excel and HTML originals by comparing the reading with the original of that format, SHALL fix for each content type and pipeline which checks apply and, for each check that does not apply, the property of the format that it lacks, and SHALL treat an applicable check that gave no answer as not run, never as not applicable. The assessment of a PDF SHALL stay as it was. No check SHALL change a value or name a document.
+
+#### Scenario: Office document and HTML
+- **WHEN** a Word, PowerPoint, Excel or HTML original is read with every table cell, heading mark, span and control of its markup in the right place
+- **THEN** its assessment is clear, and a lost or moved cell, a lost header mark, a changed span, a joined table, a changed control, a changed heading level or a lost paragraph or digit makes it uncertain
+
+#### Scenario: Picture
+- **WHEN** a picture is read by a model and the independent OCR, the drawn lines and the drawn check boxes agree with the reading
+- **THEN** its assessment is clear; when it is read by the same OCR engine that the checks would use, the character check does not run and the assessment stays uncertain with that reason
+
+#### Scenario: Inapplicable and not run
+- **WHEN** a check applies to a format and could not run, or the converter answers for it that it does not apply
+- **THEN** the assessment is uncertain with that reason and never clear, and only a check that the fixed list names as not applicable for the format and pipeline is left out
+
+#### Scenario: Existing assessments after the new check set
+- **WHEN** the check set changes to a new quality version
+- **THEN** every earlier assessment stays readable, no automatic promotion relies on it, and a new assessment is added without recognition or chunking
+
 ### Requirement: Chunks respect the token budget
 The system SHALL count the tokens of the stored text that is embedded, headings and repeated table headings included, with the tokenizer of the profile, and SHALL hold a text that has a chunk above the budget.
 
