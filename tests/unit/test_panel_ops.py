@@ -866,10 +866,10 @@ def test_p33b_operations_are_the_ones_named_and_none_promotes_or_rolls_back():
 
 
 def test_profile_limits_are_those_of_the_command():
-    from knowledge_hub.admin import profile_cmd
+    from knowledge_hub.processing import profile_text
 
-    assert ops.MAX_PROFILE_TEXT == profile_cmd.MAX_TEXT
-    assert ops.PROFILE_KEYS == profile_cmd.TOP_KEYS
+    assert ops.MAX_PROFILE_TEXT == profile_text.MAX_TEXT
+    assert ops.PROFILE_KEYS == profile_text.TOP_KEYS
 
 
 BAD_P33B = [

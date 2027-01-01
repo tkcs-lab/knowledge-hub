@@ -8,7 +8,10 @@ edits. The command itself holds the guarantees, so none of them rests on an earl
   holds only ``extends``, ``recognition`` and ``derivation``, with no key that names an address, a header, a
   path, a command or a switch;
 - the converter's resolver, its security filter included, runs on exactly the file that would be written,
-  and any error refuses the write; the policy's ceilings and closed fields are the converter's, not ours;
+  and any error refuses the write. The panel's container has no converter, so the command queues a
+  ``validate_profiles`` job with the name, the text and the hash of ``kh.yaml``; the worker of ``kh serve``
+  checks the same hash, validates and writes its answer into the payload of the job row, which this command
+  reads with the rights of ``kh_indexer``. A timeout, a failed job, another hash or any error refuses;
 - ``--dry-run`` prints ``{"digest": ...}`` over the name, the text and the SHA-256 of the file; the write
   needs that digest (``--confirm``) and ``--if-sha256`` is the hash the digest was made for, so a changed
   file or a changed text writes nothing.
@@ -21,90 +24,21 @@ import asyncio
 import hashlib
 import hmac
 import json
+import time
 from typing import Any
 
+import psycopg
 from ruamel.yaml.comments import CommentedMap
 
 from knowledge_hub.admin import apply, yamledit
 from knowledge_hub.admin.cli import add_common
-from knowledge_hub.admin.processing_cmd import Finding, validate
 from knowledge_hub.config import ConfigError, KhConfig
-from knowledge_hub.deps import make_stage_client
-from knowledge_hub.processing.profiles import PRESET_NAMES, PROFILE_NAME_RE
-from knowledge_hub.processing.stage_client import StageRejected, StageUnavailable
-from knowledge_hub.settings import load_settings
+from knowledge_hub.processing.profile_text import ProfileSetError, parse_profile
+from knowledge_hub.settings import Settings, load_settings
 
-MAX_TEXT = 16384
-MAX_DEPTH = 12
-MAX_NODES = 2000
-TOP_KEYS = frozenset({"extends", "recognition", "derivation"})
 DIGEST_VERSION = 1
-# key names that would carry an address, a header, a path, a command or a switch (lower case, exact)
-FORBIDDEN_KEYS = frozenset(
-    {
-        "url", "urls", "uri", "endpoint", "endpoints", "address", "host", "hostname", "base_url", "proxy",
-        "header", "headers", "token", "api_key", "apikey", "secret", "password", "authorization",
-        "path", "paths", "file", "files", "directory", "dir", "artifacts_path", "model_path",
-        "command", "commands", "cmd", "script", "scripts", "exec", "args", "env", "environment",
-        "enable_remote_services", "allow_external_plugins",
-    }
-)
-
-
-class ProfileSetError(Exception):
-    def __init__(self, text: str, code: int = 2) -> None:
-        super().__init__(text)
-        self.code = code
-
-
-def _walk(value: Any, path: str, depth: int, count: list[int]) -> None:
-    count[0] += 1
-    if depth > MAX_DEPTH or count[0] > MAX_NODES:
-        raise ProfileSetError("the profile is too deep or too large")
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if not isinstance(key, str) or not key or len(key) > 80:
-                raise ProfileSetError(f"{path}: a key is not valid")
-            if key.lower() in FORBIDDEN_KEYS:
-                raise ProfileSetError(f"{path}.{key}: forbidden_by_policy: a profile cannot set this")
-            _walk(item, f"{path}.{key}", depth + 1, count)
-    elif isinstance(value, list):
-        for i, item in enumerate(value):
-            _walk(item, f"{path}[{i}]", depth + 1, count)
-    elif isinstance(value, str):
-        if len(value) > 500:
-            raise ProfileSetError(f"{path}: a text is longer than 500 characters")
-    elif value is not None and not isinstance(value, (bool, int, float)):
-        raise ProfileSetError(f"{path}: the value is not valid")
-
-
-def parse_profile(name: str, text: str) -> dict[str, Any]:
-    """The profile of ``text`` or a refusal; the text is not trusted."""
-    if not PROFILE_NAME_RE.fullmatch(name):
-        raise ProfileSetError("the profile name is 1-40 of a-z, 0-9 and -")
-    if name in PRESET_NAMES:
-        raise ProfileSetError("the name belongs to a built-in profile")
-    if not text or len(text) > MAX_TEXT:
-        raise ProfileSetError(f"the profile text is 1 to {MAX_TEXT} characters")
-    if any(ord(c) < 32 or ord(c) == 127 for c in text):
-        raise ProfileSetError("the profile text has a control character; pass compact JSON")
-
-    def refuse_constant(value: str) -> Any:
-        raise ValueError(value)
-
-    try:
-        body = json.loads(text, parse_constant=refuse_constant)
-    except ValueError:
-        raise ProfileSetError("the profile text is not valid JSON") from None
-    if not isinstance(body, dict) or not body:
-        raise ProfileSetError("the profile must be a non-empty JSON object")
-    extra = sorted(set(body) - TOP_KEYS)
-    if extra:
-        raise ProfileSetError(
-            f"{name}.{extra[0][:40]}: a profile holds only extends, recognition, derivation"
-        )
-    _walk(body, name, 0, [0])
-    return body
+WAIT_SECONDS = 60.0
+POLL_SECONDS = 0.5
 
 
 def _as_yaml(value: Any) -> Any:
@@ -155,18 +89,58 @@ def digest_of(name: str, body: dict[str, Any], file_sha256: str) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-async def _validated(config: KhConfig) -> list[Finding]:
-    settings = load_settings()
-    stages = make_stage_client(settings)
-    if stages is None:
-        raise ProfileSetError("processing is off: no converter is configured")
+async def request_validation(
+    settings: Settings, name: str, body: dict[str, Any], file_sha256: str
+) -> dict[str, Any]:
+    """Queue the check of the profile and wait for the answer of the worker; a refusal on anything else."""
+    payload = {"profile": name, "text": json.dumps(body, separators=(",", ":")), "file_sha256": file_sha256}
     try:
-        info = await stages.info()
-        return await validate(
-            config, stages, formats=list(info.formats), describe_groups=settings.converter_describe_groups_set
-        )
-    except (StageRejected, StageUnavailable) as exc:
-        raise ProfileSetError(f"converter: {getattr(exc, 'code', None) or 'unavailable'}") from exc
+        async with await psycopg.AsyncConnection.connect(settings.dsn("indexer")) as conn:
+            cur = await conn.execute(
+                "INSERT INTO kh.index_jobs (kind, payload)"
+                " VALUES ('validate_profiles', %s::jsonb) RETURNING id",
+                (json.dumps(payload),),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            job_id = row[0]
+            await conn.commit()
+            deadline = time.monotonic() + WAIT_SECONDS
+            while True:
+                cur = await conn.execute(
+                    "SELECT state, payload -> 'result', last_error FROM kh.index_jobs WHERE id = %s",
+                    (job_id,),
+                )
+                got = await cur.fetchone()
+                await conn.commit()
+                if got is None:
+                    raise ProfileSetError("the validation job disappeared")
+                state, result, error = got
+                if isinstance(result, dict):
+                    return result
+                if state == "failed":
+                    raise ProfileSetError(f"the validation job failed: {' '.join(str(error).split())[:200]}")
+                if time.monotonic() >= deadline:
+                    raise ProfileSetError(
+                        f"no answer within {WAIT_SECONDS:g} seconds: the processing worker is away or busy;"
+                        " nothing was saved"
+                    )
+                await asyncio.sleep(POLL_SECONDS)
+    except (psycopg.Error, OSError) as exc:
+        raise ProfileSetError(f"database: {' '.join(str(exc).split())[:200]}") from exc
+
+
+async def _validated(name: str, body: dict[str, Any], file_sha256: str) -> list[str]:
+    """The problems of the worker's answer as lines; empty only for an answer that is ok for this file."""
+    answer = await request_validation(load_settings(), name, body, file_sha256)
+    problems = answer.get("problems") if isinstance(answer.get("problems"), list) else []
+    lines = [
+        f"{p.get('path')}: {p.get('code')}: {p.get('message')}" for p in problems if isinstance(p, dict)
+    ]
+    same = answer.get("profile") == name and answer.get("file_sha256") == file_sha256
+    if answer.get("ok") is True and same:
+        return lines
+    return lines or ["the worker's answer is not for this profile and this file"]
 
 
 async def _set(args: argparse.Namespace) -> int:
@@ -197,10 +171,10 @@ async def _set(args: argparse.Namespace) -> int:
         raise ProfileSetError(str(exc)) from exc
     if not only_profile_changed(old, new, args.name):
         raise ProfileSetError("the edit would change more than the profile")
-    errors = [f for f in await _validated(new) if f.severity == "error"]
-    if errors:
-        for f in errors:
-            print(f.line())
+    problems = await _validated(args.name, body, file_sha)
+    if problems:
+        for line in problems:
+            print(line)
         print("profile: not saved: the converter found problems")
         return 1
     digest = digest_of(args.name, body, file_sha)
