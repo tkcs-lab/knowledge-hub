@@ -172,3 +172,89 @@ def test_a_digest_on_another_operation_is_400(env, monkeypatch):
         r = client.post("/api/ops", headers=HEADERS, json=body)
     assert r.status_code == 400
     assert r.json()["detail"] == "preview_digest is not available for this operation"
+
+
+# ---- p33b: every new operation needs the present session and the CSRF rules ----
+
+from knowledge_hub.panel import app as app_mod  # noqa: E402
+from knowledge_hub.panel.session import Signer  # noqa: E402
+from tests.unit.test_panel_ops import BAD_P33B, P33B_EXAMPLES  # noqa: E402
+
+PUBLIC = "https://panel.example.test"
+P33B_OPS = sorted({e[0] for e in P33B_EXAMPLES} | {"profiles.validate"})
+
+
+def _oidc_client(tmp_path: Path, runner: FakeRunner, monkeypatch, signed_in: bool) -> TestClient:
+    cfg = tmp_path / "kh.yaml"
+    cfg.write_text("")
+    ctx = PanelContext(
+        settings=PanelSettings(
+            env="dev", config_file=cfg, public_url=PUBLIC, oidc_issuer="https://idp.example.test",
+            oidc_client_id="c", oidc_client_secret_file=cfg, oidc_allowed_domains="example.test",
+            session_key_file=cfg,
+        ),
+        signer=Signer(b"k" * 32),
+        upstream=None,
+        load_config=lambda: KhConfig(admins=["admin@example.test"]),
+        now=lambda: 1000.0,
+    )
+    monkeypatch.setattr(
+        app_mod, "ROUTE_BUILDERS",
+        tuple(b for b in ROUTE_BUILDERS if b is not build_ops_routes)
+        + (lambda c: build_ops_routes(c, runner),),
+    )
+    client = TestClient(build_panel_app(ctx), base_url=PUBLIC, follow_redirects=False)
+    if signed_in:
+        token = Signer(b"k" * 32).sign("session", {"email": "admin@example.test"}, 3600, 1000.0)
+        client.cookies.set("__Host-kh_panel", token, domain="panel.example.test")
+    return client
+
+
+def _example(op):
+    for name, args, dry, digest, _ in P33B_EXAMPLES:
+        if name == op:
+            return {"op": op, "args": args, "dry_run": dry, **({"preview_digest": digest} if digest else {})}
+    return {"op": op, "args": {}}
+
+
+@pytest.mark.parametrize("op", P33B_OPS)
+def test_a_new_operation_needs_the_session(op, env, tmp_path, monkeypatch):
+    client = _oidc_client(tmp_path, env[1], monkeypatch, signed_in=False)
+    headers = {"Origin": PUBLIC, "Content-Type": "application/json"}
+    r = client.post("/api/ops", headers=headers, json=_example(op))
+    assert r.status_code == 401
+    assert env[1].submitted == []
+
+
+@pytest.mark.parametrize("op", P33B_OPS)
+def test_a_new_operation_needs_the_csrf_headers(op, env, tmp_path, monkeypatch):
+    client = _oidc_client(tmp_path, env[1], monkeypatch, signed_in=True)
+    for headers in (
+        {"Content-Type": "application/json"},
+        {"Origin": "https://evil.example", "Content-Type": "application/json"},
+        {"Origin": PUBLIC, "Sec-Fetch-Site": "cross-site", "Content-Type": "application/json"},
+        {"Origin": PUBLIC, "Content-Type": "text/plain"},
+    ):
+        r = client.post("/api/ops", headers=headers, json=_example(op))
+        assert r.status_code == 403, (op, headers)
+    assert env[1].submitted == []
+
+
+@pytest.mark.parametrize("op", P33B_OPS)
+def test_a_new_operation_is_accepted_with_session_and_origin(op, env, tmp_path, monkeypatch):
+    client = _oidc_client(tmp_path, env[1], monkeypatch, signed_in=True)
+    headers = {"Origin": PUBLIC, "Content-Type": "application/json"}
+    r = client.post("/api/ops", headers=headers, json=_example(op))
+    assert r.status_code == 202, r.text
+    assert env[1].submitted[0][0] == op and env[1].submitted[0][3] == "admin@example.test"
+
+
+def test_extra_words_in_the_body_of_a_new_operation_are_400(env, monkeypatch):
+    with _client(env, monkeypatch) as client:
+        for op, args in BAD_P33B:
+            body = {"op": op, "args": args, "preview_digest": DIGEST}
+            r = client.post("/api/ops", headers=HEADERS, json=body)
+            assert r.status_code == 400, (op, args)
+        r = client.post("/api/ops", headers=HEADERS, json={**_example("enhancement.pause"), "note": "x"})
+        assert r.status_code == 400 and r.json()["detail"] == "unexpected key: note"
+    assert env[1].submitted == []

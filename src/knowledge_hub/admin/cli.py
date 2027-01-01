@@ -31,6 +31,7 @@ COMMAND_MODULES = (
     "eval_cmd",
     "enhancement_cmd",
     "candidates_cmd",
+    "profile_cmd",
 )
 
 

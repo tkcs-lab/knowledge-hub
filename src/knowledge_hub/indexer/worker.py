@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from knowledge_hub.config import KhConfig
@@ -132,7 +133,9 @@ class Worker:
         stage_client: Any = None,
         profiles: ProfilesConfig | None = None,
         enhancement: RouteContext | None = None,
+        config_file: Path | None = None,
     ) -> None:
+        self.config_file = config_file
         self.pool = indexer_pool
         self.reader = reader
         self.embedder = embedder
@@ -209,6 +212,21 @@ class Worker:
             self.pool, self.stage_client, self.profiles, [n for n in names if n not in enhanced]
         )
         return written + await self._write_enhancement_profiles(sorted(enhanced))
+
+    async def check_candidate_profile(self, payload: dict[str, Any]) -> None:
+        """Validate the profile of ``kh profile set``; the answer goes into the payload of this job (p33b)."""
+        from knowledge_hub.processing.profile_check import check_candidate
+
+        answer = await check_candidate(
+            payload, config_file=self.config_file, stages=self.stage_client,
+            describe_groups=self.describe_groups,
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE kh.index_jobs SET payload = payload || jsonb_build_object('result', %s::jsonb)"
+                " WHERE id = %s",
+                (json.dumps(answer), self._job_id),
+            )
 
     async def _write_enhancement_profiles(self, names: list[str]) -> int:
         if not names:
@@ -340,7 +358,10 @@ class Worker:
         elif kind == "build_index":
             await self._build_index(payload)
         elif kind == "validate_profiles":
-            await self.write_profile_state()
+            if isinstance(payload, dict) and "profile" in payload:
+                await self.check_candidate_profile(payload)  # one unsaved profile: nothing of it is stored
+            else:
+                await self.write_profile_state()
         elif kind == "process_revision":
             if self.stage_client is None and (self.converter is None or self.processing_config is None):
                 raise RuntimeError("no converter configured")

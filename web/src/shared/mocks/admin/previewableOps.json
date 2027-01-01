@@ -17,5 +17,9 @@
   "member.add",
   "member.remove",
   "person.add",
-  "person.remove"
+  "person.remove",
+  "processing.reassess",
+  "processing.rederive",
+  "processing.reindex",
+  "profile.save"
 ]

@@ -175,6 +175,7 @@ async def build_deps(
             stage_client=make_stage_client(settings),
             profiles=config.processing,
             enhancement=enhancement,
+            config_file=settings.config_file,
         )
         if enhancement.client is not None:
             # the second recognition: its own lane and converter, so native conversion never waits for it
