@@ -1,0 +1,253 @@
+"""The verdict of an assessment (plan 163, 3.9): which checks apply, and what their measurements add up to.
+
+The converter's ``evidence`` stage measures; this module, in the hub, decides. A measurement holds a place and
+numbers, never a word of the document, so an assessment holds no text either. The rules:
+
+* any ``failed`` check gives ``failed``; any finding gives ``uncertain``; ``clear`` needs every applicable
+  check to have run, in a version this hub knows, without a finding; everything else is ``uncertain``
+  with the reason ``incomplete_checks``. A check that could not run is never a pass.
+* a check that raised (``fail`` with ``check_error``) is a fault of the check, not a fact about the text: it
+  counts as not run. A check that is unknown, or known only in another version, counts as not run as well.
+* two readings that agree, and a model's confidence, can add doubt and never remove it: a ``clear`` still
+  needs every other applicable check. A difference between the readings is resolved only when the page itself
+  supports the enhanced reading (the reason code ends in ``_enhanced``); every other difference is a finding.
+* a recovery figure without an independent reference is ``unavailable`` and never a verified recovery.
+
+"Clear" means "these checks found nothing", not "correct".
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+QUALITY_VERSION = 1
+
+# the versions of the converter's checks that this hub knows; another version counts as not run
+CHECK_VERSIONS: Mapping[str, int] = {
+    name: 1
+    for name in (
+        "table_text_coverage",
+        "table_header",
+        "table_groups",
+        "table_boundary",
+        "table_alignment",
+        "control_state",
+        "label_value",
+        "text_agreement",
+        "heading_scope",
+        "cross_recognition",
+        "derived_tables",
+        "derived_headings",
+        "derived_unknown_header",
+        "derived_coverage",
+        "derived_doubt",
+    )
+}
+
+DERIVED = (
+    "derived_tables", "derived_headings", "derived_unknown_header", "derived_coverage", "derived_doubt",
+)
+_PDF = (
+    "table_text_coverage", "table_header", "table_groups", "table_boundary", "table_alignment",
+    "control_state", "label_value", "text_agreement", "heading_scope",
+)
+_PICTURE = ("table_header", "table_groups", "table_boundary", "control_state", "label_value", "heading_scope")
+_STRUCTURED = ("table_header", "table_groups", "table_boundary", "label_value", "heading_scope")
+COMPARE = "cross_recognition"
+
+_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+# (content type, pipeline) -> the checks that apply; the same list as ``kh.required_checks`` of quality
+# version 1 (migration 0032, compared by tests/integration/test_assessment_store.py)
+APPLICABLE: Mapping[tuple[str, str], tuple[str, ...]] = {
+    ("application/pdf", "standard"): (*_PDF, *DERIVED),
+    ("application/pdf", "vlm"): (*_PDF, COMPARE, *DERIVED),
+    **{(t, "standard"): (*_PICTURE, *DERIVED) for t in ("image/png", "image/jpeg", "image/tiff")},
+    **{(t, "vlm"): (*_PICTURE, COMPARE, *DERIVED) for t in ("image/png", "image/jpeg", "image/tiff")},
+    **{(t, "simple"): (*_STRUCTURED, *DERIVED) for t in (_DOCX, _PPTX, _XLSX, "text/html")},
+}
+
+_FIRST_PIPELINE = {content_type: pipeline for (content_type, pipeline) in reversed(list(APPLICABLE))}
+
+
+def pipeline_of(content_type: str, effective: Mapping[str, Any] | None) -> str:
+    """The pipeline the profile resolved to, as the converter reports it in the effective configuration; a
+    content type that has a single pipeline in the table answers with it when nothing is reported."""
+    named = (effective or {}).get("pipeline")
+    if isinstance(named, str) and (content_type, named) in APPLICABLE:
+        return named
+    return _FIRST_PIPELINE.get(content_type, "standard")
+
+
+def applicable_checks(content_type: str, pipeline: str) -> tuple[str, ...]:
+    """The checks that must run for this content type and pipeline. An unknown combination gets the derived
+    checks only; the verdict then reads what was measured and cannot be better than the list says."""
+    found = APPLICABLE.get((content_type, pipeline))
+    if found is None:
+        found = APPLICABLE.get((content_type, _FIRST_PIPELINE.get(content_type, "")), DERIVED)
+    return found
+
+
+# --- the result -----------------------------------------------------------------------------------
+
+PASS, UNCERTAIN, FAILED, NOT_RUN, UNAVAILABLE = "pass", "uncertain", "failed", "not_run", "unavailable"
+MAX_LOCATORS = 50
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    check: str
+    version: int
+    outcome: str  # pass, uncertain, failed, not_run or unavailable
+    reason: str | None = None
+    locators: tuple[dict[str, Any], ...] = ()
+
+    def row(self) -> dict[str, Any]:
+        return {
+            "check": self.check,
+            "version": self.version,
+            "outcome": self.outcome,
+            "reason": self.reason,
+            "locators": list(self.locators),
+        }
+
+
+@dataclass(frozen=True)
+class Assessment:
+    outcome: str  # clear, uncertain or failed
+    reason: str | None  # findings, incomplete_checks, check_failed; None for clear
+    applicable: tuple[str, ...]
+    checks: tuple[CheckResult, ...] = field(default=())
+
+    def rows(self) -> list[dict[str, Any]]:
+        return [c.row() for c in self.checks]
+
+    def finding_checks(self) -> list[str]:
+        return [c.check for c in self.checks if c.outcome in (UNCERTAIN, FAILED, UNAVAILABLE)]
+
+
+def _get(obj: Any, name: str, default: Any = None) -> Any:
+    return obj.get(name, default) if isinstance(obj, Mapping) else getattr(obj, name, default)
+
+
+def _locator(item: Any, *, resolved: bool = False) -> dict[str, Any]:
+    box = _get(item, "box")
+    out: dict[str, Any] = {
+        "reason": _get(item, "reason"),
+        "page": _get(item, "page"),
+        "box": list(box) if box is not None else None,
+        "numbers": list(_get(item, "numbers", []) or []),
+    }
+    if resolved:
+        out["resolved"] = True
+    return out
+
+
+def _capped(locators: list[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+    if len(locators) <= MAX_LOCATORS:
+        return tuple(locators)
+    kept = locators[:MAX_LOCATORS]
+    count = float(len(locators))
+    kept.append({"reason": "locators_truncated", "page": None, "box": None, "numbers": [count]})
+    return tuple(kept)
+
+
+def _resolved(check: str, reason: str) -> bool:
+    """A difference between two readings is resolved only when the page supports the enhanced one."""
+    return check == COMPARE and reason.endswith("_enhanced")
+
+
+def _one(measurement: Any) -> CheckResult:
+    check = _get(measurement, "check")
+    version, status = _get(measurement, "version"), _get(measurement, "status")
+    items = list(_get(measurement, "items", []) or [])
+    first = _get(items[0], "reason") if items else None
+    known = CHECK_VERSIONS.get(check)
+    if known is None:
+        return CheckResult(check, version, NOT_RUN, "unknown_check")
+    if status == "not_applicable":
+        return CheckResult(check, version, NOT_RUN, first or "not_applicable")
+    if status == "fail":
+        if first in (None, "check_error"):  # the check itself broke: it gave no answer about the text
+            return CheckResult(check, version, NOT_RUN, "check_error")
+        return CheckResult(check, version, FAILED, first, _capped([_locator(i) for i in items]))
+    if version != known:
+        return CheckResult(check, version, NOT_RUN, "unknown_version")
+    open_items = [i for i in items if not _resolved(check, _get(i, "reason", ""))]
+    shown = _capped([_locator(i, resolved=_resolved(check, _get(i, "reason", ""))) for i in items])
+    if open_items or (status == "uncertain" and not items):
+        reason = _get(open_items[0], "reason") if open_items else first
+        return CheckResult(check, version, UNCERTAIN, reason, shown)
+    if items:  # every difference is resolved
+        return CheckResult(check, version, PASS, "differences_resolved", shown)
+    return CheckResult(check, version, PASS)
+
+
+_RANK = {FAILED: 4, UNCERTAIN: 3, UNAVAILABLE: 3, NOT_RUN: 2, PASS: 0}
+
+
+def _worst(results: Iterable[CheckResult]) -> CheckResult:
+    return max(results, key=lambda r: _RANK[r.outcome])
+
+
+def recovery_results(recoveries: Iterable[Any]) -> list[CheckResult]:
+    """A page read by OCR because its text layer was broken. A figure of ``null`` means that the earlier
+    text is no reference: it is ``unavailable``, never a verified recovery, and it is never clear."""
+    lost = [r for r in recoveries if _get(r, "before") is None or _get(r, "after") is None]
+    if not lost:
+        return []
+    locators = [
+        {"reason": _get(r, "reason") or "recovery_unavailable", "page": _get(r, "page"),
+         "box": None, "numbers": []}
+        for r in lost
+    ]
+    return [CheckResult("text_recovery", 1, UNAVAILABLE, "recovery_unavailable", _capped(locators))]
+
+
+def assess(
+    applicable: Sequence[str],
+    measurements: Iterable[Any],
+    *,
+    recoveries: Iterable[Any] = (),
+) -> Assessment:
+    """The verdict for the measurements of one evidence answer.
+
+    ``measurements`` are ``Measurement`` objects or their dicts. Every applicable check appears in the result,
+    run or not; a measurement of a check that does not apply is kept only when it found something."""
+    groups: dict[str, list[CheckResult]] = {}
+    for m in measurements:
+        groups.setdefault(str(_get(m, "check")), []).append(_one(m))
+    results: list[CheckResult] = []
+    for name in applicable:
+        found = groups.pop(name, None)
+        missing = CheckResult(name, CHECK_VERSIONS.get(name, 0), NOT_RUN, "missing")
+        results.append(_worst(found) if found else missing)
+    for name, found in groups.items():
+        worst = _worst(found)
+        if name not in CHECK_VERSIONS or worst.outcome in (FAILED, UNCERTAIN, UNAVAILABLE):
+            results.append(worst)  # it applies to nothing here, but a doubt or an unknown is never dropped
+    results += recovery_results(recoveries)
+    return _verdict(tuple(applicable), results)
+
+
+def unavailable(applicable: Sequence[str], reason: str) -> Assessment:
+    """No evidence at all (a converter without the stage, a refused answer): nothing ran."""
+    results = [CheckResult(name, CHECK_VERSIONS.get(name, 0), NOT_RUN, reason) for name in applicable]
+    return _verdict(tuple(applicable), results)
+
+
+def _verdict(applicable: tuple[str, ...], results: list[CheckResult]) -> Assessment:
+    outcomes = {r.outcome for r in results}
+    if FAILED in outcomes:
+        outcome, reason = "failed", "check_failed"
+    elif outcomes & {UNCERTAIN, UNAVAILABLE}:
+        outcome, reason = "uncertain", "findings"
+    elif NOT_RUN in outcomes or not results:
+        outcome, reason = "uncertain", "incomplete_checks"
+    else:
+        outcome, reason = "clear", None
+    return Assessment(outcome, reason, applicable, tuple(results))
