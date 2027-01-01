@@ -407,3 +407,61 @@ def test_the_stage_refuses_a_chunk_file_that_is_not_one() -> None:
         assert caught.value.code == "document_invalid"
     with pytest.raises(child.StageFailure):
         evidence.run({}, {**parts, "markdown": b"\xff\xfe"}, None)
+
+
+# --- key-value and form items are texts of the reading (plan 163, 3.9) -------------------------------
+
+
+def graph_texts(document: DoclingDocument) -> list[str]:
+    return [c.text for i in (*document.key_value_items, *document.form_items) for c in i.graph.cells]
+
+
+def upstream_output(files: Files, document: DoclingDocument) -> Files:
+    """The files as docling-core alone wrote them: the comment stands where the texts are."""
+    texts = graph_texts(document)
+
+    def lose(text: str) -> str:
+        for cell in texts:
+            text = text.replace(cell, "")
+        return text
+
+    return edit(files, lose)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize(("corpus", "page"), [("layout", 13), ("form", 1), ("form", 3)])
+def test_right_twin_a_page_with_key_value_or_form_items_is_clean_and_counted(
+    corpus: str, page: int, kind: str
+) -> None:
+    document = native_docs.right(page, corpus)  # type: ignore[arg-type]
+    assert graph_texts(document)
+    reading = derived.read(document)
+    for text in graph_texts(document):
+        assert any(t.text == text for t in reading.texts), text
+    found = reasons(measure(document, derive_files(document, kind, 512), 512))
+    assert "text_not_in_markdown" not in found.get("derived_coverage", [])
+    assert "text_not_in_chunk" not in found.get("derived_coverage", [])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize(("corpus", "page"), [("layout", 13), ("form", 1), ("form", 3)])
+def test_wrong_twin_a_lost_key_value_text_is_a_finding_in_the_markdown_and_the_chunks(
+    corpus: str, page: int, kind: str
+) -> None:
+    document = native_docs.right(page, corpus)  # type: ignore[arg-type]
+    files = derive_files(document, kind, 512)
+    found = measure(document, upstream_output(files, document), 512)["derived_coverage"]
+    assert found.status == "uncertain"
+    wanted = {"text_not_in_markdown", "text_not_in_chunk"}
+    assert wanted <= {i.reason for i in found.items}
+    assert all(i.page == page for i in found.items if i.reason in wanted)
+    assert all(i.box is not None for i in found.items if i.reason in wanted)
+
+
+def test_wrong_twin_one_lost_value_is_one_finding_of_its_place_only() -> None:
+    document = native_docs.right(1, "form")
+    value = next(c.text for c in document.key_value_items[0].graph.cells if c.label == "value")
+    files = derive_files(document, "markdown", 512)
+    lost = edit(files, lambda t: t.replace(value, ""))
+    found = measure(document, lost, 512)["derived_coverage"]
+    assert sorted(i.reason for i in found.items) == ["text_not_in_chunk", "text_not_in_markdown"]
