@@ -272,6 +272,31 @@ export interface components {
             /** Rank */
             rank: number;
         };
+        /** CandidateAssessment */
+        CandidateAssessment: {
+            /** Derivation Id */
+            derivation_id: string | null;
+            /** Id */
+            id: string | null;
+            /** Open Findings */
+            open_findings: components["schemas"]["CandidateFinding"][];
+            /** Outcome */
+            outcome: string;
+        };
+        /**
+         * CandidateFinding
+         * @description One open finding of a candidate's assessment: where, never a text or a value.
+         */
+        CandidateFinding: {
+            /** Box */
+            box: number[] | null;
+            /** Check */
+            check: string | null;
+            /** Page */
+            page: number | null;
+            /** Reason */
+            reason: string | null;
+        };
         /** ContentAnswer */
         ContentAnswer: {
             /** Body */
@@ -427,16 +452,28 @@ export interface components {
         };
         /** DecisionRequest */
         DecisionRequest: {
+            /** Accept */
+            accept?: boolean;
+            /** Accepted Findings */
+            accepted_findings?: {
+                [key: string]: unknown;
+            }[];
+            /** Assessment */
+            assessment?: string | null;
             /**
              * Authority
              * @default null
              */
             authority: string | null;
+            /** Build */
+            build?: string | null;
             /**
              * Decision
              * @enum {string}
              */
-            decision: "approve" | "accept_degraded" | "reject" | "changes";
+            decision: "approve" | "accept_degraded" | "reject" | "changes" | "promote_candidate" | "reject_candidate" | "rollback" | "verify" | "override" | "accept_native";
+            /** Derivation */
+            derivation?: string | null;
             /** Digest */
             digest: string;
             /**
@@ -449,6 +486,8 @@ export interface components {
              * @default null
              */
             rendition: string | null;
+            /** Unmet */
+            unmet?: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required")[];
         };
         /** DiffBlock */
         DiffBlock: {
@@ -944,6 +983,38 @@ export interface components {
             /** Versions */
             versions: unknown;
         };
+        /**
+         * ReviewCandidate
+         * @description A second text of the same original beside the shown one, for approvers only (plan 163, 3.9).
+         */
+        ReviewCandidate: {
+            /** Allowed Decisions */
+            allowed_decisions: ("approve" | "accept_degraded" | "reject" | "changes" | "promote_candidate" | "reject_candidate" | "rollback" | "verify" | "override" | "accept_native")[];
+            assessment: components["schemas"]["CandidateAssessment"];
+            /** Build */
+            build: string | null;
+            /** Derivation */
+            derivation: string | null;
+            differences: components["schemas"]["DiffBlock"];
+            /** Hold Reasons */
+            hold_reasons: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required")[];
+            /** Index Ready */
+            index_ready: boolean;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "native" | "enhanced" | "legacy";
+            /** Reasons */
+            reasons: string[];
+            /** Rendition */
+            rendition: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "passed" | "degraded";
+        };
         /** ReviewDetail */
         ReviewDetail: {
             /** Approver Group */
@@ -952,10 +1023,12 @@ export interface components {
             authorities: string[];
             /** Authority */
             authority: string;
+            /** @default null */
+            candidate: components["schemas"]["ReviewCandidate"] | null;
             /** Content Type */
             content_type: string;
             /** Decisions */
-            decisions: ("approve" | "accept_degraded" | "reject" | "changes")[];
+            decisions: ("approve" | "accept_degraded" | "reject" | "changes" | "promote_candidate" | "reject_candidate" | "rollback" | "verify" | "override" | "accept_native")[];
             diff: components["schemas"]["DiffBlock"];
             /** Digest */
             digest: string;
@@ -964,6 +1037,16 @@ export interface components {
             extraction: components["schemas"]["ExtractionState"] | null;
             /** Group */
             group: string;
+            /**
+             * Hold Reason
+             * @default null
+             */
+            hold_reason: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required") | null;
+            /**
+             * Index Ready
+             * @default null
+             */
+            index_ready: boolean | null;
             /** Local Only */
             local_only: boolean;
             /** Meta */
@@ -974,6 +1057,8 @@ export interface components {
             policy: string;
             /** Revision */
             revision: string;
+            /** Rollback Targets */
+            rollback_targets?: components["schemas"]["RollbackTarget"][];
             /** Sha256 */
             sha256: string;
             /** Source */
@@ -1061,6 +1146,25 @@ export interface components {
             title: string;
             /** Url */
             url: string | null;
+        };
+        /**
+         * RollbackTarget
+         * @description An earlier text a rollback accepts now, with the ids that decision must name.
+         */
+        RollbackTarget: {
+            /** Assessment */
+            assessment: string | null;
+            /** Build */
+            build: string;
+            /** First Active At */
+            first_active_at: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "native" | "enhanced" | "legacy";
+            /** Rendition */
+            rendition: string;
         };
         /** SavedQuery */
         SavedQuery: {

@@ -25,6 +25,113 @@
         "title": "AuthorityCount",
         "type": "object"
       },
+      "CandidateAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "derivation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derivation Id"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "open_findings": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateFinding"
+            },
+            "title": "Open Findings",
+            "type": "array"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "derivation_id",
+          "open_findings"
+        ],
+        "title": "CandidateAssessment",
+        "type": "object"
+      },
+      "CandidateFinding": {
+        "additionalProperties": false,
+        "description": "One open finding of a candidate's assessment: where, never a text or a value.",
+        "properties": {
+          "box": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Box"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "check",
+          "reason",
+          "page",
+          "box"
+        ],
+        "title": "CandidateFinding",
+        "type": "object"
+      },
       "ContentAnswer": {
         "additionalProperties": false,
         "properties": {
@@ -411,6 +518,30 @@
       "DecisionRequest": {
         "additionalProperties": false,
         "properties": {
+          "accept": {
+            "title": "Accept",
+            "type": "boolean"
+          },
+          "accepted_findings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 200,
+            "title": "Accepted Findings",
+            "type": "array"
+          },
+          "assessment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment"
+          },
           "authority": {
             "anyOf": [
               {
@@ -423,15 +554,43 @@
             "default": null,
             "title": "Authority"
           },
+          "build": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
           "decision": {
             "enum": [
               "approve",
               "accept_degraded",
               "reject",
-              "changes"
+              "changes",
+              "promote_candidate",
+              "reject_candidate",
+              "rollback",
+              "verify",
+              "override",
+              "accept_native"
             ],
             "title": "Decision",
             "type": "string"
+          },
+          "derivation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derivation"
           },
           "digest": {
             "title": "Digest",
@@ -454,6 +613,21 @@
             ],
             "default": null,
             "title": "Rendition"
+          },
+          "unmet": {
+            "items": {
+              "enum": [
+                "awaiting_enhancement",
+                "enhancement_failed",
+                "enhancement_unresolved",
+                "enhancement_not_available",
+                "verification_required"
+              ],
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Unmet",
+            "type": "array"
           }
         },
         "required": [
@@ -1853,6 +2027,120 @@
         "title": "RenditionSummary",
         "type": "object"
       },
+      "ReviewCandidate": {
+        "additionalProperties": false,
+        "description": "A second text of the same original beside the shown one, for approvers only (plan 163, 3.9).",
+        "properties": {
+          "allowed_decisions": {
+            "items": {
+              "enum": [
+                "approve",
+                "accept_degraded",
+                "reject",
+                "changes",
+                "promote_candidate",
+                "reject_candidate",
+                "rollback",
+                "verify",
+                "override",
+                "accept_native"
+              ],
+              "type": "string"
+            },
+            "title": "Allowed Decisions",
+            "type": "array"
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/CandidateAssessment"
+          },
+          "build": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
+          "derivation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derivation"
+          },
+          "differences": {
+            "$ref": "#/components/schemas/DiffBlock"
+          },
+          "hold_reasons": {
+            "items": {
+              "enum": [
+                "awaiting_enhancement",
+                "enhancement_failed",
+                "enhancement_unresolved",
+                "enhancement_not_available",
+                "verification_required"
+              ],
+              "type": "string"
+            },
+            "title": "Hold Reasons",
+            "type": "array"
+          },
+          "index_ready": {
+            "title": "Index Ready",
+            "type": "boolean"
+          },
+          "origin": {
+            "enum": [
+              "native",
+              "enhanced",
+              "legacy"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "rendition": {
+            "title": "Rendition",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "passed",
+              "degraded"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rendition",
+          "origin",
+          "state",
+          "reasons",
+          "build",
+          "index_ready",
+          "assessment",
+          "hold_reasons",
+          "differences",
+          "allowed_decisions",
+          "derivation"
+        ],
+        "title": "ReviewCandidate",
+        "type": "object"
+      },
       "ReviewDetail": {
         "additionalProperties": false,
         "properties": {
@@ -1871,6 +2159,17 @@
             "title": "Authority",
             "type": "string"
           },
+          "candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "content_type": {
             "title": "Content Type",
             "type": "string"
@@ -1881,7 +2180,13 @@
                 "approve",
                 "accept_degraded",
                 "reject",
-                "changes"
+                "changes",
+                "promote_candidate",
+                "reject_candidate",
+                "rollback",
+                "verify",
+                "override",
+                "accept_native"
               ],
               "type": "string"
             },
@@ -1913,6 +2218,37 @@
             "title": "Group",
             "type": "string"
           },
+          "hold_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "awaiting_enhancement",
+                  "enhancement_failed",
+                  "enhancement_unresolved",
+                  "enhancement_not_available",
+                  "verification_required"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hold Reason"
+          },
+          "index_ready": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Index Ready"
+          },
           "local_only": {
             "title": "Local Only",
             "type": "boolean"
@@ -1935,6 +2271,13 @@
           "revision": {
             "title": "Revision",
             "type": "string"
+          },
+          "rollback_targets": {
+            "items": {
+              "$ref": "#/components/schemas/RollbackTarget"
+            },
+            "title": "Rollback Targets",
+            "type": "array"
           },
           "sha256": {
             "title": "Sha256",
@@ -2227,6 +2570,53 @@
           "url"
         ],
         "title": "RevisionRow",
+        "type": "object"
+      },
+      "RollbackTarget": {
+        "additionalProperties": false,
+        "description": "An earlier text a rollback accepts now, with the ids that decision must name.",
+        "properties": {
+          "assessment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment"
+          },
+          "build": {
+            "title": "Build",
+            "type": "string"
+          },
+          "first_active_at": {
+            "title": "First Active At",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "native",
+              "enhanced",
+              "legacy"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "rendition": {
+            "title": "Rendition",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rendition",
+          "build",
+          "assessment",
+          "origin",
+          "first_active_at"
+        ],
+        "title": "RollbackTarget",
         "type": "object"
       },
       "SavedQuery": {

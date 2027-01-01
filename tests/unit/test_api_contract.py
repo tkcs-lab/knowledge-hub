@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from knowledge_hub.api import models
 from knowledge_hub.api.contract import ROUTES_ADMIN, ROUTES_HUB
@@ -112,3 +113,23 @@ def test_the_document_answer_carries_findings_with_page_and_box():
     assert place.model_fields["box"].annotation == list[float] | None
     assert not place.model_fields["page"].is_required() and not place.model_fields["box"].is_required()
     assert "findings" not in models.SearchHit.model_fields  # findings stay beside the document, not the hit
+
+
+def test_the_review_answer_carries_the_candidate_and_the_decisions_the_ids_they_need():
+    detail = models.ReviewDetail
+    assert {"candidate", "index_ready", "hold_reason"} <= set(detail.model_fields)
+    for name in ("candidate", "index_ready", "hold_reason"):
+        assert not detail.model_fields[name].is_required()
+    cand = models.ReviewCandidate
+    assert {"rendition", "build", "assessment", "differences", "allowed_decisions"} <= set(cand.model_fields)
+    assert set(models.DecisionValue.__args__) >= {
+        "promote_candidate", "reject_candidate", "rollback", "verify", "override", "accept_native"}
+    req = models.DecisionRequest
+    assert {"build", "assessment", "derivation", "accept", "unmet", "accepted_findings"} <= set(
+        req.model_fields)
+    assert req.model_config.get("extra") == "forbid"
+    with pytest.raises(ValidationError):
+        req.model_validate({"decision": "override", "digest": "d", "unmet": ["not_a_rule"]})
+    with pytest.raises(ValidationError):
+        req.model_validate({"decision": "verify", "digest": "d", "accepted_findings": [{}] * 201})
+    assert models.CandidateFinding.model_fields.keys() == {"check", "reason", "page", "box"}
