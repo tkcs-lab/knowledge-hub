@@ -117,7 +117,26 @@ async def _with_deps(settings: Settings, config: KhConfig, run: Any) -> int:
         await close_deps(deps)
 
 
-async def _daily(deps: Any) -> int:
+async def _processing_cleanup(deps: Any, dry_run: bool) -> bool:
+    """Remove expired processing results and their files (3.12); False when a step of it failed."""
+    from knowledge_hub.jobs.daily import purge_processing
+
+    try:
+        out = await purge_processing(
+            deps.indexer_pool,
+            deps.blobs,
+            deps.settings.processing_keep_builds,
+            deps.settings.processing_keep_days,
+            dry_run=dry_run,
+        )
+    except Exception as exc:
+        print(f"processing cleanup: {type(exc).__name__}: {_message(exc)}", flush=True)
+        return False
+    print(out.line(dry_run))
+    return not out.errors
+
+
+async def _daily(deps: Any, dry_run: bool = False) -> int:
     from knowledge_hub.jobs.daily import (
         purge_dataset_history,
         purge_documents,
@@ -129,6 +148,12 @@ async def _daily(deps: Any) -> int:
     from knowledge_hub.jobs.usage import purge_usage
     from knowledge_hub.revisions import object_queue
 
+    if dry_run:
+        # numbers only: nothing is changed, not even a stale flag
+        if deps.blobs is None:
+            print("processing cleanup: skipped (no blob store)")
+            return 0
+        return 0 if await _processing_cleanup(deps, True) else 1
     stale = await run_daily(deps.indexer_pool)
     identity = await purge_identity(deps.indexer_pool)
     usage = await purge_usage(deps.indexer_pool, deps.settings.usage_retention_days)
@@ -166,7 +191,10 @@ async def _daily(deps: Any) -> int:
         if upload_failures:
             line += f"; upload blobs failed: {upload_failures}"
         print(line)
-    return 0
+    if deps.blobs is None:
+        print("processing cleanup: skipped (no blob store)")
+        return 0
+    return 0 if await _processing_cleanup(deps, False) else 1
 
 
 async def _daily_every(deps: Any, seconds: float) -> int:
@@ -295,6 +323,11 @@ def main(argv: list[str] | None = None) -> int:
                 metavar="SECONDS",
                 help="repeat every SECONDS (60 to 604800) until SIGTERM",
             )
+            p.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="print what the processing cleanup would remove and change nothing",
+            )
         if name == "requeue-embeddings":
             p.add_argument(
                 "--stale-model",
@@ -308,6 +341,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("audit", help="list audit events (kh audit list --help)")
     sub.add_parser("dataset", help="define datasets and their columns (kh dataset --help)")
     args = parser.parse_args(argv)
+    if args.command == "daily" and args.dry_run and args.every:
+        parser.error("--dry-run cannot be combined with --every")
     try:
         settings = load_settings()
         config = load_config(settings.config_file)
@@ -322,7 +357,13 @@ def main(argv: list[str] | None = None) -> int:
     }
     if args.command in jobs:
         run = jobs[args.command]
-        if args.command == "daily" and args.every:
+        if args.command == "daily" and args.dry_run:
+            dry = _daily
+
+            async def run(deps: Any) -> int:
+                return await dry(deps, dry_run=True)
+
+        elif args.command == "daily" and args.every:
             seconds = args.every
 
             async def run(deps: Any) -> int:

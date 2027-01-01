@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from datetime import UTC, datetime
 
 import pytest
 from botocore.exceptions import ClientError
@@ -131,3 +132,56 @@ async def test_s3_list_keys_follows_pagination() -> None:
     expected = {"Bucket": TEST_BUCKET, "Prefix": "none/"}
     stubber.add_response("list_objects_v2", {"IsTruncated": False}, expected)
     assert await store.list_keys("none/") == []
+
+
+async def test_s3_list_objects_returns_the_time_of_the_last_change_of_every_page() -> None:
+    store, stubber = make_s3_store_with_stubber()
+    t1, t2, t3 = (datetime(2027, 1, d, 12, 0, tzinfo=UTC) for d in (1, 2, 3))
+    stubber.add_response(
+        "list_objects_v2",
+        {
+            "IsTruncated": True,
+            "NextContinuationToken": "t1",
+            "Contents": [{"Key": "derived/d/a", "LastModified": t1}],
+        },
+        {"Bucket": TEST_BUCKET, "Prefix": "derived/"},
+    )
+    stubber.add_response(
+        "list_objects_v2",
+        {
+            "IsTruncated": False,
+            "Contents": [
+                {"Key": "derived/d/b", "LastModified": t2},
+                {"Key": "derived/e/c", "LastModified": t3},
+            ],
+        },
+        {"Bucket": TEST_BUCKET, "Prefix": "derived/", "ContinuationToken": "t1"},
+    )
+    assert await store.list_objects("derived/") == [
+        ("derived/d/a", t1),
+        ("derived/d/b", t2),
+        ("derived/e/c", t3),
+    ]
+    stubber.assert_no_pending_responses()
+    stubber.add_response(
+        "list_objects_v2", {"IsTruncated": False}, {"Bucket": TEST_BUCKET, "Prefix": "none/"}
+    )
+    assert await store.list_objects("none/") == []
+
+
+async def test_memory_list_objects_uses_the_time_a_test_sets() -> None:
+    store = MemoryBlobStore()
+    await store.put("derived/d/a", b"1", "text/plain")
+    await store.put_new("derived/d/b", b"2", "text/plain")
+    await store.put("other/x", b"3", "text/plain")
+    before = datetime.now(UTC)
+    old = datetime(2020, 1, 1, tzinfo=UTC)
+    store.set_time("derived/d/a", old)
+    listed = dict(await store.list_objects("derived/"))
+    assert sorted(listed) == ["derived/d/a", "derived/d/b"]
+    assert listed["derived/d/a"] == old
+    assert abs((listed["derived/d/b"] - before).total_seconds()) < 60
+    await store.delete("derived/d/a")
+    assert [k for k, _ in await store.list_objects("derived/")] == ["derived/d/b"]
+    with pytest.raises(KeyError):
+        store.set_time("missing", old)

@@ -294,13 +294,15 @@ def _restore_objects(args: argparse.Namespace) -> int:
     from pydantic import ValidationError
 
     from knowledge_hub.distribution import restore
+    from knowledge_hub.distribution.status import superuser_dsn
 
     try:
         settings, _config = _settings_config()
         store = _store(settings)
+        dsn = superuser_dsn(settings, _env_file("KH_DISTRIBUTION_SUPERUSER_PASSWORD_FILE"))
     except (_NotSet, ValidationError, ValueError, OSError) as exc:
         return _init_failure(exc)
-    return restore.restore_objects(Path(args.dir), store)
+    return restore.restore_objects(Path(args.dir), store, dsn)
 
 
 def main(argv: list[str]) -> int:

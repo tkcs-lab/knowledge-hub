@@ -22,6 +22,7 @@ import { queryKeys, staleTime } from "../../shared/api/queries";
 import type { components } from "../../shared/api/schema";
 import { AiBadge } from "../../shared/components/AiBadge";
 import { AuthorityBadge } from "../../shared/components/AuthorityBadge";
+import { Assessment } from "../components/Assessment";
 import { slug } from "../components/MarkdownView";
 import { ConfidentialityBadge } from "../components/ConfidentialityBadge";
 
@@ -243,6 +244,9 @@ function HitView({ hit, highlight }: { hit: Hit; highlight: string[] }) {
       <Highlight highlight={highlight} size="sm" style={{ whiteSpace: "pre-wrap" }}>
         {decodeSnippet(hit.snippet)}
       </Highlight>
+      {hit.assessment === "uncertain" || hit.assessment === "failed" ? (
+        <Assessment assessment={hit.assessment} reasons={hit.assessment_reasons} provisional={hit.provisional} compact />
+      ) : null}
       {hit.table_uncertain === true ? <Text size="xs">{TABLE_UNCERTAIN_LINE}</Text> : null}
     </Stack>
   );

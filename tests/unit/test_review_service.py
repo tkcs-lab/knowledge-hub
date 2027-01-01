@@ -87,6 +87,7 @@ def test_index_not_ready_carries_the_code_and_text_of_plan_163():
 REV = "11111111-1111-4111-8111-111111111111"
 TEXT = "22222222-2222-4222-8222-222222222222"
 BUILD = "33333333-3333-4333-8333-333333333333"
+ASSESSMENT = "44444444-4444-4444-8444-444444444444"
 CHECKED = "44444444-4444-4444-8444-444444444444"
 
 
@@ -244,3 +245,61 @@ def test_policy_decisions_lead_to_their_states():
     }
     others = set(service.CANDIDATE_DECISIONS) | set(service.DECISION_STATES)
     assert not set(service.POLICY_DECISIONS) & others
+
+
+def _offered(**kw):
+    base = dict(state="passed", origin="enhanced", index_ready=True, assessed=True, derived=True,
+                held=(), may_override=False)
+    return service.candidate_decisions(**{**base, **kw})
+
+
+def test_a_ready_assessed_candidate_is_promoted_or_rejected():
+    assert _offered() == ("promote_candidate", "reject_candidate")
+    assert _offered(state="degraded") == ("promote_candidate", "reject_candidate")
+
+
+def test_a_candidate_without_a_ready_index_cannot_be_promoted():
+    assert _offered(index_ready=False) == ("reject_candidate",)
+
+
+def test_an_enhanced_candidate_without_assessment_is_only_rejected():
+    assert _offered(assessed=False) == ("reject_candidate",)
+    held = ("verification_required",)
+    assert _offered(assessed=False, held=held, may_override=True) == ("reject_candidate",)
+    # a native text needs no assessment to be offered
+    native = _offered(origin="native", assessed=False, derived=False)
+    assert native == ("promote_candidate", "reject_candidate")
+
+
+def test_a_held_candidate_is_never_promoted_plainly():
+    held = ("verification_required",)
+    assert _offered(held=held) == ("verify", "reject_candidate")
+    assert _offered(held=held, may_override=True) == ("verify", "override", "reject_candidate")
+    # the other holds offer no verify; only a permitted person may override
+    assert _offered(held=("awaiting_enhancement",)) == ("reject_candidate",)
+    assert _offered(held=("awaiting_enhancement",), may_override=True) == ("override", "reject_candidate")
+    # override is no decision without a hold
+    assert "override" not in _offered(may_override=True)
+    # verify names a derivation
+    assert "verify" not in _offered(held=held, derived=False)
+
+
+def test_an_unreadable_candidate_is_only_rejected():
+    offered = _offered(state="failed", may_override=True, held=("awaiting_enhancement",))
+    assert offered == ("reject_candidate",)
+
+
+def test_the_candidate_block_reads_the_view_and_the_findings():
+    cand = {"rendition": TEXT, "origin": "enhanced", "state": "degraded", "reasons": ["little_text"],
+            "build": BUILD, "index_ready": True, "assessment_id": ASSESSMENT, "assessment": "uncertain",
+            "derivation_id": "dv", "hold_reasons": ["verification_required"]}
+    found = {"outcome": "uncertain", "open_findings": [{"check": "table_header", "reason": "r", "page": 2,
+                                                       "box": [1, 2, 3, 4]}]}
+    got = service._candidate(cand, found, "a\nb\n", "a\nc\n", may_override=False)
+    assert (got.rendition, got.build, got.assessment, got.outcome) == (TEXT, BUILD, ASSESSMENT, "uncertain")
+    assert got.hold_reasons == ("verification_required",) and got.decisions == ("verify", "reject_candidate")
+    assert got.open_findings == tuple(found["open_findings"])
+    assert [(ln.kind, ln.text) for ln in got.differences.lines if ln.kind in ("add", "del")] == [
+        ("del", "b"), ("add", "c")]
+    # an index without a build is not ready, whatever the flag says
+    assert service._candidate({**cand, "build": None}, None, "", "", may_override=False).index_ready is False

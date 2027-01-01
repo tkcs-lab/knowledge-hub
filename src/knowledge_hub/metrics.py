@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 import threading
+from dataclasses import dataclass, field
+from typing import Any
 
 TOOL_OUTCOMES = frozenset({"ok", "error", "internal", "rate_limited", "denied", "budget"})
 TOOL_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
@@ -34,6 +36,53 @@ SIGNIN_RESULTS = frozenset({"ok", "refused", "no_access", "error"})
 DOWNLOAD_RESULTS = frozenset({"ok", "not_found", "limited"})
 ROUTE_RE = re.compile(r"^/api/v1/[a-z0-9_/{}]*$")
 JOB_STATES = ("queued", "running", "done", "failed")
+# The processing figures come from the database at scrape time (a worker may run in another process, and the
+# daily cleanup removes rows), so they are gauges of what is stored now. Every label value is one of these
+# words; nothing of a document, group, person or title is ever a label (3.12).
+ENHANCEMENT_STATES = (
+    "not_queued", "queued", "running", "waiting_runtime", "succeeded", "failed", "cancelled",
+)  # fmt: skip
+STAGE_OUTCOMES = {
+    "recognition": ("running", "succeeded", "partial", "failed", "abandoned"),
+    "rendition": ("queued", "running", "passed", "degraded", "failed", "superseded"),
+    "build": ("building", "ready", "active", "retired", "failed"),
+}
+ASSESSMENT_OUTCOMES = ("clear", "uncertain", "failed")
+PROMOTION_ACTIONS = ("promote", "reject", "rollback", "override", "accept_native")
+_STAGE_TABLES = {"recognition": "recognitions", "rendition": "renditions", "build": "index_builds"}
+
+
+@dataclass(frozen=True)
+class ProcessingSnapshot:
+    """The processing figures of one scrape; the keys are the fixed words above."""
+
+    queue: dict[str, int] = field(default_factory=dict)  # enhancement rows by state
+    oldest_wait_seconds: int = 0  # the longest wait of a queued or waiting enhancement
+    stages: dict[tuple[str, str], int] = field(default_factory=dict)  # (stage, outcome) -> results stored
+    assessments: dict[str, int] = field(default_factory=dict)
+    promotions: dict[str, int] = field(default_factory=dict)
+
+
+async def processing_snapshot(pool: Any) -> ProcessingSnapshot:
+    """Read the queue, the stored results, the assessments and the promotions with a few counting queries."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT state, count(*) FROM kh.enhancements GROUP BY state")
+        queue = {str(s): int(n) for s, n in await cur.fetchall()}
+        cur = await conn.execute(
+            "SELECT coalesce(extract(epoch FROM now() - min(not_before)), 0)::int FROM kh.enhancements"
+            " WHERE state IN ('queued', 'waiting_runtime')"
+        )
+        wait = max(int((await cur.fetchone())[0]), 0)
+        stages: dict[tuple[str, str], int] = {}
+        for stage, table in _STAGE_TABLES.items():
+            cur = await conn.execute(f"SELECT state, count(*) FROM kh.{table} GROUP BY state")  # noqa: S608
+            for state, n in await cur.fetchall():
+                stages[(stage, str(state))] = int(n)
+        cur = await conn.execute("SELECT outcome, count(*) FROM kh.assessments GROUP BY outcome")
+        assessments = {str(o): int(n) for o, n in await cur.fetchall()}
+        cur = await conn.execute("SELECT action, count(*) FROM kh.promotions GROUP BY action")
+        promotions = {str(a): int(n) for a, n in await cur.fetchall()}
+    return ProcessingSnapshot(queue, wait, stages, assessments, promotions)
 
 
 def _escape(value: str) -> str:
@@ -167,7 +216,9 @@ class Metrics:
         with self._lock:
             self._directory_age = max(0.0, float(seconds))
 
-    def render(self, job_states: dict[str, int] | None = None) -> str:
+    def render(
+        self, job_states: dict[str, int] | None = None, processing: ProcessingSnapshot | None = None
+    ) -> str:
         out: list[str] = []
 
         def block(name: str, kind: str, help_: str, rows: list[tuple[str, float | int]]) -> None:
@@ -326,6 +377,53 @@ class Metrics:
                 "gauge",
                 "Index jobs by state.",
                 [(f'kh_index_jobs{{state="{s}"}}', job_states.get(s, 0)) for s in JOB_STATES],
+            )
+        if processing is not None:
+            block(
+                "kh_enhancement_queue",
+                "gauge",
+                "Enhancement requests by state.",
+                [
+                    (f'kh_enhancement_queue{{state="{s}"}}', processing.queue.get(s, 0))
+                    for s in ENHANCEMENT_STATES
+                ],
+            )
+            block(
+                "kh_enhancement_oldest_wait_seconds",
+                "gauge",
+                "Seconds the oldest queued or waiting enhancement has waited.",
+                [("kh_enhancement_oldest_wait_seconds", processing.oldest_wait_seconds)],
+            )
+            block(
+                "kh_stage_results",
+                "gauge",
+                "Stored results of the processing stages by stage and outcome.",
+                [
+                    (
+                        f'kh_stage_results{{stage="{stage}",outcome="{o}"}}',
+                        processing.stages.get((stage, o), 0),
+                    )
+                    for stage, outcomes in STAGE_OUTCOMES.items()
+                    for o in outcomes
+                ],
+            )
+            block(
+                "kh_assessment_results",
+                "gauge",
+                "Stored assessments by outcome.",
+                [
+                    (f'kh_assessment_results{{outcome="{o}"}}', processing.assessments.get(o, 0))
+                    for o in ASSESSMENT_OUTCOMES
+                ],
+            )
+            block(
+                "kh_promotions",
+                "gauge",
+                "Recorded promotion decisions by action.",
+                [
+                    (f'kh_promotions{{action="{a}"}}', processing.promotions.get(a, 0))
+                    for a in PROMOTION_ACTIONS
+                ],
             )
         return "\n".join(out) + "\n"
 

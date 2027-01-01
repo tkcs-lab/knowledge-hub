@@ -259,11 +259,15 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p35-reader-api
 
-- pending
+- worker: Findings are built in web/reads.py (REST document answer only, MCP get_doc unchanged), capped at 200.
+- scope: web/src/shared/mocks/hub/document.ts (the new required field) and CHANGELOG.md.
 
 ## p35b-candidate-api
 
-- pending
+- worker: The review answer lists rollback_targets. A legacy text without a fitting build is not listed, since a rollback to it would only queue the build.
+- retry: First report blocked: kh_review could not read rollback targets. Allowed migration 0045, a definer kh.rollback_targets with the rollback's own conditions, returning ids, origin and one timestamp.
+- scope: migrations/0045_rollback_targets.sql, the migration-list tests, web DecisionForm.tsx and mocks/hub/reviews.ts, CHANGELOG.md.
+- conflict: The migration-list tests conflicted with 0044 from p37; the orchestrator kept both entries and wrapped one long line.
 
 ## p33-panel-reads
 
@@ -279,11 +283,15 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p36-reader-pages
 
-- pending
+- worker: Candidate and policy decisions are in CandidateCompare; DecisionForm gets a filtered list. The review answer has no findings of the shown text, so its extraction reasons are shown. CandidateCompare reads the raw 409 body because ApiError drops reason and reasons. Assessment.tsx has its own wording for reason codes.
+- scope: CHANGELOG.md.
 
 ## p37-retention-metrics
 
-- pending
+- worker: Metrics are gauges read from the database, not counters. The documents-purged count still includes a leased document (p20). A text replaced only by a promotion is not kept. Documents with running or waiting work are skipped.
+- review: Orchestrator review: ended grants were not deleted (no delete right). Fixed by migration 0044, a definer that deletes only grants ended by the database clock.
+- scope: src/knowledge_hub/app.py, distribution/cli.py, migrations/0044_expired_grants.sql, tests/unit/test_cli_rebuild.py, the migration-list tests and CHANGELOG.md.
+- retry: test_hidden_id_looks_unknown_through_routes failed once in a full run again; passed 12 isolated runs; cause unknown, test untouched. Open for the final review.
 
 ## p38-end-to-end
 

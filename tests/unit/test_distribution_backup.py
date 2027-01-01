@@ -43,8 +43,15 @@ class _Result:
 class FakeConn:
     """Answers the head, role and reference queries from fixed rows."""
 
-    def __init__(self, refs: dict[str, list[str]], roles: list[str], head: str = HEAD + ".sql") -> None:
-        self.refs, self.roles, self.head = refs, roles, head
+    def __init__(
+        self,
+        refs: dict[str, list[str]],
+        roles: list[str],
+        head: str = HEAD + ".sql",
+        absent: frozenset[str] = frozenset(),
+    ) -> None:
+        self.refs, self.roles, self.head, self.absent = refs, roles, head, absent
+        self.ran: list[str] = []
 
     def __enter__(self) -> FakeConn:
         return self
@@ -57,8 +64,13 @@ class FakeConn:
             return _Result([(self.head,)])
         if "pg_roles" in query:
             return _Result([(r,) for r in self.roles])
+        if "to_regclass" in query:  # a table of a newer schema that an older database does not have
+            table = params[0]
+            return _Result([(None if table in self.absent else table,)])
         for table, text in backup_mod.REFERENCE_QUERIES:
             if query == text:
+                assert table not in self.absent, f"{table} does not exist in this schema"
+                self.ran.append(table)
                 return _Result([(k,) for k in self.refs.get(table, [])])
         raise AssertionError(f"unexpected query {query}")
 
@@ -257,3 +269,26 @@ def test_verify_rejects_symlink_member_with_matching_checksum(work, tmp_path, ca
     (directory / "manifest.json").write_text(json.dumps(manifest))
     assert restore.verify(directory) == 1
     assert "restore: checksum mismatch for objects/000002" in capsys.readouterr().err
+
+
+def test_recognition_files_are_checked_like_rendition_files(work, capsys) -> None:
+    directory, settings = work
+    store = StubStore({"derived/d/recognitions/a/native.json.gz": (b"n", "application/gzip")})
+    present = FakeConn({"kh.recognitions": ["derived/d/recognitions/a/native.json.gz"]}, [])
+    assert backup_mod.backup(directory, settings, "dsn", store, connect=lambda *a, **k: present) == 0
+    assert "kh.recognitions" in present.ran
+    lost = FakeConn({"kh.recognitions": ["derived/d/recognitions/b/native.json.gz"]}, [])
+    assert backup_mod.backup(directory, settings, "dsn", store, connect=lambda *a, **k: lost) == 1
+    assert (
+        "backup: object derived/d/recognitions/b/native.json.gz referenced by kh.recognitions is missing"
+        in capsys.readouterr().err
+    )
+
+
+def test_an_older_schema_without_recognitions_still_backs_up(work) -> None:
+    # the bridge of an upgrade from 0.11.0 or 0.12.0 runs this step against a database without the table
+    directory, settings = work
+    store = StubStore({"records/b": (b"beta", "text/plain")})
+    old = FakeConn({"kh.records": ["records/b"]}, [], absent=backup_mod.NEWER_TABLES)
+    assert backup_mod.backup(directory, settings, "dsn", store, connect=lambda *a, **k: old) == 0
+    assert "kh.recognitions" not in old.ran and "kh.records" in old.ran
