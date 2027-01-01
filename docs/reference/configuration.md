@@ -171,7 +171,7 @@ A partial S3 setting is a startup error. With no S3 setting `ingest_record`, `sy
 
 ### Document processing
 
-Uploads and the converter ([document processing](../guides/document-processing.md)). Processing is on only when `KH_CONVERTER_URL` is set, together with the token file (else exit 2: `KH_CONVERTER_URL and KH_CONVERTER_TOKEN_FILE are set together`). `KH_CONVERTER_DESCRIBE_GROUPS` (comma separated groups, default empty = off; the distribution renders it from `converter.picture_description.groups`) names the groups whose pictures get [descriptions](../guides/picture-descriptions.md).
+Uploads and the converter ([document processing](../guides/document-processing.md); the enhancement, retention and stage settings, and the `kh processing`, `kh enhancement` and `kh candidates` commands are in the [processing reference](processing.md)). Processing is on only when `KH_CONVERTER_URL` is set, together with the token file (else exit 2: `KH_CONVERTER_URL and KH_CONVERTER_TOKEN_FILE are set together`). `KH_CONVERTER_DESCRIBE_GROUPS` (comma separated groups, default empty = off; the distribution renders it from `converter.picture_description.groups`) names the groups whose pictures get [descriptions](../guides/picture-descriptions.md).
 
 | Variable | Default | Meaning |
 |---|---|---|

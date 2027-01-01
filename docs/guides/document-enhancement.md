@@ -1,0 +1,176 @@
+# Document enhancement
+
+Enhancement lets a model on your own network read whole pages of a document again. The model's reading is never published by itself: it becomes a **candidate** beside the native text, is assessed like the native text, and takes its place only by a promotion. It is off by default, twice: `deployment.yaml` must enable it and a policy must ask for it.
+Profiles are in [processing profiles](processing-profiles.md), stages and the assessment in [document processing](document-processing.md), every setting and command in the [processing reference](../reference/processing.md), local-only groups in [local confidential](local-confidential.md).
+
+## Enable it
+
+1. Decide the arrangement below (direct, or through a router) and make the model machine ready.
+2. Put the key in the file `secrets/kh_docvlm_api_key` (one line of printable ASCII, no other text). `khctl` lists it in `required-secrets.txt`; it never goes into a variable or a file of the repository. `khctl` generates the two tokens between the hub, the second converter and the gate.
+3. In `deployment.yaml`, with the converter on, write the block `converter.enhancement` (examples below). The model name has no default: it is the name the model server knows, and every page carries it. A changed name invalidates the check of the route; results made under the old name are **not** marked outdated.
+4. `sudo khctl setup` (or `up`). This starts `kh-convert-enhance`, a second instance of the converter image with its own token on its own networks, and `kh-docvlm-gate`, the only service that holds the key and reaches the endpoint. The hub reaches the gate through the converter only. `khctl status` shows `enhancement`: `ready`, `waiting` (the converter or the model does not answer now), `probe needed` or `off`; only `ready` and `off` are ok.
+5. `sudo khctl enhancement check --by ADMIN_EMAIL` runs the conformance probe (below) and stores its result. Repeat it after every change of the route and at least every 30 days.
+6. In `kh.yaml`, give a policy an `enhancement` block. `kh processing validate` prints what is wrong or held.
+
+```yaml
+policies:
+  manuals:
+    group: eng
+    kind: document
+    sources: [drive:manuals]
+    content_types: [application/pdf]
+    authority: reference
+    max_authority: reference
+    publish: auto
+    on_update: publish
+    processing: hungarian-scans
+    verification: none               # none | required: a person must have compared the text
+    override_approvers: ops          # a group that may publish against a hold; null: nobody
+    enhancement:
+      mode: automatic                # off (default) | on_request | automatic
+      profile: granite-pages         # a profile that sends pages
+      provisional: hold              # hold (default) | allow
+      promotion: auto                # review (default) | auto
+      auto_requires: [source_text_layer, no_form_controls]
+```
+
+### What each policy does
+
+| Policy | Native text | Enhanced text |
+|---|---|---|
+| no `enhancement` block, or `mode: off` | published by today's rules, never provisional | none |
+| enhancement, `provisional` `hold` or not written: the enhancement is **required** | held with `awaiting_enhancement`; an earlier published text stays | becomes the published text by promotion |
+| `provisional: allow` | published by today's rules and marked provisional | a candidate beside it |
+| `verification: required` | held with `verification_required` until a person verified this exact text | the same for the candidate |
+
+Under `hold` the reason is `awaiting_enhancement` while the request is missing, not queued, waiting or running, or its candidate waits for a decision; `enhancement_failed` after a failure; `enhancement_unresolved` after a cancellation or a rejection; `enhancement_not_available` for a content type the enhancement profile does not take. `on_request` follows the same rows (`kh enhancement request --document doc:<uuid> --by EMAIL` asks). `verification: required` with `promotion: auto` is refused, because no automatic rule can stand for a person.
+
+**The state of the queue opens nothing.** A full queue, stopped admission, a runtime that is away, and a cancelled, failed or rejected request change neither a hold nor the provisional mark. Only a promotion or an override does.
+
+## The queue
+
+`kh enhancement status [--json]` prints: `admission`, `paused`, `draining`, `drained`, `converter_child`, `upstream_unconfirmed` (with the time of the last), `waiting`, `running`, `oldest_wait_seconds`, `not_queued`, and the sentence "This says nothing about the memory or the load of the model server."
+
+| Statement | True when |
+|---|---|
+| `admission: off` | no new request enters the queue; running and waiting ones are untouched |
+| `drained: true` | the queue is paused or draining and no row is `running`; a row whose lease ended more than 120 seconds ago goes back to `queued` with `upstream: unconfirmed` and `converter_child: unknown` |
+| `converter_child: terminated` | the converter confirmed that the process group of the job is gone |
+| `upstream: completed` | the model server answered every request of the run in full |
+
+The four are never inferred from each other. Before a run contacts the model its row is set `unconfirmed`; only a finished run whose answers count as many full answers as requests sets `completed`. A cancelled, killed, timed-out or crashed run stays `unconfirmed`: the model server may still be computing, and nothing in its interface can prove the opposite. If you looked at the model server, `kh enhancement acknowledge-upstream --by EMAIL --note TEXT` records that (audited); it is your statement, not a measurement.
+
+Controls, all audited and `--by EMAIL`: `admission on|off`, `pause` (claims nothing, a running row goes on), `drain` (claims nothing, the running row finishes), `resume`, `cancel ID`, `retry ID`. A worker that lost its lease changes nothing.
+
+- **A full queue.** Above `KH_ENHANCEMENT_MAX_QUEUED` (10000) an automatic request is refused with `queue_full`. That ends no job and decides no publication: the native text is published only when the policy allows provisional text, else held. The request is kept as a row `not_queued`, outside the limit; the lane looks every 15 minutes, and when a place is free it moves such rows to `queued`, oldest first, while admission is on. A policy switched on later requests nothing for texts that are already published.
+- **The runtime is away.** The converter relays the gate's readiness. Not ready moves nothing to `failed` and uses no attempt: a circuit breaker waits 1, 2, 4 up to 15 minutes. There is no fallback to any other route. A page with an inference error while the route is not ready moves the request to `waiting_runtime`; otherwise it counts as an attempt, and after `KH_ENHANCEMENT_MAX_ATTEMPTS` (3) the row is `failed` (retry by hand). A partial result (a failed page, a cut output, a repetition stop) is stored as `partial` and never promoted automatically.
+- **Withdrawal, purge, a new original or a policy turned off** cancel queued and not queued rows. Every heartbeat and the store of a result re-check the document's group, zone, policy and state; a change that removes the permission stores nothing.
+
+## Evaluate, promote, roll back
+
+A candidate is not visible to readers. For an evaluation an administrator lets one person search it: `kh candidates grant --build ID --email PERSON --hours N --by ADMIN` (at most 168 hours; `revoke` ends it), `kh candidates search --as PERSON --build ID --by ADMIN "query"`, `kh candidates compare RENDITION --as PERSON --by ADMIN`, and `list` and `show`. The search runs with that person's groups and zone, so access rules apply as always.
+
+Approvers decide on the review page next to the original and every finding: **Promote the other text**, **Reject the other text**, **Roll back to the earlier text**, **I compared this text with the original** (a verification of this derivation only), **Publish against the rule of the policy** (an override) and **Accept this text without the enhancement**. Only a person who is an approver of the policy, and for an override or acceptance also a member of `override_approvers`, with a written reason, may set a strict rule aside; the reason, person and derivation are in the audit log (`publication_overridden`, `enhancement_waived`). A decision counts only for what it names: the promotion of an enhanced text satisfies the enhancement for that text, never for a native one, and an override never counts as a verification. Rollback needs a retired build of the same original that fits the group and index identity.
+
+**Automatic promotion** (`promotion: auto`) needs an empty list of unmet conditions, and no setting removes one: the recognition complete (`recognition_incomplete`), the text passed (`not_passed`), an assessment of this derivation with every applicable check run (`evidence_missing`), the newest quality version, equal hashes and the newest native reading (`evidence_stale`), no finding open (`finding_open`), every difference to the native reading resolved (`difference_unresolved`), no verification required, no person's earlier rejection, rollback or acceptance of the native text (`person_decided`), and the original still the newest (`outdated`). It means "nothing speaks against it", not "correct"; the text keeps the word `clear`.
+
+**The further conditions** (`auto_requires`) can only be added: `source_text_layer`, `no_form_controls` and `recognitions_agree` (no difference to the native reading at all, resolved ones included). The first two read **source facts**: statements about the original, measured by the converter, stored per recognition result and original. Each has a state for the document and, for paged formats, for every page: `confirmed` (the original itself shows it), `disproven`, `unknown` (evidence missing or doubtful; the reason says which) and `not_applicable` (the format has no such property). **Only `confirmed` meets a condition.**
+
+| Format | `source_text_layer` | `no_form_controls` |
+|---|---|---|
+| PDF | every page has words in its text layer, none unreadable, and independent OCR read one of its lines without doubt; else `no_text_layer`, `unreadable_characters` (disproven) or `ocr_unavailable`, `page_not_compared`, `text_layer_doubted`, `page_truncated` (unknown) | no form field, widget, check box glyph, drawn box or recognized control; a page without a text layer is `unknown` (`page_without_text_layer`), found ones are `form_field`, `widget`, `box_glyph`, `drawn_box`, `recognized_control` |
+| picture | never confirmed: `raster_source` | a drawn box or recognized control disproves it; otherwise `raster_source` (a picture cannot prove that none is drawn) |
+| DOCX, PPTX, XLSX, HTML | `not_applicable` (`no_pages`) | no control element or glyph in the raw parts of the file and no embedded picture; unknown: `pictures_present`, `drawn_shapes`, `embedded_objects`, `unreadable_characters`, `source_unreadable`, and for **HTML with a script** (also a frame, object, canvas, SVG or math element) `unread_content`, because a script can make controls that the file does not list |
+
+The text of the reading is never evidence for a text layer, and the absence of controls in the reading is never evidence on its own. A result made **before the upgrade meets neither condition until `kh processing reassess` has run**, as does a new attempt, a new original or a new fact version. Automatic promotion also pauses after a new check set (a new quality version) until you reassess.
+
+## Security conditions
+
+- The converter of the enhancement shares no network with the native converter; neither has internet, database or blob access. The gate accepts one request shape (one PNG and one prompt whose hash is on its list), rebuilds it, pins the resolved address (private ranges only), follows no redirect, uses no proxy, requires the key, checks the model name of the answer, limits size, time and concurrency (one request at a time), replaces every upstream error text with a category and logs status, category and time only.
+- A model server that answers in plain text over the network is good enough for an experiment and **never for this product**: the gate refuses `http` to another machine (`plaintext_route`), tunnels included. `same_host: true` is not taken on trust: with `http` only `host.docker.internal`, `127.0.0.1` and `::1` are accepted.
+- The local instance never runs the lane and gets no address or token. A group that is `local_only` in `kh.yaml` or in the database needs the [confidential conditions](local-confidential.md); if one is missing the job is refused with a code (`route_not_confidential`, `group_not_enabled`, `upstream_unprotected`, `probe_invalid`, `local_instance`, `enhancement_disabled`) and no byte is sent. `picture_description` stays refused for local-only groups.
+- What the hub cannot prove: it sees one endpoint. A model name in an answer is a statement of that server. With a router, `router_local_only: true` is **your** recorded statement, and it is trust.
+
+## Two machines
+
+The usual arrangement is the hub on one machine and the model server on another in the same private network. Two routes are supported.
+
+| Route | First hop | Second hop | Who proves it |
+|---|---|---|---|
+| direct | gate to a TLS proxy on the model machine: certificate of a private authority that the gate pins, and the key | proxy to the model server on the loopback address of the same machine | the gate, on every connection |
+| router (Bifrost) on the hub's machine | gate to the router on the same machine (`same_host`) or over TLS, with a key limited to one provider and model | router to the same TLS proxy, with the authority set as `ca_cert_pem` in the provider's network settings | first hop the gate; second hop `khctl enhancement check` and your statement |
+
+**On the model machine**
+
+1. The model server listens on `127.0.0.1` only, with no request logging of bodies.
+2. Make a private authority and a certificate for the name or address the gate connects to (the subject alternative name must match it, with `extendedKeyUsage=serverAuth`):
+
+   ```sh
+   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 -subj "/CN=model authority" \
+     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+     -keyout ca.key -out model-ca.pem
+   openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=model.example.internal" \
+     -keyout proxy.key -out proxy.csr
+   printf '%s\n' "subjectAltName=DNS:model.example.internal" "extendedKeyUsage=serverAuth" \
+     "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature" >ext.cnf
+   openssl x509 -req -in proxy.csr -CA model-ca.pem -CAkey ca.key -CAcreateserial -days 825 \
+     -extfile ext.cnf -out proxy.pem
+   openssl rand -hex 32 >model.key
+   ```
+3. Run Caddy with `deploy/model-host/Caddyfile` (the tested example; CI runs it with Caddy 2.11.9). It listens with TLS only, answers 401 to a request without `Authorization: Bearer <key>`, forwards to `127.0.0.1` only and writes no log. Its settings are environment variables, none a secret: `MODEL_HOST_ADDRESS` (the name or address in the certificate), `MODEL_HOST_PORT` (8443), `MODEL_HOST_CERT`, `MODEL_HOST_CERT_KEY`, `MODEL_HOST_KEY_FILE` (the file with the key), `MODEL_SERVER_PORT` (8000).
+4. Check from the hub machine: `curl --cacert model-ca.pem https://model.example.internal:8443/v1/models` answers 401, and with the key it answers 200.
+
+**On the hub machine, direct route.** Copy `model-ca.pem` and the key (`secrets/kh_docvlm_api_key`, the same text as `model.key`):
+
+```yaml
+version: 1
+converter:
+  enabled: true
+  enhancement:
+    enabled: true
+    endpoint: https://model.example.internal:8443/v1/chat/completions
+    model: your-model-name
+    ca_file: /etc/kh-ca/model-ca.pem
+    timeout_seconds: 180
+```
+
+**Through a router.** The router runs on the hub machine and the gate reaches it as `same_host` (plain `http` to `host.docker.internal`) or over TLS. The router holds the model's key and the authority: in Bifrost's provider network settings put the text of `model-ca.pem` as `ca_cert_pem` and leave `insecure_skip_verify` off. The gate's key is a **virtual key of the router**, limited to one provider and one model, saved as `secrets/kh_docvlm_api_key`.
+
+```yaml
+version: 1
+converter:
+  enabled: true
+  enhancement:
+    enabled: true
+    endpoint: http://host.docker.internal:8095/v1/chat/completions
+    same_host: true
+    model: your-model-name
+    router: bifrost
+    router_provider: local-model
+    router_local_only: true          # your statement: the router sends nothing off the private network
+    upstream:
+      endpoint: https://model.example.internal:8443/v1/chat/completions
+      ca_file: /etc/kh-ca/model-ca.pem
+```
+
+`khctl enhancement check` first runs `check_upstream` from the gate's network against `upstream`: the certificate must verify against that authority, a request without a key must be refused, and plain text at the same address must not be served. It prints one code (`ok`, or `tls_unverified`, `key_not_required`, `plaintext_served`, `ca_invalid`, `unreachable`, …). With a router the gate also sends the header that makes Bifrost pass unknown parameters on, an empty fallback list, and refuses an answer whose routing information is absent, names a fallback or names a provider other than `router_provider`. That the router really uses the upstream address stays your statement.
+
+**Verify on the router and the model server** (steps you do yourself; the hub cannot): the virtual key lists exactly one provider and one model, with no fallback; content logging of the router is off; the model server logs no request body; the model server has no route on a public address; nothing else listens on the proxy's port.
+
+## The conformance probe
+
+`khctl enhancement check` sends a synthetic page and verifies the model name, the opening and closing DocLang tags, the special tokens between them, and that nothing was cut. Codes when it fails: `model_mismatch`, `open_tag_missing`, `close_tag_missing`, `special_tokens_missing`, `cut`, `bad_answer`, `gate_not_ready`, `configuration_changed`, `gate_unreachable`, or the gate's own `gate_…`. Only the result is stored, never page content. The pass covers a hash of address, resolved address, SHA-256 of the key, model, router and gate settings, plus a hash of your route file; it expires after 30 days and any change invalidates it.
+
+## What only real hardware shows
+
+The tests use a synthetic model server. Not verified here: whether your real model emits the DocLang special tokens and closing tag (the probe tells you for your model), what Bifrost answers on the fields that the gate reads (`is_fallback`, routing provider), the time per page, the memory and load on the model server, and whether a page that the model cut is rare. Run the probe and a few real documents before you rely on it, and read the candidates.
+
+## The contract with a runtime manager
+
+Starting, stopping and scheduling the model server is not part of the hub. Its contract: the gate's readiness says whether the runtime answers; `kh enhancement status --json` gives `waiting`, `running`, `oldest_wait_seconds`, `paused`, `admission`, `drained`, `converter_child` and the runs with an unconfirmed upstream request; `pause`, `drain` and `resume` are safe to call from outside. **`drained` means that the hub sends nothing more. It is no statement that the model server finished, freed its memory or may be stopped**; a runtime manager must ask the model server itself. Before production the model server must listen on the loopback address behind the protected proxy; a server set up for an experiment may listen on the network address, and changing that belongs to the runtime management.
+
+## What ends provisional, and the way back
+
+Under `provisional: allow` a native text is published and marked provisional. The mark ends in two ways only: an enhanced text of the same original is promoted and active, or an approver who is a member of `override_approvers` accepts exactly this native text without the enhancement, with a reason. A finished job alone ends nothing; a new derivation or original is provisional again, and so is a native text after a rollback.
+
+Under a strict policy (`hold`), the way back to the native text is an override or the acceptance above. Without `override_approvers` only a promotion helps, and `kh processing validate` warns `no_way_back_to_native`. Setting `enhancement.mode: off` removes the requirement for that policy (audited) and publishes nothing by itself; the held text then needs an ordinary approval.

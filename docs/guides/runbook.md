@@ -179,7 +179,7 @@ An n8n agent reads the usage log to find records worth promoting to documents an
 
 ### Document processing
 
-The guide is [document processing](document-processing.md); setup is in the [deployment guide](deployment.md), "The converter": turn it on with `converter.enabled: true` (the release pins the image; `converter.image` is for a custom build). Commands run in the `knowledge-hub` container.
+The guide is [document processing](document-processing.md) (profiles, model enhancement, upgrade and backfill: [processing profiles](processing-profiles.md), [document enhancement](document-enhancement.md)); setup is in the [deployment guide](deployment.md), "The converter": turn it on with `converter.enabled: true` (the release pins the image; `converter.image` is for a custom build). Commands run in the `knowledge-hub` container.
 
 | Task | Command and notes |
 |---|---|
