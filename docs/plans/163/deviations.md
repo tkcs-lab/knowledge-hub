@@ -283,7 +283,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p36-reader-pages
 
-- pending
+- worker: Candidate and policy decisions are in CandidateCompare; DecisionForm gets a filtered list. The review answer has no findings of the shown text, so its extraction reasons are shown. CandidateCompare reads the raw 409 body because ApiError drops reason and reasons. Assessment.tsx has its own wording for reason codes.
+- scope: CHANGELOG.md.
 
 ## p37-retention-metrics
 
