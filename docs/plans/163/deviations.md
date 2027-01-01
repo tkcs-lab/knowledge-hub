@@ -255,7 +255,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p32b-enhancement-checkpoint
 
-- pending
+- retry: The orchestrator allowed corrections beyond p1b's two. The run found a model name mismatch between Docling's pages and the gate, and the worker was sent back for a product fix.
+- worker: Product fixes found by the checkpoint: the gate checks a router's second hop at readiness; the probe accepts DocLang as docling-core 2.110 writes it; pages carry the route's model name; the gate's answer has id and created; a changed route file recreates the containers.
+- worker: Open: the enhancement model name is not in the recognition fingerprint, so results made under an old name are not marked outdated.
+- scope: src/kh_convert/recognize.py, src/kh_convert/profiles/security.py, tests/unit/test_kh_convert_recognize.py, tests/unit/test_distribution_render.py, tests/unit/test_docvlm_gate.py, CHANGELOG.md.
 
 ## p35-reader-api
 
