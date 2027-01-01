@@ -43,6 +43,7 @@ from kh_convert.evidence.text import (
     read,
 )
 
+KINDS = ("pdf", "raster", "markup")
 VERSION = 1
 TOKEN = re.compile(r"\w+", re.UNICODE)
 MAX_DIFFERENCES = 400  # per kind and page; the measurement keeps 500 in all
@@ -69,9 +70,14 @@ def _holds(line: LineRead, tokens: set[str]) -> bool:
     return all(t in mine or t in runs for t in tokens)
 
 
+def _page(source: Any, number: int) -> Any:
+    """The page of a source that has pages; a markup source has none, and nothing is located on it."""
+    return source.page(number) if getattr(source, "kind", "pdf") in ("pdf", "raster") else None
+
+
 def _support(source: Source, document: Any, page: int, enhanced: set[str], native: set[str]) -> str:
     """``enhanced``, ``native`` or ``none`` for the tokens that each reading has at a place of ``page``."""
-    sized = source.page(page)
+    sized = _page(source, page)
     if sized is None or not sized.has_text_layer:
         return "none"
     done = line_readings(source, document)
@@ -89,7 +95,7 @@ def _support(source: Source, document: Any, page: int, enhanced: set[str], nativ
 
 
 def _box(source: Source, page: int, tokens: list[str]) -> Box | None:
-    sized = source.page(page)
+    sized = _page(source, page)
     if sized is None or not sized.has_text_layer:
         return None
     for token in tokens:
@@ -142,14 +148,14 @@ def _headings(source: Source, document: Any, page: int, a: Reading, b: Reading, 
 
 
 def _heading_box(source: Source, page: int, text: str) -> Box | None:
-    sized = source.page(page)
+    sized = _page(source, page)
     return find_line(sized, text) if sized is not None and sized.has_text_layer else None
 
 
 def _controls(source: Source, document: Any, page: int, a: Reading, b: Reading, items: list[Item]) -> None:
     left = [c.state for c in a.controls.get(page, [])]
     right = [c.state for c in b.controls.get(page, [])]
-    shown = evidence(source, page)
+    shown = evidence(source, page) if getattr(source, "kind", "pdf") == "pdf" else None
     marks = shown.controls if shown is not None else []
     if not marks:
         for x, y in align(left, right):

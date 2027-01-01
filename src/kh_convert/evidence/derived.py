@@ -42,6 +42,7 @@ from typing import Any
 
 from kh_convert.evidence import Item, Measurement, finish
 
+KINDS = ("pdf", "raster", "markup")
 VERSION = 1
 CHECKS = (
     "derived_tables",

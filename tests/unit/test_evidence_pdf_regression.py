@@ -1,4 +1,4 @@
-"""A PDF gives the same measurements as before the evidence stage learned pictures and markup (plan 163, 3.18).
+"""A PDF gives the same measurements as before pictures and markup (plan 163, 3.18).
 
 Every measurement of ``evidence.execute(Source(pdf), document)`` for the right twin of each page of the layout
 and the form corpus and for each wrong twin, in the wire form, is compared with

@@ -392,7 +392,8 @@ def test_the_stage_runs_the_derived_checks_for_a_word_file_too() -> None:
     parts = {**stage_parts(document, files), "original": b"PK\x03\x04 no pdf"}
     manifest, _ = evidence.run({"token_budget": 512}, parts, None)
     by_check = {m["check"]: m for m in manifest["measurements"]}
-    assert by_check["table_header"]["items"][0]["reason"] == "source_not_pdf"
+    base = [c for name, checks in evidence.MODULES.items() if name != "derived" for c in checks]
+    assert {by_check[c]["status"] for c in base} == {"not_applicable"}
     assert {by_check[c]["status"] for c in evidence.MODULES["derived"]} == {"pass"}
 
 
