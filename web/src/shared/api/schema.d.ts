@@ -503,6 +503,11 @@ export interface components {
             /** Derived From */
             derived_from: string[];
             /**
+             * Findings
+             * @default null
+             */
+            findings: components["schemas"]["FindingPlace"][] | null;
+            /**
              * Form Uncertain
              * @default null
              */
@@ -804,6 +809,26 @@ export interface components {
             groups: components["schemas"]["GroupCount"][];
             /** Sources */
             sources: components["schemas"]["SourceCount"][];
+        };
+        /**
+         * FindingPlace
+         * @description One finding of the newest assessment of the text shown (plan 163, 3.11): check, reason, place.
+         */
+        FindingPlace: {
+            /**
+             * Box
+             * @default null
+             */
+            box: number[] | null;
+            /** Check */
+            check: string;
+            /**
+             * Page
+             * @default null
+             */
+            page: number | null;
+            /** Reason */
+            reason: string;
         };
         /** GroupCount */
         GroupCount: {

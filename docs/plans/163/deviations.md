@@ -259,7 +259,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p35-reader-api
 
-- pending
+- worker: Findings are built in web/reads.py (REST document answer only, MCP get_doc unchanged), capped at 200.
+- scope: web/src/shared/mocks/hub/document.ts (the new required field) and CHANGELOG.md.
 
 ## p35b-candidate-api
 
@@ -342,7 +343,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p22h-quality-version-2
 
-- pending
+- worker: kh processing effective also prints quality_version and pipeline. The shared fake evidence now measures the applicable checks and passes them by default. Every version 1 assessment is evidence_stale for automatic promotion until kh processing reassess.
+- scope: tests/integration/test_promotion_eligibility.py, test_candidate_promotion.py, test_schema_tables.py and test_stage_tables.py follow the new current version (none weakened); CHANGELOG.md.
 
 ## Final review
 

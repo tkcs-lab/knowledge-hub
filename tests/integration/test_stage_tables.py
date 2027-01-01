@@ -575,7 +575,12 @@ def test_required_checks_of_quality_version_1(db):
         "SELECT content_type, pipeline, checks FROM kh.required_checks WHERE quality_version = 1"
     ).fetchall()
     assert {ct for ct, _, _ in rows} == set(PROCESSED)
-    assert db.execute("SELECT DISTINCT quality_version FROM kh.required_checks").fetchall() == [(1,)]
+    # quality version 2 (migration 0043) is added beside version 1, which stays as written
+    versions = db.execute("SELECT DISTINCT quality_version FROM kh.required_checks ORDER BY 1").fetchall()
+    assert versions == [(1,), (2,)]
+    assert db.execute(
+        "SELECT count(*) FROM kh.required_checks WHERE quality_version = 1 AND not_applicable <> '{}'"
+    ).fetchone()[0] == 0
     for ct, pipeline, checks in rows:
         assert len(checks) == len(set(checks)) and set(checks) <= CHECKS_V1, (ct, pipeline)
         assert DERIVED <= set(checks), (ct, pipeline)

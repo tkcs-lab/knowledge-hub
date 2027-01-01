@@ -190,6 +190,15 @@ class RenditionSummary(Answer):
     created_at: str
 
 
+class FindingPlace(Answer):
+    """One finding of the newest assessment of the text shown (plan 163, 3.11): check, reason, place."""
+
+    check: str
+    reason: str
+    page: int | None = None  # null: a finding of the whole document (no page, or no place at all)
+    box: list[float] | None = None  # [left, top, right, bottom] on the page; null: the page or the document
+
+
 class DocumentDetail(Answer):
     """The ``get_doc`` answer of a document without ``body``, plus ``url``, ``superseded_by_title``,
     ``rendition`` and ``history_count``."""
@@ -226,6 +235,9 @@ class DocumentDetail(Answer):
     recognition: RecognitionKind | None = None
     provisional: bool | None = None
     form_uncertain: bool | None = None  # true: a check box or option field is not confirmed; null: unknown
+    # the open findings of the text shown with page and box (3.11); null: authored text, not converted;
+    # the list is cut at MAX_FINDINGS, the reasons above still name every code (five at most)
+    findings: list[FindingPlace] | None = None
     url: str | None
     superseded_by_title: str | None
     history_count: int

@@ -1,7 +1,10 @@
-"""Assessments in the store (plan 163, 3.7 step 3 and 3.9): one row per rendition, quality version and
+"""Assessments in the store (plan 163, 3.7 step 3, 3.9 and 3.18): one row per rendition, quality version and
 compared native result; the text is sent as stored and never changes; a new version adds a row and calls
 neither ``recognize`` nor ``derive``. The converter is the fake of contract v2, with an evidence route that
-answers with the hashes of what it received."""
+answers with the hashes of what it received.
+
+Scenarios of openspec/changes/staged-document-processing/specs/document-indexing/spec.md: "Office document and
+HTML", "Picture", "Inapplicable and not run" and "Existing assessments after the new check set"."""
 
 from __future__ import annotations
 
@@ -12,11 +15,15 @@ from typing import Any
 import psycopg
 import pytest
 
+from knowledge_hub.db.migrate import migrate
 from knowledge_hub.processing import assessment as verdicts
 from knowledge_hub.processing import stages as staged
+from knowledge_hub.search.sql import ASSESSED_SQL
 from tests.integration.test_process_revision import admin as _admin
 from tests.integration.test_process_revision import chunk_rows, drain, submit_pdf
 from tests.integration.test_process_revision import fake as _fake
+from tests.integration.test_processing_repeat import doc_ref, kh, queued
+from tests.integration.test_processing_repeat import kh_yaml as _kh_yaml
 from tests.integration.test_processing_stages import (
     PDF,
     PROFILE,
@@ -28,14 +35,18 @@ from tests.integration.test_processing_stages import (
     revision_state,
     stage_lane,
 )
+from tests.integration.test_promotion_eligibility import APPROVER, add_assessment, base, candidate, codes
 from tests.integration.test_rendition_definers import policies as _policies
 from tests.support import fake_stages as fs
 from tests.support.fake_stages import FakeStages
+from tests.support.processed import ensure_index_identity
+from tests.support.seed import add_policy
 
 pytestmark = pytest.mark.integration
 admin = _admin
 policies = _policies
 fake = _fake
+kh_yaml = _kh_yaml
 
 ALL_CHECKS = sorted(verdicts.CHECK_VERSIONS)
 
@@ -103,12 +114,44 @@ def context(admin, stages_client, indexer_pool, blobs, doc: str):
 # --- the list of checks is the one the database requires ------------------------------------------
 
 
-def test_applicable_checks_are_the_required_checks_of_the_database(admin, fresh_db):
+def required_rows(admin, version: int) -> dict[tuple[str, str], tuple[tuple[str, ...], dict[str, str]]]:
     rows = admin.execute(
-        "SELECT content_type, pipeline, checks FROM kh.required_checks WHERE quality_version = %s",
-        (verdicts.QUALITY_VERSION,),
+        "SELECT content_type, pipeline, checks, not_applicable FROM kh.required_checks"
+        " WHERE quality_version = %s",
+        (version,),
     ).fetchall()
-    assert {(c, p): tuple(checks) for c, p, checks in rows} == dict(verdicts.APPLICABLE)
+    return {(c, p): (tuple(checks), skipped) for c, p, checks, skipped in rows}
+
+
+def test_applicable_checks_are_the_required_checks_of_the_database(admin, fresh_db):
+    """The rows of the current quality version (2, migration 0043) are APPLICABLE and NOT_APPLICABLE."""
+    assert verdicts.QUALITY_VERSION == 2
+    rows = required_rows(admin, verdicts.QUALITY_VERSION)
+    assert {k: checks for k, (checks, _) in rows.items()} == dict(verdicts.APPLICABLE)
+    assert {k: skipped for k, (_, skipped) in rows.items()} == {
+        k: dict(v) for k, v in verdicts.NOT_APPLICABLE.items()
+    }
+    assert admin.execute("SELECT max(quality_version) FROM kh.required_checks").fetchone()[0] == 2
+
+
+def test_the_rows_of_version_1_stay_and_the_pdf_rows_are_unchanged(admin, fresh_db):
+    first, second = required_rows(admin, 1), required_rows(admin, 2)
+    assert set(first) == set(second) and all(skipped == {} for _, skipped in first.values())
+    for pipeline in ("standard", "vlm"):
+        assert second[(PDF, pipeline)][0] == first[(PDF, pipeline)][0]
+
+
+@pytest.mark.parametrize(
+    "not_applicable",
+    ['{"table_header": "no_second_reading"}', '["cross_recognition"]', '"no_second_reading"'],
+)
+def test_a_check_is_never_both_required_and_not_applicable(admin, fresh_db, not_applicable):
+    with pytest.raises(psycopg.errors.CheckViolation):
+        admin.execute(
+            "INSERT INTO kh.required_checks (quality_version, content_type, pipeline, checks, not_applicable)"
+            " VALUES (9, 'x', 'y', ARRAY['table_header'], %s::jsonb)",
+            (not_applicable,),
+        )
 
 
 # --- the stage runs between derive and build ------------------------------------------------------
@@ -192,12 +235,13 @@ async def test_a_new_version_adds_a_row_and_calls_neither_recognize_nor_derive(
     assert again.created is False and again.id == str(first[8])
     assert stages.counts["evidence"] == before["evidence"]
 
-    monkeypatch.setattr(verdicts, "QUALITY_VERSION", verdicts.QUALITY_VERSION + 1)
+    current = verdicts.QUALITY_VERSION
+    monkeypatch.setattr(verdicts, "QUALITY_VERSION", current + 1)
     stages.findings["table_header"] = ["no_header"]
     second = await staged.ensure_assessment(deps, ctx, str(rendition_id))
-    assert second.created is True and second.quality_version == 2 and second.outcome == "uncertain"
+    assert second.created is True and second.quality_version == current + 1 and second.outcome == "uncertain"
     rows = assessments(admin, doc)
-    assert [r[1] for r in rows] == [1, 2] and [r[0] for r in rows] == ["clear", "uncertain"]
+    assert [r[1] for r in rows] == [current, current + 1] and [r[0] for r in rows] == ["clear", "uncertain"]
     assert rows[0] == first  # the old row stands beside the new one
     assert stages.counts["recognize"] == before["recognize"] and stages.counts["derive"] == before["derive"]
     assert stages.counts["evidence"] == before["evidence"] + 1
@@ -287,3 +331,187 @@ async def test_a_new_native_result_queues_a_new_assessment_of_an_open_candidate(
     calls = stages.counts["evidence"]
     await staged.assess_open_candidates(deps, ctx)
     assert stages.counts["evidence"] == calls
+
+
+# --- quality version 2: the check set per format and pipeline (3.18) ----------------------------------
+
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PNG = "image/png"
+
+
+async def assessed_before_0043(admin, fresh_db, blobs, indexer_pool, stages, tmp_path, monkeypatch,
+                               data: bytes) -> dict:
+    """A text published and assessed by a hub of quality version 1 (as before 0043): its only row is of
+    version 1. Afterwards the hub is of the current version again."""
+    with monkeypatch.context() as patch:
+        patch.setattr(verdicts, "QUALITY_VERSION", 1)
+        got = await run(admin, fresh_db, blobs, indexer_pool, stages, tmp_path, data)
+    assert [r[1] for r in assessments(admin, got["document_id"])] == [1]
+    return got
+
+
+def ctx_for(admin, stages_client, indexer_pool, blobs, doc: str, content_type: str, pipeline: str):
+    """The stage context of ``doc`` with the content type the hub stored for the original and the pipeline
+    the profile resolved to."""
+    deps, ctx = context(admin, stages_client, indexer_pool, blobs, doc)
+    res = staged.Resolution(PROFILE, content_type, "fp", "dfp", 512, {"pipeline": pipeline})
+    return deps, staged.StageCtx(ctx.document_id, ctx.sha256, ctx.blob_key, content_type, res)
+
+
+@pytest.mark.parametrize(("content_type", "pipeline"), [(DOCX, "simple"), (PNG, "vlm")])
+async def test_office_documents_and_pictures_reach_clear_with_the_fake_evidence(
+    content_type, pipeline, admin, fresh_db, policies, blobs, indexer_pool, tmp_path, monkeypatch
+):
+    """Scenarios "Office document and HTML" and "Picture": the evidence stage is asked with the content type
+    and the reading; every check of quality version 2 that applies runs and finds nothing, so the text is
+    clear. A check that does not apply is neither required nor stored."""
+    stages = FakeStages()  # the shared fake: it measures the applicable checks of the given content type
+    got = await assessed_before_0043(admin, fresh_db, blobs, indexer_pool, stages, tmp_path, monkeypatch,
+                                     data=f"%PDF-1.7 {content_type}".encode())
+    doc = got["document_id"]
+    deps, ctx = ctx_for(admin, stages.client(tmp_path), indexer_pool, blobs, doc, content_type, pipeline)
+    (rendition_id,) = [r[6] for r in rendition_rows(admin, doc)]
+    made = await staged.ensure_assessment(deps, ctx, str(rendition_id))
+    assert made.created is True and (made.quality_version, made.outcome) == (2, "clear")
+    manifest = [r["manifest"] for r in stages.requests if r["route"] == "evidence"][-1]
+    assert manifest["content_type"] == content_type and manifest["reading"]["pipeline"] == pipeline
+    (_old, (outcome, version, _c, _r, _d, _h, applicable, checks, *_)) = assessments(admin, doc)
+    assert (outcome, version) == ("clear", 2)
+    assert applicable == list(verdicts.applicable_checks(content_type, pipeline))
+    assert [c["check"] for c in checks] == applicable and {c["outcome"] for c in checks} == {"pass"}
+    skipped = verdicts.not_applicable_checks(content_type, pipeline)
+    assert not set(skipped) & set(applicable) and set(skipped) | set(applicable) == set(ALL_CHECKS)
+
+
+class NotApplicableStages(EvidenceStages):
+    """Evidence that answers ``not_applicable`` with a reason for some checks (``Measurement.wire``)."""
+
+    def __init__(self, answers: dict[str, str]) -> None:
+        super().__init__()
+        self.answers = answers
+
+    async def _evidence(self, request, outcome):  # noqa: ANN001
+        response = await super()._evidence(request, outcome)
+        limits = fs.FrameLimits(1 << 20, 5, fs._BIG, fs._BIG)
+        manifest, _ = fs.decode(bytes(response.body), limits, frozenset())
+        for m in manifest["measurements"]:
+            if m["check"] in self.answers:
+                m["status"] = "not_applicable"
+                m["items"] = [{"reason": self.answers[m["check"]], "page": None, "box": None, "numbers": []}]
+        return self._reply(manifest, [])
+
+
+@pytest.mark.parametrize(
+    ("content_type", "pipeline", "answers"),
+    [
+        (DOCX, "simple", {"table_header": "grid_from_source"}),
+        (DOCX, "simple", {"text_agreement": "source_kind_unsupported"}),
+        (PNG, "standard", {"text_agreement": "ocr_not_independent"}),
+        (PNG, "vlm", {"table_alignment": "no_ocr_words"}),
+        (PDF, "standard", {"table_alignment": "no_ocr_words"}),
+    ],
+)
+async def test_an_applicable_check_the_converter_calls_not_applicable_is_not_run(
+    content_type, pipeline, answers, admin, fresh_db, policies, blobs, indexer_pool, tmp_path, monkeypatch
+):
+    """Scenario "Inapplicable and not run": only the fixed list of the quality version leaves a check out;
+    the converter's not_applicable for an applicable check is stored as not run with its reason, and the
+    text is uncertain with incomplete_checks, never clear."""
+    stages = NotApplicableStages(answers)
+    got = await assessed_before_0043(admin, fresh_db, blobs, indexer_pool, stages, tmp_path, monkeypatch,
+                                     data=f"%PDF-1.7 {content_type} {pipeline} {sorted(answers)}".encode())
+    doc = got["document_id"]
+    deps, ctx = ctx_for(admin, stages.client(tmp_path), indexer_pool, blobs, doc, content_type, pipeline)
+    (rendition_id,) = [r[6] for r in rendition_rows(admin, doc)]
+    made = await staged.ensure_assessment(deps, ctx, str(rendition_id))
+    assert (made.quality_version, made.outcome) == (2, "uncertain")
+    (_old, (outcome, _v, _c, _r, _d, _h, applicable, checks, *_)) = assessments(admin, doc)
+    assert outcome == "uncertain" and set(answers) <= set(applicable)
+    assert applicable == list(verdicts.applicable_checks(content_type, pipeline))
+    by = {c["check"]: c for c in checks}
+    for check, reason in answers.items():
+        assert (by[check]["outcome"], by[check]["reason"]) == ("not_run", reason)
+    # no finding: the text is uncertain only because checks that apply did not run (incomplete_checks)
+    assert {c["outcome"] for c in checks} == {"pass", "not_run"}
+
+
+def read_assessment(admin, rendition) -> tuple:
+    """The read of a rendition's assessment that searches and document reads use (search/sql.py)."""
+    (_id, outcome, checks, _kind) = admin.execute(ASSESSED_SQL, {"renditions": [str(rendition)]}).fetchone()
+    return outcome, [c["check"] for c in checks]
+
+
+async def test_reassess_adds_a_row_of_version_2_without_recognition_or_derivation(
+    admin, fresh_db, policies, blobs, indexer_pool, tmp_path, monkeypatch, kh_yaml, capsys
+):
+    """Scenario "Existing assessments after the new check set": the row of version 1 stays readable until
+    a row of version 2 exists; ``kh processing reassess`` adds that row and calls neither recognize nor
+    derive."""
+    stages = EvidenceStages()
+    stages.findings["table_header"] = ["header_missing"]
+    got = await assessed_before_0043(admin, fresh_db, blobs, indexer_pool, stages, tmp_path, monkeypatch,
+                                     data=b"%PDF-1.7 reassess")
+    doc = got["document_id"]
+    (rendition_id,) = [r[6] for r in rendition_rows(admin, doc)]
+    (first,) = assessments(admin, doc)
+    assert read_assessment(admin, rendition_id)[0] == "uncertain"
+    before = (recognitions(admin, doc), rendition_rows(admin, doc), chunk_rows(admin, doc))
+    counts = (stages.counts["recognize"], stages.counts["derive"], stages.counts["evidence"])
+
+    stages.findings.clear()
+    assert (await kh(capsys, "processing", "reassess", "--document", doc_ref(got)))[0] == 0
+    assert queued(admin) == [{"revision_id": got["revision_id"], "start": "assess"}]
+    await drain(stage_lane(indexer_pool, blobs, stages, tmp_path))
+    rows = assessments(admin, doc)
+    assert [(r[0], r[1]) for r in rows] == [("uncertain", 1), ("clear", 2)] and rows[0] == first
+    assert read_assessment(admin, rendition_id)[0] == "clear"  # the newest version is read
+    assert (stages.counts["recognize"], stages.counts["derive"], stages.counts["evidence"]) == (
+        counts[0], counts[1], counts[2] + 1)
+    assert before == (recognitions(admin, doc), rendition_rows(admin, doc), chunk_rows(admin, doc))
+
+
+UPGRADE_DB = "kh_upgrade_0043"
+BEFORE = "0042_source_facts.sql"
+
+
+@pytest.fixture
+def before_0043(migrated_db):
+    """``(world, dsn)``: an empty database migrated to 0042; the test fills it and migrates on."""
+    with psycopg.connect(migrated_db.admin_dsn(), autocommit=True) as conn:
+        conn.execute(f"DROP DATABASE IF EXISTS {UPGRADE_DB} WITH (FORCE)")
+        conn.execute(f"CREATE DATABASE {UPGRADE_DB} OWNER kh_migrator")
+    with psycopg.connect(migrated_db.admin_dsn(UPGRADE_DB), autocommit=True) as conn:
+        conn.execute("CREATE EXTENSION vector")
+    dsn = migrated_db.dsn("kh_migrator", UPGRADE_DB)
+    migrate(dsn, stop_after=BEFORE)
+    yield migrated_db, dsn
+    with psycopg.connect(migrated_db.admin_dsn(), autocommit=True) as conn:
+        conn.execute(f"DROP DATABASE IF EXISTS {UPGRADE_DB} WITH (FORCE)")
+
+
+def test_an_assessment_of_version_1_is_stale_after_0043_and_still_read(before_0043):
+    """Scenario "Existing assessments after the new check set": a candidate whose assessment of version 1
+    met every fixed condition before 0043 is evidence_stale after it, and the migration changes no
+    assessment; the read still returns it. A row of version 2 makes it current again."""
+    world, dsn = before_0043
+    with psycopg.connect(world.admin_dsn(UPGRADE_DB), autocommit=True) as db:
+        db.execute("INSERT INTO kh.groups (name) VALUES ('all') ON CONFLICT DO NOTHING")
+        add_policy(db, "wf-all", "all", kind="document", content_types=[PDF])
+        db.execute("INSERT INTO kh.approvers (audience, email) VALUES ('all', %s)", (APPROVER,))
+        ensure_index_identity(db)
+        c = candidate(db, base(db), quality_version=1)
+        assert codes(db, c["rendition"]) == []
+        stored = db.execute("SELECT * FROM kh.assessments ORDER BY id").fetchall()
+        read = read_assessment(db, c["rendition"])
+        assert read[0] == "clear"
+
+        assert migrate(dsn) == ["0043_format_assessment.sql"]
+        assert codes(db, c["rendition"]) == ["evidence_stale"]
+        assert db.execute("SELECT * FROM kh.assessments ORDER BY id").fetchall() == stored
+        assert read_assessment(db, c["rendition"]) == read
+
+        add_assessment(db, c, checks=[
+            {"check": n, "version": 1, "outcome": "pass", "reason": None, "locators": []}
+            for n in verdicts.applicable_checks(PDF, "vlm")
+        ], compared=c["native_result"], quality_version=2)
+        assert codes(db, c["rendition"]) == []

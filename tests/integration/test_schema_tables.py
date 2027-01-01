@@ -68,7 +68,7 @@ EXPECTED = {
                      "result_id", "created_at", "finished_at"],
     "assessments": ["id", "rendition_id", "recognition_id", "result_id", "derivation_id", "chunks_sha256",
                     "compared_result_id", "quality_version", "applicable", "outcome", "checks", "created_at"],
-    "required_checks": ["quality_version", "content_type", "pipeline", "checks"],
+    "required_checks": ["quality_version", "content_type", "pipeline", "checks", "not_applicable"],
     "index_builds": ["id", "document_id", "rendition_id", "fingerprint", "audience", "embedded",
                      "embedding_model", "dimension", "chunks", "chunks_sha256", "state", "job_id",
                      "created_at", "activated_at"],

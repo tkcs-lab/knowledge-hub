@@ -175,11 +175,12 @@ def add_assessment(
         " chunks_sha256, compared_result_id, quality_version, applicable, outcome, checks, created_at)"
         " SELECT %s, r.id, r.recognition_id, c.result_id, r.derivation_id,"
         " r.artifacts -> 'chunks' ->> 'sha256',"
-        " %s, 1, %s, %s, %s::jsonb, clock_timestamp()"
+        " %s, %s, %s, %s, %s::jsonb, clock_timestamp()"
         " FROM kh.renditions r JOIN kh.recognitions c ON c.id = r.recognition_id WHERE r.id = %s",
         (
             aid,
             compared,
+            verdicts.QUALITY_VERSION,
             list(verdicts.applicable_checks(PDF, pipeline)),
             outcome,
             json.dumps(checks_for(pipeline) if checks is None else checks),
