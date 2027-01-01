@@ -315,6 +315,11 @@ def test_the_router_stand_in_forwards_over_tls_and_meets_the_gates_router_checks
         endpoint=url, model=MODEL, router="bifrost", router_provider="ci-local", same_host=True
     )
     checked = upstream.answer(settings, json.dumps(answer).encode())
+    from docling.datamodel.base_models import OpenAiApiResponse
+
+    # the gate's answer is what Docling's API engine takes: without id and created every page failed (p32b)
+    assert OpenAiApiResponse.model_validate(checked).choices[0].finish_reason == "stop"
+    assert checked["id"] == upstream.ANSWER_ID and "chatcmpl-fake" not in json.dumps(checked)
     assert checked["choices"][0]["message"]["content"] == fake.ANSWER
     assert (tmp_path / "model" / "pages.log").read_text().splitlines() == ["page mode=normal"]
 

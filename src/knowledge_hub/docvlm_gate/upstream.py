@@ -36,6 +36,7 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 READY_SECONDS = 5.0
 FINISH_REASONS = frozenset({"stop", "length"})
 BIFROST_PASSTHROUGH = "x-bf-passthrough-extra-params"
+ANSWER_ID = "chatcmpl-kh-docvlm-gate"
 UPSTREAM_ENDPOINT_ENV = "KHD_UPSTREAM_ENDPOINT"
 UPSTREAM_CA_ENV = "KHD_UPSTREAM_CA_FILE"
 
@@ -312,8 +313,12 @@ def answer(settings: Settings, raw: bytes) -> dict[str, Any]:
         raise UpstreamError("bad_response", True)
     if not _is_count(prompt_tokens) or not _is_count(completion_tokens):
         raise UpstreamError("bad_response", True)
+    # ``id`` and ``created`` are fixed by the gate (the upstream's are not passed on): Docling's API engine
+    # refuses an answer without them, and then every page fails as an inference error (p32b)
     return {
+        "id": ANSWER_ID,
         "object": "chat.completion",
+        "created": int(time.time()),
         "model": settings.model,
         "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish}],
         "usage": {
