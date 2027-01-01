@@ -13,6 +13,7 @@ from knowledge_hub.config import KhConfig
 from knowledge_hub.db.pool import make_app_pool, make_indexer_pool, make_review_pool
 from knowledge_hub.directory.store import MembershipCache
 from knowledge_hub.embed.factory import make_embedder, read_applied_local_groups
+from knowledge_hub.enhancement.route import RouteContext, load_route
 from knowledge_hub.indexer.worker import Worker
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.oauth.flow import AuthorizationFlow
@@ -87,6 +88,34 @@ def make_stage_client(settings: Settings) -> StageClient | None:
     )
 
 
+def make_enhancement_context(settings: Settings) -> RouteContext:
+    """The enhancement converter's client and the route conditions (plan 163, 3.10).
+
+    Only a public process with workers and processing gets a client, and only when
+    ``KH_CONVERTER_ENHANCE_URL`` is set; the route file is read once here, and a missing or wrong file leaves
+    ``route`` None, so every enhancement is refused. The token is read from its file on every call.
+    """
+    client = None
+    if (
+        settings.processing_enabled
+        and settings.workers
+        and settings.trust_zone == "public"
+        and settings.converter_enhance_url
+        and settings.converter_enhance_token_file is not None
+    ):
+        client = StageClient(
+            settings.converter_enhance_url,
+            settings.converter_enhance_token_file,
+            timeout_s=settings.converter_timeout_seconds,
+        )
+    return RouteContext(
+        client=client,
+        route=load_route(settings.enhancement_route_file) if client is not None else None,
+        trust_zone=settings.trust_zone,
+        max_queued=settings.enhancement_max_queued,
+    )
+
+
 async def build_deps(
     settings: Settings, config: KhConfig, *, upstream_http: httpx.AsyncClient | None = None
 ) -> Deps:
@@ -143,6 +172,7 @@ async def build_deps(
             embed_provider=settings.embed_provider,
             stage_client=make_stage_client(settings),
             profiles=config.processing,
+            enhancement=make_enhancement_context(settings),
         )
     membership = MembershipCache(app_pool, config, settings)
     provider = flow = upstream = web = read = None
