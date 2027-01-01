@@ -23,6 +23,9 @@ What the stage adds to upstream, each part small and public:
   ``embed_text``, taken with the tokenizer of the profile; a chunk above the budget is split by semchunk
   (what upstream uses for plain text) and one that still does not fit fails the stage with ``token_budget``.
 
+Any change of the Markdown or of the chunk file this module writes raises
+`profiles.resolve.DERIVE_VERSION` in the same commit (plan 163, 3.18).
+
 Chunk boxes are written as the provenance holds them (``[page, l, t, r, b]``, origin as stored), like v1.
 Equal input gives equal bytes: nothing here reads a clock, a random source or the order of a set.
 """
