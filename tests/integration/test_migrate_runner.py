@@ -46,6 +46,7 @@ STAGE_LIFECYCLE = "0036_stage_lifecycle.sql"
 ENHANCEMENT_QUEUE = "0037_enhancement_queue.sql"
 PROMOTION_ELIGIBILITY = "0038_promotion_eligibility.sql"
 CANDIDATE_PROMOTION = "0039_candidate_promotion.sql"
+PUBLICATION_POLICY = "0040_publication_policy.sql"
 
 
 def _empty_db(cluster, name: str) -> str:
@@ -65,7 +66,7 @@ def test_eight_migrations_are_shipped():
             RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE, LOCAL_CLIENTS,
             TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW, ADMIN_PURGE, PROCESSING_STAGES,
             STAGE_BUILDS, ACTIVATION_FUNCTIONS, BUILD_ACTIVATION, STAGE_LIFECYCLE,
-            ENHANCEMENT_QUEUE, PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION]
+            ENHANCEMENT_QUEUE, PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION, PUBLICATION_POLICY]
 
 
 def test_apply_twice_is_noop(fresh_db):
@@ -85,7 +86,7 @@ def test_schema_migrations_lists_all_migrations(fresh_db):
                  LOCAL_CLIENTS, TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW, ADMIN_PURGE,
                  PROCESSING_STAGES, STAGE_BUILDS, ACTIVATION_FUNCTIONS,
                  BUILD_ACTIVATION, STAGE_LIFECYCLE, ENHANCEMENT_QUEUE,
-                 PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION):
+                 PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION, PUBLICATION_POLICY):
         text = resources.files("knowledge_hub").joinpath(f"migrations/{name}").read_text()
         want.append((name, hashlib.sha256(text.encode()).hexdigest()))
     assert rows == want
@@ -107,7 +108,7 @@ def test_missing_schema_migrations_means_nothing_applied(migrated_db):
             RENDITION_RECHECK, RENDITION_HARDENING, READER_VIEWS, CLIENT_HOST, TRUST_ZONE, LOCAL_CLIENTS,
             TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW, ADMIN_PURGE, PROCESSING_STAGES,
             STAGE_BUILDS, ACTIVATION_FUNCTIONS, BUILD_ACTIVATION, STAGE_LIFECYCLE,
-            ENHANCEMENT_QUEUE, PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION]
+            ENHANCEMENT_QUEUE, PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION, PUBLICATION_POLICY]
 
 
 def test_foreign_schema_migrations_name_is_refused(fresh_db):

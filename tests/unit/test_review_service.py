@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from knowledge_hub.review import service
@@ -139,3 +141,106 @@ def test_candidate_decisions_lead_to_their_states():
         "rollback": "rolled_back",
     }
     assert not set(service.CANDIDATE_DECISIONS) & set(service.DECISION_STATES)
+
+
+# --- strict rules of a policy: hold, verification and override (plan 163, 3.8) ---------------------------
+
+
+@pytest.mark.parametrize("state", ["passed", "degraded"])
+def test_a_held_text_is_never_approved_or_accepted_plainly(state):
+    held = ("awaiting_enhancement",)
+    offered = service.allowed_decisions(state, checked=True, held=held)
+    assert offered == ("reject", "changes")
+    assert "override" not in offered and "accept_native" not in offered
+
+
+def test_verification_required_offers_verify():
+    offered = service.allowed_decisions("passed", checked=True, held=("verification_required",))
+    assert offered == ("reject", "changes", "verify")
+
+
+def test_override_and_accept_native_are_offered_only_with_may_override():
+    held = ("enhancement_failed", "verification_required")
+    without = service.allowed_decisions("passed", checked=True, held=held, provisional=True)
+    assert "override" not in without and "accept_native" not in without
+    offered = service.allowed_decisions("passed", checked=True, held=held, may_override=True)
+    assert offered == ("reject", "changes", "verify", "override")
+    provisional = service.allowed_decisions("passed", checked=True, may_override=True, provisional=True)
+    assert provisional == ("approve", "reject", "changes", "accept_native")
+    # an unchecked or unusable text is never overridden
+    assert "override" not in service.allowed_decisions("failed", checked=True, held=held, may_override=True)
+    assert "override" not in service.allowed_decisions("passed", checked=False, held=held, may_override=True)
+
+
+def test_hold_of_reads_the_list_of_the_view():
+    assert service.hold_of({"hold_reasons": ["awaiting_enhancement"]}) == ("awaiting_enhancement",)
+    assert service.hold_of({"hold_reasons": None}) == () and service.hold_of({}) == ()
+
+
+def test_the_refusal_p0k18_becomes_publication_held_with_the_reason():
+    diag = SimpleNamespace(
+        message_primary="enhancement_failed", message_detail="enhancement_failed,verification_required"
+    )
+    exc = SimpleNamespace(sqlstate="P0K18", diag=diag)
+    held = service._refusal(exc, REV)
+    assert isinstance(held, service.PublicationHeld) and isinstance(held, service.ReviewError)
+    assert held.code == "publication_held" and held.reason == "enhancement_failed"
+    assert held.reasons == ("enhancement_failed", "verification_required")
+    only = service.held_error(SimpleNamespace(diag=SimpleNamespace(message_primary="awaiting_enhancement",
+                                                                      message_detail=None)), REV)
+    assert only.reasons == ("awaiting_enhancement",)
+    refused = service._refusal(SimpleNamespace(sqlstate="P0K20", diag=None), REV)
+    assert isinstance(refused, service.OverrideRefused)
+
+
+def test_override_names_the_unmet_list_the_reason_and_every_id():
+    decision = service.CandidateDecision(
+        "override", "digest", TEXT, build=BUILD, assessment=CHECKED, unmet=("enhancement_failed",),
+        note="  the scan is clear enough  ", accept=True,
+    )
+    sql, params = service.candidate_statement(REV, decision)
+    assert sql.startswith("SELECT kh.publish_with_override(")
+    assert params == (REV, "digest", TEXT, BUILD, CHECKED, "", True, ["enhancement_failed"],
+                      "the scan is clear enough")
+
+
+def test_accept_native_and_verify_call_their_definers():
+    sql, params = service.candidate_statement(
+        REV, service.CandidateDecision("accept_native", "d", TEXT, note="native text is good")
+    )
+    assert sql.startswith("SELECT kh.accept_native(") and params == (TEXT, REV, "d", "native text is good")
+    finding = {"check": "table_header", "reason": "r", "page": 1, "box": None}
+    sql, params = service.candidate_statement(
+        REV,
+        service.CandidateDecision(
+            "verify", "d", TEXT, assessment=CHECKED, derivation="der", accepted_findings=(finding,), note="ok"
+        ),
+    )
+    assert sql.startswith("SELECT kh.verify_rendition(")
+    assert params[:5] == (TEXT, "der", CHECKED, REV, "d") and params[5].obj == [finding] and params[6] == "ok"
+
+
+@pytest.mark.parametrize(
+    "decision",
+    [
+        service.CandidateDecision("override", "d", TEXT, build=BUILD, note="a long enough reason"),
+        service.CandidateDecision("override", "d", TEXT, unmet=("not_a_rule",), note="a long enough reason"),
+        service.CandidateDecision("override", "d", TEXT, unmet=("awaiting_enhancement",), note="short"),
+        service.CandidateDecision("accept_native", "d", TEXT, note="   too short  "),
+        service.CandidateDecision("accept_native", "d", TEXT, note="a long enough reason", accept=True),
+        service.CandidateDecision("verify", "d", TEXT),
+    ],
+)
+def test_policy_decisions_without_what_they_need_are_invalid(decision):
+    with pytest.raises(service.InvalidDecision):
+        service.candidate_statement(REV, decision)
+
+
+def test_policy_decisions_lead_to_their_states():
+    assert service.POLICY_DECISIONS == {
+        "verify": "verified",
+        "override": "overridden",
+        "accept_native": "accepted_native",
+    }
+    others = set(service.CANDIDATE_DECISIONS) | set(service.DECISION_STATES)
+    assert not set(service.POLICY_DECISIONS) & others
