@@ -28,7 +28,16 @@ from knowledge_hub.mcp.errors import ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.processing.artifacts import read_artifact
 from knowledge_hub.revisions.store import read_verified
-from knowledge_hub.search.snippet import NOTICE, Doubt, Place, doubt, merge, place_of
+from knowledge_hub.search.snippet import (
+    HEADING_CHECKS,
+    NOTICE,
+    Doubt,
+    Place,
+    carry_orphans,
+    doubt,
+    merge,
+    place_of,
+)
 from knowledge_hub.search.sql import ASSESSED_SQL, PROVISIONAL_SQL
 from knowledge_hub.usage import UsageEvent
 
@@ -223,7 +232,32 @@ async def assessed_many(call: ToolCall, renditions: Iterable[Any]) -> dict[str, 
         return {}
     async with call.conn.cursor() as cur:
         await cur.execute(ASSESSED_SQL, {"renditions": ids})
-        return {str(row[0]): (row[1], row[2], row[3]) for row in await cur.fetchall()}
+        found = {str(row[0]): (row[1], row[2], row[3]) for row in await cur.fetchall()}
+        # a finding that has a page and a box needs the chunk boxes to be placed; read them only then
+        wanted = [i for i, (_, checks, _) in found.items() if _has_place(checks)]
+        if wanted:
+            await cur.execute(
+                "SELECT rendition_id, text, locator, page_from, page_to, heading_path FROM kh.chunks"
+                " WHERE rendition_id = ANY(%s::uuid[])",
+                (wanted,),
+            )
+            places: dict[str, list[Place]] = {}
+            for rid, text, locator, page_from, page_to, path in await cur.fetchall():
+                places.setdefault(str(rid), []).append(place_of(text, locator, page_from, page_to, path))
+            for i in wanted:
+                outcome, checks, recognition = found[i]
+                found[i] = (outcome, carry_orphans(checks, places.get(i, [])), recognition)
+        return found
+
+
+def _has_place(checks: Any) -> bool:
+    return isinstance(checks, list) and any(
+        isinstance(c, dict)
+        and c.get("check") in HEADING_CHECKS
+        and c.get("outcome") in ("uncertain", "failed", "unavailable")
+        and any(isinstance(loc, dict) and isinstance(loc.get("page"), int) for loc in c.get("locators") or [])
+        for c in checks
+    )
 
 
 async def _assessed(call: ToolCall, rendition_id: Any) -> Assessed:
@@ -273,7 +307,11 @@ async def _extracted(call: ToolCall, rev: dict[str, Any], document_id: uuid.UUID
     body, truncated = _cut(text, call.deps.settings.mcp_max_body_bytes)
     outcome, checks, recognition = await _assessed(call, rendition["id"])
     shown = doubt(
-        converted=True, outcome=outcome, checks=checks, recognition=recognition, place=None,
+        converted=True,
+        outcome=outcome,
+        checks=checks,
+        recognition=recognition,
+        place=None,
         notice=NOTICE in text,
     )
     out: dict[str, Any] = {
@@ -324,7 +362,7 @@ async def _section_text(
         await cur.execute(
             "SELECT c.text, c.page_from, c.page_to,"
             " coalesce(c.locator @> jsonb_build_object('ai', true), false),"
-            " (c.locator ->> 'table_uncertain')::boolean, c.rendition_id, c.locator"
+            " (c.locator ->> 'table_uncertain')::boolean, c.rendition_id, c.locator, c.heading_path"
             " FROM kh.chunks c"
             " WHERE c.document_id = %s AND c.revision_id = %s AND " + condition + " ORDER BY c.ordinal",
             (key, revision_id, *params),
@@ -341,7 +379,7 @@ async def _section_text(
         any(r[3] for r in rows),
         _any_known([r[4] for r in rows]),
         next((r[5] for r in rows if r[5] is not None), None),
-        [place_of(r[0], r[6], r[1], r[2]) for r in rows],
+        [place_of(r[0], r[6], r[1], r[2], r[7]) for r in rows],
     )
 
 
@@ -430,8 +468,12 @@ async def _get_document(call: ToolCall, key: uuid.UUID, section: str = "") -> di
         for gone in ("original_sha256", "original_size", "rendition"):
             answer.pop(gone, None)
         answer["citation"] = links.citation_text(
-            row["title"], rev["number"], "" if section.startswith("page:") else section,
-            page_from, page_to, hub,
+            row["title"],
+            rev["number"],
+            "" if section.startswith("page:") else section,
+            page_from,
+            page_to,
+            hub,
         )
     return answer
 

@@ -1,8 +1,11 @@
 """Talks to the hub of the CI distribution job over MCP (streamable HTTP, bearer key from a file).
 
-usage: ci_distribution_check.py (ingest|rows|document|search|search-row|search-document) KEYFILE [URL]
+usage: ci_distribution_check.py (ingest|rows|document|search|search-row|search-document|dump) KEYFILE [URL]
 `ingest`, `rows` and `document` write a record, two rows of the dataset `deals` and a document. A search mode
 exits 1 unless a hit is what the matching write mode wrote (matched by title; hits carry no source_ref).
+`dump` prints, for a fixed list of queries, the fields of every hit that every release has (id, title,
+authority, snippet, revision, pages, heading path, citation) one sorted JSON line per hit and nothing that a
+later release added, so that the output before and after an upgrade can be compared with `diff`.
 """
 from __future__ import annotations
 
@@ -24,6 +27,11 @@ SEARCHES = {
     "search-row": ("quagga", ROW_TITLE),
     "search-document": ("okapi", DOC_TITLE),
 }
+DUMP_QUERIES = ("zanzibar", "quagga", "okapi", "distribution", "deal", "note", "survives")
+DUMP_FIELDS = (
+    "id", "title", "authority", "audience", "source", "revision", "snippet", "page_from", "page_to",
+    "heading_path", "citation", "outdated", "stale",
+)
 WRITES: dict[str, tuple[str, dict[str, Any]]] = {
     "ingest": ("ingest_record", {
         "source": "ci", "source_ref": "ci-1", "title": TITLE, "body": BODY,
@@ -53,12 +61,28 @@ def _payload(result: Any) -> dict[str, Any]:
     return json.loads(result.content[0].text)
 
 
+async def dump(session: ClientSession) -> int:
+    lines: list[str] = []
+    for query in DUMP_QUERIES:
+        out = _payload(await session.call_tool("search", {"query": query, "audience": "all"}))
+        for hit in out.get("hits", []):
+            shown = {name: hit.get(name) for name in DUMP_FIELDS}
+            lines.append(json.dumps({"query": query, **shown}, sort_keys=True, ensure_ascii=False))
+    if not lines:
+        print("dump: no hit at all", file=sys.stderr)
+        return 1
+    print("\n".join(sorted(lines)))
+    return 0
+
+
 async def run(mode: str, key: str, url: str) -> int:
     headers = {"Authorization": f"Bearer {key}"}
     async with httpx2.AsyncClient(headers=headers, timeout=60) as http:
         async with streamable_http_client(url, http_client=http) as (read, write, *_):
             async with ClientSession(read, write) as session:
                 await session.initialize()
+                if mode == "dump":
+                    return await dump(session)
                 if mode in WRITES:
                     tool, args = WRITES[mode]
                     out = _payload(await session.call_tool(tool, args))
@@ -79,7 +103,7 @@ async def run(mode: str, key: str, url: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) not in (3, 4) or argv[1] not in (*WRITES, *SEARCHES):
+    if len(argv) not in (3, 4) or argv[1] not in (*WRITES, *SEARCHES, "dump"):
         print(__doc__, file=sys.stderr)
         return 2
     with open(argv[2], encoding="utf-8") as fh:

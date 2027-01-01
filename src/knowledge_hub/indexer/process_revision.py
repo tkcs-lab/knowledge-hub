@@ -351,6 +351,8 @@ async def _process_staged(
             log.warning("document %s has no stored text to assess again", document_id)
             return
         await staged.ensure_assessment(deps, ctx, stored.id)
+        # the open candidates too, by the rules of a full run (eligibility, grants, local-only, held ones)
+        await staged.assess_open_candidates(deps, ctx)
         await _index_and_ready(pool, blobs, embedder, document_id, stored.id)
         return
     if start == "derive":

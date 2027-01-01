@@ -63,7 +63,7 @@ def test_snippet_cost_does_not_grow_with_the_query(monkeypatch: pytest.MonkeyPat
 
 # --- doubt beside a passage (plan 163, 3.11) ---------------------------------------------------------------
 
-from knowledge_hub.search.snippet import NOTICE, Doubt, Place, doubt, merge, place_of  # noqa: E402
+from knowledge_hub.search.snippet import NOTICE, Doubt, Place, carry_orphans, doubt, merge, place_of  # noqa: E402
 
 
 def _check(name: str, outcome: str, *locators: dict, reason: str | None = None) -> dict:
@@ -168,3 +168,57 @@ def test_a_whole_read_reports_every_finding_and_a_section_joins_its_passages() -
     joined = merge([a, b])
     assert joined.reasons == ("g1", "g2") and joined.assessment == "uncertain"
     assert merge([]) == Doubt()
+
+
+# --- a finding that no chunk box touches (p38) ---------------------------------------------
+
+TABLE = place_of("| A | B |", {"boxes": [[2, 50.0, 100.0, 300.0, 200.0]]}, 2, 2, "Part 1 > Prices")
+LATER = place_of("More", {"boxes": [[3, 50.0, 40.0, 300.0, 90.0]]}, 3, 3, "Part 1 > Tail")
+OTHER = place_of("Other", {"boxes": [[3, 50.0, 100.0, 300.0, 150.0]]}, 3, 3, "Part 2")
+ABOVE = [50.0, 60.0, 200.0, 75.0]  # a heading above the table: no chunk box touches it
+
+
+def _carried(checks: list[dict], places: list[Place], place: Place) -> Doubt:
+    return _one(carry_orphans(checks, places), place=place)
+
+
+def test_a_heading_finding_above_the_table_is_carried_to_the_passages_under_it() -> None:
+    checks = [_check("heading_scope", "uncertain", _loc("column_labels_as_heading", 2, ABOVE))]
+    assert _one(checks, place=TABLE).reasons == ()  # the fault: the mark would name no reason
+    places = [TABLE, LATER, OTHER]
+    assert _carried(checks, places, TABLE).reasons == ("column_labels_as_heading",)
+    assert _carried(checks, places, LATER).reasons == ("column_labels_as_heading",)
+    assert _carried(checks, places, OTHER).reasons == ("column_labels_as_heading",)
+
+
+def test_a_heading_finding_is_not_carried_to_passages_far_away() -> None:
+    far = place_of("Far", {"boxes": [[9, 50.0, 100.0, 300.0, 150.0]]}, 9, 9, "Part 3")
+    checks = [_check("heading_scope", "uncertain", _loc("column_labels_as_heading", 2, ABOVE))]
+    assert _carried(checks, [TABLE, OTHER, far], far).reasons == ()
+
+
+def test_a_finding_whose_place_cannot_be_told_lies_on_every_passage() -> None:
+    after_all = [_check("heading_scope", "uncertain", _loc("heading_in_columns", 7, ABOVE))]
+    for place in (TABLE, LATER):
+        assert _carried(after_all, [TABLE, LATER], place).reasons == ("heading_in_columns",)
+
+
+def test_carrying_never_clears_and_never_drops_a_reason() -> None:
+    touching = _loc("column_labels_as_heading", 2, [60.0, 110.0, 120.0, 150.0])
+    checks = [_check("heading_scope", "uncertain", touching, _loc("heading_in_columns", 2, ABOVE))]
+    got = _carried(checks, [TABLE], TABLE)
+    assert got.assessment == "uncertain" and got.reasons == ("column_labels_as_heading", "heading_in_columns")
+    bad = [_check("heading_scope", "failed", _loc("heading_in_columns", 2, ABOVE))]
+    failed = _one(carry_orphans(bad, [TABLE]), outcome="failed")
+    assert failed.assessment == "failed"  # the outcome is the stored one; only reasons are added
+    clear = carry_orphans([_check("heading_scope", "pass")], [TABLE])
+    assert _one(clear, outcome="clear").reasons == ()
+
+
+def test_a_resolved_or_other_check_finding_is_left_as_stored() -> None:
+    gone = _loc("column_labels_as_heading", 2, ABOVE, resolved=True)
+    resolved = _check("heading_scope", "uncertain", gone)
+    assert _carried([resolved], [TABLE], TABLE).reasons == ()
+    other = _check("table_header", "uncertain", _loc("no_header", 2, ABOVE))
+    assert carry_orphans([other], [TABLE]) == [other]  # limited to the heading checks (HEADING_CHECKS)
+    assert carry_orphans([resolved], []) == [resolved]
