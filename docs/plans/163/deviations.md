@@ -104,7 +104,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p14b-stages-checkpoint
 
-- pending
+- retry: First worker blocked after its second failed correction (runs 53067675180, 53071392735, 53074649576): two wrong facts without a mark (a continued headerless table read with a data row as header; a wrong table scope in the reference profile). Follow-up worker on the same branch to add real checks.
+- level: The follow-up worker of p14b runs at the strong level.
 
 ## p15-stage-tables
 
