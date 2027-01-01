@@ -73,4 +73,10 @@ ROUTES_ADMIN: list[ApiRoute] = [
     ApiRoute("GET", "/api/keys", None, None, a.KeyList, "API keys (no secrets)"),
     ApiRoute("GET", "/api/audit", a.AuditParams, None, a.AuditPage, "Audit events"),
     ApiRoute("GET", "/api/usage", a.UsageParams, None, a.UsageAnswer, "Usage counts"),
+    ApiRoute("GET", "/api/profiles", None, None, a.ProfileList, "Profiles, problems and the catalogue"),
+    ApiRoute("GET", "/api/documents/{id}/stages", None, None, a.DocumentStages, "Stages of one document"),
+    ApiRoute(
+        "GET", "/api/enhancement/queue", a.QueueParams, None, a.QueueAnswer, "Enhancement queue and rows"
+    ),
+    ApiRoute("GET", "/api/candidates", a.CandidateParams, None, a.CandidatePage, "Candidates with numbers"),
 ]

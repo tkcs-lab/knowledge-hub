@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import logging
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
@@ -21,6 +22,7 @@ from starlette.routing import Route
 from knowledge_hub.branding import ui_config_answer
 from knowledge_hub.config import ConfigError, KhConfig, governance_digest
 from knowledge_hub.datasets.model import COLUMN_RE, DATASET_NAME_MAX, DATASET_NAME_PATTERN, MAX_TEXT
+from knowledge_hub.enhancement.queue import _UNCONFIRMED, MODEL_SERVER_SENTENCE
 from knowledge_hub.panel import masking, stats
 from knowledge_hub.panel.context import PanelContext
 from knowledge_hub.panel.ops import MAX_DESCRIPTION, PREVIEWABLE_OPS
@@ -373,6 +375,292 @@ def _mask_column(column: dict[str, Any], audiences: list[str], local: frozenset[
     return out
 
 
+# --- profiles, stages, queue and candidates (plan 163, 3.3, 3.6, 3.8, 3.9) ------------------------------
+# Ids, states, codes and numbers only; a title of a local-only group is masked. The panel never reads text.
+
+_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_QUEUE_STATES = ("not_queued", "queued", "running", "waiting_runtime", "succeeded", "failed", "cancelled")
+
+
+def _code(value: Any) -> str | None:
+    """A reason or check name only when it has the shape of a code; anything else is not shown."""
+    return value if isinstance(value, str) and _CODE.match(value) else None
+
+
+def _codes(values: Any) -> list[str]:
+    return [c for v in values if (c := _code(v)) is not None] if isinstance(values, list) else []
+
+
+async def load_profiles(pool: Any) -> dict[str, Any]:
+    """``kh.profile_state``: a row per profile and content type, and the one catalogue row."""
+    async with stats._read(pool) as conn:
+        cur = await conn.execute(
+            "SELECT kind, profile, content_type, converter, problems, effective, recognition_fingerprint,"
+            " derived_fingerprint, catalog, updated_at FROM kh.profile_state ORDER BY profile, content_type"
+        )
+        rows = await cur.fetchall()
+    profiles, catalog, catalog_at = [], None, None
+    for kind, profile, ctype, converter, problems, effective, rec, derived, cat, at in rows:
+        if kind == "catalog":
+            catalog, catalog_at = cat, _iso(at)
+            continue
+        profiles.append(
+            {
+                "profile": profile,
+                "content_type": ctype,
+                "converter": converter,
+                "problems": problems if isinstance(problems, list) else [],
+                "effective": effective if isinstance(effective, dict) else {},
+                "recognition_fingerprint": rec,
+                "derived_fingerprint": derived,
+                "updated_at": _iso(at),
+            }
+        )
+    return {"profiles": profiles, "catalog": catalog, "catalog_updated_at": catalog_at}
+
+
+def _checks(raw: Any) -> tuple[list[dict[str, Any]], int]:
+    """The checks of an assessment as code and number, and how many did not pass."""
+    out: list[dict[str, Any]] = []
+    open_count = 0
+    for c in raw if isinstance(raw, list) else []:
+        if not isinstance(c, dict):
+            continue
+        outcome = _code(c.get("outcome"))
+        if outcome not in ("pass", "not_run"):
+            open_count += 1
+        locators = c.get("locators")
+        out.append(
+            {
+                "check": _code(c.get("check")),
+                "outcome": outcome,
+                "reason": _code(c.get("reason")),
+                "locators": len(locators) if isinstance(locators, list) else 0,
+            }
+        )
+    return out, open_count
+
+
+def _page_outcomes(pages: Any) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for page in pages if isinstance(pages, list) else []:
+        outcome = _code(page.get("outcome") or page.get("state")) if isinstance(page, dict) else None
+        key = outcome or "unknown"
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+async def document_stages(pool: Any, doc: uuid.UUID, local: frozenset[str]) -> dict[str, Any] | None:
+    """Renditions of a document with their recognition, counting assessment and builds."""
+    async with stats._read(pool) as conn:
+        cur = await conn.execute(
+            "SELECT title, audience, active_rendition FROM kh.documents WHERE id = %s", (doc,)
+        )
+        head = await cur.fetchone()
+        if head is None:
+            return None
+        title, group, active = head
+        cur = await conn.execute(
+            "SELECT r.id, r.origin, r.state, r.quality -> 'reasons', r.derived_fingerprint,"
+            " r.first_active_at, r.created_at, c.id, c.kind, c.profile, c.fingerprint, c.attempt,"
+            " c.state, c.pages, c.created_at, c.finished_at, a.id, a.quality_version, a.outcome,"
+            " a.applicable, a.checks, a.created_at FROM kh.renditions r"
+            " LEFT JOIN kh.recognitions c ON c.id = r.recognition_id"
+            " LEFT JOIN LATERAL (SELECT x.* FROM kh.assessments x WHERE x.rendition_id = r.id"
+            "  ORDER BY x.quality_version DESC, x.created_at DESC, x.id DESC LIMIT 1) a ON true"
+            " WHERE r.document_id = %s ORDER BY r.created_at DESC, r.id DESC",
+            (doc,),
+        )
+        rows = await cur.fetchall()
+        cur = await conn.execute(
+            "SELECT rendition_id, id, state, embedded, chunks, created_at, activated_at FROM kh.index_builds"
+            " WHERE document_id = %s ORDER BY created_at DESC, id DESC",
+            (doc,),
+        )
+        builds: dict[Any, list[dict[str, Any]]] = {}
+        for rid, bid, bstate, embedded, chunks, created, activated in await cur.fetchall():
+            builds.setdefault(rid, []).append(
+                {
+                    "id": str(bid), "state": bstate, "embedded": embedded, "chunks": chunks,
+                    "created_at": _iso(created), "activated_at": _iso(activated),
+                }
+            )
+    renditions = []
+    for (rid, origin, state, reasons, derived, first, created, cid, kind, profile, fp, attempt, cstate,
+         pages, cmade, cdone, aid, aver, aout, aapp, achecks, amade) in rows:
+        recognition = None if cid is None else {
+            "id": str(cid), "kind": kind, "profile": profile, "fingerprint": fp, "attempt": attempt,
+            "state": cstate, "pages": _page_outcomes(pages), "created_at": _iso(cmade),
+            "finished_at": _iso(cdone),
+        }
+        assessment = None
+        if aid is not None:
+            checks, open_count = _checks(achecks)
+            assessment = {
+                "id": str(aid), "quality_version": aver, "outcome": aout, "applicable": _codes(aapp),
+                "checks": checks, "open_findings": open_count, "created_at": _iso(amade),
+            }
+        renditions.append(
+            {
+                "id": str(rid), "origin": origin, "state": state, "active": rid == active,
+                "reasons": _codes(reasons), "derived_fingerprint": derived, "first_active_at": _iso(first),
+                "created_at": _iso(created), "recognition": recognition, "assessment": assessment,
+                "builds": builds.get(rid, []),
+            }
+        )
+    return {
+        "document": f"doc:{doc}",
+        "title": masking.mask(title, group, local),
+        "group": group,
+        "active_rendition": None if active is None else str(active),
+        "renditions": renditions,
+    }
+
+
+async def queue_state(
+    pool: Any, state: str | None, limit: int, before: tuple[datetime, uuid.UUID] | None, local: frozenset[str]
+) -> dict[str, Any]:
+    """The four statements of 3.8 apart and the rows of ``kh.enhancements``. Reads only: no reaping."""
+    where, params = [], []
+    if state is not None:
+        where.append("e.state = %s")
+        params.append(state)
+    if before is not None:
+        where.append("(e.created_at, e.id) < (%s, %s)")
+        params.extend(before)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
+    async with stats._read(pool) as conn:
+        cur = await conn.execute(
+            "SELECT admission, paused, draining, note, acknowledged_at, acknowledged_by"
+            " FROM kh.enhancement_control"
+        )
+        ctl = await cur.fetchone()
+        cur = await conn.execute("SELECT state, count(*) FROM kh.enhancements GROUP BY state")
+        counts = {s: int(n) for s, n in await cur.fetchall()}
+        cur = await conn.execute(
+            "SELECT count(*) FROM kh.enhancements WHERE state = 'running'"
+            " OR (state = 'cancelled' AND lease_until IS NOT NULL)"
+        )
+        running = int((await cur.fetchone() or (0,))[0])
+        cur = await conn.execute(
+            "SELECT coalesce(extract(epoch FROM now() - min(not_before)), 0)::int FROM kh.enhancements"
+            " WHERE state IN ('queued', 'waiting_runtime')"
+        )
+        oldest = int((await cur.fetchone() or (0,))[0])
+        cur = await conn.execute(
+            "SELECT converter_child FROM kh.enhancements WHERE converter_child IS NOT NULL"
+            " ORDER BY updated_at DESC LIMIT 1"
+        )
+        child = await cur.fetchone()
+        cur = await conn.execute(f"SELECT count(*), max(e.upstream_at) {_UNCONFIRMED}")  # noqa: S608 (constant)
+        unconfirmed, last = await cur.fetchone() or (0, None)
+        cur = await conn.execute(
+            "SELECT e.id, e.document_id, d.title, d.audience, e.state, e.attempts, e.not_before, e.reason,"
+            " e.requested_by, e.upstream, e.converter_child, e.created_at, e.updated_at"
+            " FROM kh.enhancements e JOIN kh.documents d ON d.id = e.document_id"
+            f"{clause} ORDER BY e.created_at DESC, e.id DESC LIMIT %s",  # noqa: S608 (constants)
+            [*params, limit + 1],
+        )
+        rows = await cur.fetchall()
+    if ctl is None:
+        raise psycopg.DataError("kh.enhancement_control has no row")
+    admission, paused, draining, note, ack_at, ack_by = ctl
+    control = {
+        "admission": "on" if admission else "off",
+        "paused": bool(paused),
+        "draining": bool(draining),
+        "drained": bool(paused or draining) and running == 0,
+        "converter_child": child[0] if child else "none",
+        "upstream_unconfirmed": int(unconfirmed),
+        "upstream_last": _iso(last),
+        "upstream_acknowledged_at": _iso(ack_at),
+        "upstream_acknowledged_by": ack_by,
+        "note": note,
+        "waiting": counts.get("queued", 0) + counts.get("waiting_runtime", 0),
+        "running": running,
+        "oldest_wait_seconds": max(oldest, 0),
+        "not_queued": counts.get("not_queued", 0),
+        "counts": counts,
+        "sentence": MODEL_SERVER_SENTENCE,
+    }
+    items = [
+        {
+            "id": str(i), "document": f"doc:{doc}", "title": masking.mask(title, group, local),
+            "group": group, "state": st, "attempts": attempts, "not_before": _iso(nb),
+            "reason": _code(reason), "requested_by": by, "upstream": up, "converter_child": cc,
+            "created_at": _iso(cr), "updated_at": _iso(upd),
+        }
+        for i, doc, title, group, st, attempts, nb, reason, by, up, cc, cr, upd in rows[:limit]
+    ]
+    nxt = encode_cursor(rows[limit - 1][11], str(rows[limit - 1][0])) if len(rows) > limit else None
+    return {"control": control, "items": items, "next": nxt}
+
+
+async def list_candidates(
+    pool: Any, limit: int, before: tuple[datetime, uuid.UUID] | None, local: frozenset[str]
+) -> dict[str, Any]:
+    """One candidate per document, as ``kh.revision_view`` picks it: the newest usable text of the active
+    original that is not the active one and was not rejected. Numbers only."""
+    clause, params = "", []
+    if before is not None:
+        clause = " WHERE (t.xat, t.xid) < (%s, %s)"
+        params.extend(before)
+    async with stats._read(pool) as conn:
+        cur = await conn.execute(
+            "SELECT t.xid, t.xorigin, t.xstate, t.xat, t.did, t.title, t.audience, t.aid, t.aorigin,"
+            " t.astate, t.cbid, t.cbstate, t.cchunks, t.abid, t.abstate,"
+            " t.achunks, t.outcome, t.checks FROM ("
+            "SELECT DISTINCT ON (d.id) x.id AS xid, x.origin AS xorigin, x.state AS xstate,"
+            " x.created_at AS xat, d.id AS did, d.title, d.audience, act.id AS aid, act.origin AS aorigin,"
+            " act.state AS astate, cb.id AS cbid, cb.state AS cbstate, cb.chunks AS cchunks, ab.id AS abid,"
+            " ab.state AS abstate, ab.chunks AS achunks, ca.outcome, ca.checks"
+            " FROM kh.documents d"
+            " JOIN kh.renditions act ON act.id = d.active_rendition"
+            " JOIN kh.renditions x ON x.document_id = d.id AND x.sha256 = act.sha256 AND x.id <> act.id"
+            "  AND x.state IN ('passed', 'degraded')"
+            " LEFT JOIN LATERAL (SELECT b.* FROM kh.index_builds b WHERE b.rendition_id = x.id"
+            "  AND b.state IN ('ready', 'active', 'retired') AND b.audience = d.audience"
+            "  ORDER BY (b.state = 'active') DESC, b.created_at DESC, b.id DESC LIMIT 1) cb ON true"
+            " LEFT JOIN LATERAL (SELECT b.* FROM kh.index_builds b WHERE b.rendition_id = act.id"
+            "  AND b.state IN ('ready', 'active', 'retired')"
+            "  ORDER BY (b.state = 'active') DESC, b.created_at DESC, b.id DESC LIMIT 1) ab ON true"
+            " LEFT JOIN LATERAL (SELECT y.* FROM kh.assessments y WHERE y.rendition_id = x.id"
+            "  ORDER BY y.quality_version DESC, y.created_at DESC, y.id DESC LIMIT 1) ca ON true"
+            " WHERE NOT EXISTS (SELECT 1 FROM kh.promotions p WHERE p.document_id = d.id"
+            "  AND p.action = 'reject' AND p.to_rendition = x.id)"
+            " ORDER BY d.id, x.created_at DESC, x.id DESC) t"
+            f"{clause} ORDER BY t.xat DESC, t.xid DESC LIMIT %s",  # noqa: S608 (constants)
+            [*params, limit + 1],
+        )
+    rows = await cur.fetchall()
+    items = []
+    for (xid, xorigin, xstate, xat, doc, title, group, aid, aorigin, astate, cbid, cbstate, cchunks,
+         abid, abstate, achunks, outcome, checks) in rows[:limit]:
+        _, open_count = _checks(checks)
+        items.append(
+            {
+                "document": f"doc:{doc}",
+                "title": masking.mask(title, group, local),
+                "group": group,
+                "candidate": {
+                    "rendition": str(xid), "origin": xorigin, "state": xstate,
+                    "build": None if cbid is None else str(cbid), "build_state": cbstate, "chunks": cchunks,
+                },
+                "active": {
+                    "rendition": str(aid), "origin": aorigin, "state": astate,
+                    "build": None if abid is None else str(abid), "build_state": abstate, "chunks": achunks,
+                },
+                "index_ready": cbid is not None,
+                "assessment": outcome or "not_assessed",
+                "open_findings": open_count,
+                "checks": len(checks) if isinstance(checks, list) else 0,
+                "created_at": _iso(xat),
+            }
+        )
+    nxt = encode_cursor(rows[limit - 1][3], str(rows[limit - 1][0])) if len(rows) > limit else None
+    return {"items": items, "next": nxt}
+
+
 def _error(status: int, code: str, detail: str = "") -> JSONResponse:
     return JSONResponse({"error": code, "detail": detail}, status_code=status)
 
@@ -607,10 +895,49 @@ def build_read_routes(ctx: PanelContext) -> list[Route]:
             return config
         return JSONResponse(await usage(ctx.pool, days, await masking.local_groups(ctx.pool, config)))
 
+    async def profiles(request: Request) -> Response:
+        return JSONResponse(await load_profiles(ctx.pool))
+
+    async def stages(request: Request) -> Response:
+        try:
+            doc = uuid.UUID(request.path_params["id"].removeprefix("doc:"))
+        except ValueError:
+            return _error(404, "not_found")
+        config = _load(ctx)
+        if isinstance(config, JSONResponse):
+            return config
+        found = await document_stages(ctx.pool, doc, await masking.local_groups(ctx.pool, config))
+        return _error(404, "not_found") if found is None else JSONResponse(found)
+
+    async def queue(request: Request) -> Response:
+        q = request.query_params
+        state = q.get("state")
+        if state is not None and state not in _QUEUE_STATES:
+            raise BadQuery("state is not valid")
+        before = decode_cursor(q["before"]) if q.get("before") else None
+        config = _load(ctx)
+        if isinstance(config, JSONResponse):
+            return config
+        local = await masking.local_groups(ctx.pool, config)
+        return JSONResponse(await queue_state(ctx.pool, state, _limit(request), before, local))
+
+    async def candidates(request: Request) -> Response:
+        raw = request.query_params.get("before")
+        before = decode_cursor(raw) if raw else None
+        config = _load(ctx)
+        if isinstance(config, JSONResponse):
+            return config
+        local = await masking.local_groups(ctx.pool, config)
+        return JSONResponse(await list_candidates(ctx.pool, _limit(request), before, local))
+
     return [
         Route("/api/renditions", guarded(renditions), methods=["GET"]),
         Route("/api/renditions/{id}", guarded(rendition), methods=["GET"]),
         Route("/api/documents", guarded(documents), methods=["GET"]),
+        Route("/api/documents/{id}/stages", guarded(stages), methods=["GET"]),
+        Route("/api/profiles", guarded(profiles), methods=["GET"]),
+        Route("/api/enhancement/queue", guarded(queue), methods=["GET"]),
+        Route("/api/candidates", guarded(candidates), methods=["GET"]),
         Route("/api/keys", guarded(keys), methods=["GET"]),
         Route("/api/audit", guarded(audit_events), methods=["GET"]),
         Route("/api/usage", guarded(usage_counts), methods=["GET"]),

@@ -365,3 +365,203 @@ async def test_groups_report_the_flag_in_both_places(local_seeded, indexer_pool,
 async def test_nothing_is_masked_without_a_marked_group(seeded, client):
     r = await client.get("/api/renditions")
     assert {i["title"] for i in r.json()["items"]} == {"Annual report"}
+
+
+# ---- profiles, stages, queue and candidates (plan 163, 3.3, 3.6, 3.8, 3.9) ----
+
+CANARY = "CANARY-DOCUMENT-TEXT-MUST-NOT-LEAK"
+NEW_PATHS = ("/api/profiles", "/api/enhancement/queue", "/api/candidates")
+
+
+@pytest.fixture
+def staged(fresh_db):
+    """A published PDF with a native active text, an enhanced and a held native candidate, each assessed; the
+    enhanced one has a ready build. Every free text field that could carry document text holds the canary."""
+    from tests.integration.test_stage_tables import add_assessment, staged_doc
+    from tests.support.processed import add_ready_build
+
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        conn.execute("INSERT INTO kh.groups (name) VALUES ('all') ON CONFLICT DO NOTHING")
+        conn.execute("INSERT INTO kh.groups (name, local_only) VALUES ('hr', true) ON CONFLICT DO NOTHING")
+        ids = staged_doc(conn)
+        checks = json.dumps(
+            [
+                {"check": "derived_coverage", "outcome": "pass", "reason": None, "locators": []},
+                {"check": "text_agreement", "outcome": "fail", "reason": CANARY,
+                 "locators": [{"page": 1, "box": [0, 0, 1, 1], "text": CANARY}]},
+            ]
+        )
+        ids["flagged"] = add_assessment(
+            conn, ids["enhanced"], quality_version=2, outcome="failed", checks=checks)
+        for n, name in enumerate(("legacy", "active", "enhanced", "held")):  # the held one is the newest
+            conn.execute("UPDATE kh.renditions SET created_at = %s WHERE id = %s",
+                         (T0 + timedelta(minutes=n), ids[name]))
+        ids["build"] = add_ready_build(conn, ids["doc"], ids["enhanced"], texts=(CANARY, CANARY))
+        ids["active_build"] = add_ready_build(
+            conn, ids["doc"], ids["active"], texts=(CANARY,), state="active")
+        conn.execute(
+            "UPDATE kh.renditions SET quality = %s::jsonb WHERE id = %s",
+            (json.dumps({"reasons": ["table_uncertain", CANARY], "metrics": {"text_integrity": {}}}),
+             ids["enhanced"]),
+        )
+        # a second, local-only document with a queued enhancement
+        from tests.support.processed import add_processed_doc
+
+        ids["hr_doc"], _ = add_processed_doc(conn, audience="hr", title="Salary review CANARY-TITLE")
+        original = conn.execute("SELECT sha256 FROM kh.renditions WHERE document_id = %s LIMIT 1",
+                                (ids["hr_doc"],)).fetchone()[0]
+        for doc, sha, fp, state, reason, upstream in (
+            (ids["doc"], None, "fp-vlm", "failed", CANARY, "unconfirmed"),
+            (ids["hr_doc"], original, "fp-vlm", "queued", None, "not_contacted"),
+        ):
+            if sha is None:
+                sha = conn.execute("SELECT sha256 FROM kh.renditions WHERE id = %s",
+                                   (ids["active"],)).fetchone()[0]
+            conn.execute(
+                "INSERT INTO kh.enhancements (document_id, sha256, fingerprint, state, reason, requested_by,"
+                " upstream, upstream_at) VALUES (%s, %s, %s, %s, %s, 'admin@example.test', %s,"
+                " CASE WHEN %s = 'unconfirmed' THEN now() END)",
+                (doc, sha, fp, state, reason, upstream, upstream),
+            )
+        conn.execute(
+            "INSERT INTO kh.profile_state (kind, profile, content_type, converter, problems, effective,"
+            " recognition_fingerprint, derived_fingerprint) VALUES ('profile', 'native-standard',"
+            " 'application/pdf', 'native', '[]', %s::jsonb, 'fp-1', 'dfp-1'),"
+            " ('profile', 'granite-full', 'application/pdf', 'enhancement', %s::jsonb, '{}', NULL, NULL)",
+            (json.dumps({"ocr": True}), json.dumps(["enhancement_disabled"])),
+        )
+        conn.execute(
+            "INSERT INTO kh.profile_state (kind, catalog) VALUES ('catalog', %s::jsonb)",
+            (json.dumps({"pipelines": ["standard", "vlm"]}),),
+        )
+        conn.commit()
+    return ids
+
+
+async def test_profiles_with_problems_and_catalogue(staged, client):
+    from knowledge_hub.api import admin_models as a
+
+    r = await client.get("/api/profiles")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    body = a.ProfileList.model_validate(r.json())
+    rows = {p.profile: p for p in body.profiles}
+    assert rows["native-standard"].converter == "native"
+    assert rows["native-standard"].effective == {"ocr": True}
+    assert (rows["native-standard"].recognition_fingerprint, rows["native-standard"].derived_fingerprint) == (
+        "fp-1", "dfp-1")
+    assert rows["granite-full"].problems == ["enhancement_disabled"]
+    assert rows["granite-full"].recognition_fingerprint is None
+    assert body.catalog == {"pipelines": ["standard", "vlm"]} and body.catalog_updated_at
+
+
+async def test_stages_show_recognition_assessment_and_builds(staged, client):
+    from knowledge_hub.api import admin_models as a
+
+    r = await client.get(f"/api/documents/{staged['doc']}/stages")
+    assert r.status_code == 200
+    body = a.DocumentStages.model_validate(r.json())
+    assert body.active_rendition == staged["active"] and body.title == "Scan"
+    by_id = {x.id: x for x in body.renditions}
+    assert set(by_id) == {staged["active"], staged["legacy"], staged["enhanced"], staged["held"]}
+    assert by_id[staged["active"]].active and not by_id[staged["enhanced"]].active
+    enhanced = by_id[staged["enhanced"]]
+    assert enhanced.origin == "enhanced" and enhanced.recognition.kind == "enhanced"
+    # the counting assessment is the newest row of the newest quality version; the canary is no code
+    assert enhanced.assessment.id == staged["flagged"] and enhanced.assessment.outcome == "failed"
+    assert enhanced.assessment.open_findings == 1
+    flagged = next(c for c in enhanced.assessment.checks if c.check == "text_agreement")
+    assert (flagged.reason, flagged.locators) == (None, 1)
+    assert enhanced.reasons == ["table_uncertain"]
+    assert [(b.state, b.chunks) for b in enhanced.builds] == [("ready", 2)]
+    assert [(b.state, b.chunks) for b in by_id[staged["active"]].builds] == [("active", 1)]
+
+
+async def test_stages_of_an_unknown_document_is_404(staged, client):
+    assert (await client.get(f"/api/documents/{uuid.uuid4()}/stages")).status_code == 404
+    assert (await client.get("/api/documents/not-an-id/stages")).status_code == 404
+
+
+async def test_queue_with_the_four_statements_apart(staged, client):
+    from knowledge_hub.api import admin_models as a
+    from knowledge_hub.enhancement.queue import MODEL_SERVER_SENTENCE
+
+    r = await client.get("/api/enhancement/queue")
+    assert r.status_code == 200
+    body = a.QueueAnswer.model_validate(r.json())
+    c = body.control
+    assert (c.admission, c.paused, c.draining, c.drained) == ("on", False, False, False)
+    assert c.converter_child == "none" and c.upstream_unconfirmed == 1 and c.upstream_last
+    assert (c.waiting, c.running, c.not_queued) == (1, 0, 0) and c.counts == {"queued": 1, "failed": 1}
+    assert c.sentence == MODEL_SERVER_SENTENCE
+    assert {row.state for row in body.items} == {"queued", "failed"}
+    failed = next(row for row in body.items if row.state == "failed")
+    assert failed.reason is None and failed.upstream == "unconfirmed"  # the canary is no code
+    only = a.QueueAnswer.model_validate((await client.get("/api/enhancement/queue?state=queued")).json())
+    assert [row.state for row in only.items] == ["queued"] and only.control.counts == c.counts
+    assert (await client.get("/api/enhancement/queue?state=bogus")).status_code == 400
+
+
+async def test_queue_read_does_not_change_the_queue(staged, client, fresh_db):
+    def snapshot():
+        with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+            return conn.execute(
+                "SELECT id, state, attempts, updated_at FROM kh.enhancements ORDER BY id").fetchall()
+
+    before = snapshot()
+    assert (await client.get("/api/enhancement/queue")).status_code == 200
+    assert snapshot() == before
+
+
+async def test_queue_pages_by_cursor(staged, client):
+    first = (await client.get("/api/enhancement/queue?limit=1")).json()
+    assert len(first["items"]) == 1 and first["next"]
+    second = (await client.get(f"/api/enhancement/queue?limit=1&before={first['next']}")).json()
+    assert len(second["items"]) == 1 and second["next"] is None
+    assert second["items"][0]["id"] != first["items"][0]["id"]
+
+
+async def test_one_candidate_per_document_the_newest(staged, client):
+    from knowledge_hub.api import admin_models as a
+
+    r = await client.get("/api/candidates")
+    assert r.status_code == 200
+    body = a.CandidatePage.model_validate(r.json())
+    assert [row.document for row in body.items] == [f"doc:{staged['doc']}"]
+    held = body.items[0]
+    assert held.candidate.rendition == staged["held"] and held.title == "Scan"
+    assert not held.index_ready and held.candidate.build is None and held.assessment == "clear"
+    assert (held.open_findings, held.checks) == (0, 0)
+    assert (held.active.rendition, held.active.chunks) == (staged["active"], 1)
+
+
+async def test_a_rejected_candidate_gives_way_to_the_next_with_its_numbers(staged, client, fresh_db):
+    from knowledge_hub.api import admin_models as a
+
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB)) as conn:
+        conn.execute(
+            "INSERT INTO kh.promotions (document_id, action, to_rendition, person)"
+            " VALUES (%s, 'reject', %s, 'approver@example.test')", (staged["doc"], staged["held"]))
+        conn.commit()
+    body = a.CandidatePage.model_validate((await client.get("/api/candidates")).json())
+    enhanced = body.items[0]
+    assert enhanced.candidate.rendition == staged["enhanced"] and enhanced.candidate.origin == "enhanced"
+    assert enhanced.index_ready
+    assert (enhanced.candidate.build, enhanced.candidate.chunks) == (staged["build"], 2)
+    assert (enhanced.assessment, enhanced.open_findings, enhanced.checks) == ("failed", 1, 2)
+
+
+async def test_titles_of_local_only_documents_are_masked(staged, client):
+    queue = (await client.get("/api/enhancement/queue")).json()
+    titles = {row["document"]: row["title"] for row in queue["items"]}
+    assert titles[f"doc:{staged['hr_doc']}"] == "(local only)" and titles[f"doc:{staged['doc']}"] == "Scan"
+    stages = (await client.get(f"/api/documents/{staged['hr_doc']}/stages")).json()
+    assert stages["title"] == "(local only)" and stages["group"] == "hr"
+    assert "CANARY-TITLE" not in json.dumps([queue, stages])
+
+
+async def test_no_answer_holds_document_text(staged, client):
+    paths = [*NEW_PATHS, *(f"/api/documents/{staged[k]}/stages" for k in ("doc", "hr_doc"))]
+    for path in paths:
+        r = await client.get(path)
+        assert r.status_code == 200, path
+        assert "CANARY" not in r.text, path
