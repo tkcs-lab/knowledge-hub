@@ -12,6 +12,7 @@ from knowledge_hub.admin import candidates_cmd
 from knowledge_hub.admin.cli import COMMAND_MODULES
 from knowledge_hub.candidates import service
 from knowledge_hub.config import GroupConfig, KhConfig
+from knowledge_hub.directory.model import Membership
 from knowledge_hub.search.sql import SearchFilters, build_search_query
 from knowledge_hub.settings import Settings
 
@@ -105,11 +106,11 @@ def test_a_grant_longer_than_168_hours_is_refused_before_any_connection(tmp_path
 
 
 def test_groups_and_zone_come_from_the_person_and_the_process_never_from_an_argument():
-    base = Settings()
+    base, present = Settings(), Membership.from_config(config())
     public = service.person_caller(
-        config(), base.model_copy(update={"trust_zone": "public"}), " PAT@example.test ")
+        config(), base.model_copy(update={"trust_zone": "public"}), " PAT@example.test ", present)
     local = service.person_caller(
-        config(), base.model_copy(update={"trust_zone": "local"}), "pat@example.test")
+        config(), base.model_copy(update={"trust_zone": "local"}), "pat@example.test", present)
     assert (public.sub, public.principal_type, public.zone) == (
         "u:pat@example.test", "claude_client", "public")
     assert public.audiences == frozenset({"all"}) and local.audiences == frozenset({"all", "loc"})
@@ -120,7 +121,7 @@ def test_groups_and_zone_come_from_the_person_and_the_process_never_from_an_argu
 )
 def test_no_hub_key_administrator_or_stranger_is_a_person(address):
     with pytest.raises(service.EvaluationRefused):
-        service.person_caller(config(), Settings(), address)
+        service.person_caller(config(), Settings(), address, Membership.from_config(config()))
 
 
 def test_differences_by_section_name_numbers_and_never_copy_text():
