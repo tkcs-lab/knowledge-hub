@@ -218,7 +218,11 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p28c-candidate-grants
 
-- pending
+- level: strong: the row policy for unapproved text is a confidentiality boundary.
+- worker: Extra internal function kh.is_candidate (passed or degraded, not active, never rejected, the published original); staged_visible allows only principal type claude_client; candidate_findings answers approvers only through kh_review. For p30: the same principal type is needed to read staged rows, and every candidate search must filter on build_id (with a test).
+- scope: tests/integration/test_build_tables.py edited (outside touches): kh_app now has SELECT on kh.staged_chunks, filtered by the row policy.
+- review: Worker's security review: 1 blocking (old original and rejected text stayed readable) and 3 non-blocking fixed, confirmed by a second pass; 1 non-blocking left.
+- gate: The permission classifier denied the worker's 'tld guard allow-plan'; the worker did not retry it, no plan gate stopped any later action.
 
 ## p29-retrieval-fields
 
