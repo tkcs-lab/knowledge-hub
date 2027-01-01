@@ -231,7 +231,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p27b-enhancement-lane
 
-- pending
+- level: strong: keeps permission and result of a long run consistent while either can change.
+- worker: indexer/worker.py not edited (build_index already ends in builds.settle, which now calls auto.try_promote for enhanced texts). A withdrawal, new original, changed policy or profile cancel the row; a refused route or unreadable check uses an attempt.
+- review: Worker's security review: 3 blocking and 3 of 6 non-blocking fixed. Open: (6) a refused recognition stored as failed and the build rows are guarded only by the 30 s heartbeat; (7) a later successful run can overwrite upstream unconfirmed with completed (queue.py); (8) cleanup deletes run as kh_indexer, not through a definer.
+- scope: CHANGELOG.md.
 
 ## p30-candidate-evaluation
 
