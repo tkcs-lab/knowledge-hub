@@ -48,6 +48,7 @@ class Deps:
     opens_limiter: Any = None
     worker: Any = None
     processing_worker: Any = None
+    enhancement_worker: Any = None
     web: WebContext | None = None
     read: ReadContext | None = None
 

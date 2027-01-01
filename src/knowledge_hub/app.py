@@ -217,7 +217,9 @@ def build_app(
         if deps.membership is not None:
             await deps.membership.refresh()
             refresher = asyncio.create_task(refresh_loop())
-        workers = [w for w in (deps.worker, deps.processing_worker) if w is not None]
+        workers = [
+            w for w in (deps.worker, deps.processing_worker, deps.enhancement_worker) if w is not None
+        ]
         tasks = [(w, asyncio.create_task(w.run_forever())) for w in workers]
         try:
             if mcp is not None:
