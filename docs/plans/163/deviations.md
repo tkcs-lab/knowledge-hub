@@ -204,7 +204,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p28-candidate-promotion
 
-- pending
+- level: strong: the definers decide what becomes company knowledge.
+- worker: The automatic definer relies on kh.auto_eligibility for state, figures and recognition, and adds its own codes (promotion_review, not_enhanced, already_active, outdated, publication rule reason). The person definer also refuses partial, rejected and pending native texts, and an enhanced text without assessment.
+- worker: kh.rollback_rendition takes the assessment and a reason; kh.promote_candidate takes the authority; a rollback of a legacy text without fingerprint blocks all automatic promotion of that original. kh.revision_view also offers a newer native rendition as candidate.
+- scope: CHANGELOG.md is outside touches (the changelog line the brief asks for).
 
 ## p28b-publication-policy
 
