@@ -5,6 +5,10 @@ resolver (the same one the jobs and the panel use). ``rederive``, ``reassess`` a
 ``process_revision`` jobs whose payload names the stage to start at (``start``: ``derive``, ``assess`` or
 ``index``); they never convert. They print the numbers per action first and touch no content: a line holds
 counts and a digest, never a title, a path or a text, so the content of a local-only group is not printed.
+
+``backfill`` (``--dry-run``, ``--apply``, ``--revert``) registers the stored native documents of renditions
+made before the stages as ``legacy`` recognitions (``processing/backfill.py``); it converts, activates and
+assesses nothing and prints numbers only.
 """
 
 from __future__ import annotations
@@ -22,7 +26,9 @@ import psycopg
 
 from knowledge_hub.admin.cli import add_common
 from knowledge_hub.config import KhConfig, load_config
-from knowledge_hub.deps import make_stage_client
+from knowledge_hub.db.pool import make_indexer_pool
+from knowledge_hub.deps import make_blob_store, make_stage_client
+from knowledge_hub.processing import backfill as registration
 from knowledge_hub.processing.profiles import DEFAULT_PROFILE, PRESET_NAMES, profile_for
 from knowledge_hub.processing.stage_client import StageRejected, StageUnavailable
 from knowledge_hub.settings import Settings, load_settings
@@ -515,6 +521,63 @@ def _repeat(action: str):
     return run
 
 
+# --- backfill -----------------------------------------------------------------------------------------
+
+
+def _skipped(numbers: dict[str, Any]) -> str:
+    skipped = numbers["skipped"]
+    if not skipped:
+        return ""
+    return f", skipped {sum(skipped.values())} ({', '.join(f'{k} {v}' for k, v in skipped.items())})"
+
+
+async def _backfill(args: argparse.Namespace) -> int:
+    if args.limit is not None and args.limit < 1:
+        raise ProcessingError("--limit must be at least 1")
+    if args.limit is not None and not args.apply:
+        raise ProcessingError("--limit goes with --apply")
+    settings, _config = _load(args)
+    blobs = None
+    if args.apply:
+        blobs = make_blob_store(settings)
+        if blobs is None:
+            raise ProcessingError("no blob store configured")
+    pool = make_indexer_pool(settings)
+    try:
+        await pool.open(wait=True)
+        before = await registration.plan(pool)
+        lines = [
+            "backfill: registers the stored native documents of earlier conversions as legacy recognitions;"
+            " nothing is converted, activated or assessed",
+        ]
+        numbers: dict[str, Any] = {"plan": before.numbers()}
+        if not args.revert:
+            shown = before.numbers()
+            lines.append(
+                f"old results {shown['old_results']}, to register {shown['to_register']}, "
+                f"registered {shown['registered']}{_skipped(shown)}"
+            )
+        if args.dry_run:
+            numbers["would_register"] = before.to_register
+            lines.append(f"would register {before.to_register}")
+        elif args.apply:
+            done = await registration.apply(pool, blobs, limit=args.limit)
+            numbers["result"] = done.numbers()
+            unreadable = done.skipped.get("unreadable", 0)
+            tail = f", unreadable {unreadable}" if unreadable else ""
+            lines.append(f"registered {done.registered}{tail}")
+        else:
+            back = await registration.revert(pool)
+            numbers["result"] = back.numbers()
+            lines.append(f"removed {back.removed}" + (f", kept {back.kept} (in use)" if back.kept else ""))
+    except (psycopg.Error, OSError, RuntimeError) as exc:
+        raise ProcessingError(" ".join(str(exc).split())) from exc
+    finally:
+        await pool.close()
+    _emit(args, numbers, lines)
+    return 0
+
+
 # --- registration -------------------------------------------------------------------------------------
 
 
@@ -556,3 +619,9 @@ def register(sub: Any) -> None:
         parser.add_argument("--dry-run", action="store_true", help="print the numbers, queue nothing")
         parser.add_argument("--limit", type=int, default=None, help="queue at most N documents")
         parser.add_argument("--confirm", metavar="DIGEST", help="the digest of the dry run; --all needs it")
+    backfill = leaf("backfill", _backfill, "register stored native documents of old results as recognitions")
+    mode = backfill.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="print the numbers, change nothing")
+    mode.add_argument("--apply", action="store_true", help="register, in batches; repeat to continue")
+    mode.add_argument("--revert", action="store_true", help="remove the rows this command wrote")
+    backfill.add_argument("--limit", type=int, default=None, help="with --apply: register about N, then stop")
