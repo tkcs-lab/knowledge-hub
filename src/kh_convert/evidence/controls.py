@@ -32,6 +32,7 @@ from kh_convert.evidence.source import Box, Source, SourcePage
 from kh_convert.evidence.text import find_line, find_number, lines, norm, read, union
 
 VERSION = 1
+KINDS = ("pdf", "raster")
 MAX_PAGES = 2000
 SQUARE = (6.0, 20.0)  # points; the side of a drawn check box
 SQUARE_ASPECT = 1.2
@@ -305,8 +306,89 @@ def _label_box(page: SourcePage, label: str) -> Box | None:
     return find_line(page, label) if label else None
 
 
+INK_SELECTED, INK_UNSELECTED = 0.15, 0.03  # the share of dark pixels inside a drawn box of a picture
+
+
+def _overlap(a: Box, b: Box) -> float:
+    return max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+
+
+def _pair_marks(marks: list[Any], controls: list[Any]) -> list[tuple[int | None, int | None]]:
+    """Each mark with the recognized control whose box it overlaps, or that starts at most one mark width to
+    its right; every mark and control is used once, the nearest first."""
+    found: list[tuple[float, int, int]] = []
+    for m, mark in enumerate(marks):
+        width = mark.box[2] - mark.box[0]
+        for c, control in enumerate(controls):
+            if control.box is None:
+                continue
+            area = _overlap(mark.box, control.box)
+            gap = control.box[0] - mark.box[2]
+            same_line = control.box[1] < mark.box[3] and mark.box[1] < control.box[3]
+            if area > 0:
+                found.append((-area, m, c))
+            elif same_line and 0 <= gap <= width:
+                found.append((gap, m, c))
+    used_m: set[int] = set()
+    used_c: set[int] = set()
+    pairs: list[tuple[int | None, int | None]] = []
+    for _, m, c in sorted(found):
+        if m not in used_m and c not in used_c:
+            used_m.add(m)
+            used_c.add(c)
+            pairs.append((m, c))
+    pairs += [(m, None) for m in range(len(marks)) if m not in used_m]
+    pairs += [(None, c) for c in range(len(controls)) if c not in used_c]
+    return pairs
+
+
+def _place(marks: list[Any], controls: list[Any], pair: tuple[int | None, int | None]) -> tuple[float, float]:
+    m, c = pair
+    box = marks[m].box if m is not None else controls[c].box if c is not None else None
+    return (box[1], box[0]) if box else (0.0, 0.0)
+
+
+def _raster_control_state(source: Any, document: Any) -> Measurement:
+    """A picture: the recognized check boxes of a page against the drawn boxes of the page, by place."""
+    reading = read(document)
+    items: list[Item] = []
+    for number in sorted(set(reading.controls) | set(reading.strings))[:MAX_PAGES]:
+        page = source.page(number)
+        if page is None:
+            continue
+        recognized = reading.controls.get(number, [])
+        if not page.words and not page.marks:
+            if recognized:
+                items.append(Item("page_not_read", number, None, (float(len(recognized)),)))
+            continue
+        pairs = _pair_marks(page.marks, recognized)
+        for m, c in sorted(pairs, key=lambda p: _place(page.marks, recognized, p)):
+            if m is not None and c is not None:
+                mark, control = page.marks[m], recognized[c]
+                state = (
+                    "selected"
+                    if mark.ink >= INK_SELECTED
+                    else "unselected"
+                    if mark.ink <= INK_UNSELECTED
+                    else None
+                )
+                if state is None:
+                    items.append(Item("mark_unreadable", number, mark.box))
+                elif control.state in UNRESOLVED:
+                    items.append(Item("control_without_result", number, mark.box))
+                elif control.state != state:
+                    items.append(Item("control_state_differs", number, mark.box))
+            elif m is not None:
+                items.append(Item("control_not_recognized", number, page.marks[m].box))
+            elif c is not None:
+                items.append(Item("control_without_mark", number, recognized[c].box))
+    return finish("control_state", VERSION, items)
+
+
 def control_state(source: Source, document: Any) -> Measurement:
     check = "control_state"
+    if getattr(source, "kind", "pdf") == "raster":
+        return _raster_control_state(source, document)
     reading = read(document)
     items: list[Item] = []
     pages = sorted(set(reading.controls) | set(reading.strings))[:MAX_PAGES]
@@ -377,7 +459,7 @@ def label_value(source: Source, document: Any) -> Measurement:
         if label:
             continue
         box = None
-        if page is not None and page.has_text_layer:
+        if page is not None and page.has_words:
             digits = "".join(re.findall(r"\d+", pair.value))
             box = (find_number(page, digits) if digits else None) or find_line(page, pair.value)
         items.append(
@@ -401,7 +483,7 @@ def label_value(source: Source, document: Any) -> Measurement:
             texts = [c.text.strip() for c in grid.cells if c.row == row and c.text.strip()]
             if any(NUMERIC.match(t) for t in texts) and not any(re.search(r"[^\W\d_]", t) for t in texts):
                 box = None
-                if page is not None and page.has_text_layer:
+                if page is not None and page.has_words:
                     digits = "".join(re.findall(r"\d+", next(t for t in texts if NUMERIC.match(t))))
                     box = find_number(page, digits)
                 items.append(Item("row_value_without_label", grid.page, box, (float(row),)))
