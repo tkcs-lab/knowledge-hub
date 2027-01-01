@@ -20,6 +20,7 @@ pytestmark = pytest.mark.unit
 
 PDF = "application/pdf"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PNG = "image/png"
 DOC = f"doc:{uuid.UUID(int=1)}"
 
 
@@ -249,6 +250,45 @@ def test_effective_prints_the_fingerprints_and_the_problems(tmp_path, stub, caps
     ]
     code, out = run(capsys, "effective", "native-quality", "--type", DOCX, "--config", config)
     assert code == 1 and out.strip() == "profile native-quality.recognition: unsupported_content_type: no"
+
+
+@pytest.mark.parametrize(
+    ("content_type", "pipeline", "applicable", "not_applicable"),
+    [
+        (PDF, "standard", ["table_alignment", "text_agreement"], {"cross_recognition": "no_second_reading"}),
+        (PDF, "vlm", ["table_alignment", "cross_recognition"], {}),
+        (DOCX, "simple", ["table_text_coverage", "text_agreement"],
+         {"table_alignment": "grid_from_source", "cross_recognition": "no_second_reading"}),
+        (PNG, "standard", ["table_alignment", "text_agreement"], {"cross_recognition": "no_second_reading"}),
+        (PNG, "vlm", ["table_alignment", "cross_recognition"], {}),
+    ],
+)
+def test_effective_prints_the_checks_of_the_quality_version(
+    tmp_path, stub, capsys, monkeypatch, content_type, pipeline, applicable, not_applicable
+):
+    """The two lists of 3.18 for the profile's content type and pipeline, in --json and as text."""
+    config = write(tmp_path)
+    resolve = stub.resolve
+
+    async def with_pipeline(request):
+        answer = await resolve(request)
+        return answer.model_copy(update={"effective": {**answer.effective, "pipeline": pipeline}})
+
+    monkeypatch.setattr(stub, "resolve", with_pipeline)
+    argv = ("effective", "native-quality", "--type", content_type, "--config", config)
+    code, out = run(capsys, *argv, "--json")
+    assert code == 0
+    checks = json.loads(out)["checks"]
+    assert (checks["quality_version"], checks["pipeline"]) == (2, pipeline)
+    assert checks["not_applicable"] == not_applicable
+    assert set(applicable) <= set(checks["applicable"])
+    assert not set(checks["applicable"]) & set(checks["not_applicable"])
+    assert len(checks["applicable"]) + len(not_applicable) == 15
+    code, out = run(capsys, *argv)
+    assert code == 0 and f"checks of quality version 2 ({pipeline}):" in out
+    assert "  applicable: " + ", ".join(checks["applicable"]) in out
+    shown = ", ".join(f"{c} ({r})" for c, r in not_applicable.items()) or "none"
+    assert f"  not applicable: {shown}" in out
 
 
 def test_catalog_summarises_and_json_has_the_document(tmp_path, stub, capsys):

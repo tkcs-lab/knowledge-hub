@@ -9,8 +9,11 @@ Routes: ``info``, ``ready``, ``catalog``, ``resolve``, ``recognize``, ``derive``
 cancel route. ``configuration_hash`` is what ``/v2/ready`` reports. ``v2=False`` is a converter without v2:
 every v2 route answers 404.
 
-The evidence route answers with the hashes of the Markdown and chunk file it received (``wrong_hash``: another
-Markdown hash) and with the source facts of ``facts`` (3.17; default: both facts of version 1 ``confirmed``).
+The evidence route measures every check of ``assessment.APPLICABLE`` for the content type and the pipeline of
+the reading it is given (PDF, and the pipeline the content type has when it names none), each ``pass``
+(``partial``: the first one fails with a wrong cell). It answers with the hashes of the Markdown and chunk
+file it received (``wrong_hash``: another Markdown hash) and with the source facts of ``facts`` (3.17;
+default: both facts of version 1 ``confirmed``).
 A subclass that answers evidence itself gets the same facts added when its answer names none.
 """
 
@@ -29,6 +32,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from knowledge_hub.processing import assessment as verdicts
 from knowledge_hub.processing import fingerprints
 from knowledge_hub.processing.frames import FrameLimits, Part, decode, encode, gunzip
 from knowledge_hub.processing.stage_client import StageClient, StageLimits
@@ -264,16 +268,20 @@ class FakeStages:
         return self._reply({**manifest, "facts": self.facts}, [Part(k, v) for k, v in parts.items()])
 
     async def _evidence(self, request: Request, outcome: str) -> Response:
-        _, parts = await self._framed(
+        manifest, parts = await self._framed(
             request, "evidence", {"original", "markdown", "chunks", "native0", "native1"}
         )
-        status = "fail" if outcome == "partial" else "pass"
-        items = [{"reason": "cell_mismatch", "page": 2, "box": [1.0, 2.0, 3.0, 4.0], "numbers": [0.5]}]
-        found = items if status == "fail" else []
-        measurement = {"check": "tables", "version": 1, "status": status, "items": found}
+        content_type = manifest.get("content_type") or "application/pdf"
+        pipeline = (manifest.get("reading") or {}).get("pipeline")
+        pipeline = verdicts.pipeline_of(content_type, {"pipeline": pipeline})
+        checks = verdicts.applicable_checks(content_type, pipeline)
+        measurements = [{"check": c, "version": 1, "status": "pass", "items": []} for c in checks]
+        if outcome == "partial":  # the first check found a wrong cell
+            item = {"reason": "cell_mismatch", "page": 2, "box": [1.0, 2.0, 3.0, 4.0], "numbers": [0.5]}
+            measurements[0] = {**measurements[0], "status": "fail", "items": [item]}
         markdown_sha = "0" * 64 if outcome == "wrong_hash" else _sha(parts["markdown"])
         chunks_sha = _sha(gunzip(parts["chunks"], _BIG))
-        body = {"measurements": [measurement], "markdown_sha256": markdown_sha, "chunks_sha256": chunks_sha,
+        body = {"measurements": measurements, "markdown_sha256": markdown_sha, "chunks_sha256": chunks_sha,
                 "facts": self.facts}
         return self._reply(body, [])
 
