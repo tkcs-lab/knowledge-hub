@@ -55,8 +55,12 @@ dcompose() {
 }
 kh() { dcompose exec -T knowledge-hub kh "$@" </dev/null; }
 sql() { dcompose exec -T postgres psql -X -At -v ON_ERROR_STOP=1 -U postgres -d kh -c "$1" </dev/null; }
-pages() { # page requests that reached a model server or the router so far
-  cat "$STATE/model/pages.log" "$STATE/open/pages.log" "$STATE/router/router.log" 2>/dev/null | wc -l
+pages() { # page requests that reached a model server or the router so far (a log exists after its first)
+  local n=0 f
+  for f in "$STATE/model/pages.log" "$STATE/open/pages.log" "$STATE/router/router.log"; do
+    if [ -f "$f" ]; then n=$((n + $(wc -l <"$f"))); fi
+  done
+  echo "$n"
 }
 mode() { printf '%s\n' "$1" >"$STATE/model/mode"; }
 step() { echo "== $*"; }
@@ -215,7 +219,7 @@ check_passes() { # check_passes <route> <expected line>: khctl enhancement check
   local out
   out="$(khctl enhancement check --by "$BY" 2>&1)" || { echo "$out"; fail "khctl enhancement check failed on $1"; }
   echo "$out"
-  printf '%s\n' "$out" | grep -qx "$2" || fail "the probe did not pass on $1"
+  grep -qx "$2" <<<"$out" || fail "the probe did not pass on $1"
   [ "$(probe_state)" = ready ] || fail "the route is not ready after the check on $1"
 }
 step "khctl enhancement check on the direct route"
@@ -229,9 +233,11 @@ step "the synthetic PDF and the PNG of the stage self-test"
 cp "$ROOT/src/kh_convert/selftest.pdf" "$WORK/synthetic.pdf"
 docker run --rm --network none --entrypoint python "$CONVERTER_IMAGE" -c \
   'import sys; from kh_convert.selftest_stages import make_png; sys.stdout.buffer.write(make_png())' >"$WORK/synthetic.png"
-HUB="$(dcompose ps -q knowledge-hub)"
-sudo docker cp "$WORK/synthetic.pdf" "$HUB:/tmp/synthetic.pdf"
-sudo docker cp "$WORK/synthetic.png" "$HUB:/tmp/synthetic.png"
+into_hub() { # into_hub <file> <path in the hub container>: through stdin (/tmp there is a tmpfs, the rest read-only)
+  dcompose exec -T knowledge-hub python -c 'import sys; open(sys.argv[1], "wb").write(sys.stdin.buffer.read())' "$2" <"$1"
+}
+into_hub "$WORK/synthetic.pdf" /tmp/synthetic.pdf
+into_hub "$WORK/synthetic.png" /tmp/synthetic.png
 kh key create --group all --tools upload,sync_document --name ci-enhance --policy ci-enhance --out /tmp/ci-enhance.key >/dev/null
 ingest() { # ingest <file in the hub container> <content type> <title>: prints the document id
   dcompose exec -T knowledge-hub python - "$@" <<'PY'
@@ -350,13 +356,13 @@ for same in False True; do
   before="$(pages)"
   deployment "e.update(endpoint='http://$MODEL_HOST:8000/v1/chat/completions', confidential_endpoints=['http://$MODEL_HOST:8000/v1/chat/completions'], same_host=$same); del e['ca_file']"
   if out="$(khctl config check 2>&1)"; then fail "khctl config check took http to another machine"; fi
-  printf '%s\n' "$out" | grep -q "converter.enhancement.endpoint is refused (plaintext_route)" ||
+  grep -q "converter.enhancement.endpoint is refused (plaintext_route)" <<<"$out" ||
     { echo "$out"; fail "http to another machine was not refused with plaintext_route"; }
   # the gate itself refuses the address before it reads any file
   if out="$(docker run --rm --network none -e KHD_ENDPOINT="http://$MODEL_HOST:8000/v1/chat/completions" \
     -e KHD_SAME_HOST="$(printf '%s' "$same" | tr '[:upper:]' '[:lower:]')" --entrypoint python "$HUB_IMAGE" \
     -m knowledge_hub.docvlm_gate 2>&1)"; then fail "the gate started with http to another machine"; fi
-  printf '%s\n' "$out" | grep -q "plaintext_route" || { echo "$out"; fail "the gate did not refuse with plaintext_route"; }
+  grep -q "plaintext_route" <<<"$out" || { echo "$out"; fail "the gate did not refuse with plaintext_route"; }
   refused "http_to_other_machine_same_host_$(printf '%s' "$same" | tr '[:upper:]' '[:lower:]')" plaintext_route "$before"
 done
 
@@ -367,7 +373,7 @@ khctl setup
 before="$(pages)"
 if out="$(khctl enhancement check --by "$BY" 2>&1)"; then echo "$out"; fail "the probe passed with a wrong authority"; fi
 echo "$out"
-printf '%s\n' "$out" | grep -q "probe failed (gate_not_ready)" || fail "a wrong authority did not fail the probe"
+grep -q "probe failed (gate_not_ready)" <<<"$out" || fail "a wrong authority did not fail the probe"
 [ "$(gate_reason)" = tls ] || fail "the gate did not report tls for a wrong authority: $(gate_reason)"
 [ "$(probe_state)" = "probe needed" ] || fail "a failed probe left the route open"
 refused wrong_authority tls "$before"
@@ -378,7 +384,7 @@ deployment "$DIRECT"
 before="$(pages)"
 sudo rm -f "$H/secrets/kh_docvlm_api_key"
 if out="$(khctl setup 2>&1)"; then fail "khctl setup ran without the key"; fi
-printf '%s\n' "$out" | grep -q "secrets/kh_docvlm_api_key is missing or empty" || { echo "$out"; fail "a missing key was not refused"; }
+grep -q "secrets/kh_docvlm_api_key is missing or empty" <<<"$out" || { echo "$out"; fail "a missing key was not refused"; }
 refused missing_key key_missing "$before"
 api_key model.key
 
@@ -398,7 +404,7 @@ deployment "$ROUTED"
 khctl setup
 before="$(pages)"
 check_passes "the router route" "enhancement: probe passed (ok, second hop ok)"
-[ "$(wc -l <"$STATE/router/router.log")" -ge 1 ] || fail "the probe did not pass the router"
+[ -s "$STATE/router/router.log" ] || fail "the probe did not pass the router"
 record '{"route": "router", "check": "passed", "second_hop": "ok"}'
 
 step "the enhancement of the PNG on the router route"
@@ -429,7 +435,7 @@ khctl setup
 before="$(pages)"
 if out="$(khctl enhancement check --by "$BY" 2>&1)"; then echo "$out"; fail "the probe passed behind an unprotected model server"; fi
 echo "$out"
-printf '%s\n' "$out" | grep -q "second hop key_not_required" || fail "the second hop was not refused with key_not_required"
+grep -q "second hop key_not_required" <<<"$out" || fail "the second hop was not refused with key_not_required"
 [ "$(gate_reason)" = upstream_key_not_required ] || fail "the gate was ready behind an unprotected model server: $(gate_reason)"
 refused model_server_without_key_check key_not_required "$before"
 
@@ -444,10 +450,10 @@ SELECT json_build_object(
                 WHERE q.quality_version = 2 AND q.content_type = t.ct AND q.pipeline = 'vlm'),
   'assessment', (SELECT json_build_object('quality_version', a.quality_version, 'applicable', a.applicable,
                           'outcome', a.outcome, 'compared', a.compared_result_id IS NOT NULL,
-                          'checks', (SELECT json_agg(json_build_object('check', c ->> 'check',
-                                                                       'outcome', c ->> 'outcome',
-                                                                       'reason', c ->> 'reason'))
-                                       FROM jsonb_array_elements(a.checks) c))
+                          'checks', (SELECT json_agg(json_build_object('check', c.v ->> 'check',
+                                                                       'outcome', c.v ->> 'outcome',
+                                                                       'reason', c.v ->> 'reason'))
+                                       FROM jsonb_array_elements(a.checks) c(v)))
                    FROM kh.assessments a WHERE a.rendition_id = rn.id AND a.quality_version = 2
                   ORDER BY a.created_at DESC LIMIT 1),
   'facts', (SELECT json_agg(json_build_object('fact', f.fact, 'version', f.version, 'current', fv.version,
