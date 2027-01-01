@@ -2,9 +2,11 @@
 
 The review REST API (``web/reviews.py``) stands on this module. Every database call goes through the
 ``kh_review`` pool as the person (``review_tx``); the
-definers (``kh.pending_for_reviewer``, ``kh.revision_view``, ``kh.publish_revision``, ``kh.decide_revision``)
-decide, this module only shapes their answers. Failures are raised as ``ReviewError`` subclasses; a
-database or pool failure that is none of those propagates to the REST API's error handling.
+definers (``kh.pending_for_reviewer``, ``kh.revision_view``, ``kh.publish_revision``, ``kh.decide_revision``,
+and for a text of a converted original ``kh.promote_candidate``, ``kh.reject_candidate`` and
+``kh.rollback_rendition``) decide, this module only shapes their answers. Failures are raised as
+``ReviewError`` subclasses; a database or pool failure that is none of those propagates to the REST
+API's error handling.
 
 Text that is shown is never trusted: ``mark`` replaces control and format characters (bidirectional
 controls, zero-width characters and the like) by a visible ``⟨U+XXXX⟩`` mark; ``proposal`` returns its diff
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import difflib
 import unicodedata
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -34,6 +37,13 @@ DECISION_STATES = {
     "accept_degraded": "published",
     "reject": "rejected",
     "changes": "changes_requested",
+}
+
+# a decision on one text of a converted original (plan 163, 3.9) -> the state its answer leads to
+CANDIDATE_DECISIONS = {
+    "promote_candidate": "promoted",
+    "reject_candidate": "rejected",
+    "rollback": "rolled_back",
 }
 
 _READABLE = ("passed", "degraded")
@@ -183,6 +193,35 @@ class Decision:
     rendition: str = ""
     authority: str = ""
     note: str = ""
+
+
+@dataclass(frozen=True)
+class CandidateDecision:
+    """A decision on one text of a revision's original, with the ids the person saw (plan 163, 3.9).
+
+    ``rendition`` is the text; ``build`` and ``assessment`` (empty: the text has none) are those the page
+    showed for it, and ``digest`` is the revision's. ``accept`` is the explicit accept decision for a
+    degraded text; ``authority`` applies when a promotion publishes a pending revision; ``note`` is the
+    reason of a rejection or a rollback.
+    """
+
+    decision: str
+    digest: str
+    rendition: str
+    build: str = ""
+    assessment: str = ""
+    authority: str = ""
+    accept: bool = False
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class CandidateOutcome:
+    state: str
+    revision: str
+    document: str
+    rendition: str
+    published: bool
 
 
 @dataclass(frozen=True)
@@ -434,6 +473,102 @@ async def _request_index(ctx: ReviewContext, who: Reviewer, rev: str, rendition:
         await conn.execute("SELECT kh.request_index_build(%s::uuid, %s::uuid)", (rev, rendition))
 
 
+def _uuid(value: str, *, required: bool) -> str | None:
+    """``value`` as a canonical uuid string; None when empty and not required. InvalidDecision otherwise."""
+    if not value:
+        if required:
+            raise InvalidDecision("missing id")
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError as exc:
+        raise InvalidDecision("malformed id") from exc
+
+
+def candidate_statement(rev: str, decision: CandidateDecision) -> tuple[str, tuple[Any, ...]]:
+    """The definer call of a candidate decision, with the ids the person saw. Raises ``InvalidDecision`` for
+    an unknown decision, a missing or malformed id, or the accept decision on anything but a promotion."""
+    choice = decision.decision
+    if choice not in CANDIDATE_DECISIONS:
+        raise InvalidDecision(choice)
+    if decision.accept and choice != "promote_candidate":
+        raise InvalidDecision(choice)
+    revision = _uuid(rev, required=True)
+    rendition = _uuid(decision.rendition, required=True)
+    if choice == "reject_candidate":
+        return (
+            "SELECT kh.reject_candidate(%s::uuid, %s::uuid, %s, %s)",
+            (rendition, revision, decision.digest, decision.note),
+        )
+    build = _uuid(decision.build, required=True)
+    assessment = _uuid(decision.assessment, required=False)
+    if choice == "rollback":
+        return (
+            "SELECT kh.rollback_rendition(%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s)",
+            (rendition, build, assessment, revision, decision.digest, decision.note),
+        )
+    return (
+        "SELECT kh.promote_candidate(%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s, %s)",
+        (rendition, build, assessment, revision, decision.digest, decision.authority.strip(),
+         decision.accept),
+    )
+
+
+def _refusal(exc: psycopg.Error, rev: str) -> ReviewError | None:
+    """The ``ReviewError`` of a definer's refusal, or None for any other database failure."""
+    state = exc.sqlstate
+    if state == "P0K12":
+        return ProposalChanged(rev)
+    if state == "P0K13":
+        return NotFound(rev)
+    if state == "P0K15":
+        return ExtractionUnusable(rev)
+    if state == "P0K10":
+        return AuthorityNotPermitted(rev)
+    return None
+
+
+async def decide_candidate(
+    ctx: ReviewContext, email: str, rev: str, decision: CandidateDecision
+) -> CandidateOutcome:
+    """Promote, reject or roll back to one text of the revision's original, as the person.
+
+    ``rev`` is the revision the page showed (the published one, or for a promotion also the newest pending
+    one). Raises ``NotFound``, ``InvalidDecision``, ``ProposalChanged``, ``AuthorityNotPermitted``,
+    ``ExtractionUnusable`` or ``IndexNotReady`` (the definer queued the build); other database failures
+    propagate."""
+    sql, params = candidate_statement(rev, decision)
+    who = _reviewer(ctx, email)
+    if not who.groups:
+        raise NotFound(rev)
+    try:
+        async with review_tx(ctx, who) as conn:
+            view = await _view(conn, rev)
+            if not _decidable(ctx, who, view):
+                raise NotFound(rev)
+            if not is_processed(view):
+                raise InvalidDecision(decision.decision)
+            # activation copies the whole index of the text; plan 163, 3.7 bounds it
+            await conn.execute("SET LOCAL statement_timeout = '30s'")
+            cur = await conn.execute(sql, params)
+            row = await cur.fetchone()
+            result = row[0] if row and isinstance(row[0], dict) else {}
+    except psycopg.Error as exc:
+        refused = _refusal(exc, rev)
+        if refused is not None:
+            raise refused from exc
+        raise
+    if result.get("action") == "awaiting_index":
+        raise IndexNotReady(rev)
+    return CandidateOutcome(
+        state=CANDIDATE_DECISIONS[decision.decision],
+        revision=str(result.get("revision") or rev),
+        document=str(result.get("document_id") or view.get("document_id") or ""),
+        rendition=str(result.get("rendition") or decision.rendition),
+        published=bool(result.get("published")),
+    )
+
+
 async def decide(ctx: ReviewContext, email: str, rev: str, decision: Decision) -> DecisionOutcome:
     """Apply a decision as the person. Raises ``NotFound``, ``InvalidDecision``, ``ProposalChanged``,
     ``AuthorityNotPermitted``, ``ExtractionUnusable`` or ``IndexNotReady`` (after asking for the build);
@@ -476,16 +611,10 @@ async def decide(ctx: ReviewContext, email: str, rev: str, decision: Decision) -
                 )
                 result = {}
     except psycopg.Error as exc:
-        state = exc.sqlstate
-        if state == "P0K12":
-            raise ProposalChanged(rev) from exc
-        if state == "P0K13":
-            raise NotFound(rev) from exc
-        if state == "P0K15":
-            raise ExtractionUnusable(rev) from exc
-        if state == "P0K10":
-            raise AuthorityNotPermitted(rev) from exc
-        if state == "P0K17":
+        refused = _refusal(exc, rev)
+        if refused is not None:
+            raise refused from exc
+        if exc.sqlstate == "P0K17":
             await _request_index(ctx, who, rev, decision.rendition)
             raise IndexNotReady(rev) from exc
         raise
