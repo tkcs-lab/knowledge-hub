@@ -279,7 +279,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p33b-panel-operations
 
-- pending
+- retry: First stop: no command saved a profile; the orchestrator allowed kh profile set on the present write path. Second, send-back: the command called the converter, which the panel container cannot reach; validation now runs in a queued job of kh serve.
+- worker: Backfill has preview and confirm but no digest, because the command prints none.
+- scope: admin/profile_cmd.py, admin/cli.py, cli.py, deps.py, indexer/worker.py, panel/runner.py, processing/profile_check.py, processing/profile_text.py, their tests, the previewableOps mock, CHANGELOG.md.
 
 ## p34-panel-pages
 
