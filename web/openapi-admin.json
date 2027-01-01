@@ -523,6 +523,221 @@
         "title": "AuthorityRow",
         "type": "object"
       },
+      "CandidatePage": {
+        "additionalProperties": false,
+        "description": "``GET /api/candidates``.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "title": "CandidatePage",
+        "type": "object"
+      },
+      "CandidateParams": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "base64url of '<at ISO>|<id>'",
+            "title": "Before"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "title": "CandidateParams",
+        "type": "object"
+      },
+      "CandidateRow": {
+        "additionalProperties": false,
+        "description": "A second text of the same original beside the active one, with numbers only.",
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assessment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment"
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/CandidateSide"
+          },
+          "checks": {
+            "title": "Checks",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "index_ready": {
+            "title": "Index Ready",
+            "type": "boolean"
+          },
+          "open_findings": {
+            "title": "Open Findings",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "document",
+          "title",
+          "group",
+          "candidate",
+          "active",
+          "index_ready",
+          "assessment",
+          "open_findings",
+          "checks",
+          "created_at"
+        ],
+        "title": "CandidateRow",
+        "type": "object"
+      },
+      "CandidateSide": {
+        "additionalProperties": false,
+        "properties": {
+          "build": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
+          "build_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build State"
+          },
+          "chunks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks"
+          },
+          "origin": {
+            "enum": [
+              "native",
+              "enhanced"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "rendition": {
+            "title": "Rendition",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "passed",
+              "degraded",
+              "failed",
+              "superseded"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rendition",
+          "origin",
+          "state",
+          "build",
+          "build_state",
+          "chunks"
+        ],
+        "title": "CandidateSide",
+        "type": "object"
+      },
       "DatasetAdminList": {
         "additionalProperties": false,
         "description": "``GET /api/datasets``.",
@@ -785,6 +1000,58 @@
           "approvers"
         ],
         "title": "DirectoryRef",
+        "type": "object"
+      },
+      "DocumentStages": {
+        "additionalProperties": false,
+        "description": "``GET /api/documents/{id}/stages``.",
+        "properties": {
+          "active_rendition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Rendition"
+          },
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "renditions": {
+            "items": {
+              "$ref": "#/components/schemas/StageRendition"
+            },
+            "title": "Renditions",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "document",
+          "title",
+          "group",
+          "active_rendition",
+          "renditions"
+        ],
+        "title": "DocumentStages",
         "type": "object"
       },
       "ErrorAnswer": {
@@ -1727,6 +1994,455 @@
         "title": "PolicyRow",
         "type": "object"
       },
+      "ProfileList": {
+        "additionalProperties": false,
+        "description": "``GET /api/profiles``.",
+        "properties": {
+          "catalog": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog"
+          },
+          "catalog_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Updated At"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileRow"
+            },
+            "title": "Profiles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "profiles",
+          "catalog",
+          "catalog_updated_at"
+        ],
+        "title": "ProfileList",
+        "type": "object"
+      },
+      "ProfileRow": {
+        "additionalProperties": false,
+        "description": "One profile and content type of ``kh.profile_state``.",
+        "properties": {
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "converter": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "enhancement"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Converter"
+          },
+          "derived_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derived Fingerprint"
+          },
+          "effective": {
+            "additionalProperties": true,
+            "title": "Effective",
+            "type": "object"
+          },
+          "problems": {
+            "items": {},
+            "title": "Problems",
+            "type": "array"
+          },
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "recognition_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recognition Fingerprint"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "profile",
+          "content_type",
+          "converter",
+          "problems",
+          "effective",
+          "recognition_fingerprint",
+          "derived_fingerprint",
+          "updated_at"
+        ],
+        "title": "ProfileRow",
+        "type": "object"
+      },
+      "QueueAnswer": {
+        "additionalProperties": false,
+        "description": "``GET /api/enhancement/queue``: the control, then rows newest first.",
+        "properties": {
+          "control": {
+            "$ref": "#/components/schemas/QueueControl"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QueueRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "control",
+          "items",
+          "next"
+        ],
+        "title": "QueueAnswer",
+        "type": "object"
+      },
+      "QueueControl": {
+        "additionalProperties": false,
+        "description": "The four statements of 3.8, each apart, and the fixed sentence about the model server.",
+        "properties": {
+          "admission": {
+            "enum": [
+              "on",
+              "off"
+            ],
+            "title": "Admission",
+            "type": "string"
+          },
+          "converter_child": {
+            "title": "Converter Child",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "drained": {
+            "title": "Drained",
+            "type": "boolean"
+          },
+          "draining": {
+            "title": "Draining",
+            "type": "boolean"
+          },
+          "not_queued": {
+            "title": "Not Queued",
+            "type": "integer"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "oldest_wait_seconds": {
+            "title": "Oldest Wait Seconds",
+            "type": "integer"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "sentence": {
+            "title": "Sentence",
+            "type": "string"
+          },
+          "upstream_acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Acknowledged At"
+          },
+          "upstream_acknowledged_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Acknowledged By"
+          },
+          "upstream_last": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upstream Last"
+          },
+          "upstream_unconfirmed": {
+            "title": "Upstream Unconfirmed",
+            "type": "integer"
+          },
+          "waiting": {
+            "title": "Waiting",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "admission",
+          "paused",
+          "draining",
+          "drained",
+          "converter_child",
+          "upstream_unconfirmed",
+          "upstream_last",
+          "upstream_acknowledged_at",
+          "upstream_acknowledged_by",
+          "note",
+          "waiting",
+          "running",
+          "oldest_wait_seconds",
+          "not_queued",
+          "counts",
+          "sentence"
+        ],
+        "title": "QueueControl",
+        "type": "object"
+      },
+      "QueueParams": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "base64url of '<at ISO>|<id>'",
+            "title": "Before"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State"
+          }
+        },
+        "title": "QueueParams",
+        "type": "object"
+      },
+      "QueueRow": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "converter_child": {
+            "anyOf": [
+              {
+                "enum": [
+                  "terminated",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Converter Child"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "not_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Before"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "not_queued",
+              "queued",
+              "running",
+              "waiting_runtime",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "upstream": {
+            "enum": [
+              "not_contacted",
+              "completed",
+              "unconfirmed"
+            ],
+            "title": "Upstream",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "document",
+          "title",
+          "group",
+          "state",
+          "attempts",
+          "not_before",
+          "reason",
+          "requested_by",
+          "upstream",
+          "converter_child",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "QueueRow",
+        "type": "object"
+      },
       "RenditionListParams": {
         "additionalProperties": false,
         "properties": {
@@ -1933,6 +2649,383 @@
           "accepted_by"
         ],
         "title": "RenditionRow",
+        "type": "object"
+      },
+      "StageAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "applicable": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applicable",
+            "type": "array"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/StageCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "open_findings": {
+            "title": "Open Findings",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "clear",
+              "uncertain",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "quality_version": {
+            "title": "Quality Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "quality_version",
+          "outcome",
+          "applicable",
+          "checks",
+          "open_findings",
+          "created_at"
+        ],
+        "title": "StageAssessment",
+        "type": "object"
+      },
+      "StageBuild": {
+        "additionalProperties": false,
+        "properties": {
+          "activated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activated At"
+          },
+          "chunks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "embedded": {
+            "title": "Embedded",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "building",
+              "ready",
+              "active",
+              "retired",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "embedded",
+          "chunks",
+          "created_at",
+          "activated_at"
+        ],
+        "title": "StageBuild",
+        "type": "object"
+      },
+      "StageCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check"
+          },
+          "locators": {
+            "title": "Locators",
+            "type": "integer"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "check",
+          "outcome",
+          "reason",
+          "locators"
+        ],
+        "title": "StageCheck",
+        "type": "object"
+      },
+      "StageRecognition": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "native",
+              "enhanced",
+              "legacy"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "pages": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Pages",
+            "type": "object"
+          },
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "succeeded",
+              "partial",
+              "failed",
+              "abandoned"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "profile",
+          "fingerprint",
+          "attempt",
+          "state",
+          "pages",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "StageRecognition",
+        "type": "object"
+      },
+      "StageRendition": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "builds": {
+            "items": {
+              "$ref": "#/components/schemas/StageBuild"
+            },
+            "title": "Builds",
+            "type": "array"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "derived_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derived Fingerprint"
+          },
+          "first_active_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Active At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "native",
+              "enhanced"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "recognition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageRecognition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "passed",
+              "degraded",
+              "failed",
+              "superseded"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "origin",
+          "state",
+          "active",
+          "reasons",
+          "derived_fingerprint",
+          "first_active_at",
+          "created_at",
+          "recognition",
+          "assessment",
+          "builds"
+        ],
+        "title": "StageRendition",
         "type": "object"
       },
       "UiConfigAnswer": {
@@ -2312,6 +3405,66 @@
         "summary": "Authority levels"
       }
     },
+    "/api/candidates": {
+      "get": {
+        "operationId": "get_api_candidates",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "base64url of '<at ISO>|<id>'",
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidatePage"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Candidates with numbers"
+      }
+    },
     "/api/datasets": {
       "get": {
         "operationId": "get_api_datasets",
@@ -2465,6 +3618,122 @@
           }
         },
         "summary": "Documents with state"
+      }
+    },
+    "/api/documents/{id}/stages": {
+      "get": {
+        "operationId": "get_api_documents_by_id_stages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentStages"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Stages of one document"
+      }
+    },
+    "/api/enhancement/queue": {
+      "get": {
+        "operationId": "get_api_enhancement_queue",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "base64url of '<at ISO>|<id>'",
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueAnswer"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Enhancement queue and rows"
       }
     },
     "/api/groups": {
@@ -2746,6 +4015,35 @@
           }
         },
         "summary": "Stored policies"
+      }
+    },
+    "/api/profiles": {
+      "get": {
+        "operationId": "get_api_profiles",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorAnswer"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Profiles, problems and the catalogue"
       }
     },
     "/api/renditions": {

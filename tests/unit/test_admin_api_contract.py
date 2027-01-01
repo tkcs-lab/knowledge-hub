@@ -90,3 +90,21 @@ def test_document_page_and_op_models_of_plan_157():
     fields = set(a.AdminDocumentRow.model_fields)
     assert {"title", "source_ref", "source_url", "local_only", "purged_at"} <= fields
     assert not {"body", "excerpt", "text"} & set(a.AdminDocumentRow.model_fields)
+
+
+def test_stage_queue_and_candidate_models_hold_no_text():
+    for route in [r for r in ROUTES_ADMIN if r.path in (
+        "/api/profiles", "/api/documents/{id}/stages", "/api/enhancement/queue", "/api/candidates")]:
+        assert route.method == "GET" and route.body_model is None
+        schema = json.dumps(route.answer_model.model_json_schema())
+        for word in ("body", "excerpt", "markdown", "chunk_text", "\"text\"", "diagnostics", "artifacts"):
+            assert word not in schema, (route.path, word)
+    assert {"paused", "draining", "drained", "admission", "converter_child", "upstream_unconfirmed",
+            "sentence"} <= set(a.QueueControl.model_fields)
+
+
+def test_new_routes_are_in_the_contract():
+    seen = {(r.method, r.path) for r in ROUTES_ADMIN}
+    for needed in [("GET", "/api/profiles"), ("GET", "/api/documents/{id}/stages"),
+                   ("GET", "/api/enhancement/queue"), ("GET", "/api/candidates")]:
+        assert needed in seen

@@ -395,3 +395,178 @@ class UsageAnswer(Answer):
 
     days: list[UsageDay]
     top_documents: list[UsageTop]
+
+
+# --- profiles, stages, queue and candidates (plan 163, 3.3, 3.6, 3.8, 3.9) ------------------------------
+# None of these answers holds document text: ids, states, codes and numbers, and titles masked for a
+# local-only group.
+
+
+class ProfileRow(Answer):
+    """One profile and content type of ``kh.profile_state``."""
+
+    profile: str
+    content_type: str
+    converter: Literal["native", "enhancement"] | None
+    problems: list[Any]  # kh.profile_state.problems: codes the validation wrote
+    effective: dict[str, Any]  # the redacted effective configuration (no secret, no document)
+    recognition_fingerprint: str | None  # null: not resolved (no converter, or problems)
+    derived_fingerprint: str | None
+    updated_at: str | None
+
+
+class ProfileList(Answer):
+    """``GET /api/profiles``."""
+
+    profiles: list[ProfileRow]
+    catalog: Any | None  # the catalogue row of kh.profile_state (a JSON value), null before the first write
+    catalog_updated_at: str | None
+
+
+class StageRecognition(Answer):
+    id: str
+    kind: Literal["native", "enhanced", "legacy"]
+    profile: str
+    fingerprint: str
+    attempt: int
+    state: Literal["running", "succeeded", "partial", "failed", "abandoned"]
+    pages: dict[str, int]  # number of pages per outcome, never a page's content
+    created_at: str | None
+    finished_at: str | None
+
+
+class StageCheck(Answer):
+    check: str | None
+    outcome: str | None
+    reason: str | None  # a code
+    locators: int  # number of places the check named
+
+
+class StageAssessment(Answer):
+    id: str
+    quality_version: int
+    outcome: Literal["clear", "uncertain", "failed"]
+    applicable: list[str]
+    checks: list[StageCheck]
+    open_findings: int  # checks that did not pass
+    created_at: str | None
+
+
+class StageBuild(Answer):
+    id: str
+    state: Literal["building", "ready", "active", "retired", "failed"]
+    embedded: bool
+    chunks: int | None
+    created_at: str | None
+    activated_at: str | None
+
+
+class StageRendition(Answer):
+    id: str
+    origin: Literal["native", "enhanced"]
+    state: RenditionState
+    active: bool
+    reasons: list[str]
+    derived_fingerprint: str | None
+    first_active_at: str | None
+    created_at: str | None
+    recognition: StageRecognition | None
+    assessment: StageAssessment | None  # the one that counts: newest row of the newest quality version
+    builds: list[StageBuild]
+
+
+class DocumentStages(Answer):
+    """``GET /api/documents/{id}/stages``."""
+
+    document: str
+    title: str | None  # masked for a local-only group
+    group: str
+    active_rendition: str | None
+    renditions: list[StageRendition]
+
+
+class QueueControl(Answer):
+    """The four statements of 3.8, each apart, and the fixed sentence about the model server."""
+
+    admission: Literal["on", "off"]
+    paused: bool
+    draining: bool
+    drained: bool
+    converter_child: str  # terminated, unknown or none
+    upstream_unconfirmed: int  # runs whose upstream request is unconfirmed and not yet noted
+    upstream_last: str | None
+    upstream_acknowledged_at: str | None
+    upstream_acknowledged_by: str | None
+    note: str  # the administrator's note on the queue
+    waiting: int
+    running: int
+    oldest_wait_seconds: int
+    not_queued: int
+    counts: dict[str, int]
+    sentence: str
+
+
+class QueueRow(Answer):
+    id: str
+    document: str
+    title: str | None  # masked for a local-only group
+    group: str
+    state: Literal["not_queued", "queued", "running", "waiting_runtime", "succeeded", "failed", "cancelled"]
+    attempts: int
+    not_before: str | None
+    reason: str | None  # a code
+    requested_by: str
+    upstream: Literal["not_contacted", "completed", "unconfirmed"]
+    converter_child: Literal["terminated", "unknown"] | None
+    created_at: str | None
+    updated_at: str | None
+
+
+class QueueAnswer(Answer):
+    """``GET /api/enhancement/queue``: the control, then rows newest first."""
+
+    control: QueueControl
+    items: list[QueueRow]
+    next: str | None
+
+
+class QueueParams(Request):
+    state: str | None = None
+    before: str | None = Field(None, description="base64url of '<at ISO>|<id>'")
+    limit: int = Field(50, ge=1, le=200)
+
+
+class CandidateSide(Answer):
+    rendition: str
+    origin: Literal["native", "enhanced"]
+    state: RenditionState
+    build: str | None
+    build_state: str | None
+    chunks: int | None
+
+
+class CandidateRow(Answer):
+    """A second text of the same original beside the active one, with numbers only."""
+
+    document: str
+    title: str | None  # masked for a local-only group
+    group: str
+    candidate: CandidateSide
+    active: CandidateSide | None
+    index_ready: bool
+    assessment: str | None  # clear, uncertain, failed or not_assessed
+    open_findings: int
+    checks: int
+    created_at: str | None
+
+
+class CandidateParams(Request):
+    before: str | None = Field(None, description="base64url of '<at ISO>|<id>'")
+    limit: int = Field(50, ge=1, le=200)
+
+
+class CandidatePage(Answer):
+    """``GET /api/candidates``."""
+
+    items: list[CandidateRow]
+    next: str | None
