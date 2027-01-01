@@ -169,7 +169,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p22-assessment
 
-- pending
+- worker: An assessment names the chunk file by the hash of its stored bytes (builds._check_artifact compared a content hash, so every assessed build failed); index_builds.chunks_sha256 stays the content hash, so p28a must compare accordingly. A check that raised counts as not run; recoveries are stored in recognition diagnostics; a busy or unreachable evidence stage stores no row.
+- review: Open: the evidence stage runs no base check for a non-PDF original (source_not_pdf), while kh.required_checks and 3.9 expect some for pictures and Office/HTML files; their assessment can therefore never be clear. Fails safe; for the final review and the owner.
+- scope: Edited builds.py and stage_client.py outside touches.
 
 ## p23-processing-commands
 
