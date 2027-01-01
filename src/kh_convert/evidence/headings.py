@@ -30,6 +30,7 @@ from kh_convert.evidence.text import find_line, norm, read, union, words_of
 from kh_convert.evidence.text import lines as text_lines
 
 VERSION = 1
+KINDS = ("pdf", "raster")
 TOLERANCE = 1.0
 COLUMN_GAP = 2.0  # word heights: a wider gap between two words of one line separates columns
 
@@ -59,7 +60,7 @@ def _line_words(source: Source, number: int, text: str) -> list[int]:
     """The word indexes of page ``number`` that read ``text`` as a run of words in one line, or none."""
     page = source.page(number)
     wanted = words_of(text)
-    if page is None or not page.has_text_layer or not wanted:
+    if page is None or not page.has_words or not wanted:
         return []
     for line in text_lines(page):
         tokens = [" ".join(words_of(page.words[i].text)) for i in line]
@@ -133,7 +134,7 @@ def heading_scope(source: Source, document: Any) -> Measurement:
     previous: int | None = None
     for heading in reading.headings:
         page = source.page(heading.page)
-        box = find_line(page, heading.text) if page is not None and page.has_text_layer else None
+        box = find_line(page, heading.text) if page is not None and page.has_words else None
         text = " ".join(norm(heading.text).split())
         if previous is not None and heading.level > previous + 1:
             items.append(

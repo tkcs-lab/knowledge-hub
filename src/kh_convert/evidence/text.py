@@ -28,14 +28,17 @@ import shutil
 import subprocess
 import unicodedata
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from kh_convert.evidence import Item, Measurement, finish, not_run
+from kh_convert.evidence import MAX_NUMBERS, Item, Measurement, finish, not_run
 from kh_convert.evidence.source import Box, Source, SourcePage
 
 VERSION = 1
+KINDS = ("pdf", "raster")
 MAX_AREAS = 200  # OCR calls per document
+MAX_SOURCE_PAGES = 2000  # pages of a picture that are looked at
 OCR_SCALE = 3.0
 OCR_TIMEOUT = 20
 LINE_PAD = 2.0  # points around a line that is read
@@ -56,6 +59,7 @@ class Control:
     label: str
     state: str  # selected | unselected | unanswered | conflict
     page: int
+    box: Box | None = None  # top left origin, in the page size of the reading; None when the item has none
 
 
 @dataclass
@@ -104,6 +108,17 @@ class Reading:
         return sorted(self.strings)
 
 
+def _box_of(document: Any, item: Any) -> Box | None:
+    """The box of the first provenance of ``item`` with the origin at the top left, or None."""
+    try:
+        prov = item.prov[0]
+        height = float(document.pages[prov.page_no].size.height)
+        b = prov.bbox.to_top_left_origin(height)
+        return (float(b.l), float(b.t), float(b.r), float(b.b))
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
 def read(document: Any) -> Reading:
     """The texts, headings, controls, label-value pairs and tables of a document, by page."""
     from docling_core.types.doc import DocItemLabel, KeyValueItem, SectionHeaderItem, TableItem, TextItem
@@ -147,7 +162,7 @@ def read(document: Any) -> Reading:
             plain += shown
             if GraphCellLabel.CHECKBOX in by_label:
                 out.controls.setdefault(page, []).append(
-                    Control(key or "", by_label[GraphCellLabel.CHECKBOX], page)
+                    Control(key or "", by_label[GraphCellLabel.CHECKBOX], page, _box_of(document, item))
                 )
             elif GraphCellLabel.VALUE in by_label:
                 out.pairs.append(
@@ -155,7 +170,9 @@ def read(document: Any) -> Reading:
                 )
         elif isinstance(item, TextItem):
             if item.label in states:
-                out.controls.setdefault(page, []).append(Control(item.text, states[item.label], page))
+                out.controls.setdefault(page, []).append(
+                    Control(item.text, states[item.label], page, _box_of(document, item))
+                )
             strings.append(item.text)
             plain.append(item.text)
     return out
@@ -353,8 +370,73 @@ def line_readings(source: Source, document: Any) -> Readings:
 # --- the check ---
 
 
+def _independent(reading: Any) -> bool | None:
+    """Whether ``reading`` (how the document was made) is independent of the OCR engine of the evidence;
+    None when it is not known."""
+    if not isinstance(reading, Mapping):
+        return None
+    if reading.get("pipeline") == "vlm":
+        return True
+    engine = reading.get("ocr_engine")
+    return isinstance(engine, str) and engine != "tesseract"
+
+
+def _ocr_lines(page: SourcePage) -> list[tuple[Box, list[str]]]:
+    """The OCR words of a picture page grouped into lines (word centres within half a line height): the box
+    of each line and its runs of digits."""
+    found: list[tuple[Box, list[str]]] = []
+    for line in lines(page):
+        words = [page.words[i] for i in line]
+        found.append((union([w.box for w in words]), numbers(" ".join(w.text for w in words))))
+    return found
+
+
+def _raster_text_agreement(source: Any, document: Any) -> Measurement:
+    check = "text_agreement"
+    independent = _independent(source.cache.get("reading"))
+    if independent is None:
+        return not_run(check, VERSION, "reading_unknown")
+    if not independent:
+        return not_run(check, VERSION, "ocr_not_independent")
+    reading = read(document)
+    for number in range(1, min(source.pages, MAX_SOURCE_PAGES) + 1):  # the words of every page, once
+        source.page(number)
+    if source.cache.get("ocr") == "unavailable":
+        return not_run(check, VERSION, "ocr_unavailable")
+    pages = [n for n in reading.pages if (p := source.page(n)) is not None and p.has_words]
+    if not pages:
+        return not_run(check, VERSION, "no_ocr_words")
+    items: list[Item] = []
+    for number in pages:
+        page = source.page(number)
+        assert page is not None
+        held = Counter(n for text in reading.strings[number] for n in numbers(text))
+        for box, runs in _ocr_lines(page):
+            missing = 0
+            for run in runs:
+                if held[run] > 0:
+                    held[run] -= 1
+                else:
+                    missing += 1
+            if missing:
+                items.append(Item("ocr_number_not_in_reading", number, box, (float(missing),)))
+        items += [
+            Item("unreadable_characters", number) for t in reading.strings[number] if UNREADABLE.search(t)
+        ]
+    unread = [
+        float(n)
+        for n in range(1, min(source.pages, MAX_SOURCE_PAGES) + 1)
+        if (p := source.page(n)) is None or not p.has_words or p.truncated
+    ]
+    if unread:
+        items.append(Item("areas_not_read", None, None, tuple(unread[:MAX_NUMBERS])))
+    return finish(check, VERSION, items)
+
+
 def text_agreement(source: Source, document: Any) -> Measurement:
     check = "text_agreement"
+    if getattr(source, "kind", "pdf") == "raster":
+        return _raster_text_agreement(source, document)
     reading = read(document)
     pages = [n for n in reading.pages if (p := source.page(n)) is not None and p.has_text_layer]
     if not pages:

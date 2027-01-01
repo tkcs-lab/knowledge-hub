@@ -28,6 +28,7 @@ from kh_convert.evidence import Item, Measurement, finish, not_run
 from kh_convert.evidence.source import Box, Rule, Source, SourcePage, Word
 
 VERSION = 1
+KINDS = ("pdf", "raster")
 TOLERANCE = 6.0  # points: columns and edges that differ by less are the same
 LINE_TOLERANCE = 5.0  # points: words whose centres differ by less in height are on one text line
 MAX_TABLES = 500
@@ -308,7 +309,7 @@ def analyse(source: Source, document: Any) -> Analysis:
         captions_of.update(ref.cref for ref in item.captions)
         number = item.prov[0].page_no
         page = source.page(number)
-        if page is None or not page.has_text_layer:
+        if page is None or not page.has_words:
             if number not in unread:
                 unread.append(number)
             continue
@@ -367,11 +368,17 @@ def analyse(source: Source, document: Any) -> Analysis:
 # --- the checks ---
 
 
+def _no_words(source: Source, number: int) -> str:
+    """The reason of a page without words: no text layer for a PDF page, no OCR words for a picture."""
+    page = source.page(number)
+    return "no_ocr_words" if page is not None and page.origin == "ocr" else "no_text_layer"
+
+
 def _run(source: Source, document: Any, check: str, find: Any) -> Measurement:
     analysis = analyse(source, document)
     if analysis.unread_pages and not analysis.tables:
-        return not_run(check, VERSION, "no_text_layer")
-    items: list[Item] = [Item("no_text_layer", page=p) for p in analysis.unread_pages]
+        return not_run(check, VERSION, _no_words(source, analysis.unread_pages[0]))
+    items: list[Item] = [Item(_no_words(source, p), page=p) for p in analysis.unread_pages]
     for view in analysis.tables:
         items += find(analysis, view)
     return finish(check, VERSION, items)
@@ -574,6 +581,31 @@ def _groups(analysis: Analysis, view: View) -> list[Item]:
     return items
 
 
+def _blank_band(view: View, by_col: dict[int, dict[int, Box]], rows: list[int]) -> list[Item]:
+    """A picture whose ruled rows stop and start again: two long ruled lines, further apart than a row, with
+    no row between them, are the bottom of one table and the top of the next (two tables read as one)."""
+    assert view.region is not None
+    left, _, right, _ = view.region
+    long = [
+        r.y0
+        for r in view.source.rules
+        if r.horizontal and r.x1 - r.x0 >= 0.5 * max(right - left, 1.0) and r.x1 >= left and r.x0 <= right
+    ]
+    tops = [min(b[1] for b in by_col[r].values()) for r in rows]
+    if len(tops) < 3:
+        return []
+    pitch = statistics.median(b - a for a, b in zip(tops, tops[1:], strict=False))
+    items: list[Item] = []
+    for prev, nxt in zip(rows, rows[1:], strict=False):
+        bottom = max(b[3] for b in by_col[prev].values())
+        top = min(b[1] for b in by_col[nxt].values())
+        inside = sorted(y for y in long if bottom < y < top)
+        if len(inside) >= 2 and inside[-1] - inside[0] > 1.2 * pitch:
+            box = _union([*by_col[prev].values(), *by_col[nxt].values()])
+            items.append(Item("blank_band_between_rules", view.page, box, (float(view.index), float(nxt))))
+    return items
+
+
 def _boundary(analysis: Analysis, view: View) -> list[Item]:
     items: list[Item] = []
     head = sorted(view.head_rows)
@@ -608,6 +640,8 @@ def _boundary(analysis: Analysis, view: View) -> list[Item]:
                     (float(view.index), float(nxt), float(len(a)), float(len(b))),
                 )
             )
+    if view.region is not None and view.source.origin == "ocr":
+        items += _blank_band(view, by_col, rows)
     # a different right end of the ruled rows
     if view.region is not None:
         left, top, right, bottom = view.region
