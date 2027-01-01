@@ -6,13 +6,15 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from knowledge_hub.config import KhConfig
 from knowledge_hub.embed.ollama import EmbeddingUnavailable
+from knowledge_hub.enhancement.route import RouteContext
 from knowledge_hub.indexer.chunker import chunk_markdown
 from knowledge_hub.indexer.index_document import index_document
-from knowledge_hub.indexer.process_revision import process_revision
+from knowledge_hub.indexer.process_revision import JobRefused, process_revision
 from knowledge_hub.processing import builds, fingerprints, stages
 from knowledge_hub.processing.profiles import PRESET_NAMES, ProfilesConfig
 from knowledge_hub.processing.stage_client import StageBusy
@@ -60,6 +62,55 @@ SELECT DISTINCT d.id, rn.id
 """
 
 
+# Built-in presets whose recognition uses the ``vlm`` pipeline (the converter's presets.py).
+VLM_PRESETS = frozenset({"granite-full", "reference-kh16-granite"})
+
+_UPSERT_ENHANCEMENT_PROFILE = """
+INSERT INTO kh.profile_state (kind, profile, content_type, converter, problems, effective,
+                              recognition_fingerprint, derived_fingerprint)
+VALUES ('profile', %s, %s, 'enhancement', %s::jsonb, %s::jsonb, %s, %s)
+ON CONFLICT (kind, profile, content_type) DO UPDATE
+   SET converter = EXCLUDED.converter, problems = EXCLUDED.problems, effective = EXCLUDED.effective,
+       recognition_fingerprint = EXCLUDED.recognition_fingerprint,
+       derived_fingerprint = EXCLUDED.derived_fingerprint, updated_at = now()
+"""
+
+DISABLED_PROBLEM = {
+    "path": "",
+    "code": "enhancement_disabled",
+    "message": "no enhancement converter is configured",
+}
+
+
+def _uses_vlm(name: str, named: Mapping[str, Any], seen: frozenset[str] = frozenset()) -> bool:
+    """Whether a profile's recognition uses the ``vlm`` pipeline, itself or by its top-level ``extends``."""
+    if name in VLM_PRESETS:
+        return True
+    body = named.get(name)
+    if not isinstance(body, Mapping) or name in seen:
+        return False
+    recognition = body.get("recognition")
+    if isinstance(recognition, Mapping) and any(
+        isinstance(entry, Mapping) and entry.get("pipeline") == "vlm" for entry in recognition.values()
+    ):
+        return True
+    parent = body.get("extends")
+    return isinstance(parent, str) and _uses_vlm(parent, named, seen | {name})
+
+
+def enhancement_profiles(
+    names: list[str], profiles: ProfilesConfig | None, policies: Mapping[str, Any]
+) -> set[str]:
+    """The profiles the enhancement converter resolves (plan 163, 3.3): every profile a policy names as its
+    enhancement profile, and every profile that uses the ``vlm`` pipeline."""
+    named = profiles.profiles if profiles is not None else {}
+    chosen = {
+        p.enhancement.profile for p in policies.values()
+        if getattr(getattr(p, "enhancement", None), "profile", None)
+    }
+    return {n for n in names if n in chosen or _uses_vlm(n, named)}
+
+
 class Worker:
     def __init__(
         self,
@@ -80,6 +131,7 @@ class Worker:
         embed_provider: str = "ollama",
         stage_client: Any = None,
         profiles: ProfilesConfig | None = None,
+        enhancement: RouteContext | None = None,
     ) -> None:
         self.pool = indexer_pool
         self.reader = reader
@@ -96,6 +148,9 @@ class Worker:
         self.describe_groups = describe_groups
         self.embed_provider = embed_provider
         self.stage_client = stage_client
+        # the enhancement converter's client and the route conditions (plan 163, 3.10); without it every
+        # enhancement profile is ``enhancement_disabled`` and no enhancement is requested
+        self.enhancement = enhancement if enhancement is not None else RouteContext()
         self.profiles = profiles if profiles is not None else (
             getattr(config, "processing", None) if config is not None else None
         )
@@ -140,12 +195,51 @@ class Worker:
 
     async def write_profile_state(self) -> int:
         """Resolve every profile for every content type and store problems, effective configuration and both
-        fingerprints in ``kh.profile_state`` (plan 163, 3.3). Needs the stage client; returns the rows."""
+        fingerprints in ``kh.profile_state`` (plan 163, 3.3). Needs the stage client; returns the rows.
+
+        A profile that a policy names as its enhancement profile, or that uses the ``vlm`` pipeline, is
+        resolved by the enhancement converter; without one its rows hold the problem ``enhancement_disabled``
+        and no fingerprint. Every other profile is resolved by the native converter."""
         if self.stage_client is None:
             raise RuntimeError("no stage client configured")
-        return await stages.write_profile_state(
-            self.pool, self.stage_client, self.profiles, self.profile_names()
+        names = self.profile_names()
+        policies = self.config.policies if self.config is not None else {}
+        enhanced = enhancement_profiles(names, self.profiles, policies)
+        written = await stages.write_profile_state(
+            self.pool, self.stage_client, self.profiles, [n for n in names if n not in enhanced]
         )
+        return written + await self._write_enhancement_profiles(sorted(enhanced))
+
+    async def _write_enhancement_profiles(self, names: list[str]) -> int:
+        if not names:
+            return 0
+        client = self.enhancement.client
+        formats = sorted((await (client or self.stage_client).info()).formats)
+        written = 0
+        for name in names:
+            for content_type in formats:
+                problems: list[dict[str, Any]] = [DISABLED_PROBLEM]
+                effective: dict[str, Any] = {}
+                recognition = derived = None
+                if client is not None:
+                    try:
+                        resolved = await stages.resolve(
+                            client, name, content_type, self.profiles, for_enhancement=True
+                        )
+                    except stages.ProfileProblem as exc:
+                        problems = exc.problems
+                    else:
+                        problems, effective = [], resolved.effective
+                        recognition = resolved.recognition_fingerprint
+                        derived = resolved.derived_fingerprint
+                async with self.pool.connection() as conn:
+                    await conn.execute(
+                        _UPSERT_ENHANCEMENT_PROFILE,
+                        (name, content_type, json.dumps(problems), json.dumps(effective), recognition,
+                         derived),
+                    )
+                written += 1
+        return written
 
     async def _claim(self) -> tuple[Any, ...] | None:
         async with self.pool.connection() as conn, conn.transaction():
@@ -263,6 +357,7 @@ class Worker:
                 stages=self.stage_client,
                 profiles=self.profiles,
                 policies=self.config.policies,
+                enhancement=self.enhancement,
             )
         else:
             raise ValueError(f"unknown job kind {kind}")
@@ -293,6 +388,16 @@ class Worker:
                     (f"{type(exc).__name__}: {exc}", UNAVAILABLE_BACKOFF_SECONDS, job_id),
                 )
             return True
+        except JobRefused as exc:
+            # refused for good (it sent nothing and changed nothing published): no retry
+            log.warning("index job %s refused: %s", job_id, exc.code)
+            await self._stop_heartbeat(heartbeat)
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE kh.index_jobs SET state = 'failed', last_error = %s,"
+                    " attempts = GREATEST(attempts, %s) WHERE id = %s",
+                    (exc.code, MAX_ATTEMPTS, job_id),
+                )
         except Exception as exc:
             log.exception("index job %s failed", job_id)
             await self._stop_heartbeat(heartbeat)

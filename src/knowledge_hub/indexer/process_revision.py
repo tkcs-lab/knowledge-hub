@@ -18,6 +18,8 @@ from collections.abc import Mapping
 from dataclasses import asdict
 from typing import Any
 
+from knowledge_hub.enhancement import queue as enhancement_queue
+from knowledge_hub.enhancement import route as enhancement_route
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.processing import builds
 from knowledge_hub.processing import stages as staged
@@ -31,6 +33,16 @@ from knowledge_hub.processing.quality import assess, enrichment_incomplete
 from knowledge_hub.revisions.store import read_verified
 
 log = logging.getLogger(__name__)
+
+
+class JobRefused(Exception):
+    """The job ends for good with ``code``: it sent nothing and changed nothing published, and running it
+    again would refuse again (the worker does not retry it)."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
 
 # ``payload["start"]``: the stage a job starts at (plan 163, 3.7, re-running one stage). Without it the job
 # runs from the first stage and finds each finished stage itself.
@@ -123,6 +135,14 @@ SELECT d.state FROM kh.documents d JOIN kh.document_revisions r ON r.document_id
 
 _QUEUE_KEY = """
 INSERT INTO kh.object_deletions (kind, value, document_id) VALUES ('key', %s, %s) ON CONFLICT DO NOTHING
+"""
+
+# The fingerprint of an enhancement profile: only a row the enhancement converter resolved without a problem
+# (plan 163, 3.3); without it no enhancement is requested (``profile_not_resolved``).
+_ENHANCEMENT_FINGERPRINT = """
+SELECT recognition_fingerprint FROM kh.profile_state
+ WHERE kind = 'profile' AND profile = %s AND content_type = %s AND converter = 'enhancement'
+   AND problems = '[]'::jsonb AND recognition_fingerprint IS NOT NULL
 """
 
 
@@ -235,6 +255,49 @@ def _record_enrichment(enrichment: Any) -> None:
             METRICS.enrichment_seconds(item.seconds)
 
 
+async def _request_enhancement(
+    pool: Any,
+    enhancement: enhancement_route.RouteContext | None,
+    policy_config: Any,
+    *,
+    document_id: str,
+    sha256: str,
+    content_type: str,
+    job_id: int | None,
+    local_groups: frozenset[str],
+    policies: Mapping[str, Any] | None,
+) -> None:
+    """Ask for the enhancement of this original after its native result, for ``mode: automatic`` (3.8).
+
+    Only when the route allows it now (3.10) and the enhancement converter resolved the policy's profile
+    (3.3). A refusal of any kind, and any error here, changes neither the job nor what ``kh.rendition_ready``
+    decided: it is logged, and nothing is sent.
+    """
+    settings = getattr(policy_config, "enhancement", None)
+    if enhancement is None or getattr(settings, "mode", None) != "automatic":
+        return
+    try:
+        decision = await enhancement_route.decide(
+            pool, enhancement, document_id, local_groups=local_groups, policies=policies
+        )
+        if not decision.ok:
+            log.info("document %s: no enhancement requested: %s", document_id, decision.code)
+            return
+        async with pool.connection() as conn:
+            cur = await conn.execute(_ENHANCEMENT_FINGERPRINT, (settings.profile, content_type))
+            row = await cur.fetchone()
+            if row is None:
+                log.info("document %s: no enhancement requested: profile_not_resolved", document_id)
+                return
+            answer = await enhancement_queue.request(
+                conn, document_id, sha256, row[0], origin="automatic", requested_by=f"job:{job_id}",
+                max_queued=enhancement.max_queued,
+            )
+        log.info("document %s: enhancement request: %s", document_id, answer.get("result"))
+    except Exception:
+        log.exception("document %s: the enhancement request failed; the job goes on", document_id)
+
+
 async def _process_staged(
     pool: Any,
     blobs: Any,
@@ -249,14 +312,25 @@ async def _process_staged(
     content_type: str,
     job_id: int | None,
     embedder: Any,
+    request: Any = None,
 ) -> None:
     """Every profile but ``legacy-v1``: each stage finds its finished row first, so a crash after any stage
     repeats only the open one. A converter without v2 fails the job (``converter_too_old``) and nothing
-    published changes."""
+    published changes. A profile that sends pages ends the job with ``sends_pages_needs_enhancement`` before
+    anything is sent. ``request`` asks for the enhancement after the native result."""
     if stages is None:
         raise RuntimeError("no stage client configured")
     await staged.check_v2(stages)
-    resolution = await staged.resolve(stages, profile, content_type, profiles)
+    try:
+        resolution = await staged.resolve(stages, profile, content_type, profiles)
+    except staged.ProfileProblem as exc:
+        if any(p.get("code") == staged.SENDS_PAGES for p in exc.problems):
+            log.warning("document %s: profile %s sends pages; only an enhancement may use it", document_id,
+                        profile)
+            raise JobRefused(staged.SENDS_PAGES) from exc
+        raise
+    if resolution.sends_pages:  # resolve refuses it already; never send pages from the native lane
+        raise JobRefused(staged.SENDS_PAGES)
     start = payload.get("start")
     named = payload.get("recognition_id")
     ctx = staged.StageCtx(
@@ -297,6 +371,8 @@ async def _process_staged(
     await staged.ensure_assessment(deps, ctx, rendition.id)
     await staged.assess_open_candidates(deps, ctx)
     await _index_and_ready(pool, blobs, embedder, document_id, rendition.id)
+    if request is not None:
+        await request()
 
 
 async def process_revision(
@@ -313,6 +389,7 @@ async def process_revision(
     stages: Any = None,
     profiles: ProfilesConfig | None = None,
     policies: Mapping[str, Any] | None = None,
+    enhancement: enhancement_route.RouteContext | None = None,
 ) -> None:
     """Convert one revision. ``local_groups`` are the groups ``kh.yaml`` marks local-only.
 
@@ -321,7 +398,9 @@ async def process_revision(
 
     The profile of the document (3.6) decides the path. ``legacy-v1`` is the v1 call with today's rules;
     any other profile runs the resumable stages of ``processing/stages.py`` through ``stages`` (the v2
-    client): resolve, recognize, derive, the text gate, build, ``kh.rendition_ready``.
+    client): resolve, recognize, derive, the text gate, build, ``kh.rendition_ready``. After the native result
+    of a policy with ``enhancement.mode: automatic`` it asks for an enhancement through ``enhancement`` (the
+    enhancement converter's client and the route conditions), only when the route allows it.
     """
     rev_id = payload.get("revision_id") if isinstance(payload, dict) else None
     if not isinstance(rev_id, str):
@@ -356,7 +435,8 @@ async def process_revision(
             raise RuntimeError("no embedder configured")
         await builds.build_index(pool, blobs, embedder, document_id=str(doc_id), job_id=job_id)
         return
-    profile = profile_for(content_type, (policies or {}).get(policy), profiles)
+    policy_config = (policies or {}).get(policy)
+    profile = profile_for(content_type, policy_config, profiles)
     chosen = payload.get("profile")
     if chosen is not None:
         # kh reprocess --profile: one run with this profile (native result only, never an enhancement)
@@ -367,9 +447,17 @@ async def process_revision(
         log.warning("document %s uses legacy-v1, which has no stages to start at: %s", doc_id, start)
         return
     if profile != DEFAULT_PROFILE:
+
+        async def request() -> None:
+            await _request_enhancement(
+                pool, enhancement, policy_config, document_id=str(doc_id), sha256=sha256,
+                content_type=content_type, job_id=job_id, local_groups=local_groups, policies=policies,
+            )
+
         await _process_staged(
             pool, blobs, stages, profiles, profile, payload, document_id=str(doc_id), blob_key=blob_key,
             sha256=sha256, content_type=content_type, job_id=job_id, embedder=embedder,
+            request=request if chosen is None else None,  # kh reprocess --profile: never an enhancement
         )
         return
 
