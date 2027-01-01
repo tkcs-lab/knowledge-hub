@@ -211,7 +211,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p28b-publication-policy
 
-- pending
+- level: strong: decides when a strict publication rule may be set aside.
+- worker: publish/promote/rollback bodies moved into internal *_as functions with an unmet list; new code P0K20 for a person who may not override; override and accept_native count again for the same derivation until a later rollback; rows use clock_timestamp().
+- review: Worker's security review: 1 blocking (rollback ordering) fixed. Open, predates this phase: kh_indexer can update active_rendition and derivation_id directly, so the rules do not hold against a compromised indexer (check in the final review).
+- scope: The review REST API does not map PublicationHeld and OverrideRefused (a held decision answers 500, nothing is published): p33b/p35b must map them.
 
 ## p28c-candidate-grants
 
