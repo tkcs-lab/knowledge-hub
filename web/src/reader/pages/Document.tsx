@@ -12,6 +12,7 @@ import ExtractionBadge from "../../shared/components/ExtractionBadge";
 import LifecycleBadge from "../../shared/components/LifecycleBadge";
 import StatusPage from "../../shared/components/StatusPage";
 import { useDocumentContent } from "../components/documentContent";
+import { Assessment } from "../components/Assessment";
 import HistoryTab from "../components/HistoryTab";
 import MarkdownView from "../components/MarkdownView";
 import PdfPreview from "../components/PdfPreview";
@@ -167,6 +168,13 @@ export default function Document() {
           </Anchor>
         </Text>
       ) : null}
+      <Assessment
+        assessment={d.assessment}
+        reasons={d.assessment_reasons}
+        provisional={d.provisional}
+        findings={d.findings}
+        documentId={uuid}
+      />
       <Group>
         <Button component="a" href={`/api/v1/documents/${uuid}/original${suffix}`} download variant="default">
           Download original
