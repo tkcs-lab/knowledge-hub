@@ -264,7 +264,10 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p35b-candidate-api
 
-- pending
+- worker: The review answer lists rollback_targets. A legacy text without a fitting build is not listed, since a rollback to it would only queue the build.
+- retry: First report blocked: kh_review could not read rollback targets. Allowed migration 0045, a definer kh.rollback_targets with the rollback's own conditions, returning ids, origin and one timestamp.
+- scope: migrations/0045_rollback_targets.sql, the migration-list tests, web DecisionForm.tsx and mocks/hub/reviews.ts, CHANGELOG.md.
+- conflict: The migration-list tests conflicted with 0044 from p37; the orchestrator kept both entries and wrapped one long line.
 
 ## p33-panel-reads
 
