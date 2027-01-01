@@ -312,7 +312,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p22g-derive-version
 
-- pending
+- scope: CHANGELOG.md is outside touches (the changelog line); otherwise as planned.
 
 ## p22f-formats-checkpoint
 
