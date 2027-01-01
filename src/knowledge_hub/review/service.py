@@ -244,6 +244,7 @@ class ReviewProposal:
     authorities: tuple[str, ...]
     digest: str
     candidate: Candidate | None = None
+    rollback_targets: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -591,6 +592,12 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
         authorities = await _authorities(conn, str(view.get("max_authority") or ""))
         cand = view.get("candidate") if is_processed(view) else None
         cand = cand if isinstance(cand, dict) and cand.get("rendition") else None
+        targets: list[Any] = []
+        if is_processed(view) and view.get("state") == "published":
+            # the earlier texts a rollback accepts now (migration 0045); null for anyone who may not decide
+            cur = await conn.execute("SELECT kh.rollback_targets(%s::uuid)", (rev,))
+            row = await cur.fetchone()
+            targets = row[0] if row and isinstance(row[0], list) else []
         checked: Mapping[str, Any] | None = None
         if cand is not None:
             # the approver's own call: the definer answers null for anyone else (migration 0041)
@@ -633,8 +640,10 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
         decisions = allowed_decisions(
             state, checked=not unchecked, held=hold_of(view), may_override=may_override
         )
-    elif processed and view.get("state") == "published" and may_override and view.get("provisional") is True:
-        decisions = ("accept_native",)
+    elif processed and view.get("state") == "published":
+        decisions = ("rollback",) if targets else ()
+        if may_override and view.get("provisional") is True:
+            decisions += ("accept_native",)
     else:
         decisions = ()
     shown = state not in ("queued", "running", "failed", "superseded")
@@ -646,7 +655,7 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
         revision=rev, view=view, base=base, old_text=old_text, new_text=new_text,
         facts=facts(view), meta=meta_rows(view, base), diff=diff, extraction=extraction,
         decisions=decisions, authorities=tuple(authorities), digest=str(view.get("digest") or ""),
-        candidate=candidate,
+        candidate=candidate, rollback_targets=tuple(t for t in targets if isinstance(t, dict)),
     )
 
 

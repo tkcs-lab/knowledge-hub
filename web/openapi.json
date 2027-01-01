@@ -2272,6 +2272,13 @@
             "title": "Revision",
             "type": "string"
           },
+          "rollback_targets": {
+            "items": {
+              "$ref": "#/components/schemas/RollbackTarget"
+            },
+            "title": "Rollback Targets",
+            "type": "array"
+          },
           "sha256": {
             "title": "Sha256",
             "type": "string"
@@ -2563,6 +2570,53 @@
           "url"
         ],
         "title": "RevisionRow",
+        "type": "object"
+      },
+      "RollbackTarget": {
+        "additionalProperties": false,
+        "description": "An earlier text a rollback accepts now, with the ids that decision must name.",
+        "properties": {
+          "assessment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment"
+          },
+          "build": {
+            "title": "Build",
+            "type": "string"
+          },
+          "first_active_at": {
+            "title": "First Active At",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "native",
+              "enhanced",
+              "legacy"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "rendition": {
+            "title": "Rendition",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rendition",
+          "build",
+          "assessment",
+          "origin",
+          "first_active_at"
+        ],
+        "title": "RollbackTarget",
         "type": "object"
       },
       "SavedQuery": {

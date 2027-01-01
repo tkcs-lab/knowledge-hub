@@ -673,21 +673,111 @@ async def test_reject_candidate_then_nothing_is_left_to_promote(rig):
     assert cw.active() == cw.w["native"]["rendition"]
 
 
-async def test_roll_back_with_the_ids_of_the_earlier_text(rig):
-    """The ids of a rollback target come from the database here; the answer does not list them (see the
-    phase report)."""
+async def test_roll_back_with_the_ids_the_answer_lists(rig):
     cw = await candidate_world(rig)
     client = rig.client()
+    assert (await detail(client, cw.rev))["rollback_targets"] == []  # nothing earlier yet
     assert (await decide(client, cw.rev, cw.ids())).status_code == 200
+    d = await detail(client, cw.rev)
     native = cw.w["native"]
-    body = {"decision": "rollback", "digest": cw.digest, "rendition": native["rendition"],
-            "build": native["build"], "assessment": native["assessment"], "note": "back"}
+    assert d["decisions"] == ["rollback"]
+    [target] = d["rollback_targets"]
+    assert {k: target[k] for k in ("rendition", "build", "assessment", "origin")} == {
+        "rendition": native["rendition"], "build": native["build"], "assessment": None, "origin": "native"}
+    assert set(target) == {"rendition", "build", "assessment", "origin", "first_active_at"}
+    body = {"decision": "rollback", "digest": cw.digest, "rendition": target["rendition"],
+            "build": target["build"], "assessment": target["assessment"], "note": "back"}
     stale = await decide(client, cw.rev, {**body, "build": str(uuid.uuid4())})
     assert stale.status_code == 409 and stale.json()["error"] == "proposal_changed"
     assert cw.active() == cw.enh["rendition"]
     done = await decide(client, cw.rev, body)
     assert done.status_code == 200 and done.json()["state"] == "rolled_back", done.text
     assert cw.active() == native["rendition"] and cw.promotions() == ["promote", "rollback"]
+    # the promoted text is now the earlier one
+    assert [t["rendition"] for t in (await detail(client, cw.rev))["rollback_targets"]] == [
+        cw.enh["rendition"]]
+
+
+def targets_as(rig, rev: str, *, role: str = "kh_review", sub: str = f"u:{PERSON}", zone: str = "public",
+               audiences: str = "hr", kind: str = "reviewer") -> Any:
+    with psycopg.connect(rig.cluster.dsn(role, FRESH_DB), autocommit=True) as conn:
+        conn.execute(
+            "SELECT set_config('kh.audiences', %s, false), set_config('kh.zone', %s, false),"
+            " set_config('kh.principal_type', %s, false), set_config('kh.sub', %s, false),"
+            " set_config('kh.policy', '', false)", (audiences, zone, kind, sub, ))
+        return conn.execute("SELECT kh.rollback_targets(%s)", (rev,)).fetchone()[0]
+
+
+async def test_rollback_targets_are_answered_to_an_approver_only(rig):
+    cw = await candidate_world(rig)
+    assert (await decide(rig.client(), cw.rev, cw.ids())).status_code == 200
+    native = cw.w["native"]["rendition"]
+    got = targets_as(rig, cw.rev)
+    assert [t["rendition"] for t in got] == [native]
+    # nothing at all (null, as for an unknown revision) for anyone else
+    nothing = [
+        targets_as(rig, cw.rev, sub="u:boss@example.test"),          # not an approver of the policy
+        targets_as(rig, cw.rev, sub="n8n-token:feed"),                # not a person
+        targets_as(rig, cw.rev, kind="claude_client"),                # another principal type
+        targets_as(rig, str(uuid.uuid4())),                           # unknown revision
+    ]
+    assert nothing == [None] * len(nothing)
+    # a zone that does not serve the group (the same check as the rollback itself)
+    with rig.admin() as conn:
+        conn.execute("UPDATE kh.groups SET local_only = true WHERE name = 'hr'")
+    assert targets_as(rig, cw.rev, zone="public") is None
+    assert len(targets_as(rig, cw.rev, zone="local")) == 1
+    with rig.admin() as conn:
+        conn.execute("UPDATE kh.groups SET local_only = false WHERE name = 'hr'")
+    # another database role may not call it
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        targets_as(rig, cw.rev, role="kh_app")
+    # a person who lost the right sees nothing
+    with rig.admin() as conn:
+        conn.execute("DELETE FROM kh.approvers WHERE audience = 'hr' AND email = %s", (PERSON,))
+    assert targets_as(rig, cw.rev) is None
+    # an administrator's connection without a person is no approver either
+    with rig.admin() as conn:
+        conn.execute("SELECT set_config('kh.sub', 'admin', false)")
+        assert conn.execute("SELECT kh.rollback_targets(%s)", (cw.rev,)).fetchone()[0] is None
+
+
+async def test_a_text_without_a_fitting_build_is_no_rollback_target(rig):
+    cw = await candidate_world(rig)
+    assert (await decide(rig.client(), cw.rev, cw.ids())).status_code == 200
+    assert len(targets_as(rig, cw.rev)) == 1
+    with rig.admin() as conn:
+        conn.execute("DELETE FROM kh.index_builds WHERE id = %s", (cw.w["native"]["build"],))
+    assert targets_as(rig, cw.rev) == []
+
+
+async def test_rollback_targets_leave_out_what_a_rollback_would_refuse(rig):
+    cw = await candidate_world(rig)
+    assert (await decide(rig.client(), cw.rev, cw.ids())).status_code == 200
+    native = cw.w["native"]
+    assert [t["rendition"] for t in targets_as(rig, cw.rev)] == [native["rendition"]]
+    with rig.admin() as conn:
+        # a text without the figures of the text check
+        conn.execute("UPDATE kh.renditions SET quality = quality #- '{metrics,text_integrity}' WHERE id = %s",
+                     (native["rendition"],))
+        assert targets_as(rig, cw.rev) == []
+        conn.execute("UPDATE kh.renditions SET quality = jsonb_set(quality, '{metrics,text_integrity}',"
+                     " '{\"gate\": 1}') WHERE id = %s", (native["rendition"],))
+        assert len(targets_as(rig, cw.rev)) == 1
+        # a text held by a strict rule
+        conn.execute("UPDATE kh.policies SET verification = 'required' WHERE name = 'enh-hr'")
+        assert targets_as(rig, cw.rev) == []
+        conn.execute("UPDATE kh.policies SET verification = 'none' WHERE name = 'enh-hr'")
+        assert len(targets_as(rig, cw.rev)) == 1
+        # a rejected text
+        conn.execute("INSERT INTO kh.promotions (document_id, action, to_rendition, sha256, person)"
+                     " SELECT %s, 'reject', %s, sha256, 'x@example.test' FROM kh.renditions WHERE id = %s",
+                     (cw.doc, native["rendition"], native["rendition"]))
+    assert targets_as(rig, cw.rev) == []
+    # a withdrawn document and a revision that is not the published one list nothing
+    with rig.admin() as conn:
+        conn.execute("UPDATE kh.documents SET state = 'withdrawn' WHERE id = %s", (cw.doc,))
+    assert targets_as(rig, cw.rev) is None
 
 
 async def test_a_held_text_answers_409_with_the_reason_and_verify_opens_it(rig):

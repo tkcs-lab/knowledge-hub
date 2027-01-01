@@ -170,6 +170,11 @@ def _detail(p: service.ReviewProposal) -> dict[str, Any]:
         "index_ready": v.get("index_ready") if isinstance(v.get("index_ready"), bool) else None,
         "hold_reason": _hold_reason(v),
         "candidate": _candidate(p.candidate),
+        "rollback_targets": [
+            {"rendition": t.get("rendition"), "build": t.get("build"), "assessment": t.get("assessment"),
+             "origin": t.get("origin"), "first_active_at": t.get("first_active_at")}
+            for t in p.rollback_targets
+        ],
     }
 
 

@@ -1057,6 +1057,8 @@ export interface components {
             policy: string;
             /** Revision */
             revision: string;
+            /** Rollback Targets */
+            rollback_targets?: components["schemas"]["RollbackTarget"][];
             /** Sha256 */
             sha256: string;
             /** Source */
@@ -1144,6 +1146,25 @@ export interface components {
             title: string;
             /** Url */
             url: string | null;
+        };
+        /**
+         * RollbackTarget
+         * @description An earlier text a rollback accepts now, with the ids that decision must name.
+         */
+        RollbackTarget: {
+            /** Assessment */
+            assessment: string | null;
+            /** Build */
+            build: string;
+            /** First Active At */
+            first_active_at: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "native" | "enhanced" | "legacy";
+            /** Rendition */
+            rendition: string;
         };
         /** SavedQuery */
         SavedQuery: {

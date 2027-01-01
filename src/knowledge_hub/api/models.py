@@ -537,6 +537,16 @@ class ReviewCandidate(Answer):
     derivation: str | None
 
 
+class RollbackTarget(Answer):
+    """An earlier text a rollback accepts now, with the ids that decision must name."""
+
+    rendition: str
+    build: str
+    assessment: str | None
+    origin: RecognitionKind
+    first_active_at: str
+
+
 class ReviewDetail(Answer):
     revision: str
     document: str
@@ -567,6 +577,7 @@ class ReviewDetail(Answer):
     index_ready: bool | None = None
     hold_reason: HoldReason | None = None
     candidate: ReviewCandidate | None = None
+    rollback_targets: list[RollbackTarget] = Field(default_factory=list)
 
 
 class DecisionRequest(Request):
