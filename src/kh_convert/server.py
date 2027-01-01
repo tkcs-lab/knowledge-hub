@@ -43,7 +43,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from kh_convert import __version__, frames, stages, worker
+from kh_convert import __version__, frames, probe, stages, worker
 from kh_convert import child as child_process
 from kh_convert.chunks import TOKENIZER
 from kh_convert.describe import failed_enrichment
@@ -180,6 +180,7 @@ def run_child(
 JOB_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+MODEL_NAME = re.compile(r"^[\x21-\x7e]{1,200}$")  # printable ASCII without a space, as the gate compares it
 # the status of each fixed code of a stage child (child_process.CODES)
 CODE_STATUS: Mapping[str, int] = {
     "recognition_failed": 422,
@@ -440,6 +441,7 @@ def create_app(
     stage_seconds: float | None = None,
     lease_seconds: float = LEASE_SECONDS,
     ready_check: Callable[[str, Path | None], dict[str, Any]] = gate_ready,
+    probe_post: probe.Post = probe.post_page,
 ) -> Starlette:
     """The app. ``stage_targets`` replaces the ``module:function`` of a stage (tests); ``stage_seconds`` is
     the time limit of a stage child, by default the policy's ``document_timeout`` and the grace."""
@@ -450,6 +452,7 @@ def create_app(
     targets = {name: route.target for name, route in stages.ROUTES.items()}
     targets[stages.CONTROL.name] = stages.CONTROL.target
     targets.update(stage_targets or {})
+    probe_slot = asyncio.Semaphore(1)  # one probe at a time: it makes a model call
     control_slot = asyncio.Semaphore(stages.SLOTS[stages.LIGHT_SLOT])  # waits: a resolve is never busy
     control_cache: dict[str, bytes] = {}  # info and catalog: the policy and the inventory do not change
     if stage_seconds is None:
@@ -647,6 +650,32 @@ def create_app(
             return JSONResponse({"ready": True, "reason": "no_route", "configuration_hash": None})
         return JSONResponse(await asyncio.to_thread(ready_check, route, cfg.gate_token_file))
 
+    async def probe_route(request: Request) -> Response:
+        """``POST /v2/probe`` ``{"model": ...}``: the conformance probe of 3.10 through the approved gate.
+        Answers ``{passed, code, configuration_hash, checked_at}``; the gate's hash is read before and after
+        the page and the two must be equal. Without a gate route there is nothing to probe."""
+        if not authorized(request):
+            return error(401, "unauthorized")
+        route = cfg.gate_route
+        if route is None:
+            return error(501, "stage_unavailable")
+        body = await _json_body(request)
+        model = body.get("model") if body is not None else None
+        if (
+            body is None
+            or body.keys() != {"model"}
+            or not isinstance(model, str)
+            or not MODEL_NAME.fullmatch(model)
+        ):
+            return error(400, "bad_request")
+        if probe_slot.locked():
+            return error(429, "stage_unavailable", {"Retry-After": "10"})
+        async with probe_slot:
+            result = await asyncio.to_thread(
+                probe.run, route, cfg.gate_token_file, model, ready_check, post=probe_post
+            )
+        return JSONResponse(result)
+
     def path_job(request: Request) -> str | None:
         job_id = request.path_params.get("job", "")
         return job_id if JOB_ID.match(job_id) else None
@@ -723,12 +752,15 @@ def create_app(
         Route("/v1/info", info, methods=["GET"]),
         Route("/v1/convert", convert, methods=["POST"]),
         Route("/v2/ready", ready, methods=["GET"]),
+        Route("/v2/probe", probe_route, methods=["POST"]),
         Route("/v2/jobs/{job}/lease", lease, methods=["POST"]),
         Route("/v2/jobs/{job}", cancel, methods=["DELETE"]),
     ]
     routes += [Route(route.path, framed(route), methods=["POST"]) for route in stages.ROUTES.values()]
     routes += [Route(path, control(op), methods=[method]) for method, path, op in stages.CONTROL_ROUTES]
-    routes += [Route(path, unwired, methods=[method]) for method, path in stages.UNWIRED]
+    routes += [
+        Route(path, unwired, methods=[method]) for method, path in stages.UNWIRED if path != "/v2/probe"
+    ]  # the probe is wired above
     return Starlette(routes=routes)
 
 

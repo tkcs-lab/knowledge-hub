@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import datetime as dt
 import json
 import os
+import re
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +22,9 @@ import psycopg
 from knowledge_hub.admin.cli import add_common
 from knowledge_hub.config import KhConfig, load_config
 from knowledge_hub.enhancement import queue
+from knowledge_hub.enhancement import route as route_check
+from knowledge_hub.processing.config import RouteConditions, RouteError
+from knowledge_hub.processing.stage_client import StageClient, StageRejected, StageUnavailable
 from knowledge_hub.revisions import lifecycle
 from knowledge_hub.settings import Settings, load_settings
 
@@ -152,6 +158,107 @@ async def do_control(
     return answer
 
 
+_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+# a document that asks for an enhancement and belongs to no local-only group: the conditions that every
+# route has to meet, and nothing of a group
+_ANY_DOCUMENT = route_check.RouteDocument(
+    audience="", local_only_config=False, local_only_database=False,
+    mode_config="on_request", mode_database="on_request",
+)
+STATES = ("ready", "waiting", "probe needed", "off")
+
+
+def _route(settings: Settings) -> RouteConditions:
+    try:
+        return RouteConditions.load(settings.enhancement_route_file)
+    except RouteError as exc:
+        raise EnhancementError(str(exc), 2) from None
+
+
+def _client(settings: Settings) -> StageClient:
+    if settings.converter_enhance_url is None or settings.converter_enhance_token_file is None:
+        raise EnhancementError("no enhancement converter is configured (KH_CONVERTER_ENHANCE_URL)", 2)
+    return StageClient(settings.converter_enhance_url, settings.converter_enhance_token_file)
+
+
+def stored_probe(route: RouteConditions, result: Any, upstream_code: str | None) -> dict[str, Any]:
+    """The probe as ``route_allowed`` reads it: the converter's result, the hash of the hub's own route file
+    and, with a router, the result of the check of the second hop for the address the route file names."""
+    probe: dict[str, Any] = {
+        "passed": result.passed,
+        "code": result.code,
+        "configuration_hash": result.configuration_hash,
+        "route_hash": route.route_hash,
+        "checked_at": result.checked_at,
+    }
+    if route.router != "none":
+        code = upstream_code if upstream_code is not None else "not_checked"
+        probe["upstream"] = {"passed": code == "ok", "code": code, "endpoint": route.upstream}
+    return probe
+
+
+async def do_check(
+    settings: Settings, email: str, *, upstream_code: str | None = None, client: StageClient | None = None
+) -> dict[str, Any]:
+    """Run the conformance probe and store its result with ``kh.enhancement_probe_put``, a failed one too (a
+    failure replaces an older pass, so the route closes). ``upstream_code`` is what ``khctl`` got from
+    ``docvlm_gate.check_upstream`` in the gate's network; with a router, no code is a failed check."""
+    route = _route(settings)
+    if upstream_code is not None and not _CODE.match(upstream_code):
+        raise EnhancementError("--upstream-code is a code such as ok", 2)
+    try:
+        result = await (client or _client(settings)).probe(route.model)
+    except (StageUnavailable, StageRejected) as exc:
+        raise EnhancementError(f"the enhancement converter did not answer the probe: {exc.code}") from None
+    probe = stored_probe(route, result, upstream_code)
+    conn = await _connect(settings, email)
+    async with conn, conn.transaction():
+        await conn.execute("SELECT kh.enhancement_probe_put(%s::jsonb)", (json.dumps(probe),))
+    passed = bool(probe["passed"]) and (route.router == "none" or probe["upstream"]["passed"])
+    out: dict[str, Any] = {"passed": passed, "code": probe["code"], "checked_at": probe["checked_at"]}
+    if route.router != "none":
+        out["upstream"] = probe["upstream"]["code"]
+    return out
+
+
+async def do_state(settings: Settings, *, client: StageClient | None = None) -> str:
+    """``ready``, ``waiting``, ``probe needed`` or ``off``, from the same decision that sends or refuses a
+    page: ``off`` when no route is usable at all, ``probe needed`` when the stored probe does not hold (none,
+    failed, expired, another hash, another route file, a second hop not checked), ``waiting`` when it holds
+    but the converter or the model server does not answer now, ``ready`` otherwise."""
+    try:
+        route = RouteConditions.load(settings.enhancement_route_file)
+    except RouteError:
+        return "off"
+    if settings.converter_enhance_url is None or settings.converter_enhance_token_file is None:
+        return "off"
+    client = client or _client(settings)
+    conn = await _connect(settings, None)
+    async with conn:
+        cur = await conn.execute("SELECT probe FROM kh.enhancement_control")
+        row = await cur.fetchone()
+    stored = row[0] if row is not None else None
+    try:
+        ready = await client.ready()
+    except (StageUnavailable, StageRejected):
+        ready = None
+    current = ready.configuration_hash if ready is not None else None
+    base = route_check.RouteSettings(
+        trust_zone=settings.trust_zone, enhancement_configured=True, route=route, probe=stored,
+        current_hash=current, now=dt.datetime.now(dt.UTC),
+    )
+    if not route_check.route_allowed(_ANY_DOCUMENT, base, check_probe=False).ok:
+        return "off"
+    if route_check.route_allowed(_ANY_DOCUMENT, base).ok:
+        return "ready" if ready is not None and ready.ready else "waiting"
+    if current is None and isinstance(stored, dict):
+        # the converter or its gate gave no hash: does the probe hold for the hash it stored?
+        again = replace(base, current_hash=stored.get("configuration_hash"))
+        if route_check.route_allowed(_ANY_DOCUMENT, again).ok:
+            return "waiting"
+    return "probe needed"
+
+
 def render_status(st: dict[str, Any]) -> str:
     """The four statements of 3.8 apart, then the counts and the fixed sentence about the model server."""
     un = st["unconfirmed"]
@@ -198,6 +305,22 @@ async def _status(args: argparse.Namespace) -> int:
     st = await do_status(settings)
     _emit(args, st, render_status(st))
     return 0
+
+
+async def _check(args: argparse.Namespace) -> int:
+    config, settings = _load(args)
+    if args.state:
+        state = await do_state(settings)
+        _emit(args, {"state": state}, f"enhancement: {state}")
+        return 0
+    if args.by is None:
+        raise EnhancementError("--by is required", 2)
+    email = _admin(config, args)
+    out = await do_check(settings, email, upstream_code=args.upstream_code)
+    upstream = f", second hop {out['upstream']}" if "upstream" in out else ""
+    verdict = "passed" if out["passed"] else "failed"
+    _emit(args, out, f"enhancement: probe {verdict} ({out['code']}{upstream})")
+    return 0 if out["passed"] else 1
 
 
 def _control(action: str, *, target: bool = False, needs_note: bool = False) -> Any:
@@ -247,6 +370,18 @@ def register(sub: Any) -> None:
     p = actions.add_parser("status", help="admission, drained, converter child and unconfirmed upstream runs")
     add_common(p, mutating=False)
     p.set_defaults(func=lambda args: _run(_status(args)))
+
+    p = actions.add_parser(
+        "check", help="run the conformance probe of the enhancement route and store its result"
+    )
+    p.add_argument("--by", help="email of the administrator (required unless --state)")
+    p.add_argument("--config", type=Path, default=Path(os.environ["KH_CONFIG_FILE"])
+                   if os.environ.get("KH_CONFIG_FILE") else None, help="path of kh.yaml")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--state", action="store_true",
+                   help="print ready, waiting, probe needed or off and run nothing")
+    p.add_argument("--upstream-code", help="the code of docvlm_gate.check_upstream (khctl passes it)")
+    p.set_defaults(func=lambda args: _run(_check(args)))
 
     p = actions.add_parser("admission", help="let new requests in (on) or keep them out (off)")
     p.add_argument("state", choices=["on", "off"])

@@ -963,3 +963,122 @@ def test_local_service_comes_back_with_the_networks_file(env: Env, command: str)
     else:
         assert any(c.endswith(" up -d --wait --remove-orphans") and both in c for c in calls)
     assert any(c.startswith("network inspect") and c.endswith(" kh-mon") for c in calls)
+
+
+# --- the enhancement route (plan 163, 3.10) ---------------------------------------------------------------
+
+WRAPPER = """#!/bin/sh
+# the fake docker, and what the hub and the gate would print for the two calls of the enhancement check
+real="$(dirname "$0")/docker-real"
+"$real" "$@" || exit $?
+case " $* " in
+  *" exec -T knowledge-hub kh enhancement check --state "*) printf '%s\\n' "${FAKE_ENH_STATE:-}" ;;
+  *" exec -T kh-docvlm-gate python -m knowledge_hub.docvlm_gate.check_upstream "*)
+    printf '%s\\n' "${FAKE_UPSTREAM_CODE:-}" ;;
+esac
+"""
+
+
+def _enhancement(
+    env: Env, router: str = "none", upstream: str | None = None, profiles: str = "enhancement"
+) -> None:
+    _ready(env, profiles)
+    shutil.move(env.bin / "docker", env.bin / "docker-real")
+    (env.bin / "docker").write_text(WRAPPER)
+    (env.bin / "docker").chmod(0o755)
+    shown = "null" if upstream is None else f'"{upstream}"'
+    (env.home / "generated/enhancement-route.json").write_text(
+        f'{{\n  "endpoint": "https://model.internal:8443/v1/chat/completions",\n  "router": "{router}",\n'
+        f'  "upstream": {shown}\n}}\n'
+    )
+
+
+def _state_flag(env: Env) -> list[str]:
+    return [c for c in env.calls() if "kh-init distribution status" in c]
+
+
+def test_status_without_the_enhancement_profile_asks_nobody_and_says_off(env: Env) -> None:
+    _enhancement(env, profiles="managed-ollama")
+    assert env.run("status").returncode == 0
+    (call,) = _state_flag(env)
+    assert "-e KH_ENHANCEMENT_STATE=off" in call
+    assert not any("kh enhancement" in c for c in env.calls())
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [("enhancement: ready", "ready"), ("enhancement: probe needed", "probe needed"),
+     ("enhancement: waiting", "waiting"), ("enhancement: off", "off"),
+     ("", "waiting"), ("ready", "waiting")],  # another text reaches `status`, which calls it unknown
+)
+def test_status_passes_the_state_that_the_hub_reports(env: Env, answer: str, expected: str) -> None:
+    _enhancement(env, profiles="managed-ollama,enhancement")
+    assert env.run("status", FAKE_ENH_STATE=answer).returncode == 0
+    assert any("exec -T knowledge-hub kh enhancement check --state" in c for c in env.calls())
+    (call,) = _state_flag(env)
+    assert f"-e KH_ENHANCEMENT_STATE={expected} " in call
+
+
+def test_status_passes_the_state_with_an_external_embedding_check_too(env: Env) -> None:
+    _enhancement(env)
+    assert env.run("status", FAKE_ENH_STATE="enhancement: ready").returncode == 0
+    (call,) = _state_flag(env)
+    assert "-e KH_EMBED_CHECK_RESULT=" in call and "-e KH_ENHANCEMENT_STATE=ready " in call
+
+
+def test_enhancement_check_runs_the_hub_command_and_no_gate_check_without_a_router(env: Env) -> None:
+    _enhancement(env)
+    r = env.run("enhancement", "check", "--by", "boss@example.org")
+    assert r.returncode == 0, r.stderr
+    calls = [c for c in env.calls() if "exec" in c]
+    assert len(calls) == 1
+    assert calls[0].endswith("exec -T knowledge-hub kh enhancement check --by boss@example.org")
+    assert "check_upstream" not in " ".join(env.calls()) and "--upstream-code" not in calls[0]
+
+
+def test_enhancement_check_with_a_router_checks_the_second_hop_first_in_the_gate(env: Env) -> None:
+    upstream = "https://model.internal:8443/v1/chat/completions"
+    _enhancement(env, router="bifrost", upstream=upstream)
+    r = env.run("enhancement", "check", "--by", "boss@example.org", FAKE_UPSTREAM_CODE="tls_unverified")
+    assert r.returncode == 0, r.stderr
+    calls = [c for c in env.calls() if "exec" in c]
+    assert len(calls) == 2
+    assert calls[0].endswith(
+        f"exec -T kh-docvlm-gate python -m knowledge_hub.docvlm_gate.check_upstream --endpoint {upstream}"
+        " --ca-file /etc/kh-docvlm/upstream-ca.pem"
+    )
+    assert calls[1].endswith(
+        "exec -T knowledge-hub kh enhancement check --by boss@example.org --upstream-code tls_unverified"
+    )
+
+
+@pytest.mark.parametrize("printed", ["", "Traceback (most recent call last)", "ok; rm -rf /", "UPPER"])
+def test_a_second_hop_check_that_printed_no_code_is_a_failed_check(env: Env, printed: str) -> None:
+    _enhancement(env, router="bifrost", upstream="https://model.internal:8443/v1/chat/completions")
+    assert env.run("enhancement", "check", "--by", "a@b.c", FAKE_UPSTREAM_CODE=printed).returncode == 0
+    assert env.calls()[-1].endswith("--upstream-code check_failed")
+
+
+def test_enhancement_check_returns_the_exit_status_of_the_hub_command(env: Env) -> None:
+    _enhancement(env)
+    r = env.run("enhancement", "check", "--by", "a@b.c", FAKE_FAIL_MATCH="kh enhancement check")
+    assert r.returncode == 1
+
+
+def test_enhancement_check_needs_the_profile_and_a_known_subcommand(env: Env) -> None:
+    _enhancement(env, profiles="managed-ollama")
+    r = env.run("enhancement", "check", "--by", "a@b.c")
+    assert r.returncode == 2 and "needs converter.enhancement" in r.stderr
+    assert not any("exec" in c for c in env.calls())
+    _enhancement_on = env.home / "generated/compose.env"
+    _enhancement_on.write_text("COMPOSE_PROFILES='enhancement'\n")
+    r = env.run("enhancement", "wipe")
+    assert r.returncode == 2 and "usage: khctl enhancement check" in r.stderr
+    assert env.run("enhancement").returncode == 2
+
+
+def test_enhancement_check_with_a_router_without_a_second_hop_sends_no_code(env: Env) -> None:
+    # the hub then stores the second hop as not checked, and the route stays closed
+    _enhancement(env, router="bifrost", upstream=None)
+    assert env.run("enhancement", "check", "--by", "a@b.c").returncode == 0
+    assert not any("check_upstream" in c or "--upstream-code" in c for c in env.calls())

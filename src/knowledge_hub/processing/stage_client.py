@@ -8,6 +8,7 @@ fails with a fixed code.
 
 from __future__ import annotations
 
+import datetime as dt
 import gzip
 import json
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from knowledge_hub.processing import fingerprints
 from knowledge_hub.processing.contract_v2 import (
@@ -59,6 +60,36 @@ class StageRejected(Exception):
             code = "rejected"
         super().__init__(code)
         self.code = code
+
+
+_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+class ProbeResult(BaseModel):
+    """The answer of ``POST /v2/probe``: a fixed code and a hash, no text of the model or of the page."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    passed: bool
+    code: str
+    configuration_hash: str | None
+    checked_at: str
+
+    @model_validator(mode="after")
+    def _shape(self) -> ProbeResult:
+        if not _CODE.match(self.code) or (self.configuration_hash is not None
+                                          and not _HEX64.match(self.configuration_hash)):
+            raise ValueError("probe")
+        try:
+            when = dt.datetime.fromisoformat(self.checked_at)
+        except ValueError as exc:
+            raise ValueError("probe") from exc
+        if when.tzinfo is None:
+            raise ValueError("probe")
+        # a pass with no configuration hash, or with a code other than ok, cannot be trusted
+        if self.passed and (self.code != "ok" or self.configuration_hash is None):
+            raise ValueError("probe")
+        return self
 
 
 @dataclass(frozen=True)
@@ -151,6 +182,11 @@ class StageClient:
 
     async def ready(self) -> ReadyV2:
         return _model(ReadyV2, await self._json("GET", "/v2/ready"))
+
+    async def probe(self, model: str) -> ProbeResult:
+        """The conformance probe of the enhancement route (3.10): the converter sends one synthetic page
+        through its gate and answers a code. It may take as long as a page call."""
+        return _model(ProbeResult, await self._json("POST", "/v2/probe", body={"model": model}))
 
     async def catalog(self) -> dict[str, Any]:
         value = await self._json("GET", "/v2/catalog")
