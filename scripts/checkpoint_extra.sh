@@ -28,6 +28,7 @@ documents = 0
 reset = True
 ran: set[str] = set()
 limits: dict[str, dict[str, str]] = {}  # format -> check -> reason: applicable checks that did not run
+doubt: dict[str, dict[str, dict[str, int]]] = {}  # format -> check -> reason -> items of all its fixtures
 facts: dict[str, dict[str, str]] = {}  # fixture -> fact -> state:reason
 for line in open(sys.argv[1], encoding="utf-8"):
     if not line.startswith("{"):
@@ -36,6 +37,10 @@ for line in open(sys.argv[1], encoding="utf-8"):
     if row.get("stage") == "format" and "format" in row:
         ran.add(row["format"])
         limits.setdefault(row["format"], {}).update(row.get("not_run") or {})
+        for check, reasons in (row.get("doubt_reasons") or {}).items():
+            merged = doubt.setdefault(row["format"], {}).setdefault(check, {})
+            for reason, count in reasons.items():
+                merged[reason] = merged.get(reason, 0) + count
         for name, fact in (row.get("facts") or {}).items():
             facts.setdefault(row["document"], {})[name] = f"{fact['state']}:{fact['reason']}"
         continue
@@ -67,6 +72,7 @@ summary = {
     },
     "formats_run": sorted(ran),
     "not_run_by_format": {k: dict(sorted(v.items())) for k, v in sorted(limits.items())},
+    "doubt_by_format": doubt,
     "facts_by_fixture": {k: dict(sorted(v.items())) for k, v in sorted(facts.items())},
 }
 print(json.dumps({"checkpoint_stages": summary}, sort_keys=True))

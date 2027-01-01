@@ -820,3 +820,37 @@ def test_the_self_test_runs_the_format_fixtures_and_fails_with_their_problems(mo
     assert selftest_stages.run(tmp_path, say=lambda line: None) == 1
     assert seen == [1]
     assert "picture_png: applicable check table_header did not run" in capsys.readouterr().err
+
+
+def test_the_doubt_of_a_run_is_told_by_check_and_reason_code():
+    found = selftest_stages.doubt_reasons(
+        [
+            {
+                "check": "table_header",
+                "status": "uncertain",
+                "items": [{"reason": "unit_line_outside_table"}, {"reason": "unit_line_outside_table"}],
+            },
+            {"check": "control_state", "status": "fail", "items": [{"reason": "control_unreadable"}]},
+            {
+                "check": "text_agreement",
+                "status": "not_applicable",
+                "items": [{"reason": "ocr_not_independent"}],
+            },
+            {"check": "table_groups", "status": "pass", "items": []},
+        ]
+    )
+    assert found == {
+        "control_state": {"control_unreadable": 1},
+        "table_header": {"unit_line_outside_table": 2},
+    }
+
+
+def test_the_markup_format_lines_name_the_reasons_of_their_doubt(artifacts: Path):
+    docs = [d for d in selftest_stages.format_documents() if d.name in ("docx_table", "html_form")]
+    lines: list[dict[str, Any]] = []
+    assert (
+        selftest_stages.formats_problems(docs, selftest_stages.stage_settings(artifacts), lines.append) == []
+    )
+    doubt = {line["document"]: line["doubt_reasons"] for line in lines if line["stage"] == "format"}
+    assert doubt["docx_table"] == {"table_header": {"unit_line_outside_table": 1}}
+    assert set(doubt["html_form"]) == {"control_state"}

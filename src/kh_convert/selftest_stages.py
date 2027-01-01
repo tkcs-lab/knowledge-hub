@@ -1967,6 +1967,19 @@ def format_documents() -> list[Document]:
     return found
 
 
+def doubt_reasons(measurements: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """``{check: {reason: items}}`` of the measurements that found doubt: what each limit of a format is, by
+    check and reason code. Codes and counts only."""
+    found: dict[str, dict[str, int]] = {}
+    for m in measurements:
+        if m.get("status") not in ("uncertain", "fail"):
+            continue
+        counts = found.setdefault(str(m["check"]), {})
+        for item in m.get("items") or []:
+            counts[str(item["reason"])] = counts.get(str(item["reason"]), 0) + 1
+    return {check: dict(sorted(counts.items())) for check, counts in sorted(found.items())}
+
+
 def format_line(doc: Document, run: Run, problems: list[str]) -> dict[str, Any]:
     """Numbers and codes of one format run: what ran, what did not and why, the facts, the time and memory."""
     reading = reading_of(run.manifest)
@@ -1983,6 +1996,7 @@ def format_line(doc: Document, run: Run, problems: list[str]) -> dict[str, Any]:
         "ran": sorted(str(m["check"]) for m in run.measurements if str(m["check"]) not in idle),
         "not_run": dict(sorted(idle.items())),
         "not_applicable": sorted(row.not_applicable) if row else None,
+        "doubt_reasons": doubt_reasons(run.measurements),
         "facts": facts_line(run.facts),
         "problems": len(problems),
     }
