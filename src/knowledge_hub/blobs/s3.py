@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from typing import Any, Protocol
 
 import boto3
@@ -30,6 +31,8 @@ class BlobStore(Protocol):
     async def delete(self, key: str) -> None: ...
 
     async def list_keys(self, prefix: str) -> list[str]: ...
+
+    async def list_objects(self, prefix: str) -> list[tuple[str, datetime]]: ...
 
 
 class S3BlobStore:
@@ -83,6 +86,19 @@ class S3BlobStore:
                 return keys
             token = page["NextContinuationToken"]
 
+    def _list_objects(self, prefix: str) -> list[tuple[str, datetime]]:
+        found: list[tuple[str, datetime]] = []
+        token: str | None = None
+        while True:
+            kwargs: dict[str, Any] = {"Bucket": self.bucket, "Prefix": prefix}
+            if token:
+                kwargs["ContinuationToken"] = token
+            page = self._client.list_objects_v2(**kwargs)
+            found.extend((item["Key"], item["LastModified"]) for item in page.get("Contents", []))
+            if not page.get("IsTruncated"):
+                return found
+            token = page["NextContinuationToken"]
+
     async def put(self, key: str, data: bytes, content_type: str) -> None:
         await asyncio.to_thread(self._put, key, data, content_type)
 
@@ -99,3 +115,7 @@ class S3BlobStore:
     async def list_keys(self, prefix: str) -> list[str]:
         """Every key that starts with ``prefix`` (ListObjectsV2, all pages)."""
         return await asyncio.to_thread(self._list_keys, prefix)
+
+    async def list_objects(self, prefix: str) -> list[tuple[str, datetime]]:
+        """Every key with ``prefix`` and the time of its last change (ListObjectsV2, all pages)."""
+        return await asyncio.to_thread(self._list_objects, prefix)

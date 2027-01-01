@@ -23,7 +23,7 @@ from knowledge_hub.config import KhConfig
 from knowledge_hub.config_watch import config_digest
 from knowledge_hub.ingest.upload import UploadEndpoint
 from knowledge_hub.mcp.server import Deps, build_mcp
-from knowledge_hub.metrics import JOB_STATES, METRICS
+from knowledge_hub.metrics import JOB_STATES, METRICS, processing_snapshot
 from knowledge_hub.oauth.routes import build_oauth_routes
 from knowledge_hub.read.app import build_read_routes
 from knowledge_hub.settings import Settings
@@ -164,8 +164,14 @@ def make_metrics_endpoint(settings: Settings, deps: Deps):
                 states = {s: counts.get(s, 0) for s in JOB_STATES}
             except Exception:
                 states = None
+        processing = None
+        if deps.indexer_pool is not None:
+            try:
+                processing = await processing_snapshot(deps.indexer_pool)
+            except Exception:
+                processing = None  # the other figures still answer
         return PlainTextResponse(
-            METRICS.render(states), media_type="text/plain; version=0.0.4; charset=utf-8"
+            METRICS.render(states, processing), media_type="text/plain; version=0.0.4; charset=utf-8"
         )
 
     return metrics
