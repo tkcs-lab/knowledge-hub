@@ -519,6 +519,35 @@ async def test_retired_revision_shows_its_superseded_rendition_and_not_the_candi
     assert new["body"] == "Second reading" and new["rendition"] == second
 
 
+@pytest.mark.parametrize("kind", ["enhanced", "held_native"])
+async def test_history_of_a_retired_revision_shows_no_candidate(client_for, db, kind):
+    """Plan 163, p35: revision 1 was retired for a Markdown revision 2. Its text, its history row and its
+    original are the active text's; a candidate of its original (an enhanced one, or a held native
+    replacement, each newer than everything) is in none of them."""
+    doc, first = add_processed_doc(db, markdown="First reading")
+    sha = db.execute("SELECT sha256 FROM kh.renditions WHERE id = %s", (first,)).fetchone()[0]
+    SEEDED_BODIES[f"docs/{doc}/rev1/{sha}"] = b"%PDF-1.7 original bytes " + doc.encode()
+    _publish_markdown_update(db, doc)
+    enhanced, held = _candidates(db, doc)
+    db.execute("DELETE FROM kh.renditions WHERE id = %s", (held if kind == "enhanced" else enhanced,))
+    candidate = enhanced if kind == "enhanced" else held
+    db.commit()
+    client = client_for(["all"])
+    old = await client.get(f"/api/v1/documents/{doc}/content?revision=1")
+    assert old.json() == {
+        "format": "markdown", "body": "First reading", "truncated": False, "extraction": "passed",
+        "rendition": first,
+    }  # fmt: skip
+    history = await client.get(f"/api/v1/documents/{doc}/revisions")
+    download = await client.get(f"/api/v1/documents/{doc}/original?revision=1")
+    assert download.status_code == 200 and download.headers["etag"] == f'"{sha}"'
+    for res in (old, history, download):
+        for mark in (candidate, "Enhanced candidate", "Held native text"):
+            assert mark not in res.text and mark not in str(dict(res.headers))
+    assert [r["number"] for r in history.json()["items"]] == [2, 1]
+    assert (await client.get(f"/api/v1/documents/{doc}/content")).json()["body"] == "Authored text"
+
+
 # The rule of the retired revision's text before migration 0032 (web/content.py until then).
 _RULE_BEFORE_0032 = (
     "SELECT r.id FROM kh.renditions r JOIN kh.documents d ON d.id = r.document_id"

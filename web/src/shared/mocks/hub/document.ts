@@ -37,6 +37,7 @@ function detail(doc: (typeof catalogDocuments)[number], extra: Partial<DocumentD
     recognition: null,
     provisional: null,
     form_uncertain: null,
+    findings: null,
     authority: doc.authority,
     state: "published",
     audience: doc.group,
