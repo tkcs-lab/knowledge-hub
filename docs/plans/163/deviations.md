@@ -328,7 +328,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p22f-formats-checkpoint
 
-- pending
+- worker: Checkpoint 3 is run 53127586831 (commit 8507b91, amd64 and arm64). The head commit also edits test_convert_checkpoints.py after the tested commit. Limits in the real image: pictures stay uncertain (header row read as data, column_pattern_change, check boxes not recognized, text_agreement ocr_not_independent); DOCX and XLSX check boxes partly unread; unit_line_outside_table on correct DOCX and HTML tables; wrong readings were all marked on these fixtures.
+- scope: tests/unit/test_evidence_raster_source.py (the raster pixel limit test) and CHANGELOG.md.
 
 ## p28e-source-facts-store
 
