@@ -29,10 +29,10 @@ BUILD_TABLES = (
 )
 VERBS = ("SELECT", "INSERT", "UPDATE", "DELETE")
 ALL = set(VERBS)
-# role -> table -> verbs granted; a role or table not listed has none (3.3). kh_app gets its select
-# policy on staged_chunks with kh.staged_visible (0041), nothing before.
+# role -> table -> verbs granted; a role or table not listed has none (3.3). kh_app selects staged_chunks
+# only through its policy kh.staged_visible (0041, test_candidate_grants.py).
 MATRIX = {
-    "kh_app": {},
+    "kh_app": {"staged_chunks": {"SELECT"}},
     "kh_indexer": {
         "index_builds": ALL,
         "staged_chunks": ALL,
@@ -376,6 +376,10 @@ def test_kh_app_reads_no_build_or_staged_row(db, fresh_db):
     built_doc(db)
     with role_conn(fresh_db, "kh_app") as conn:
         for table in BUILD_TABLES:
+            if table == "staged_chunks":
+                # without a grant the policy shows no row (0041)
+                assert conn.execute("SELECT count(*) FROM kh.staged_chunks").fetchone()[0] == 0
+                continue
             assert attempt(conn, f"SELECT * FROM kh.{table}") is errors.InsufficientPrivilege, table
 
 
