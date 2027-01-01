@@ -199,7 +199,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p28a-promotion-eligibility
 
-- pending
+- worker: source_text_layer and no_form_controls were merged as always unmet; the owner decided (in chat) to add a phase that stores these facts so both work.
+- scope: Owner also decided: add format-aware assessment for images, Office documents and HTML. The plan is amended by a planning worker (amend-plan-1). CHANGELOG versions 0.8.0 and older moved to the archive to stay under 400 lines.
 
 ## p28-candidate-promotion
 
