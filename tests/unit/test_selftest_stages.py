@@ -10,16 +10,18 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import socket
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 
 from kh_convert import chunks as baked
-from kh_convert import selftest, selftest_stages
+from kh_convert import evidence, selftest, selftest_stages
 from kh_convert.selftest_expected import TABLES
 from kh_convert.selftest_stages import (
     Document,
@@ -34,7 +36,7 @@ from kh_convert.selftest_stages import (
     read_layout,
     table_report,
 )
-from tests.support import form_truth, layout_truth, native_docs
+from tests.support import form_truth, layout_truth, markup_docs, native_docs, raster_docs
 from tests.unit.test_kh_convert_derive import TOKENIZER
 
 pytestmark = pytest.mark.unit
@@ -225,6 +227,7 @@ def _patched(monkeypatch, document: Any, measurements: list[dict[str, Any]], tru
         lambda folder=None: [Document("fake.pdf", "application/pdf", b"", truth, ("native-standard",))],
     )
     monkeypatch.setattr(selftest_stages, "remote_documents", lambda: [])
+    monkeypatch.setattr(selftest_stages, "format_documents", lambda: [])  # the formats have their own tests
     monkeypatch.setattr(selftest_stages, "inventory_problem", lambda *a: None)
     monkeypatch.setattr(selftest_stages, "engines_problem", lambda *a: None)
 
@@ -497,3 +500,323 @@ def test_the_peak_memory_is_read_and_set_back_in_this_process():
     assert before > 0
     if selftest_stages.reset_peak():  # Linux: the peak starts again from the memory in use now
         assert 0 < selftest_stages.peak_rss_bytes() <= before
+
+
+# --- the format checkpoint (plan 163, p22f): applicability, facts and the fixtures' truth ---------------
+
+CHECKS_OF_THE_STAGE = {c for checks in evidence.MODULES.values() for c in checks}
+
+
+def _answer(skipped: dict[str, str] | None = None, leave: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    """A measurement for each known check: a pass, or the wire form of a check that did not run."""
+    skipped = skipped or {}
+    out = []
+    for check in selftest_stages.KNOWN_CHECKS:
+        if check in leave:
+            continue
+        if check in skipped:
+            item = {"reason": skipped[check], "page": None, "box": None, "numbers": []}
+            out.append({"check": check, "version": 1, "status": "not_applicable", "items": [item]})
+        else:
+            out.append({"check": check, "version": 1, "status": "pass", "items": []})
+    return out
+
+
+def test_the_known_checks_are_those_of_the_evidence_stage():
+    assert set(selftest_stages.KNOWN_CHECKS) == CHECKS_OF_THE_STAGE
+    assert len(set(selftest_stages.KNOWN_CHECKS)) == len(selftest_stages.KNOWN_CHECKS)
+
+
+@pytest.mark.parametrize("key", sorted(selftest_stages.APPLICABLE_V2))
+def test_every_known_check_is_applicable_or_not_applicable_with_a_reason_for_every_row(key):
+    row = selftest_stages.APPLICABLE_V2[key]
+    known = set(selftest_stages.KNOWN_CHECKS)
+    assert row.applicable | set(row.not_applicable) == known
+    assert not row.applicable & set(row.not_applicable)
+    for check, reason in row.not_applicable.items():
+        assert re.fullmatch(r"[a-z][a-z0-9_]*", reason), (check, reason)
+
+
+def test_the_rows_are_the_table_of_3_18():
+    table = selftest_stages.APPLICABLE_V2
+    assert set(table) == {
+        ("application/pdf", "standard"),
+        ("application/pdf", "vlm"),
+        ("image/*", "standard"),
+        ("image/*", "vlm"),
+        ("markup/*", "simple"),
+    }
+    never = {"cross_recognition": "no_second_reading"}
+    assert table[("application/pdf", "standard")].not_applicable == never
+    assert table[("image/*", "standard")].not_applicable == never
+    assert table[("application/pdf", "vlm")].not_applicable == {}
+    assert table[("image/*", "vlm")].not_applicable == {}
+    assert table[("markup/*", "simple")].not_applicable == {
+        "table_alignment": "grid_from_source",
+        **never,
+    }
+
+
+def test_only_the_tesseract_witness_of_a_picture_is_expected_not_to_run():
+    assert dict(selftest_stages.EXPECTED_NOT_RUN) == {
+        ("image/*", "standard", "text_agreement"): "ocr_not_independent"
+    }
+    for family, pipeline, check in selftest_stages.EXPECTED_NOT_RUN:
+        assert check in selftest_stages.APPLICABLE_V2[(family, pipeline)].applicable
+
+
+PNG = "image/png"
+DOCX = selftest_stages.MK_CONTENT_TYPES["docx"]
+
+
+def test_a_picture_whose_applicable_checks_ran_passes_with_the_expected_exception():
+    measurements = _answer(
+        {"text_agreement": "ocr_not_independent", "cross_recognition": "no_second_reading"}
+    )
+    assert selftest_stages.applicability_problems("p.png", PNG, "standard", measurements) == []
+
+
+def test_an_applicable_check_that_did_not_run_and_is_not_expected_fails():
+    measurements = _answer(
+        {
+            "text_agreement": "ocr_not_independent",
+            "cross_recognition": "no_second_reading",
+            "control_state": "check_error",
+        }
+    )
+    problems = selftest_stages.applicability_problems("p.png", PNG, "standard", measurements)
+    assert problems == ["p.png: applicable check control_state did not run (check_error)"]
+
+
+def test_the_expected_exception_holds_only_for_its_reason_and_its_format():
+    other = _answer({"text_agreement": "ocr_unavailable", "cross_recognition": "no_second_reading"})
+    assert selftest_stages.applicability_problems("p.png", PNG, "standard", other) == [
+        "p.png: applicable check text_agreement did not run (ocr_unavailable)"
+    ]
+    # the same not run text_agreement is no exception for a Word file
+    word = _answer(
+        {"text_agreement": "ocr_not_independent", "table_alignment": "grid_from_source"}
+        | {"cross_recognition": "no_second_reading"}
+    )
+    assert selftest_stages.applicability_problems("a.docx", DOCX, "simple", word) == [
+        "a.docx: applicable check text_agreement did not run (ocr_not_independent)"
+    ]
+
+
+def test_a_check_that_is_missing_or_unknown_fails_and_a_check_that_ran_early_is_noticed():
+    answer = _answer({"cross_recognition": "no_second_reading"}, leave=("heading_scope", "text_agreement"))
+    answer.append({"check": "invented", "version": 1, "status": "pass", "items": []})
+    problems = selftest_stages.applicability_problems("p.png", PNG, "standard", answer)
+    assert "p.png: applicable check heading_scope is missing from the answer" in problems
+    assert "p.png: applicable check text_agreement is missing from the answer" in problems
+    assert "p.png: invented is not a known check" in problems
+    ran = _answer({"cross_recognition": "no_second_reading"})
+    assert selftest_stages.applicability_problems("p.png", PNG, "standard", ran) == [
+        "p.png: text_agreement ran although ocr_not_independent is expected"
+    ]
+
+
+def test_a_check_that_does_not_apply_may_run_or_not_and_an_unknown_row_fails():
+    word = _answer({"cross_recognition": "no_second_reading"})  # table_alignment ran: kept, as in 3.18
+    assert selftest_stages.applicability_problems("a.docx", DOCX, "simple", word) == []
+    assert selftest_stages.applicability_problems("a.docx", DOCX, "standard", word) == [
+        "a.docx: no applicability row for markup/* with the pipeline standard"
+    ]
+
+
+def test_not_run_checks_are_told_by_their_reasons():
+    answer = _answer({"text_agreement": "ocr_not_independent", "cross_recognition": "no_second_reading"})
+    assert selftest_stages.not_run_reasons(answer) == {
+        "text_agreement": "ocr_not_independent",
+        "cross_recognition": "no_second_reading",
+    }
+
+
+def test_the_reading_is_the_pipeline_and_the_ocr_engine_of_the_effective_configuration():
+    standard = {
+        "effective": {
+            "pipeline": "standard",
+            "recognition": {"options": {"ocr_options": {"kind": "tesseract"}}},
+        }
+    }
+    assert selftest_stages.reading_of(standard) == {"pipeline": "standard", "ocr_engine": "tesseract"}
+    simple = {
+        "effective": {"pipeline": "simple", "recognition": {"options": {"do_picture_description": False}}}
+    }
+    assert selftest_stages.reading_of(simple) == {"pipeline": "simple", "ocr_engine": None}
+    assert selftest_stages.reading_of({}) == {"pipeline": None, "ocr_engine": None}
+
+
+def _fact(name: str, state: str, reason: str | None) -> dict[str, Any]:
+    return {"fact": name, "version": 1, "state": state, "reason": reason, "pages": [], "numbers": []}
+
+
+def test_the_facts_of_a_fixture_must_have_the_states_of_3_17():
+    right = [
+        _fact("source_text_layer", "disproven", "raster_source"),
+        _fact("no_form_controls", "disproven", "drawn_box"),
+    ]
+    assert selftest_stages.facts_problems("picture_png", right) == []
+    wrong = [
+        _fact("source_text_layer", "confirmed", None),
+        _fact("no_form_controls", "unknown", "raster_source"),
+    ]
+    assert selftest_stages.facts_problems("picture_png", wrong) == [
+        "picture_png: source_text_layer is confirmed (None), expected disproven",
+        "picture_png: no_form_controls is unknown (raster_source), expected disproven",
+    ]
+    assert selftest_stages.facts_problems("picture_png", right[:1]) == [
+        "picture_png: the fact no_form_controls is missing"
+    ]
+    assert selftest_stages.facts_problems("selftest.pdf", []) == []  # a PDF is only reported
+
+
+def test_every_format_fixture_has_expected_facts():
+    names = {d.name for d in selftest_stages.format_documents()}
+    assert names == set(selftest_stages.EXPECTED_FACTS)
+    assert {d.content_type for d in selftest_stages.format_documents()} == {
+        *selftest_stages.MK_CONTENT_TYPES.values(),
+        "image/png",
+        "image/jpeg",
+        "image/tiff",
+    }
+
+
+def test_the_facts_line_names_the_pages_that_are_not_confirmed_by_state_and_reason():
+    fact = {
+        **_fact("source_text_layer", "unknown", "text_layer_doubted"),
+        "pages": [
+            {"page": 1, "state": "confirmed", "reason": None},
+            {"page": 2, "state": "unknown", "reason": "text_layer_doubted"},
+            {"page": 5, "state": "unknown", "reason": "text_layer_doubted"},
+        ],
+        "numbers": [3.0, 5.0],
+    }
+    assert selftest_stages.facts_line([fact]) == {
+        "source_text_layer": {
+            "state": "unknown",
+            "reason": "text_layer_doubted",
+            "pages_not_confirmed": {"unknown:text_layer_doubted": [2, 5]},
+            "numbers": [3.0, 5.0],
+        }
+    }
+
+
+# the truth of the fixtures is the truth of the perfect reading
+
+
+@pytest.mark.parametrize("name", raster_docs.NAMES)
+def test_a_perfect_reading_of_a_picture_has_no_wrong_fact(name: str):
+    doc = Document(f"picture_{name}", "image/png", b"", f"picture:{name}")
+    report = selftest_stages.format_report(doc, SimpleNamespace(document=raster_docs.right(name)))
+    assert report is not None and report.wrong == [] and report.unresolved == []
+    assert set(report.facts) == set(range(1, raster_docs.pages(name) + 1))
+
+
+@pytest.mark.parametrize("fault", raster_docs.FAULTS)
+def test_each_fault_of_a_picture_reading_is_a_wrong_or_an_absent_fact(fault: str):
+    doc = Document("picture_png", "image/png", b"", "picture:png")
+    report = selftest_stages.format_report(doc, SimpleNamespace(document=raster_docs.wrong("png", fault)))
+    assert report is not None and (report.wrong or report.unresolved), fault
+
+
+def test_a_changed_digit_of_a_picture_is_a_wrong_sentence():
+    doc = Document("picture_png", "image/png", b"", "picture:png")
+    report = selftest_stages.format_report(
+        doc, SimpleNamespace(document=raster_docs.wrong("png", "digit_changed"))
+    )
+    assert report is not None and [f.kind for f in report.wrong] == ["sentence"]
+
+
+@pytest.mark.parametrize("name", markup_docs.NAMES)
+def test_the_real_reading_of_a_markup_fixture_has_no_wrong_fact(name: str):
+    doc = Document(name, markup_docs.content_type(name), b"", f"markup:{name}")
+    report = selftest_stages.format_report(doc, SimpleNamespace(document=markup_docs.right(name)))
+    assert report is not None and report.wrong == [], report.wrong
+
+
+@pytest.mark.parametrize(
+    ("name", "fault"),
+    [
+        ("docx_table", "cell_lost"),
+        ("docx_table", "digit_changed"),
+        ("docx_table", "header_lost"),
+        ("pptx_table", "cell_lost"),
+        ("xlsx_table", "digit_changed"),
+        ("html_table", "text_as_heading"),
+    ],
+)
+def test_a_fault_in_a_markup_reading_is_found_in_the_comparison(name: str, fault: str):
+    doc = Document(name, markup_docs.content_type(name), b"", f"markup:{name}")
+    report = selftest_stages.format_report(doc, SimpleNamespace(document=markup_docs.wrong(name, fault)))
+    assert report is not None and (report.wrong or report.unresolved), (name, fault)
+
+
+def test_the_marks_of_a_file_without_pages_count_for_its_only_page():
+    found = selftest_stages.collapsed_marks(
+        [
+            {"check": "table_header", "status": "uncertain", "items": [{"page": None}, {"page": 3}]},
+            {"check": "control_state", "status": "pass", "items": []},
+            {"check": "text_agreement", "status": "not_applicable", "items": [{"page": None}]},
+        ]
+    )
+    assert found == {"table_header": Counter({1: 2})}
+
+
+def test_the_markup_fixtures_run_through_the_real_stages_without_a_problem(artifacts: Path):
+    docs = [d for d in selftest_stages.format_documents() if d.truth and d.truth.startswith("markup:")]
+    lines: list[dict[str, Any]] = []
+    problems = selftest_stages.formats_problems(docs, selftest_stages.stage_settings(artifacts), lines.append)
+    assert problems == []
+    formats = {line["format"]: line for line in lines if line["stage"] == "format"}
+    assert set(formats) == {"docx", "xlsx", "pptx", "html"}
+    for line in lines:
+        if line["stage"] == "format":
+            assert line["pipeline"] == "simple" and line["ocr_engine"] is None
+            assert set(line["not_run"]) <= {"table_alignment", "cross_recognition"}
+            assert set(line["facts"]) == {"source_text_layer", "no_form_controls"}
+    assert {line["document"] for line in lines if line["stage"] == "document"} == {d.name for d in docs}
+
+
+def test_a_wrong_state_of_a_fact_fails_the_format_run(artifacts: Path, monkeypatch: pytest.MonkeyPatch):
+    docs = [d for d in selftest_stages.format_documents() if d.name == "docx_table"]
+    expected = dict(selftest_stages.EXPECTED_FACTS)
+    expected["docx_table"] = {"no_form_controls": ("disproven", frozenset({"form_field"}))}
+    monkeypatch.setattr(selftest_stages, "EXPECTED_FACTS", expected)
+    problems = selftest_stages.formats_problems(
+        docs, selftest_stages.stage_settings(artifacts), lambda _l: None
+    )
+    assert problems == ["docx_table: no_form_controls is confirmed (None), expected disproven"]
+
+
+def test_the_builders_of_the_support_modules_are_those_of_the_image():
+    for name in raster_docs.NAMES:
+        assert raster_docs.picture(name) == selftest_stages.pic_original(name)
+    for name in markup_docs.NAMES:
+        assert markup_docs.original(name) == selftest_stages.mk_original(name)
+        assert markup_docs.truth(name) == selftest_stages.mk_truth(name)
+
+
+def test_the_numbers_line_names_the_format_and_the_facts():
+    run = _fake_run(None, [])
+    run.facts = [_fact("no_form_controls", "confirmed", None)]
+    line = selftest_stages.numbers_line(Document("a.docx", DOCX, b""), "native-standard", run)
+    assert line["format"] == "docx" and line["facts"]["no_form_controls"]["state"] == "confirmed"
+    assert "facts" not in selftest_stages.numbers_line(
+        Document("a.pdf", "application/pdf", b""), "native-standard", _fake_run(None, [])
+    )
+
+
+def test_the_self_test_runs_the_format_fixtures_and_fails_with_their_problems(monkeypatch, tmp_path, capsys):
+    _patched(monkeypatch, native_docs.corpus("layout"), [])
+    seen: list[int] = []
+
+    def formats(docs: list[Document], settings: Any, say: Any) -> list[str]:
+        seen.append(len(docs))
+        return ["picture_png: applicable check table_header did not run (check_error)"]
+
+    monkeypatch.setattr(selftest_stages, "format_documents", lambda: [Document("x", "image/png", b"")])
+    monkeypatch.setattr(selftest_stages, "formats_problems", formats)
+    assert selftest_stages.run(tmp_path, say=lambda line: None) == 1
+    assert seen == [1]
+    assert "picture_png: applicable check table_header did not run" in capsys.readouterr().err

@@ -11,7 +11,6 @@ fake engine. The data is made up.
 from __future__ import annotations
 
 import copy
-import io
 from typing import Any
 
 from docling_core.types.doc import (
@@ -25,11 +24,27 @@ from docling_core.types.doc import (
     TableData,
 )
 
-DPI = 150
-WIDTH, HEIGHT = 1275, 1650  # pixels
-POINT = 72 / DPI
+from kh_convert import selftest_stages as _built
+
+# the drawing and its truth are built in the image's self-test; tests read them from here
+DPI = _built.PIC_DPI
+WIDTH = _built.PIC_WIDTH
+HEIGHT = _built.PIC_HEIGHT
+POINT = _built.PIC_POINT
+NAMES = _built.PIC_NAMES
+BOX = _built.PIC_BOX
+ROW = _built.PIC_ROW
+COLUMNS_A = _built.PIC_COLUMNS_A
+COLUMNS_B = _built.PIC_COLUMNS_B
+TOP_A = _built.PIC_TOP_A
+TOP_B = _built.PIC_TOP_B
+DIGITS = _built.PIC_DIGITS
+Px = _built.PicBox
+picture = _built.pic_original
+pages = _built.pic_pages
+_truth = _built.pic_truth
 PAGE_SIZE = Size(width=WIDTH * POINT, height=HEIGHT * POINT)
-NAMES = ("png", "jpeg", "tiff")
+
 FAULTS = (
     "cell_lost",
     "header_lost",
@@ -40,132 +55,6 @@ FAULTS = (
     "heading_in_table",
     "digit_changed",
 )
-BOX = 25  # pixels: a check box of 12 points
-ROW = 60
-COLUMNS_A = (100, 500, 800, 1100)
-COLUMNS_B = (100, 500, 1100)
-TOP_A, TOP_B = 200, 600
-DIGITS = "Ref 2024 4711 0815"
-
-Px = tuple[float, float, float, float]
-
-
-def _font(size: int) -> Any:
-    from PIL import ImageFont
-
-    return ImageFont.load_default(size=size)
-
-
-def _truth() -> dict[str, Any]:
-    """What the picture shows, in pixels: texts with their boxes and the facts the reading must hold."""
-    from PIL import Image, ImageDraw
-
-    draw = ImageDraw.Draw(Image.new("L", (WIDTH, HEIGHT), 255))
-    words: list[tuple[str, Px, int, tuple[float, int]]] = []  # text, box, font size, origin of the drawing
-
-    def put(text: str, x: int, y: int, size: int) -> Px:
-        font = _font(size)
-        x0 = float(x)
-        boxes: list[Px] = []
-        for word in text.split():
-            boxes.append(draw.textbbox((x0, y), word, font=font))
-            words.append((word, boxes[-1], size, (x0, y)))
-            x0 += draw.textlength(word + " ", font=font)
-        return (boxes[0][0], min(b[1] for b in boxes), boxes[-1][2], max(b[3] for b in boxes))
-
-    heading = {"text": "Quarterly Report", "box": put("Quarterly Report", 100, 90, 44)}
-
-    def table(
-        columns: tuple[int, ...], top: int, head: list[str], rows: list[list[str]], group: int | None
-    ) -> Any:
-        cells: list[list[dict[str, Any]]] = []
-        for r, row in enumerate([head, *rows]):
-            line = []
-            for c, text in enumerate(row):
-                spanned = group == r - 1 and c == 0
-                right = columns[-1] if spanned else columns[c + 1]
-                box = (float(columns[c]), float(top + r * ROW), float(right), float(top + (r + 1) * ROW))
-                if text:
-                    put(text, columns[c] + 12, top + r * ROW + 14, 30)
-                line.append({"text": text, "box": box, "span": len(columns) - 1 if spanned else 1})
-                if spanned:
-                    break
-            cells.append(line)
-        end = top + (len(rows) + 1) * ROW
-        return {"columns": columns, "top": top, "bottom": end, "cells": cells, "group": group}
-
-    a = table(
-        COLUMNS_A,
-        TOP_A,
-        ["Item", "Quantity", "Price"],
-        [["Hardware"], ["Cable", "12", "3.50"], ["Adapter", "7", "9.20"], ["Subtotal", "", "12.70"]],
-        0,
-    )
-    b = table(COLUMNS_B, TOP_B, ["Code", "Remark"], [["A17", "Checked on site"]], None)
-    controls = []
-    for i, (label, state) in enumerate((("Accepted", "selected"), ("Declined", "unselected"))):
-        y = 830 + i * 60
-        text = put(label, 145, y - 2, 30)
-        controls.append(
-            {
-                "label": label,
-                "state": state,
-                "square": (100.0, float(y), 100.0 + BOX, float(y + BOX)),
-                "text": text,
-            }
-        )
-    digits = {"text": DIGITS, "box": put(DIGITS, 100, 1000, 30)}
-    return {"heading": heading, "tables": [a, b], "controls": controls, "digits": digits, "words": words}
-
-
-def _page_image() -> Any:
-    from PIL import Image, ImageDraw
-
-    t = _truth()
-    image = Image.new("L", (WIDTH, HEIGHT), 255)
-    draw = ImageDraw.Draw(image)
-    for table in t["tables"]:
-        columns, top = table["columns"], table["top"]
-        for r in range(len(table["cells"]) + 1):
-            draw.line([(columns[0], top + r * ROW), (columns[-1], top + r * ROW)], fill=0, width=2)
-        for r, line in enumerate(table["cells"]):
-            for x in columns if len(line) == len(columns) - 1 else (columns[0], columns[-1]):
-                draw.line([(x, top + r * ROW), (x, top + (r + 1) * ROW)], fill=0, width=2)
-    for text, _box, size, origin in t["words"]:
-        draw.text(origin, text, font=_font(size), fill=0)
-    for control in t["controls"]:
-        x0, y0, x1, y1 = (int(v) for v in control["square"])
-        draw.rectangle([x0, y0, x1, y1], outline=0, width=2)
-        if control["state"] == "selected":
-            draw.line([(x0 + 5, y0 + 5), (x1 - 5, y1 - 5)], fill=0, width=3)
-            draw.line([(x0 + 5, y1 - 5), (x1 - 5, y0 + 5)], fill=0, width=3)
-    return image
-
-
-def picture(name: str) -> bytes:
-    """The picture as PNG, JPEG or a TIFF of two frames."""
-    if name not in NAMES:
-        raise ValueError(name)
-    image = _page_image()
-    out = io.BytesIO()
-    if name == "png":
-        image.save(out, format="PNG", dpi=(DPI, DPI))
-    elif name == "jpeg":
-        image.save(out, format="JPEG", quality=95, dpi=(DPI, DPI))
-    else:
-        image.save(
-            out,
-            format="TIFF",
-            save_all=True,
-            append_images=[image.copy()],
-            dpi=(DPI, DPI),
-            compression="tiff_lzw",
-        )
-    return out.getvalue()
-
-
-def pages(name: str) -> int:
-    return 2 if name == "tiff" else 1
 
 
 def tsv(name: str) -> str:

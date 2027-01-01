@@ -3,6 +3,7 @@
 # Self-test: docker run --rm --network none --entrypoint python kh-convert:test -m kh_convert.selftest
 # Self-test with the stages (recognize, derive, evidence), run after the one above:
 #   docker run --rm --network none --entrypoint python kh-convert:test -m kh_convert.selftest --stages
+# (it also builds the Word, PowerPoint, Excel, HTML and picture fixtures in the image, with the libraries above)
 # Nothing is downloaded at run time. The token is a file named by KHC_TOKEN_FILE; none is baked in.
 # base image pinned by digest (plan 118)
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7

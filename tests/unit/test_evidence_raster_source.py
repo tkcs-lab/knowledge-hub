@@ -155,6 +155,25 @@ def test_a_picture_above_the_pixel_cap_is_too_large(tmp_path: Path, monkeypatch:
     assert caught.value.code == "source_too_large"
 
 
+def test_the_pixel_cap_is_checked_before_a_pixel_is_decoded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PIL import Image, PngImagePlugin
+
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", raster.MAX_PIXELS)  # an earlier test may have left another
+    data = raster_docs.picture("png")
+    # between the cap and twice the cap Pillow only warns, so the picture would be decoded in full
+    monkeypatch.setattr(raster, "MAX_PIXELS", raster_docs.WIDTH * raster_docs.HEIGHT - 1)
+
+    def decoded(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a picture above the cap was decoded")
+
+    monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", decoded)
+    with pytest.raises(SourceError) as caught:
+        RasterSource(data, SIZES, engine(tmp_path, ""))
+    assert caught.value.code == "source_too_large"
+
+
 def test_a_file_that_is_no_picture_is_unreadable(tmp_path: Path) -> None:
     with pytest.raises(SourceError) as caught:
         RasterSource(b"\x89PNG\r\n\x1a\n not really", SIZES, engine(tmp_path, ""))

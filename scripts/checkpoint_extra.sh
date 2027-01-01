@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Checkpoint 2 (plan 163, p14b): the real stages in the image that the workflow just built, with no network.
-# recognize, derive and evidence with the real layout, table, form and OCR models, the presets native-standard
-# and native-quality and the native reference profile. The output is one JSON line per page (numbers only);
-# it is kept in checkpoint-stages.jsonl and summarised below. Needs docker and the image kh-convert:checkpoint.
+# Checkpoints 2 and 3 (plan 163, p14b and p22f): the real stages in the image that the workflow just built, with
+# no network. recognize, derive and evidence with the real layout, table, form and OCR models, the presets
+# native-standard and native-quality and the native reference profile (checkpoint 2), then the format fixtures
+# (checkpoint 3): Word, PowerPoint, Excel and HTML files, and a PNG, a JPEG and a TIFF, each with its applicable
+# checks and its source facts. The output is one JSON line per page, document and format (numbers and codes
+# only); it is kept in checkpoint-stages.jsonl and summarised below, by stage and by format. Needs docker and
+# the image kh-convert:checkpoint.
 set -euo pipefail
 
 image="${KH_CHECKPOINT_IMAGE:-kh-convert:checkpoint}"
@@ -15,30 +18,58 @@ python3 - "$out" <<'PY'
 import json
 import sys
 
-total = {"recognize": 0.0, "derive": 0.0, "evidence": 0.0}
-stage_peak = {"recognize": 0, "derive": 0, "evidence": 0}
+STAGES = ("recognize", "derive", "evidence")
+FORMATS = ("docx", "pptx", "xlsx", "html", "png", "jpeg", "tiff")  # checkpoint 3 must have run each of them
+total = dict.fromkeys(STAGES, 0.0)
+stage_peak = dict.fromkeys(STAGES, 0)
+by_format: dict[str, dict] = {}
 peak = 0
 documents = 0
 reset = True
+ran: set[str] = set()
+limits: dict[str, dict[str, str]] = {}  # format -> check -> reason: applicable checks that did not run
+facts: dict[str, dict[str, str]] = {}  # fixture -> fact -> state:reason
 for line in open(sys.argv[1], encoding="utf-8"):
     if not line.startswith("{"):
         continue
     row = json.loads(line)
+    if row.get("stage") == "format" and "format" in row:
+        ran.add(row["format"])
+        limits.setdefault(row["format"], {}).update(row.get("not_run") or {})
+        for name, fact in (row.get("facts") or {}).items():
+            facts.setdefault(row["document"], {})[name] = f"{fact['state']}:{fact['reason']}"
+        continue
     if row.get("stage") != "document" or "stage_seconds" not in row:
         continue
     documents += 1
+    kind = by_format.setdefault(row.get("format", "other"), {"seconds": dict.fromkeys(STAGES, 0.0), "peak": dict.fromkeys(STAGES, 0)})
     for name, value in row["stage_seconds"].items():
         total[name] += value
+        kind["seconds"][name] += value
     for name, value in (row.get("stage_peak_rss_bytes") or {}).items():
         stage_peak[name] = max(stage_peak[name], value or 0)
+        kind["peak"][name] = max(kind["peak"][name], value or 0)
     reset = reset and bool(row.get("peak_reset"))
     peak = max(peak, row.get("peak_rss_bytes") or 0)
+missing = [name for name in FORMATS if name not in ran]
 summary = {
     "runs": documents,
     "seconds": {k: round(v, 1) for k, v in total.items()},
     "peak_rss_bytes": peak,
     "stage_peak_rss_bytes": stage_peak,
     "peak_reset": reset,
+    "formats": {
+        name: {
+            "stage_seconds": {k: round(v, 1) for k, v in kind["seconds"].items()},
+            "stage_peak_rss_bytes": kind["peak"],
+        }
+        for name, kind in sorted(by_format.items())
+    },
+    "formats_run": sorted(ran),
+    "not_run_by_format": {k: dict(sorted(v.items())) for k, v in sorted(limits.items())},
+    "facts_by_fixture": {k: dict(sorted(v.items())) for k, v in sorted(facts.items())},
 }
 print(json.dumps({"checkpoint_stages": summary}, sort_keys=True))
+if missing:
+    sys.exit(f"checkpoint 3: the format fixtures of {missing} did not run")
 PY
