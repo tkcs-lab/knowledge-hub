@@ -577,3 +577,109 @@ def test_running_derive_loads_no_recognizer(artifacts, tmp_path):
     part = tmp_path / "native.json.gz"
     part.write_bytes(native_part(native_docs.build([14, 16])))
     assert _subprocess(str(artifacts), str(part)) == "ok"
+
+
+# --- key-value and form items: their labels and values are text (plan 163, 3.9) ----------------------
+
+
+def graph_document(*items: tuple[str, list[tuple[str, str]], list[tuple[int, int, str]]]) -> DoclingDocument:
+    """A one-page document with a heading and one ``("kv" | "form", cells, links)`` item per argument; a cell
+    is ``(label, text)``, a link ``(source, target, label)``."""
+    from docling_core.types.doc.items.key_value import GraphCell, GraphData, GraphLink
+
+    from tests.support.native_docs import _Builder
+
+    b = _Builder("graph")
+    b.start(1)
+    b.heading("Record")
+    for kind, cells_, links in items:
+        graph = GraphData(
+            cells=[GraphCell(label=lab, cell_id=i, text=t, orig=t) for i, (lab, t) in enumerate(cells_)],
+            links=[GraphLink(label=lab, source_cell_id=s, target_cell_id=t) for s, t, lab in links],
+        )
+        (b.doc.add_form if kind == "form" else b.doc.add_key_values)(graph=graph, prov=b.prov("x"))
+    return b.doc
+
+
+PAIR = [("key", "Full name"), ("value", "Kovács Anna")]
+TO_VALUE = [(0, 1, "to_value")]
+
+
+@pytest.mark.parametrize("kind", ["markdown", "triplets"])
+@pytest.mark.parametrize("item", ["kv", "form"])
+def test_label_and_value_of_a_key_value_or_form_item_are_in_the_markdown_and_a_chunk(
+    kind: str, item: str
+) -> None:
+    city = [("key", "City"), ("value", "Szeged")]
+    document = graph_document(("kv", city, TO_VALUE), (item, PAIR, TO_VALUE))
+    result = derive.derive_document(document, options(kind, 128), TOKENIZER, 128)
+    assert "missing-" not in result.markdown
+    assert result.markdown.index("City Szeged") < result.markdown.index("Full name Kovács Anna")
+    joined = "\n\n".join(c["text"] for c in result.chunks)
+    assert "City Szeged" in joined and "Full name Kovács Anna" in joined
+    for chunk in result.chunks:
+        assert chunk["embed_text"].endswith(chunk["text"])
+        assert chunk["headings"] == ["Record"]
+    assert any("Full name Kovács Anna" in c["embed_text"] for c in result.chunks)
+    assert_budget(result, 128)
+
+
+def test_a_value_listed_before_its_label_is_written_after_it() -> None:
+    cells_ = [("value", "Szeged"), ("key", "City"), ("unspecified", "2026")]
+    document = graph_document(("kv", cells_, [(1, 0, "to_value"), (1, 2, "to_child")]))
+    assert "City Szeged 2026" in derive.serialize_markdown(document)
+
+
+def test_a_cell_nobody_links_to_is_not_lost_and_a_link_cycle_cannot_loop() -> None:
+    cells_ = [("key", "One"), ("value", "Two"), ("value", "Three"), ("key", "Four")]
+    links = [(0, 1, "to_value"), (1, 0, "to_value"), (3, 3, "to_value")]
+    text = derive.serialize_markdown(graph_document(("kv", cells_, links)))
+    assert "One Two" in text and "Three" in text and "Four" in text
+
+
+def test_the_texts_of_a_key_value_item_are_escaped_like_other_text_and_not_changed() -> None:
+    cells_ = [("key", "A <b>x"), ("value", "  two\n lines ")]
+    document = graph_document(("kv", cells_, TO_VALUE))
+    result = derive.derive_document(document, options("markdown", 128), TOKENIZER, 128)
+    assert "A &lt;b>x two lines" in result.markdown
+    assert any("A &lt;b>x two lines" in c["text"] for c in result.chunks)
+
+
+@pytest.mark.parametrize("kind", ["kv", "form"])
+def test_an_item_without_any_text_keeps_the_upstream_output_byte_for_byte(kind: str) -> None:
+    empty = graph_document((kind, [("key", ""), ("value", " ")], TO_VALUE))
+    none = graph_document((kind, [], []))
+    word = "key-value" if kind == "kv" else "form"
+    for document in (empty, none):
+        result = derive.derive_document(document, options("markdown", 128), TOKENIZER, 128)
+        assert result.markdown == f"## Record\n\n&lt;!-- missing-{word}-item -->"
+        assert [c["text"] for c in result.chunks] == [f"&lt;!-- missing-{word}-item -->"]
+
+
+def test_a_document_without_such_items_derives_as_before() -> None:
+    document = native_docs.right(7)
+    assert not document.key_value_items and not document.form_items
+    result = derive.derive_document(document, options("markdown", 512), TOKENIZER, 512)
+    assert "missing-" not in result.markdown
+
+
+@pytest.mark.parametrize("kind", ["markdown", "triplets"])
+@pytest.mark.parametrize(("corpus", "page"), [("layout", 13), ("layout", 16), ("form", 1), ("form", 4)])
+def test_every_graph_cell_of_the_corpus_is_in_the_markdown_and_in_a_chunk(
+    kind: str, corpus: str, page: int
+) -> None:
+    document = native_docs.right(page, corpus)  # type: ignore[arg-type]
+    result = derive.derive_document(document, options(kind, 512), TOKENIZER, 512)
+    cells_ = [c.text for i in (*document.key_value_items, *document.form_items) for c in i.graph.cells]
+    for text in cells_:
+        assert derive.clean(text) in result.markdown
+        want = derive.clean(text)
+        assert any(want in c["text"] and want in c["embed_text"] for c in result.chunks)
+    assert "missing-key-value-item" not in result.markdown
+
+
+def test_cells_with_the_same_id_are_all_written_in_graph_order() -> None:
+    from docling_core.types.doc.items.key_value import GraphCell, GraphData
+
+    graph = GraphData(cells=[GraphCell(label="key", cell_id=0, text=t, orig=t) for t in ("One", "Two")])
+    assert derive.graph_lines(graph) == ["One", "Two"]

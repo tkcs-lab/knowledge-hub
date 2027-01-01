@@ -23,7 +23,8 @@ pipe table), so a fault in ``derive`` cannot hide itself by being the yardstick.
   column; that is ``first_column_heading_absent`` and is reported, not repaired. Items:
   ``text_not_in_markdown``, ``text_not_in_chunk``, ``embedding_lacks_text``, ``embedding_over_budget``,
   ``budget_unknown``, ``first_column_heading_absent``.
-  A key-value item has no text in docling-core's Markdown (a comment stands there), so it is not counted.
+  The label and value texts of a key-value or form item are texts of the reading like any other: docling-core
+  writes a comment for them, so the derivation writes them itself and a loss is a finding.
 - ``derived_doubt``: each finding of the other checks that has a place lies on at least one chunk; a finding
   of a whole page or of the document (no box) is kept as it is. Item: ``finding_not_on_chunk``.
 
@@ -278,7 +279,14 @@ def _table(document: Any, item: Any, index: int, reading: _Reading) -> _Table:
 
 def read(document: Any) -> _Reading:
     """Tables, texts and the heading scope of each place of a recognized document."""
-    from docling_core.types.doc import SectionHeaderItem, TableItem, TextItem, TitleItem
+    from docling_core.types.doc import (
+        FormItem,
+        KeyValueItem,
+        SectionHeaderItem,
+        TableItem,
+        TextItem,
+        TitleItem,
+    )
 
     out = _Reading()
     for number, page in document.pages.items():
@@ -317,6 +325,9 @@ def read(document: Any) -> _Reading:
                 text_of(caption, caption.text)
         elif isinstance(item, TextItem):
             text_of(item, item.text)
+        elif isinstance(item, KeyValueItem | FormItem):
+            for cell in item.graph.cells:
+                text_of(item, cell.text)
     return out
 
 

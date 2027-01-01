@@ -16,6 +16,9 @@ What the stage adds to upstream, each part small and public:
   the fixed notice ``NOTICE`` and, in each chunk that names it, the chunk field ``header_unknown``. The
   notice adds words of Knowledge Hub and moves or changes no value. Chunks whose part of the table lacks it
   get it put before them, and the chunker works with the budget less the notice so that this still fits.
+- The labels and values of a key-value or form item are written (docling-core writes a comment for them):
+  one line per label, its linked cells next to it, each cell text as the document holds it with its white
+  space collapsed, in the reading order of the graph. An item with no cell text keeps the comment.
 - Every text goes through ``normalize`` and the token count of a chunk is that of its stored
   ``embed_text``, taken with the tokenizer of the profile; a chunk above the budget is split by semchunk
   (what upstream uses for plain text) and one that still does not fit fails the stage with ``token_budget``.
@@ -52,6 +55,8 @@ from docling_core.transforms.serializer.markdown import (
     MARKDOWN_SEPARATOR_ROW_RE,
     MarkdownAnnotationSerializer,
     MarkdownDocSerializer,
+    MarkdownFormSerializer,
+    MarkdownKeyValueSerializer,
     MarkdownMetaSerializer,
     MarkdownParams,
     MarkdownPictureSerializer,
@@ -60,6 +65,7 @@ from docling_core.transforms.serializer.markdown import (
 from docling_core.types.doc import DoclingDocument, TableCell, TableData, TableItem
 from docling_core.types.doc.base import ImageRefMode
 from docling_core.types.doc.document import DocItem, PictureItem, PictureTabularChartData
+from docling_core.types.doc.items.key_value import GraphCell, GraphData, GraphLinkLabel
 
 from kh_convert import describe, frames
 from kh_convert.child import StageFailure
@@ -247,6 +253,75 @@ class MarkedPictureSerializer(MarkdownPictureSerializer):
         )
 
 
+_LINKED = (GraphLinkLabel.TO_VALUE, GraphLinkLabel.TO_CHILD)
+
+
+def graph_lines(graph: GraphData) -> list[str]:
+    """The cell texts of a key-value or form graph, one line per label: the cell, then the cells it links to
+    (its value, its children) in the order of the links; a cell that another cell links to stands with that
+    cell; cells in the order of the graph otherwise. Nothing is added but the space between two texts."""
+    by_id = {cell.cell_id: cell for cell in graph.cells}
+    if len(by_id) != len(graph.cells):  # ids that repeat cannot carry links: one line per cell, in order
+        return [t for t in (" ".join(c.text.split()) for c in graph.cells) if t]
+    owners: dict[int, int] = {}  # a cell that another cell links to -> the first cell that does
+    children: dict[int, list[int]] = {}
+    for link in graph.links:
+        if link.label in _LINKED and link.source_cell_id != link.target_cell_id:
+            if link.target_cell_id not in owners:
+                owners[link.target_cell_id] = link.source_cell_id
+                children.setdefault(link.source_cell_id, []).append(link.target_cell_id)
+    lines: list[str] = []
+    done: set[int] = set()
+
+    def walk(cell: GraphCell, out: list[GraphCell]) -> None:
+        done.add(cell.cell_id)
+        out.append(cell)
+        for target in children.get(cell.cell_id, []):
+            if target not in done and target in by_id:
+                walk(by_id[target], out)
+
+    for first in (True, False):  # cells in a link cycle (no root) come last, each with what it links to
+        for cell in graph.cells:
+            if cell.cell_id in done or (first and cell.cell_id in owners and owners[cell.cell_id] in by_id):
+                continue
+            group: list[GraphCell] = []
+            walk(cell, group)
+            if line := " ".join(t for t in (" ".join(c.text.split()) for c in group) if t):
+                lines.append(line)
+    return lines
+
+
+def _graph_result(item: Any, doc_serializer: BaseDocSerializer, **kwargs: Any) -> SerializationResult | None:
+    if item.self_ref in doc_serializer.get_excluded_refs(**kwargs):
+        return create_ser_result()
+    lines = graph_lines(item.graph)
+    return create_ser_result(text="\n\n".join(lines), span_source=item) if lines else None
+
+
+class KhKeyValueSerializer(MarkdownKeyValueSerializer):
+    """The labels and values of a key-value item as text; an item without any keeps docling-core's comment."""
+
+    def serialize(  # type: ignore[override]
+        self, *, item: Any, doc_serializer: BaseDocSerializer, doc: DoclingDocument, **kwargs: Any
+    ) -> SerializationResult:
+        res = _graph_result(item, doc_serializer, **kwargs)
+        if res is None:
+            return super().serialize(item=item, doc_serializer=doc_serializer, doc=doc, **kwargs)
+        return res
+
+
+class KhFormSerializer(MarkdownFormSerializer):
+    """The labels and values of a form item as text; an item without any keeps docling-core's comment."""
+
+    def serialize(  # type: ignore[override]
+        self, *, item: Any, doc_serializer: BaseDocSerializer, doc: DoclingDocument, **kwargs: Any
+    ) -> SerializationResult:
+        res = _graph_result(item, doc_serializer, **kwargs)
+        if res is None:
+            return super().serialize(item=item, doc_serializer=doc_serializer, doc=doc, **kwargs)
+        return res
+
+
 def markdown_params(compact_tables: bool, placeholder: str) -> MarkdownParams:
     return MarkdownParams(
         image_mode=ImageRefMode.PLACEHOLDER,
@@ -268,6 +343,8 @@ def _serializer_parts() -> dict[str, Any]:
         "picture_serializer": MarkedPictureSerializer(),
         "meta_serializer": MarkedMetaSerializer(),
         "annotation_serializer": MarkedAnnotationSerializer(),
+        "key_value_serializer": KhKeyValueSerializer(),
+        "form_serializer": KhFormSerializer(),
     }
 
 
