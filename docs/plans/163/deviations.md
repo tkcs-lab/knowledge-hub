@@ -238,7 +238,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p30-candidate-evaluation
 
-- pending
+- worker: grant, revoke, search and compare need --by <admin>; compare needs --as; only staged rows are marked candidate in search output.
+- review: Orchestrator review: 1 blocking. search and compare read group membership from static configuration, not the present membership (directory snapshot). Sent back to the worker for a follow-up.
 
 ## p31-gate-distribution
 
