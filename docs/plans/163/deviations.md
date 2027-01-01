@@ -285,7 +285,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p34-panel-pages
 
-- pending
+- worker: Processing got tabs instead of new routes. The pipeline page shows a job's kind as its stage, for failed jobs only. The yaml package 2.9.1 was added. The pages were tested against mocks, not in a real browser.
+- retry: The first full run after the merge failed test_cleanup_of_the_evaluation_groups_end_to_end once. It passed three times alone and in a second full run (7272 passed). Cause unknown.
+- scope: web/package.json, web/package-lock.json, OpForm.tsx, queries.ts, two mock files, CHANGELOG.md.
 
 ## p36-reader-pages
 
