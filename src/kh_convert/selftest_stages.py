@@ -423,6 +423,7 @@ class Finding:
 
     page: int
     kind: str
+    detail: str = field(default="", compare=False)  # what was expected and found; printed only on request
 
 
 @dataclass
@@ -475,10 +476,12 @@ def layout_report(
                     continue
                 report.unresolved.append(Finding(number, key[0]))
             elif found[key] != value:
-                report.wrong.append(Finding(number, key[0]))
+                report.wrong.append(
+                    Finding(number, key[0], f"{key!r}: expected {value!r}, found {found[key]!r}")
+                )
         for key, value in found.items():
             if key not in expected and not (key[0] in ("scope", "unit") and not value):
-                report.wrong.append(Finding(number, key[0]))
+                report.wrong.append(Finding(number, key[0], f"{key!r}: not in the truth, found {value!r}"))
     return report
 
 
@@ -543,13 +546,17 @@ def table_report(markdown: str, expected: list[tuple[int, list[Any], list[list[A
         want_rows = _cells(rows, got_rows, False)
         want_head = _cells([headings], [got_head], False)[0]
         if got_head != want_head:
-            report.wrong.append(Finding(page, "cell"))
+            report.wrong.append(
+                Finding(page, "cell", f"table {number} head: expected {want_head!r}, found {got_head!r}")
+            )
         for r, want in enumerate(want_rows):
             got = got_rows[r] if r < len(got_rows) else None
             if got is None:
                 report.unresolved.append(Finding(page, "cell"))
             elif got != want:
-                report.wrong.append(Finding(page, "cell"))
+                report.wrong.append(
+                    Finding(page, "cell", f"table {number} row {r}: expected {want!r}, found {got!r}")
+                )
         report.wrong += [Finding(page, "cell") for _ in got_rows[len(want_rows) :]]
     if len(written) > len(expected):
         report.wrong.append(Finding(expected[-1][0], "cell"))
@@ -803,6 +810,18 @@ def stages_problems(docs: list[Document], settings: Any, say: Callable[[dict[str
             for page in verdict.pages:
                 say(page.line(doc.name, profile))
             problems += [f"{profile}: {p}" for p in verdict.problems]
+            if os.environ.get("KH_SELFTEST_DETAIL"):  # the corpus is synthetic: its words may be printed
+                for f in report.wrong:
+                    say(
+                        {
+                            "stage": "fault",
+                            "document": doc.name,
+                            "profile": profile,
+                            "page": f.page,
+                            "kind": f.kind,
+                            "detail": f.detail,
+                        }
+                    )
             if verdict.expected_unused:
                 say(
                     {

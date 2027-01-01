@@ -8,7 +8,7 @@ set -euo pipefail
 image="${KH_CHECKPOINT_IMAGE:-kh-convert:checkpoint}"
 out="${KH_CHECKPOINT_OUT:-checkpoint-stages.jsonl}"
 
-docker run --rm --network none --entrypoint python "$image" -m kh_convert.selftest --stages | tee "$out"
+docker run --rm --network none -e KH_SELFTEST_DETAIL=1 --entrypoint python "$image" -m kh_convert.selftest --stages | tee "$out"
 tail -n 1 "$out" | grep -qx 'selftest-stages: ok'
 
 python3 - "$out" <<'PY'
