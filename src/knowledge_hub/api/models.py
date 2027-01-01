@@ -30,7 +30,26 @@ Extraction = Literal["passed", "degraded"]
 AssessmentValue = Literal["not_assessed", "clear", "uncertain", "failed"]
 RecognitionKind = Literal["native", "enhanced", "legacy"]
 DocumentSort = Literal["updated_desc", "updated_asc", "title_asc", "title_desc", "review_by_asc"]
-DecisionValue = Literal["approve", "accept_degraded", "reject", "changes"]
+DecisionValue = Literal[
+    "approve",
+    "accept_degraded",
+    "reject",
+    "changes",
+    # plan 163, 3.8 and 3.9: a decision on one text of a converted original, and on a strict rule
+    "promote_candidate",
+    "reject_candidate",
+    "rollback",
+    "verify",
+    "override",
+    "accept_native",
+]
+HoldReason = Literal[
+    "awaiting_enhancement",
+    "enhancement_failed",
+    "enhancement_unresolved",
+    "enhancement_not_available",
+    "verification_required",
+]
 ContentFormat = Literal["markdown", "text"]
 
 
@@ -486,6 +505,38 @@ class ExtractionState(Answer):
     figures: dict[str, Any] | None = None  # review/service.py: three quality.metrics keys
 
 
+class CandidateFinding(Answer):
+    """One open finding of a candidate's assessment: where, never a text or a value."""
+
+    check: str | None
+    reason: str | None
+    page: int | None
+    box: list[float] | None
+
+
+class CandidateAssessment(Answer):
+    id: str | None  # the assessment that counts; null: the text is not assessed
+    outcome: str  # not_assessed, clear, uncertain or failed ("clear": the checks found nothing)
+    derivation_id: str | None
+    open_findings: list[CandidateFinding]
+
+
+class ReviewCandidate(Answer):
+    """A second text of the same original beside the shown one, for approvers only (plan 163, 3.9)."""
+
+    rendition: str
+    origin: RecognitionKind
+    state: Extraction
+    reasons: list[str]
+    build: str | None  # the index build that fits the text; null while none is ready
+    index_ready: bool
+    assessment: CandidateAssessment
+    hold_reasons: list[HoldReason]
+    differences: DiffBlock  # the shown text against this one
+    allowed_decisions: list[DecisionValue]
+    derivation: str | None
+
+
 class ReviewDetail(Answer):
     revision: str
     document: str
@@ -511,6 +562,11 @@ class ReviewDetail(Answer):
     authorities: list[str]
     digest: str
     local_only: bool
+    # plan 163, 3.7 to 3.9. index_ready: the index of the shown text is built (null for authored text);
+    # hold_reason: the first strict rule of the policy that holds the text (null: none)
+    index_ready: bool | None = None
+    hold_reason: HoldReason | None = None
+    candidate: ReviewCandidate | None = None
 
 
 class DecisionRequest(Request):
@@ -519,6 +575,15 @@ class DecisionRequest(Request):
     rendition: str | None = None
     authority: str | None = None
     note: Annotated[str, Field(max_length=2000)] = ""
+    # plan 163, 3.9: the ids the person saw. build and assessment belong to the text named by rendition;
+    # a stale one answers 409. accept: the explicit accept of a degraded text (promote_candidate, override).
+    # default_factory: the schema then names no default, so the generated client keeps them optional
+    build: str | None = Field(default_factory=lambda: None)
+    assessment: str | None = Field(default_factory=lambda: None)
+    derivation: str | None = Field(default_factory=lambda: None)
+    accept: bool = Field(default_factory=lambda: False)
+    unmet: Annotated[list[HoldReason], Field(max_length=5)] = Field(default_factory=list)
+    accepted_findings: Annotated[list[dict[str, Any]], Field(max_length=200)] = Field(default_factory=list)
 
 
 class DecisionAnswer(Answer):

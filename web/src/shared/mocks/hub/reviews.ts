@@ -53,6 +53,9 @@ export function reviewDetail(rev: string): ReviewDetail | undefined {
     decisions: degraded ? ["accept_degraded", "reject", "changes"] : ["approve", "reject", "changes"],
     authorities: ["note", "guideline", "policy"],
     digest: "digest-" + row.number,
+    index_ready: degraded ? null : true,
+    hold_reason: null,
+    candidate: null,
     meta: [
       { field: "title", published: "Sales discounts", proposed: row.title, changed: true },
       { field: "authority", published: "guideline", proposed: "guideline", changed: false },

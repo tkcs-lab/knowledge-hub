@@ -21,7 +21,7 @@ import difflib
 import unicodedata
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg
@@ -206,6 +206,28 @@ class Diff:
 
 
 @dataclass(frozen=True)
+class Candidate:
+    """A second text of the same original beside the shown one (plan 163, 3.9), as the approver sees it.
+
+    ``build`` and ``assessment`` are the ids a decision on it must name; ``differences`` is the shown text
+    against this one; ``decisions`` are those that fit now (``candidate_decisions``)."""
+
+    rendition: str
+    origin: str
+    state: str
+    reasons: tuple[str, ...]
+    build: str | None
+    index_ready: bool
+    assessment: str | None
+    outcome: str
+    derivation: str | None
+    open_findings: tuple[Mapping[str, Any], ...]
+    hold_reasons: tuple[str, ...]
+    differences: Diff
+    decisions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class ReviewProposal:
     """What the proposal page shows. ``view`` and ``base`` are the ``kh.revision_view`` objects."""
 
@@ -221,6 +243,7 @@ class ReviewProposal:
     decisions: tuple[str, ...]
     authorities: tuple[str, ...]
     digest: str
+    candidate: Candidate | None = None
 
 
 @dataclass(frozen=True)
@@ -264,6 +287,7 @@ class CandidateOutcome:
     document: str
     rendition: str
     published: bool
+    number: int = field(default=0, compare=False)  # of the shown revision; not part of the outcome
 
 
 @dataclass(frozen=True)
@@ -397,6 +421,34 @@ def allowed_decisions(
     return base
 
 
+def candidate_decisions(
+    *,
+    state: str,
+    origin: str,
+    index_ready: bool,
+    assessed: bool,
+    derived: bool,
+    held: tuple[str, ...],
+    may_override: bool,
+) -> tuple[str, ...]:
+    """The decisions on a candidate that fit now (plan 163, 3.8 and 3.9). A text that a strict rule holds
+    is promoted by no ordinary decision: ``verify`` while verification is required and only with
+    ``may_override`` ``override``. Without a ready index nothing is offered that activates it. An enhanced
+    text without assessment is never promoted. Rejecting is always possible; a database refusal still
+    decides."""
+    out: list[str] = []
+    readable = state in _READABLE
+    if readable and (assessed or origin != "enhanced"):
+        if not held and index_ready:
+            out.append("promote_candidate")
+        if "verification_required" in held and derived and assessed:
+            out.append("verify")
+        if held and may_override:
+            out.append("override")
+    out.append("reject_candidate")
+    return tuple(out)
+
+
 def hold_of(view: Mapping[str, Any]) -> tuple[str, ...]:
     """The hold reasons ``kh.revision_view`` reports (empty: nothing holds the text)."""
     reasons = view.get("hold_reasons")
@@ -450,6 +502,48 @@ async def _body_text(blobs: Any, view: Mapping[str, Any]) -> str:
     return _text(await read_verified(blobs, view["blob_key"], view["sha256"]))
 
 
+async def _candidate_text(blobs: Any, cand: Mapping[str, Any]) -> str:
+    if cand.get("state") in _READABLE and cand.get("markdown_key") and cand.get("markdown_sha256"):
+        key = {"key": cand["markdown_key"], "sha256": cand["markdown_sha256"]}
+        return _text(await read_artifact(blobs, key))
+    return ""
+
+
+def _candidate(
+    cand: Mapping[str, Any], found: Mapping[str, Any] | None, shown: str, text: str, *, may_override: bool
+) -> Candidate:
+    """The candidate block from the ``candidate`` of ``kh.revision_view`` and ``kh.candidate_findings``."""
+    reasons = cand.get("reasons")
+    holds = cand.get("hold_reasons")
+    held = tuple(str(h) for h in holds) if isinstance(holds, (list, tuple)) else ()
+    open_found = (found or {}).get("open_findings")
+    findings = tuple(f for f in open_found if isinstance(f, dict)) if isinstance(open_found, list) else ()
+    assessment = cand.get("assessment_id")
+    build = cand.get("build")
+    ready = cand.get("index_ready") is True and build is not None
+    derivation = cand.get("derivation_id")
+    outcome = str(cand.get("assessment") or (found or {}).get("outcome") or "not_assessed")
+    return Candidate(
+        rendition=str(cand["rendition"]),
+        origin=str(cand.get("origin") or "native"),
+        state=str(cand.get("state") or ""),
+        reasons=tuple(str(r) for r in reasons) if isinstance(reasons, (list, tuple)) else (),
+        build=None if build is None else str(build),
+        index_ready=ready,
+        assessment=None if assessment is None else str(assessment),
+        outcome=outcome,
+        derivation=None if derivation is None else str(derivation),
+        open_findings=findings,
+        hold_reasons=held,
+        differences=marked_diff(shown, text),
+        decisions=candidate_decisions(
+            state=str(cand.get("state") or ""), origin=str(cand.get("origin") or "native"),
+            index_ready=ready, assessed=assessment is not None, derived=derivation is not None,
+            held=held, may_override=may_override,
+        ),
+    )
+
+
 def _item(row: Mapping[str, Any]) -> ReviewItem:
     return ReviewItem(
         revision=str(row.get("id") or ""),
@@ -495,11 +589,20 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
         base_id = view.get("base_revision")
         base = await _view(conn, str(base_id)) if base_id else None
         authorities = await _authorities(conn, str(view.get("max_authority") or ""))
+        cand = view.get("candidate") if is_processed(view) else None
+        cand = cand if isinstance(cand, dict) and cand.get("rendition") else None
+        checked: Mapping[str, Any] | None = None
+        if cand is not None:
+            # the approver's own call: the definer answers null for anyone else (migration 0041)
+            cur = await conn.execute("SELECT kh.candidate_findings(%s::uuid)", (cand["rendition"],))
+            row = await cur.fetchone()
+            checked = row[0] if row and isinstance(row[0], dict) else None
     if ctx.blobs is None:
         raise Unavailable(rev)
     try:
         new_text = await _body_text(ctx.blobs, view)
         old_text = await _body_text(ctx.blobs, base) if base else ""
+        cand_text = await _candidate_text(ctx.blobs, cand) if cand is not None else ""
     except BlobIntegrityError as exc:
         raise IntegrityFailed(str(exc)) from exc
     processed = is_processed(view)
@@ -536,10 +639,14 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
         decisions = ()
     shown = state not in ("queued", "running", "failed", "superseded")
     diff = marked_diff(old_text, new_text) if shown else Diff((), False)
+    candidate = None
+    if cand is not None:
+        candidate = _candidate(cand, checked, new_text, cand_text, may_override=may_override)
     return ReviewProposal(
         revision=rev, view=view, base=base, old_text=old_text, new_text=new_text,
         facts=facts(view), meta=meta_rows(view, base), diff=diff, extraction=extraction,
         decisions=decisions, authorities=tuple(authorities), digest=str(view.get("digest") or ""),
+        candidate=candidate,
     )
 
 
@@ -698,6 +805,7 @@ async def decide_candidate(
         document=str(result.get("document_id") or view.get("document_id") or ""),
         rendition=str(result.get("rendition") or decision.rendition),
         published=bool(result.get("published")),
+        number=int(view.get("number") or 0),
     )
 
 

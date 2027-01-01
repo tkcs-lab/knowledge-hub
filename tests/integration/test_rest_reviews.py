@@ -19,10 +19,13 @@ import pytest
 
 from knowledge_hub.app import build_app
 from knowledge_hub.db.pool import make_review_pool
-from tests.integration.conftest import PERSON, PUBLIC_URL, session_cookie, web_config
+from knowledge_hub.directory.model import Membership
+from knowledge_hub.processing import fingerprints
+from tests.integration import test_candidate_promotion as cp
+from tests.integration.conftest import PERSON, PUBLIC_URL, _Holder, session_cookie, web_config
 from tests.support.blobs import MemoryBlobStore
 from tests.support.pg import FRESH_DB
-from tests.support.processed import add_ready_build, make_upload
+from tests.support.processed import add_ready_build, ensure_index_identity, make_upload
 
 pytestmark = pytest.mark.integration
 
@@ -147,11 +150,13 @@ async def rig(web_settings, web_deps, fresh_db, tmp_path):
     blobs = MemoryBlobStore()
     clients: list[httpx.AsyncClient] = []
 
-    def make(groups=("hr",), approver_groups=("hr",), *, iat: int | None = None, signed_in: bool = True):
+    def make(groups=("hr",), approver_groups=("hr",), *, iat: int | None = None, signed_in: bool = True,
+             holder: Any = None):
         deps, web = web_deps(web_config(groups, approver_groups, False))
         deps.settings = settings
         deps.blobs = blobs
-        deps.web = dataclasses.replace(web, settings=settings, review_pool=pool, blobs=blobs)
+        deps.web = dataclasses.replace(web, settings=settings, review_pool=pool, blobs=blobs,
+                                       membership=web.membership if holder is None else holder)
         headers = {"Cookie": session_cookie(iat=iat)} if signed_in else {}
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=build_app(settings, deps)),
                                    base_url=PUBLIC_URL, headers=headers)
@@ -472,3 +477,301 @@ async def test_approval_waits_for_the_index(rig):
     with rig.admin() as conn:
         assert conn.execute("SELECT text, revision_id::text FROM kh.chunks WHERE document_id = %s",
                             (doc,)).fetchall() == [("Waiting text", rev)]
+
+
+# --------------------------------------------------------------------------- candidates (plan 163, 3.8, 3.9)
+
+CANARY = "canary-candidate-text"
+CANDIDATE_VALUES = (
+    "promote_candidate", "reject_candidate", "rollback", "verify", "override", "accept_native")
+
+
+class World:
+    """A published PDF of ``hr`` whose active text is native, with an enhanced candidate beside it."""
+
+    def __init__(self, rig: Rig, w: dict[str, Any], enh: dict[str, Any]):
+        self.rig, self.w, self.enh = rig, w, enh
+        self.rev, self.doc, self.digest = w["revision"], w["doc"], w["digest"]
+
+    def ids(self, **kw: Any) -> dict[str, Any]:
+        """The body of a decision on the candidate with the ids the page showed."""
+        return {"decision": "promote_candidate", "digest": self.digest, "rendition": self.enh["rendition"],
+                "build": self.enh["build"], "assessment": self.enh["assessment"], **kw}
+
+    def active(self) -> str:
+        with self.rig.admin() as conn:
+            return conn.execute("SELECT active_rendition::text FROM kh.documents WHERE id = %s",
+                                (self.doc,)).fetchone()[0]
+
+    def promotions(self) -> list[str]:
+        with self.rig.admin() as conn:
+            return [a for (a,) in conn.execute("SELECT action FROM kh.promotions WHERE document_id = %s"
+                                               " ORDER BY created_at", (self.doc,)).fetchall()]
+
+
+async def candidate_world(rig: Rig, *, findings: list[dict[str, Any]] | None = None,
+                          **policy: Any) -> World:
+    """``policy``: fields of the policy of the document (verification, promotion, override_approvers);
+    ``findings``: the checks of the candidate's assessment (default: every check passes)."""
+    with rig.admin() as conn:
+        ensure_index_identity(conn)
+        fields = dict(promotion="review", provisional="allow") | policy
+        cp.policy(conn, "enh-hr", "hr", **fields)
+        w = cp.world(conn, rig.cluster, audience="hr")
+        rec = cp.add_recognition(conn, w, kind="enhanced", fingerprint="fp-vlm")
+        enh = cp.add_text(conn, w, "enh", rec=rec, assess=False)
+        for text, body in ((w["native"], "one\ntwo\n"), (enh, f"one\nthree {CANARY}\n")):
+            data = body.encode()
+            key = f"m/{text['rendition']}"
+            await rig.blobs.put_new(key, data, "text/markdown")
+            chunks = conn.execute("SELECT chunks_sha256 FROM kh.index_builds WHERE id = %s",
+                                  (text["build"],)).fetchone()[0]
+            # the derivation names the hash of the Markdown, so it is derived again from the stored text
+            text["derivation"] = fingerprints.derivation_id(
+                result=text["rec"]["result"], derived_fingerprint="dfp", markdown_hash=sha(data),
+                chunks_hash=chunks)
+            conn.execute(
+                "UPDATE kh.renditions SET derivation_id = %s,"
+                " artifacts = jsonb_set(artifacts, '{markdown}', %s::jsonb) WHERE id = %s",
+                (text["derivation"], json.dumps({"key": key, "sha256": sha(data)}), text["rendition"]))
+        enh["assessment"] = cp.add_assessment(
+            conn, enh, compared=w["native_result"], checks=findings,
+            outcome="clear" if findings is None else "uncertain")
+    return World(rig, w, enh)
+
+
+async def test_the_approver_sees_the_candidate_and_nobody_else_does(rig):
+    cw = await candidate_world(rig)
+    client = rig.client()
+    d = await detail(client, cw.rev)
+    assert d["state"] == "published" and d["hold_reason"] is None and d["index_ready"] is True
+    c = d["candidate"]
+    assert c["rendition"] == cw.enh["rendition"] and c["origin"] == "enhanced" and c["state"] == "passed"
+    assert c["build"] == cw.enh["build"] and c["index_ready"] is True and c["hold_reasons"] == []
+    assert c["assessment"]["id"] == cw.enh["assessment"] and c["assessment"]["outcome"] == "clear"
+    assert c["assessment"]["open_findings"] == []
+    assert c["allowed_decisions"] == ["promote_candidate", "reject_candidate"]
+    changes = [(ln["kind"], ln["text"]) for ln in c["differences"]["lines"] if ln["kind"] in ("add", "del")]
+    assert changes == [("del", "two"), ("add", f"three {CANARY}")]
+    # a member without the approver right, a reader of another group and a signed-out client get no sign of it
+    for who in (rig.client(["hr"], []), rig.client(["finance"], []), rig.client(["finance"], ["finance"])):
+        for resp in (await who.get(f"/api/v1/reviews/{cw.rev}"), await who.get("/api/v1/reviews")):
+            assert CANARY not in resp.text and "candidate" not in resp.text.replace('"items"', "")
+    assert (await rig.client(signed_in=False).get(f"/api/v1/reviews/{cw.rev}")).status_code == 401
+
+
+async def test_promote_candidate_with_the_ids_the_person_saw(rig):
+    cw = await candidate_world(rig)
+    client = rig.client()
+    done = await decide(client, cw.rev, cw.ids())
+    assert done.status_code == 200, done.text
+    assert done.json() == {"state": "promoted", "revision": cw.rev, "number": 1}
+    assert cw.active() == cw.enh["rendition"] and cw.promotions() == ["promote"]
+    assert [a for a, _ in rig.audit(cw.doc)][-1:] != ["submitted"]
+    # the candidate is now the shown text: no candidate is left beside it
+    assert (await detail(client, cw.rev))["candidate"] is None
+
+
+async def test_a_stale_id_answers_409_and_changes_nothing(rig):
+    cw = await candidate_world(rig)
+    client = rig.client()
+    other = str(uuid.uuid4())
+    for kw in ({"digest": "f" * 64}, {"build": other}, {"assessment": other}):
+        resp = await decide(client, cw.rev, cw.ids(**kw))
+        assert resp.status_code == 409 and resp.json()["error"] == "proposal_changed", (kw, resp.text)
+    # the assessment that counts changed after the page was shown: the person's id is stale
+    with rig.admin() as conn:
+        cp.add_assessment(conn, cw.enh, outcome="uncertain", compared="a-later-native-result",
+                          checks=[{"check": "table_header", "version": 1, "outcome": "finding",
+                                   "reason": "r", "locators": []}])
+    resp = await decide(client, cw.rev, cw.ids())
+    assert resp.status_code == 409 and resp.json()["error"] == "proposal_changed"
+    assert cw.active() == cw.w["native"]["rendition"] and cw.promotions() == []
+    # a malformed id is a bad request, a missing one as well
+    assert (await decide(client, cw.rev, cw.ids(build="nope"))).status_code == 400
+    assert (await decide(client, cw.rev, cw.ids(build=None))).status_code == 400
+    assert (await decide(client, cw.rev, cw.ids(rendition=None))).status_code == 400
+    assert cw.promotions() == []
+
+
+@pytest.mark.parametrize("value", CANDIDATE_VALUES)
+async def test_each_candidate_decision_needs_the_csrf_check(rig, value):
+    cw = await candidate_world(rig, override_approvers="hr")
+    client = rig.client()
+    body = cw.ids(decision=value, unmet=["verification_required"], derivation="x",
+                  note="a long enough reason")
+    token = await csrf_of(client)
+    ok = {"origin": PUBLIC_URL, "sec-fetch-site": "same-origin"}
+    attempts = [
+        await decide(client, cw.rev, body, token=""),
+        await decide(client, cw.rev, body, token="0" * 64),
+        await decide(client, cw.rev, body, headers={"origin": "https://evil.example",
+                                                    "sec-fetch-site": "same-origin"}),
+        await decide(client, cw.rev, body, headers={**ok, "sec-fetch-site": "cross-site"}),
+        await client.post(f"/api/v1/reviews/{cw.rev}/decision", content=json.dumps(body),
+                          headers={**ok, "x-kh-csrf": token, "content-type": "text/plain"}),
+    ]
+    for resp in attempts:
+        assert resp.status_code == 403 and resp.json()["error"] == "csrf", resp.text
+    assert cw.active() == cw.w["native"]["rendition"] and cw.promotions() == []
+
+
+@pytest.mark.parametrize("value", CANDIDATE_VALUES)
+async def test_a_member_who_is_no_approver_cannot_decide_on_a_candidate(rig, value):
+    cw = await candidate_world(rig, override_approvers="hr")
+    reader = rig.client(["hr"], [])
+    body = cw.ids(decision=value, unmet=["verification_required"], derivation="x",
+                  note="a long enough reason")
+    resp = await decide(reader, cw.rev, body)
+    assert resp.status_code == 403 and resp.json()["error"] == "forbidden"
+    assert CANARY not in resp.text
+    # an approver of another group is told nothing either
+    other = await decide(rig.client(["finance"], ["finance"]), cw.rev, body)
+    assert other.status_code == 404 and cw.promotions() == []
+    assert cw.active() == cw.w["native"]["rendition"]
+
+
+async def test_a_person_who_loses_the_approver_right_between_two_requests(rig):
+    """The right is read again on every request, from the present membership and then by the database."""
+    cw = await candidate_world(rig)
+    holder = _Holder(web_config(["hr"], ["hr"], False))
+    client = rig.client(holder=holder)
+    shown = await detail(client, cw.rev)
+    assert shown["candidate"]["allowed_decisions"][0] == "promote_candidate"
+    holder.m = Membership.from_config(web_config(["hr"], [], False))  # the directory dropped the right
+    for resp in (await client.get(f"/api/v1/reviews/{cw.rev}"), await client.get("/api/v1/reviews"),
+                 await decide(client, cw.rev, cw.ids())):
+        assert resp.status_code == 403 and resp.json()["error"] == "forbidden", resp.text
+        assert CANARY not in resp.text and cw.enh["rendition"] not in resp.text
+    assert cw.active() == cw.w["native"]["rendition"] and cw.promotions() == []
+    # with the right back, the same ids promote
+    holder.m = Membership.from_config(web_config(["hr"], ["hr"], False))
+    assert (await decide(client, cw.rev, cw.ids())).status_code == 200
+
+
+async def test_the_database_refuses_a_person_the_membership_still_names(rig):
+    cw = await candidate_world(rig)
+    client = rig.client()
+    assert (await client.get(f"/api/v1/reviews/{cw.rev}")).status_code == 200
+    with rig.admin() as conn:
+        conn.execute("DELETE FROM kh.approvers WHERE audience = 'hr' AND email = %s", (PERSON,))
+    for resp in (await client.get(f"/api/v1/reviews/{cw.rev}"), await decide(client, cw.rev, cw.ids())):
+        assert resp.status_code == 404 and resp.json()["error"] == "not_found"
+        assert CANARY not in resp.text
+    assert cw.active() == cw.w["native"]["rendition"] and cw.promotions() == []
+
+
+async def test_reject_candidate_then_nothing_is_left_to_promote(rig):
+    cw = await candidate_world(rig)
+    client = rig.client()
+    done = await decide(client, cw.rev, cw.ids(decision="reject_candidate", note="wrong table"))
+    assert done.status_code == 200 and done.json()["state"] == "rejected"
+    assert cw.promotions() == ["reject"] and cw.active() == cw.w["native"]["rendition"]
+    assert (await detail(client, cw.rev))["candidate"] is None
+    again = await decide(client, cw.rev, cw.ids())
+    assert again.status_code in (400, 409)
+    assert cw.active() == cw.w["native"]["rendition"]
+
+
+async def test_roll_back_with_the_ids_of_the_earlier_text(rig):
+    """The ids of a rollback target come from the database here; the answer does not list them (see the
+    phase report)."""
+    cw = await candidate_world(rig)
+    client = rig.client()
+    assert (await decide(client, cw.rev, cw.ids())).status_code == 200
+    native = cw.w["native"]
+    body = {"decision": "rollback", "digest": cw.digest, "rendition": native["rendition"],
+            "build": native["build"], "assessment": native["assessment"], "note": "back"}
+    stale = await decide(client, cw.rev, {**body, "build": str(uuid.uuid4())})
+    assert stale.status_code == 409 and stale.json()["error"] == "proposal_changed"
+    assert cw.active() == cw.enh["rendition"]
+    done = await decide(client, cw.rev, body)
+    assert done.status_code == 200 and done.json()["state"] == "rolled_back", done.text
+    assert cw.active() == native["rendition"] and cw.promotions() == ["promote", "rollback"]
+
+
+async def test_a_held_text_answers_409_with_the_reason_and_verify_opens_it(rig):
+    cw = await candidate_world(rig, verification="required")
+    client = rig.client()
+    d = await detail(client, cw.rev)
+    assert d["hold_reason"] == "verification_required"
+    assert d["candidate"]["hold_reasons"] == ["verification_required"]
+    assert d["candidate"]["allowed_decisions"] == ["verify", "reject_candidate"]
+    held = await decide(client, cw.rev, cw.ids())
+    assert held.status_code == 409 and held.json()["error"] == "publication_held", held.text
+    assert held.json()["reason"] == "verification_required" and "compare" in held.json()["message"]
+    assert cw.active() == cw.w["native"]["rendition"]
+    verify = cw.ids(decision="verify", derivation=cw.enh["derivation"], accepted_findings=[],
+                    note="compared with the original")
+    assert (await decide(client, cw.rev, {**verify, "derivation": None})).status_code == 400
+    ok = await decide(client, cw.rev, verify)
+    assert ok.status_code == 200 and ok.json()["state"] == "verified", ok.text
+    assert (await decide(client, cw.rev, cw.ids())).status_code == 200
+    assert cw.active() == cw.enh["rendition"]
+
+
+async def test_an_open_finding_must_be_accepted_one_by_one(rig):
+    cw = await candidate_world(rig, verification="required", findings=[
+        {"check": "table_header", "version": 1, "outcome": "finding", "reason": "header_is_data",
+         "locators": [{"page": 2, "box": [1, 2, 3, 4], "reason": "header_is_data"}]}])
+    client = rig.client()
+    c = (await detail(client, cw.rev))["candidate"]
+    assert c["assessment"]["outcome"] == "uncertain"
+    assert c["assessment"]["open_findings"] == [{"check": "table_header", "reason": "header_is_data",
+                                                 "page": 2, "box": [1.0, 2.0, 3.0, 4.0]}]
+    body = {"decision": "verify", "digest": cw.digest, "rendition": c["rendition"], "build": c["build"],
+            "assessment": c["assessment"]["id"], "derivation": c["derivation"], "note": "compared"}
+    refused = await decide(client, cw.rev, {**body, "accepted_findings": []})
+    assert refused.status_code == 409 and refused.json()["error"] == "proposal_changed"
+    ok = await decide(client, cw.rev, {**body, "accepted_findings": c["assessment"]["open_findings"]})
+    assert ok.status_code == 200 and ok.json()["state"] == "verified", ok.text
+
+
+async def test_override_is_refused_for_a_person_who_may_not_and_publishes_for_one_who_may(rig):
+    cw = await candidate_world(rig, verification="required")  # no override_approvers
+    client = rig.client()
+    body = cw.ids(decision="override", unmet=["verification_required"], note="the director asked for it")
+    refused = await decide(client, cw.rev, body)
+    assert refused.status_code == 403 and refused.json() == {
+        "error": "override_refused", "message": "You may not set the rule of this policy aside."}
+    assert "override" not in (await detail(client, cw.rev))["candidate"]["allowed_decisions"]
+    assert cw.active() == cw.w["native"]["rendition"] and cw.promotions() == []
+    with rig.admin() as conn:
+        conn.execute("UPDATE kh.policies SET override_approvers = 'hr' WHERE name = 'enh-hr'")
+    assert (await detail(client, cw.rev))["candidate"]["allowed_decisions"] == [
+        "verify", "override", "reject_candidate"]
+    assert (await decide(client, cw.rev, {**body, "note": "short"})).status_code == 400
+    assert (await decide(client, cw.rev, {**body, "unmet": []})).status_code == 400
+    done = await decide(client, cw.rev, body)
+    assert done.status_code == 200 and done.json()["state"] == "overridden", done.text
+    assert cw.active() == cw.enh["rendition"] and cw.promotions()[-1:] == ["override"]
+
+
+async def test_accept_native_ends_a_provisional_text(rig):
+    cw = await candidate_world(rig, override_approvers="hr")
+    client = rig.client()
+    d = await detail(client, cw.rev)
+    assert d["decisions"] == ["accept_native"]
+    body = {"decision": "accept_native", "digest": cw.digest, "rendition": d["extraction"]["rendition"],
+            "note": "the enhancement will not come"}
+    assert (await decide(client, cw.rev, {**body, "note": "no"})).status_code == 400
+    assert (await decide(rig.client(["hr"], []), cw.rev, body)).status_code == 403
+    done = await decide(client, cw.rev, body)
+    assert done.status_code == 200 and done.json()["state"] == "accepted_native", done.text
+    assert cw.promotions() == ["accept_native"]
+    assert (await detail(client, cw.rev))["decisions"] == []
+
+
+async def test_a_held_approval_of_a_pending_text_is_409_not_500(rig):
+    with rig.admin() as conn:
+        conn.execute("UPDATE kh.policies SET verification = 'required' WHERE name = 'pdf-docs'")
+    pending = await rig.submit_pdf(b"%PDF-1.7 held", "Held text", "passed")
+    rev, rendition = pending["revision_id"], pending["rendition"]
+    client = rig.client()
+    d = await detail(client, rev)
+    assert d["hold_reason"] == "verification_required" and "approve" not in d["decisions"]
+    assert d["decisions"] == ["reject", "changes", "verify"] and d["index_ready"] is True
+    held = await decide(client, rev, approve_body(d, rendition=rendition, authority=None))
+    assert held.status_code == 409 and held.json()["error"] == "publication_held", held.text
+    assert held.json()["reasons"] == ["verification_required"]
+    assert rig.revision(rev)[0] == "pending"
