@@ -48,6 +48,7 @@ PROMOTION_ELIGIBILITY = "0038_promotion_eligibility.sql"
 CANDIDATE_PROMOTION = "0039_candidate_promotion.sql"
 PUBLICATION_POLICY = "0040_publication_policy.sql"
 CANDIDATE_GRANTS = "0041_candidate_grants.sql"
+SOURCE_FACTS = "0042_source_facts.sql"
 
 
 def _empty_db(cluster, name: str) -> str:
@@ -68,7 +69,7 @@ def test_eight_migrations_are_shipped():
             TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW, ADMIN_PURGE, PROCESSING_STAGES,
             STAGE_BUILDS, ACTIVATION_FUNCTIONS, BUILD_ACTIVATION, STAGE_LIFECYCLE,
             ENHANCEMENT_QUEUE, PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION, PUBLICATION_POLICY,
-            CANDIDATE_GRANTS]
+            CANDIDATE_GRANTS, SOURCE_FACTS]
 
 
 def test_apply_twice_is_noop(fresh_db):
@@ -89,7 +90,7 @@ def test_schema_migrations_lists_all_migrations(fresh_db):
                  PROCESSING_STAGES, STAGE_BUILDS, ACTIVATION_FUNCTIONS,
                  BUILD_ACTIVATION, STAGE_LIFECYCLE, ENHANCEMENT_QUEUE,
                  PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION, PUBLICATION_POLICY,
-                 CANDIDATE_GRANTS):
+                 CANDIDATE_GRANTS, SOURCE_FACTS):
         text = resources.files("knowledge_hub").joinpath(f"migrations/{name}").read_text()
         want.append((name, hashlib.sha256(text.encode()).hexdigest()))
     assert rows == want
@@ -112,7 +113,7 @@ def test_missing_schema_migrations_means_nothing_applied(migrated_db):
             TEXT_CHECK, OBJECT_DELETIONS, ADMIN_WITHDRAW, ADMIN_PURGE, PROCESSING_STAGES,
             STAGE_BUILDS, ACTIVATION_FUNCTIONS, BUILD_ACTIVATION, STAGE_LIFECYCLE,
             ENHANCEMENT_QUEUE, PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION, PUBLICATION_POLICY,
-            CANDIDATE_GRANTS]
+            CANDIDATE_GRANTS, SOURCE_FACTS]
 
 
 def test_foreign_schema_migrations_name_is_refused(fresh_db):

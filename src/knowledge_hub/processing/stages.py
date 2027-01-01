@@ -756,7 +756,7 @@ class AssessmentRow:
 
 _ASSESSED_RENDITION = """
 SELECT r.state, r.artifacts, r.derivation_id, r.config, r.recognition_id, c.kind, c.result_id,
-       c.native_sha256, c.artifacts, c.diagnostics
+       c.native_sha256, c.artifacts, c.diagnostics, r.sha256, c.sha256, c.effective
   FROM kh.renditions r JOIN kh.recognitions c ON c.id = r.recognition_id
  WHERE r.id = %s AND r.document_id = %s
 """
@@ -776,6 +776,22 @@ INSERT INTO kh.assessments (id, rendition_id, recognition_id, result_id, derivat
 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
 ON CONFLICT DO NOTHING
 RETURNING id
+"""
+# the source facts of one document, result and original in the current versions (3.17)
+_COUNT_FACTS = """
+SELECT count(*) FROM kh.source_facts f
+  JOIN unnest(%s::text[], %s::int[]) AS v(fact, version) ON v.fact = f.fact AND v.version = f.version
+ WHERE f.document_id = %s AND f.result_id = %s AND f.sha256 = %s
+"""
+# bound to the stored recognition: a fact of another document, result or original is never written
+_INSERT_FACT = """
+INSERT INTO kh.source_facts (document_id, recognition_id, result_id, sha256, fact, version, state, reason,
+                             pages, numbers)
+SELECT c.document_id, c.id, c.result_id, c.sha256, %s, %s, %s, %s, %s::jsonb, %s::jsonb
+  FROM kh.recognitions c
+ WHERE c.id = %s AND c.document_id = %s AND c.result_id = %s AND c.sha256 = %s
+   AND c.state IN ('succeeded', 'partial')
+ON CONFLICT DO NOTHING
 """
 _OPEN_CANDIDATES = """
 SELECT r.id FROM kh.renditions r JOIN kh.recognitions c ON c.id = r.recognition_id
@@ -800,15 +816,82 @@ def refuse_foreign(row: dict[str, Any], rendition: dict[str, Any]) -> None:
             raise ForeignAssessment(key)
 
 
+@dataclass(frozen=True)
+class FactBinding:
+    """The stored rows a source fact is bound to: the rendition's recognition, its result and original."""
+
+    document_id: str
+    recognition_id: str
+    result_id: str
+    sha256: str
+
+
+def current_facts(answer: Any) -> list[dict[str, Any]]:
+    """The facts of an evidence answer in the versions this hub knows (``FACT_VERSIONS``), one per name; the
+    names of the others are logged (codes only) and dropped."""
+    kept: dict[str, dict[str, Any]] = {}
+    dropped = []
+    for fact in answer.facts:
+        if verdicts.FACT_VERSIONS.get(fact.fact) == fact.version and fact.fact not in kept:
+            kept[fact.fact] = fact.model_dump()
+        else:
+            dropped.append(f"{fact.fact}:{fact.version}")
+    if dropped:
+        log.info("source facts not stored (unknown name or version, or repeated): %s", ", ".join(dropped))
+    return list(kept.values())
+
+
+async def _has_facts(pool: Any, bound: FactBinding) -> bool:
+    """Whether every fact of ``FACT_VERSIONS`` is stored for the document, result and original."""
+    names = list(verdicts.FACT_VERSIONS)
+    versions = [verdicts.FACT_VERSIONS[n] for n in names]
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            _COUNT_FACTS, (names, versions, bound.document_id, bound.result_id, bound.sha256)
+        )
+        row = await cur.fetchone()
+    return row is not None and row[0] == len(names)
+
+
+async def _insert_facts(conn: Any, bound: FactBinding, facts: list[dict[str, Any]]) -> None:
+    for f in facts:
+        await conn.execute(
+            _INSERT_FACT,
+            (
+                f["fact"], f["version"], f["state"], f["reason"], json.dumps(f["pages"]),
+                json.dumps(f["numbers"]), bound.recognition_id, bound.document_id, bound.result_id,
+                bound.sha256,
+            ),
+        )
+
+
+async def _store_facts(pool: Any, ctx: StageCtx, bound: FactBinding, facts: list[dict[str, Any]]) -> None:
+    """Add the facts of an assessment that is already stored; nothing when the document is gone."""
+    if not facts:
+        return
+    async with pool.connection() as conn, conn.transaction():
+        if await _lock(conn, ctx.document_id):
+            await _insert_facts(conn, bound, facts)
+
+
 async def _store_assessment(
-    pool: Any, ctx: StageCtx, rendition_id: str, row: dict[str, Any], rendition: dict[str, Any]
+    pool: Any,
+    ctx: StageCtx,
+    rendition_id: str,
+    row: dict[str, Any],
+    rendition: dict[str, Any],
+    bound: FactBinding | None = None,
+    facts: list[dict[str, Any]] | None = None,
 ) -> tuple[str | None, str, bool]:
-    """``(id, outcome, created)``; ``(None, ...)`` when the document or the rendition is gone."""
+    """``(id, outcome, created)``; ``(None, ...)`` when the document or the rendition is gone. The source
+    facts are stored in the same transaction, also beside a row that another run stored meanwhile."""
     refuse_foreign(row, rendition)
     new_id = str(uuid.uuid4())
     async with pool.connection() as conn, conn.transaction():
         if not await _lock(conn, ctx.document_id):
             return None, row["outcome"], False
+        if bound is not None and facts:
+            await _insert_facts(conn, bound, facts)
         cur = await conn.execute(
             _FIND_ASSESSMENT, (rendition_id, row["quality_version"], row["compared_result_id"])
         )
@@ -830,14 +913,17 @@ async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -
     files to assess or the document is gone.
 
     One row per rendition, quality version and compared native result: a row that exists is returned without
-    a converter call, and a new version adds a row beside the old one. The text of the rendition is sent as
+    a converter call when the source facts of ``FACT_VERSIONS`` (3.17) are stored for the rendition's
+    document, result and original; otherwise evidence runs again, the row stays, and only the facts are
+    added. A new version adds a row beside the old one. The text of the rendition is sent as
     it is stored (original, native document, Markdown, chunk file); nothing is recognized or derived again and
     no text or chunk ever changes. An answer that names other hashes than the stored text is refused.
 
     Evidence that is not available gives the outcome ``uncertain`` (``incomplete_checks``): a converter
     without the stage or an answer that is refused is stored as such; a busy or unreachable stage stores
     nothing (the text stays ``not assessed`` and ``kh processing reassess`` can run it later). Publication
-    follows the policy as before.
+    follows the policy as before. The facts of the answer are stored in the transaction of the assessment
+    row; evidence that is not available (busy, unreachable, refused, or about other hashes) stores no fact.
     """
     pool = deps.pool
     async with pool.connection() as conn:
@@ -845,10 +931,15 @@ async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -
         row = await cur.fetchone()
     if row is None:
         return None
-    state, artifacts, derivation, config, rec_id, kind, result_id, native_sha, native_ref, diag = row
+    state, artifacts, derivation, config, rec_id, kind, result_id, native_sha, native_ref, diag = row[:10]
+    rendition_sha, rec_sha, rec_effective = row[10:]
     artifacts = artifacts or {}
     if state not in ("passed", "degraded") or derivation is None or "chunks" not in artifacts:
         return None
+    # the facts speak about the original that is sent, read by this recognition; stored rows bind them
+    bound = None
+    if result_id is not None and rendition_sha == rec_sha == ctx.sha256:
+        bound = FactBinding(ctx.document_id, str(rec_id), result_id, rec_sha)
     compared: tuple[str, str, dict[str, Any]] | None = None
     if kind == "enhanced":
         async with pool.connection() as conn:
@@ -861,13 +952,18 @@ async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -
     async with pool.connection() as conn:
         cur = await conn.execute(_FIND_ASSESSMENT, (rendition_id, version, compared_id))
         found = await cur.fetchone()
+    kept = None
     if found is not None:
-        return AssessmentRow(str(found[0]), found[1], version, compared_id, False)
+        kept = AssessmentRow(str(found[0]), found[1], version, compared_id, False)
+        if bound is None or await _has_facts(pool, bound):
+            return kept
 
     pipeline = "vlm"
     if kind != "enhanced":
         pipeline = verdicts.pipeline_of(ctx.content_type, ctx.resolution.effective)
     applicable = verdicts.applicable_checks(ctx.content_type, pipeline)
+    ocr = (((rec_effective or {}).get("recognition") or {}).get("options") or {}).get("ocr_options")
+    reading = {"pipeline": pipeline, "ocr_engine": ocr.get("kind") if isinstance(ocr, dict) else None}
     binding = {
         "recognition_id": str(rec_id), "result_id": result_id, "derivation_id": derivation,
         "chunks_sha256": artifacts["chunks"]["sha256"], "compared_result_id": compared_id,
@@ -887,7 +983,8 @@ async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -
         chunks = json.loads(await read_gz(deps.blobs, artifacts["chunks"], CHUNKS_CAP))
         budget = (config or {}).get("token_budget", ctx.resolution.token_budget)
         got = await deps.stages.evidence(
-            original, natives, markdown, chunks, job_id=new_job_id(), token_budget=budget
+            original, natives, markdown, chunks, job_id=new_job_id(), token_budget=budget,
+            content_type=ctx.content_type, reading=reading,
         )
         answer = got.answer
         if (
@@ -899,17 +996,23 @@ async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -
             measured = answer
     except (StageBusy, StageUnavailable) as exc:
         log.warning("rendition %s: no evidence now, it stays not assessed: %s", rendition_id, exc)
-        return AssessmentRow(None, "uncertain", version, compared_id, False)
+        return kept or AssessmentRow(None, "uncertain", version, compared_id, False)
     except StageRejected as exc:
         log.warning("rendition %s: the evidence stage refused: %s", rendition_id, exc.code)
         reason = "evidence_rejected"
+    facts = current_facts(measured) if measured is not None and bound is not None else []
+    if kept is not None:  # the row stays; only the facts are added
+        await _store_facts(pool, ctx, bound, facts)
+        return kept
     if measured is None:
         result = verdicts.unavailable(applicable, reason)
     else:
         recoveries = (diag or {}).get("recoveries") or []
         result = verdicts.assess(applicable, measured.measurements, recoveries=recoveries)
     stored = {**binding, "outcome": result.outcome, "checks": result.rows()}
-    new_id, outcome, created = await _store_assessment(pool, ctx, rendition_id, stored, binding)
+    new_id, outcome, created = await _store_assessment(
+        pool, ctx, rendition_id, stored, binding, bound, facts
+    )
     return AssessmentRow(new_id, outcome, version, compared_id, created)
 
 

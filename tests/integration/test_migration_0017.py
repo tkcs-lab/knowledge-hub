@@ -27,7 +27,7 @@ AFTER = ["0018_job_lanes.sql", "0019_renditions.sql", "0020_submit_processing.sq
          "0033_stage_builds.sql", "0034_activation_functions.sql", "0035_build_activation.sql",
          "0036_stage_lifecycle.sql", "0037_enhancement_queue.sql",
          "0038_promotion_eligibility.sql", "0039_candidate_promotion.sql", "0040_publication_policy.sql",
-         "0041_candidate_grants.sql"]
+         "0041_candidate_grants.sql", "0042_source_facts.sql"]
 UPGRADE_DB = "kh_upgrade_0017"
 SUB = "n8n-token:feed"
 

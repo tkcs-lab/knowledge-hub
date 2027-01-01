@@ -423,3 +423,20 @@ async def test_a_chunk_count_or_a_budget_that_disagrees_is_refused(tmp_path: Pat
 async def test_the_hub_computes_the_chunk_file_hash_itself(tmp_path: Path) -> None:
     result = await _derive(tmp_path, _derive_body())
     assert result.chunks_sha256 == fingerprints.chunks_sha256([chunk("one two three")])
+
+
+async def test_the_evidence_manifest_names_the_content_type_and_the_reading_only_when_given(
+    tmp_path: Path,
+) -> None:
+    fake = FakeStages()
+    client = fake.client(tmp_path)
+    rec = await client.recognize(ORIGINAL, "application/pdf", "default")
+    der = await client.derive(rec.native, "default", 512)
+    chunks = [c.model_dump() for c in der.chunks]
+    reading = {"pipeline": "standard", "ocr_engine": "tesseract"}
+    await client.evidence(ORIGINAL, [rec.native], der.markdown, chunks, content_type="application/pdf",
+                          reading=reading)
+    await client.evidence(ORIGINAL, [rec.native], der.markdown, chunks)
+    given, plain = [r["manifest"] for r in fake.requests if r["route"] == "evidence"]
+    assert given["content_type"] == "application/pdf" and given["reading"] == reading
+    assert "content_type" not in plain and "reading" not in plain
