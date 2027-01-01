@@ -17,7 +17,7 @@ from knowledge_hub.api.models import SearchParams
 from knowledge_hub.links import doc_url
 from knowledge_hub.mcp import errors
 from knowledge_hub.mcp.errors import KhError, ToolCall
-from knowledge_hub.tools.docs import get_doc
+from knowledge_hub.tools.docs import assessed_many, get_doc
 from knowledge_hub.tools.search import search
 from knowledge_hub.web.people import WebUser
 from knowledge_hub.zones import local_only_groups
@@ -53,12 +53,49 @@ async def _superseded_title(call: ToolCall, doc_id: str) -> str | None:
     return row["title"] if row is not None else None
 
 
+MAX_FINDINGS = 200
+_DOUBT = ("uncertain", "failed", "unavailable")  # the outcomes of a check that count as a finding
+
+
+def finding_places(checks: Any) -> list[dict[str, Any]]:
+    """The open findings of an assessment's checks with check, reason, page and box (plan 163, 3.11).
+
+    A resolved locator is no finding; a finding without a locator is one of the whole document. Nothing of
+    the text, numbers or values is copied: only the place."""
+    out: list[dict[str, Any]] = []
+    for check in checks if isinstance(checks, list) else []:
+        if not isinstance(check, dict) or check.get("outcome") not in _DOUBT:
+            continue
+        name = str(check.get("check") or "")
+        locators = check.get("locators") or []
+        places = [loc for loc in locators if isinstance(loc, dict) and not loc.get("resolved")]
+        if not locators:
+            places = [{}]
+        for loc in places:
+            page, box = loc.get("page"), loc.get("box")
+            valid = isinstance(box, list) and len(box) == 4 and all(isinstance(x, int | float) for x in box)
+            out.append(
+                {
+                    "check": name,
+                    "reason": str(loc.get("reason") or check.get("reason") or name),
+                    "page": page if isinstance(page, int) and not isinstance(page, bool) else None,
+                    "box": [float(x) for x in box] if valid and isinstance(page, int) else None,
+                }
+            )
+    return out[:MAX_FINDINGS]
+
+
 async def document_detail(call: ToolCall, request: Request, user: WebUser) -> dict[str, Any]:
     key = parse_uuid(request.path_params["id"])
     answer = await get_doc(call, f"doc:{key}")  # a hidden or missing document: not found
     answer.pop("body", None)
     answer["url"] = doc_url(call.deps.settings, key)
     answer["superseded_by_title"] = await _superseded_title(call, answer["superseded_by"])
+    answer["findings"] = None
+    if answer.get("assessment") is not None and (answer.get("rendition") or {}).get("id"):
+        rendition = answer["rendition"]["id"]  # the active text, the only one the caller's rows show
+        _, checks, _ = (await assessed_many(call, [rendition])).get(str(rendition), (None, None, None))
+        answer["findings"] = finding_places(checks)
     answer["history_count"] = len(await _history(call, key))
     answer["local_only"] = answer["audience"] in await local_only_groups(call.conn, call.deps.config)
     return answer

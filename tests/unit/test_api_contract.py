@@ -100,3 +100,15 @@ def test_answers_carry_the_retrieval_fields_and_forbid_others():
     assert models.SearchHit.model_fields["assessment"].annotation == models.AssessmentValue | None
     assert set(models.AssessmentValue.__args__) == {"not_assessed", "clear", "uncertain", "failed"}
     assert set(models.RecognitionKind.__args__) == {"native", "enhanced", "legacy"}
+
+
+def test_the_document_answer_carries_findings_with_page_and_box():
+    field = models.DocumentDetail.model_fields["findings"]
+    assert not field.is_required() and field.annotation == list[models.FindingPlace] | None
+    place = models.FindingPlace
+    assert place.model_config.get("extra") == "forbid"
+    assert set(place.model_fields) == {"check", "reason", "page", "box"}
+    assert place.model_fields["page"].annotation == int | None
+    assert place.model_fields["box"].annotation == list[float] | None
+    assert not place.model_fields["page"].is_required() and not place.model_fields["box"].is_required()
+    assert "findings" not in models.SearchHit.model_fields  # findings stay beside the document, not the hit

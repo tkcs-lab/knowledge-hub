@@ -333,3 +333,45 @@ async def test_detail_search_and_list_carry_the_assessment(client_for, db):
     assert rows[f"doc:{doc}"].assessment_reasons == ["header_unknown", "no_header"]
     assert rows[f"doc:{clear}"].assessment == "clear" and rows[f"doc:{clear}"].assessment_reasons == []
     assert rows[f"doc:{authored}"].assessment is None and rows[f"doc:{authored}"].provisional is None
+
+
+async def test_detail_carries_the_findings_with_page_and_box(client_for, db):
+    """Plan 163, 3.11: the open findings of the shown text, each with check, reason, page and box; a resolved
+    one is no finding, one without a place is a finding of the whole document, authored text has none."""
+    from tests.integration.test_search_assessment import check, chunk, converted, finding
+
+    box = [50.0, 100.0, 300.0, 200.0]
+    checks = [
+        check(
+            "table_header", "uncertain", finding("no_header", 1, box),
+            {**finding("gone", 2, box), "resolved": True},
+        ),
+        check("control_state", "failed", finding("control_differs", 3)),
+        check("derived_doubt", "uncertain", reason="doubt_without_place"),
+        check("text_agreement", "pass", finding("never_shown", 1, box)),
+        check("heading_scope", "not_run", reason="no_source"),
+    ]
+    doc, _ = converted(db, "Scanned rates", [chunk(1, "| a |\n| - |\n| 1 |")], checks=checks)
+    clear, _ = converted(
+        db, "Clean rates", [chunk(1, "| a |\n| - |\n| 2 |")], checks=[check("table_header", "pass")],
+        outcome="clear",
+    )
+    authored = add_chunked_doc(db, "authored note", title="Authored")
+    for one in (doc, clear, authored):
+        _decide(db, one)
+    db.commit()
+    client = client_for(["all"])
+
+    async def detail(key: str) -> models.DocumentDetail:
+        res = await client.get(f"/api/v1/documents/{key}")
+        assert res.status_code == 200, res.text
+        return models.DocumentDetail.model_validate(res.json())
+
+    shown = await detail(doc)
+    assert [f.model_dump() for f in shown.findings or []] == [
+        {"check": "table_header", "reason": "no_header", "page": 1, "box": box},
+        {"check": "control_state", "reason": "control_differs", "page": 3, "box": None},
+        {"check": "derived_doubt", "reason": "doubt_without_place", "page": None, "box": None},
+    ]
+    assert (await detail(clear)).findings == []
+    assert (await detail(authored)).findings is None
