@@ -237,6 +237,105 @@ def _typed(page: SourcePage) -> list[Mark]:
     return found
 
 
+def _page_paths(source: Source, number: int) -> list[tuple[Box, bool, bool, int]]:
+    """The path objects of page ``number``, read once and kept on the source."""
+    key = ("paths", number)
+    if key not in source.cache:
+        import pypdfium2 as pdfium
+
+        document = pdfium.PdfDocument(source.data)
+        try:
+            sized = document[number - 1]
+            try:
+                source.cache[key] = _paths(sized)
+            finally:
+                sized.close()
+        finally:
+            document.close()
+    return source.cache[key]  # type: ignore[no-any-return]
+
+
+def drawn_boxes(source: Any, number: int) -> int:
+    """The squares of control size that ``control_state`` finds on page ``number`` (drawn boxes of a
+    picture: the boxes its reading found); 0 for a page that cannot be read."""
+    page = source.page(number)
+    if page is None:
+        return 0
+    if getattr(source, "kind", "pdf") == "raster":
+        return len(page.marks)
+    return len(_squares(source, number, page, _page_paths(source, number)))
+
+
+@dataclass(frozen=True)
+class FormInventory:
+    """The form of a PDF as pdfium reads it: form fields, widget annotations and the hidden ones among
+    them; ``readable`` is False when the form could not be read, and then the counts prove nothing."""
+
+    fields: int
+    widgets: int
+    hidden: int
+    readable: bool
+
+
+def form_pages(source: Source) -> dict[int, tuple[int, int, int]] | None:
+    """``(fields, widgets, hidden)`` of every page, from the same pypdfium2 reading as ``evidence``; None
+    when the form cannot be read. A widget is an annotation of the widget subtype; a field is a widget
+    that pdfium gives a form field type (which needs the form environment)."""
+    key = "form_pages"
+    if key in source.cache:
+        return source.cache[key]  # type: ignore[no-any-return]
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+
+    found: dict[int, tuple[int, int, int]] | None = {}
+    try:
+        document = pdfium.PdfDocument(source.data)
+        try:
+            document.init_forms()
+            env = document.formenv.raw if document.formenv else None
+            for number in range(1, source.pages + 1):
+                sized = document[number - 1]
+                try:
+                    fields = widgets = hidden = 0
+                    for index in range(raw.FPDFPage_GetAnnotCount(sized.raw)):
+                        annot = raw.FPDFPage_GetAnnot(sized.raw, index)
+                        if not annot:
+                            raise ValueError("annotation")
+                        try:
+                            if raw.FPDFAnnot_GetSubtype(annot) != raw.FPDF_ANNOT_WIDGET:
+                                continue
+                            widgets += 1
+                            hidden += bool(raw.FPDFAnnot_GetFlags(annot) & HIDDEN_FLAGS)
+                            if env is not None and raw.FPDFAnnot_GetFormFieldType(env, annot) != (
+                                raw.FPDF_FORMFIELD_UNKNOWN
+                            ):
+                                fields += 1
+                        finally:
+                            raw.FPDFPage_CloseAnnot(annot)
+                    assert found is not None
+                    found[number] = (fields, widgets, hidden)
+                finally:
+                    sized.close()
+        finally:
+            document.close()
+    except Exception:  # noqa: BLE001 - pdfium raises its own types; an unreadable form is said, not named
+        found = None
+    source.cache[key] = found
+    return found
+
+
+def form_inventory(source: Source) -> FormInventory:
+    pages = form_pages(source)
+    if pages is None:
+        return FormInventory(0, 0, 0, False)
+    return FormInventory(
+        sum(p[0] for p in pages.values()),
+        sum(p[1] for p in pages.values()),
+        sum(p[2] for p in pages.values()),
+        True,
+    )
+
+
 def evidence(source: Source, number: int) -> PageEvidence | None:
     """What page ``number`` shows of its controls, kept on the source; None for a page that cannot be read."""
     key = ("controls", number)
@@ -245,17 +344,7 @@ def evidence(source: Source, number: int) -> PageEvidence | None:
     page = source.page(number)
     if page is None:
         return None
-    import pypdfium2 as pdfium
-
-    document = pdfium.PdfDocument(source.data)
-    try:
-        sized = document[number - 1]
-        try:
-            paths = _paths(sized)
-        finally:
-            sized.close()
-    finally:
-        document.close()
+    paths = _page_paths(source, number)
     shown = _widgets(source, number, page, paths)
     shown.controls += _squares(source, number, page, paths) + _typed(page)
     shown.controls.sort(key=lambda m: (round(m.box[1] / 4), m.box[0]))

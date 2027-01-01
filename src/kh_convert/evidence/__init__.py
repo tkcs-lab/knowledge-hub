@@ -34,6 +34,9 @@ NATIVE_BYTES = 512 * 1024 * 1024  # a native document after decompression
 CHUNKS_BYTES = 128 * 1024 * 1024  # a chunk file after decompression
 CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 WIRE_STATUSES = frozenset({"pass", "uncertain", "fail", "not_applicable"})
+FACT_STATES = frozenset({"confirmed", "disproven", "unknown", "not_applicable"})
+MAX_FACT_PAGES = 2000
+MAX_FACTS = 10
 
 # module -> the checks it provides (3.9); the order is the order of the answer
 MODULES: Mapping[str, tuple[str, ...]] = {
@@ -154,6 +157,38 @@ def validate(measurements: list[dict[str, Any]]) -> None:
             numbers = item["numbers"]
             if len(numbers) > MAX_NUMBERS or not all(isinstance(v, int | float) for v in numbers):
                 raise ValueError("numbers")
+
+
+def validate_facts(facts: list[dict[str, Any]]) -> None:
+    """Refuse any fact that could carry text: codes, states, pages and counts only (3.17)."""
+    if len(facts) > MAX_FACTS:
+        raise ValueError("facts")
+    for f in facts:
+        if set(f) != {"fact", "version", "state", "reason", "pages", "numbers"}:
+            raise ValueError("fact")
+        if (
+            not CODE.match(str(f["fact"]))
+            or isinstance(f["version"], bool)
+            or not isinstance(f["version"], int)
+        ):
+            raise ValueError("fact")
+        if f["state"] not in FACT_STATES or not _code_or_none(f["reason"]):
+            raise ValueError("state")
+        if len(f["pages"]) > MAX_FACT_PAGES or len(f["numbers"]) > MAX_NUMBERS:
+            raise ValueError("size")
+        if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in f["numbers"]):
+            raise ValueError("numbers")
+        for page in f["pages"]:
+            if set(page) != {"page", "state", "reason"} or page["state"] not in FACT_STATES:
+                raise ValueError("page")
+            if isinstance(page["page"], bool) or not isinstance(page["page"], int) or page["page"] < 1:
+                raise ValueError("page")
+            if not _code_or_none(page["reason"]):
+                raise ValueError("reason")
+
+
+def _code_or_none(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and bool(CODE.match(value)))
 
 
 def _load(module: str) -> Any | None:
@@ -293,12 +328,19 @@ def _base_checks(kind: str) -> list[str]:
     return [check for name in MODULES_FOR[kind] if name != "derived" for check in MODULES[name]]
 
 
-def _answer(measurements: list[dict[str, Any]], shas: dict[str, str]) -> tuple[dict[str, Any], list[Part]]:
+def _answer(
+    measurements: list[dict[str, Any]], shas: dict[str, str], facts: list[dict[str, Any]] | None = None
+) -> tuple[dict[str, Any], list[Part]]:
     try:
         validate(measurements)
+        if facts is not None:
+            validate_facts(facts)
     except ValueError as exc:
         raise child.StageFailure("internal") from exc
-    return {"measurements": measurements, **shas}, []
+    answer: dict[str, Any] = {"measurements": measurements, **shas}
+    if facts is not None:
+        answer["facts"] = facts
+    return answer, []
 
 
 def _no_source(
@@ -308,7 +350,9 @@ def _no_source(
     not the original, and still run."""
     measurements = [not_run(check, 0, code).wire() for check in _base_checks(kind)]
     measurements += [m.wire() for m in execute(None, document, None, derived, frozenset({"derived"}), kind)]
-    return _answer(measurements, shas)
+    from kh_convert.evidence import facts
+
+    return _answer(measurements, shas, [f.wire() for f in facts.unbuilt(kind, code)])
 
 
 def _run_kind(
@@ -375,7 +419,21 @@ def run(
     if isinstance(manifest.get("reading"), Mapping):
         source.cache["reading"] = dict(manifest["reading"])
     try:
-        measurements = [m.wire() for m in execute(source, document, other, derived, kind=kind)]
+        done = execute(source, document, other, derived, kind=kind)
+        measurements = [m.wire() for m in done]
+        stated = _facts(source, document, done)
     finally:
         source.close()
-    return _answer(measurements, shas)
+    return _answer(measurements, shas, stated)
+
+
+def _facts(source: Any, document: Any, done: list[Measurement]) -> list[dict[str, Any]]:
+    """The source facts of 3.17; they change no measurement, and a reader that fails gives ``unknown``."""
+    from kh_convert.evidence import facts
+
+    try:
+        return [f.wire() for f in facts.facts(source, document, done)]
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - the text of a failure never leaves the child; the code does
+        return [f.wire() for f in facts.failed()]
