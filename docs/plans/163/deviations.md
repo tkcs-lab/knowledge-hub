@@ -274,7 +274,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p33-panel-reads
 
-- pending
+- worker: The panel's role cannot call the review definers, so /api/candidates reads directly by the rule of kh.revision_view and carries no hold reasons. The queue read does not call the reaping queue status.
+- scope: CHANGELOG.md.
 
 ## p33b-panel-operations
 
