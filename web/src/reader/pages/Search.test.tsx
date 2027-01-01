@@ -102,6 +102,42 @@ describe("Search", () => {
     expect(screen.queryByText(/not confirmed/)).toBeNull();
   });
 
+  it("Reader sees a doubt: the mark is on a hit whose passage has one, and on no other", async () => {
+    server.use(
+      http.get("*/api/v1/search", ({ request }) => {
+        const answer = searchAnswer(new URL(request.url).searchParams);
+        answer.hits = answer.hits.slice(0, 2).map((h, i) =>
+          i === 0
+            ? { ...h, assessment: "uncertain" as const, assessment_reasons: ["header_unknown"], provisional: true }
+            : { ...h, assessment: "clear" as const, assessment_reasons: [], provisional: false },
+        );
+        return HttpResponse.json(answer);
+      }),
+    );
+    renderSearch("/search?q=pricing");
+    const articles = await screen.findAllByRole("article");
+    expect(articles).toHaveLength(2);
+    expect(articles[0]!.textContent).toContain("Uncertain");
+    expect(articles[0]!.textContent).toContain("the table has no recognized column headings");
+    expect(articles[0]!.textContent).toContain("Provisional");
+    expect(articles[1]!.textContent).not.toContain("No problem found by the checks");
+    expect(articles[1]!.textContent).not.toContain("Uncertain");
+  });
+
+  it("marks a failed assessment and shows reason text as text", async () => {
+    server.use(
+      http.get("*/api/v1/search", ({ request }) => {
+        const answer = searchAnswer(new URL(request.url).searchParams);
+        answer.hits = answer.hits.slice(0, 1).map((h) => ({ ...h, assessment: "failed" as const, assessment_reasons: ["<b>x</b>"] }));
+        return HttpResponse.json(answer);
+      }),
+    );
+    renderSearch("/search?q=pricing");
+    const article = (await screen.findAllByRole("article"))[0]!;
+    expect(article.textContent).toContain("Failed");
+    expect(article.querySelector("b")).toBeNull();
+  });
+
   it("the preset Find a document calls the documents list with q_title", async () => {
     const requests = renderSearch("/search?q=Pricing&preset=Find%20a%20document");
     await screen.findByRole("link", { name: "Document 01 Pricing" });

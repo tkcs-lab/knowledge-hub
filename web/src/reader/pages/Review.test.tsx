@@ -108,6 +108,87 @@ describe("Review", () => {
     expect(container.querySelector("script")).toBeNull();
   });
 
+  const candidate = {
+    rendition: "66666666-6666-4666-8666-666666666666",
+    origin: "enhanced" as const,
+    state: "passed" as const,
+    reasons: [],
+    build: "77777777-7777-4777-8777-777777777777",
+    index_ready: true,
+    derivation: "99999999-9999-4999-8999-999999999999",
+    assessment: {
+      id: "88888888-8888-4888-8888-888888888888",
+      outcome: "uncertain",
+      derivation_id: "99999999-9999-4999-8999-999999999999",
+      open_findings: [{ check: "table_header", reason: "no_header", page: 2, box: null }],
+    },
+    hold_reasons: [],
+    allowed_decisions: ["promote_candidate", "reject_candidate", "verify", "override", "accept_native"] as (
+      | "promote_candidate"
+      | "reject_candidate"
+      | "verify"
+      | "override"
+      | "accept_native"
+    )[],
+    differences: { truncated: false, lines: [{ kind: "add" as const, text: "| a | b |" }] },
+  };
+  const withCandidate = (over: Record<string, unknown>) =>
+    server.use(
+      http.get("*/api/v1/reviews/:rev", ({ params }) => HttpResponse.json({ ...reviewDetail(String(params.rev))!, ...over })),
+    );
+
+  it("Approver compares: the other text beside this one, and its decisions outside the plain decision form", async () => {
+    withCandidate({ candidate, decisions: ["approve", "reject", "promote_candidate", "override"], rollback_targets: [] });
+    renderReview();
+    expect(await screen.findByText("Other text of the same original")).toBeTruthy();
+    expect(screen.getByText("| a | b |")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Promote the other text" })).toBeTruthy();
+    // the plain form offers no candidate decision as a radio button
+    expect(screen.queryByRole("radio", { name: "Promote the other text" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Publish against the rule of the policy" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Approve" })).toBeTruthy();
+  });
+
+  it("Index is being prepared: the words and no approve button", async () => {
+    withCandidate({ index_ready: false, candidate: null });
+    renderReview();
+    expect(await screen.findByText("The index of this text is being prepared. Try again in a moment.")).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Approve" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Reject" })).toBeTruthy();
+  });
+
+  it("says why a text is held, in words", async () => {
+    withCandidate({ hold_reason: "enhancement_failed", candidate: null });
+    renderReview();
+    expect(await screen.findByText("The enhancement failed; this text is held until it is decided.")).toBeTruthy();
+    expect(screen.queryByText("enhancement_failed")).toBeNull();
+  });
+
+  it("shows no comparison for a plain review", async () => {
+    renderReview();
+    await screen.findByText("Source changes");
+    expect(screen.queryByText("Other text of the same original")).toBeNull();
+    expect(screen.queryByText("Held by the policy")).toBeNull();
+  });
+
+  it("a person without approver rights gets the forbidden page and no decision", async () => {
+    localStorage.clear();
+    render(
+      <MantineProvider>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/reviews/11111111-1111-4111-8111-111111111111"]}>
+            <Routes>
+              <Route path="/reviews/:rev" element={<Review />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </MantineProvider>,
+    );
+    await screen.findByText(/cannot|not allowed|forbidden/i);
+    expect(screen.queryByRole("button", { name: "Promote the other text" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save decision" })).toBeNull();
+  });
+
   it("marks the review in the local zone", async () => {
     server.use(http.get("*/api/v1/me", () => HttpResponse.json({ ...people.reader, zone: "local" })));
     server.use(
