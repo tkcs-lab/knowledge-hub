@@ -70,6 +70,7 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ### Fixed
 
+- A finding of a heading check (`heading_scope`, `derived_headings`) that no chunk box touches, because the heading lies above the table it governs, is carried to the passages at its page, the next page with passages and every passage under the same first heading, or to every passage when no passage lies at or after its page, so an `uncertain` passage names its reason; `kh processing reassess` also assesses the open candidates of the selected documents by the rules of a full run (plan 163, p38). Read-time only: no stored row, check set or quality version changes.
 - The text of an earlier revision of a converted document is shown again after a newer original was published, from the rendition that was active for it (plan 163).
 - `kh daily` no longer fails with a not-null violation on `stale` when a published document has no review date; such a document is never stale (plan 163).
 

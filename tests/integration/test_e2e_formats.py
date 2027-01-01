@@ -498,3 +498,19 @@ async def test_a_candidate_assessed_before_0043_is_promoted_after_kh_processing_
     assert quality_versions(admin, candidate) == [1, verdicts.QUALITY_VERSION]
     assert (await auto.try_promote(indexer_pool, candidate))["action"] == "promoted"
     assert world.active() == "enhanced"
+
+
+async def test_reassess_leaves_a_rejected_candidate_alone(
+    admin, fresh_db, policies, blobs, indexer_pool, tmp_path, monkeypatch, kh_yaml, capsys
+):
+    """The rule of a full run holds for the command: a candidate that was rejected is not assessed again."""
+    world, candidate = await stale_candidate(admin, fresh_db, indexer_pool, blobs, tmp_path, monkeypatch)
+    admin.execute(
+        "INSERT INTO kh.promotions (document_id, action, to_rendition, sha256, person)"
+        " SELECT %s, 'reject', %s, sha256, 'approver@example.test' FROM kh.renditions WHERE id = %s",
+        (world.doc, candidate, candidate),
+    )
+    assert (await kh(capsys, "processing", "reassess", "--document", f"doc:{world.doc}"))[0] == 0
+    await drain(world.worker)
+    assert quality_versions(admin, candidate) == [1]
+    assert world.active() == "native"

@@ -149,6 +149,11 @@ TOLERANCE = 1.0  # points around a chunk box, as the derived checks use
 _DOUBT = ("uncertain", "failed", "unavailable")  # the outcomes of a check that count as a finding
 NOT_ASSESSED = "not_assessed"
 CONTROLS = "control_state"
+# The checks whose findings sit on a heading, which lies above the passages it governs and so touches none
+# of their boxes. Their unresolved findings are carried to those passages (``carry_orphans``). A finding of
+# another check that no chunk covers stays as it was stored: tests/integration/test_e2e_formats.py asserts
+# that limit for a control the reading lacks on a picture (PICTURE_LIMITS).
+HEADING_CHECKS = frozenset({"heading_scope", "derived_headings"})
 
 
 @dataclass(frozen=True)
@@ -160,6 +165,7 @@ class Place:
     boxes: tuple[tuple[float, ...], ...] = ()
     text: str = ""
     header_unknown: bool = False
+    heading_path: str = ""  # the chunk's heading path, joined with " > "
 
 
 @dataclass(frozen=True)
@@ -180,7 +186,9 @@ class Doubt:
         }
 
 
-def place_of(text: str, locator: Any, page_from: int | None, page_to: int | None) -> Place:
+def place_of(
+    text: str, locator: Any, page_from: int | None, page_to: int | None, heading_path: str = ""
+) -> Place:
     """The place of a stored chunk; the locator is the chunk's ``locator`` column."""
     loc = locator if isinstance(locator, dict) else {}
     boxes = tuple(
@@ -188,7 +196,7 @@ def place_of(text: str, locator: Any, page_from: int | None, page_to: int | None
         for b in loc.get("boxes") or []
         if isinstance(b, list) and len(b) == 5 and all(isinstance(x, int | float) for x in b)
     )
-    return Place(page_from, page_to, boxes, text, loc.get("header_unknown") is True)
+    return Place(page_from, page_to, boxes, text, loc.get("header_unknown") is True, heading_path or "")
 
 
 def _overlap(a: list[float], b: tuple[float, ...]) -> bool:
@@ -201,6 +209,16 @@ def _touches(locator: dict[str, Any], place: Place | None) -> bool:
     page = locator.get("page")
     if place is None or not isinstance(page, int):
         return True  # a finding of the whole document (Word, PowerPoint, Excel, HTML have no page, 3.18)
+    carry = locator.get("carry")
+    if isinstance(carry, dict):  # a finding that no chunk box touches, carried to its surroundings
+        lo, hi = _span(place)
+        return (
+            lo is not None
+            and hi is not None
+            and lo <= carry["pages"][1]
+            and hi >= carry["pages"][0]
+            or _top(place.heading_path) in carry["under"]
+        )
     on = [b for b in place.boxes if int(b[0]) == page]
     spans = place.page_from is not None and place.page_to is not None
     if not (on or (spans and place.page_from <= page <= place.page_to) or (not spans and not place.boxes)):
@@ -211,6 +229,67 @@ def _touches(locator: dict[str, Any], place: Place | None) -> bool:
     # A box with the origin at the bottom (top below bottom) cannot be set against the top-left box of a
     # finding without the page size: it counts as touching, so doubt is never lost to a coordinate system.
     return any(b[2] > b[4] or _overlap(box, b[1:]) for b in on)
+
+
+def _span(place: Place) -> tuple[int | None, int | None]:
+    """The first and last page of a passage (from its columns, else from its boxes)."""
+    if place.page_from is not None and place.page_to is not None:
+        return place.page_from, place.page_to
+    pages = [int(b[0]) for b in place.boxes]
+    return (min(pages), max(pages)) if pages else (None, None)
+
+
+def _top(heading_path: str) -> str:
+    """The first heading of a heading path ("" for a passage without one)."""
+    return heading_path.split(" > ", 1)[0]
+
+
+def carry_orphans(checks: Any, places: list[Place]) -> Any:
+    """Keep every unresolved finding of a heading check on a passage, also one that no chunk box touches.
+
+    A finding with a page and a box that touches no chunk of the rendition (a heading lies above the table
+    that follows it) would be lost to every passage although the assessment says uncertain. It is carried to
+    the passages at its page and to the next page that holds a passage, and to every passage under the same
+    first heading as those; when no passage lies at or after its page, it lies on every passage (the locator
+    loses its page). Nothing else changes: outcomes and the other locators stay as stored, so this can add a
+    reason to a passage and never takes one away or turns an outcome into clear.
+    """
+    if not isinstance(checks, list) or not places:
+        return checks
+    out: list[Any] = []
+    for check in checks:
+        if not (
+            isinstance(check, dict)
+            and check.get("check") in HEADING_CHECKS
+            and check.get("outcome") in _DOUBT
+            and check.get("locators")
+        ):
+            out.append(check)
+            continue
+        locators = []
+        for loc in check["locators"]:
+            if (
+                isinstance(loc, dict)
+                and not loc.get("resolved")
+                and isinstance(loc.get("page"), int)
+                and not any(_touches(loc, p) for p in places)
+            ):
+                loc = _carried(loc, places)
+            locators.append(loc)
+        out.append({**check, "locators": locators})
+    return out
+
+
+def _carried(loc: dict[str, Any], places: list[Place]) -> dict[str, Any]:
+    page = loc["page"]
+    spans = [(p, *_span(p)) for p in places]
+    later = [(p, lo, hi) for p, lo, hi in spans if lo is not None and hi is not None and hi >= page]
+    if not later:
+        return {k: v for k, v in loc.items() if k not in ("page", "box")}  # the place cannot be told
+    nxt = min((lo for _, lo, _ in later if lo > page), default=page)
+    window = [p for p, lo, _ in later if lo <= nxt]
+    under = sorted({_top(p.heading_path) for p in window if p.heading_path})
+    return {**{k: v for k, v in loc.items() if k != "box"}, "carry": {"pages": [page, nxt], "under": under}}
 
 
 def _findings(checks: list[dict[str, Any]], place: Place | None) -> tuple[list[str], bool | None]:
