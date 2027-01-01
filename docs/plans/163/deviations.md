@@ -282,6 +282,43 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - pending
 
+## p22b-raster-source
+
+- scope: Also edited tests/unit/test_evidence_tables.py and test_evidence_content.py (they iterate MODULES, which gained markup_checks); CHANGELOG.md.
+- worker: compare.py guards sources without pages and form widgets. Review note: RasterSource decodes the first frame before the pixel-cap check (bounded by Pillow's bomb limit); tighten in p22f, which may edit raster.py.
+
+## p22c-markup-source
+
+- pending
+
+## p22d-markup-checks
+
+- pending
+
+## p22e-raster-checks
+
+- pending
+
+## p28d-source-facts
+
+- pending
+
+## p22g-derive-version
+
+- pending
+
+## p22f-formats-checkpoint
+
+- pending
+
+## p28e-source-facts-store
+
+- pending
+
+## p22h-quality-version-2
+
+- pending
+
 ## Final review
 
 - pending
