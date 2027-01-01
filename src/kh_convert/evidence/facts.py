@@ -43,7 +43,9 @@ MAX_PAGES = 2000  # pages a fact names; a longer document is unknown unless a pa
 BOX_GLYPHS = frozenset("\u2610\u2611\u2612\u25a1" + "".join(chr(c) for c in range(0x2713, 0x2719)))
 # what the symbol fonts of ``symbol_fonts.py`` draw as a box: the glyphs above, Wingdings' shadowed boxes,
 # its ballot box with a light X and Webdings' white square
-SYMBOL_BOX_GLYPHS = BOX_GLYPHS | frozenset("\u2751\u2752\u2bbd\u2b1c")
+SYMBOL_BOX_GLYPHS = BOX_GLYPHS | frozenset(
+    "\u2751\u2752\u2bbd\u2b1c\U0001f78e\U0001f78f\U0001f5f5\U0001f5f6\U0001f5f7\U0001f5f8\U0001f5f9"
+)
 PRIVATE = range(0xE000, 0xF900)
 
 
@@ -104,24 +106,37 @@ def _decide(
 # --- what a page draws ---
 
 
+def _shown(ch: str, font: str | None) -> str:
+    """The character a glyph draws: a private-use code or a character code of a known symbol font is looked
+    up; an unknown code of a symbol font is ``""``."""
+    if font is not None:
+        if ord(ch) in PRIVATE:
+            return symbol(ch, font) or ""
+        if FIRST_CODE <= ord(ch) < FIRST_CODE + len(FONTS[font]):
+            return FONTS[font][ord(ch) - FIRST_CODE]
+    return ch
+
+
+def _judge(text_: str, font: str | None) -> tuple[int, bool]:
+    """``(box glyphs, an unresolvable character)`` of a text set in ``font`` (a key of ``FONTS`` or None)."""
+    boxes, unresolved = 0, False
+    for ch in text_:
+        shown = _shown(ch, font)
+        if shown in SYMBOL_BOX_GLYPHS:
+            boxes += 1
+        elif text.UNREADABLE.search(shown) or (shown == "" and ch):
+            unresolved = True
+    return boxes, unresolved
+
+
 def _glyphs(page: Any) -> tuple[int, bool]:
     """``(box glyphs, an unresolvable character)`` of the words of a page: a box glyph of the text layer, of a
     private-use code of a known symbol font, or of a character code of a symbol font; a private-use,
     replacement or control character whose glyph cannot be known."""
     boxes, unresolved = 0, False
     for word in page.words:
-        font = symbol_font(word.font) if word.font else None
-        for ch in word.text:
-            shown = ch
-            if font is not None:
-                if ord(ch) in PRIVATE:
-                    shown = symbol(ch, font) or ""
-                elif FIRST_CODE <= ord(ch) < FIRST_CODE + len(FONTS[font]):
-                    shown = FONTS[font][ord(ch) - FIRST_CODE]
-            if shown in SYMBOL_BOX_GLYPHS:
-                boxes += 1
-            elif text.UNREADABLE.search(shown) or (shown == "" and ch):
-                unresolved = True
+        b, u = _judge(word.text, symbol_font(word.font) if word.font else None)
+        boxes, unresolved = boxes + b, unresolved or u
     return boxes, unresolved
 
 
@@ -262,12 +277,208 @@ def _raster(source: Any, document: Any) -> list[Fact]:
 # --- a Word, PowerPoint, Excel or HTML file ---
 
 
+CONTROL_TAGS = frozenset({"checkBox", "checkbox", "ffData", "control", "ctrlProp", "ocx", "ocxPr"})
+SDT_CONTROLS = frozenset({"checkbox", "dropDownList", "comboBox", "text", "date"})
+FIELD_CODES = ("FORMCHECKBOX", "FORMTEXT", "FORMDROPDOWN")
+VML_SHAPES = frozenset({"rect", "roundrect", "oval", "shape", "line", "polyline", "curve", "group", "arc"})
+ROLES = frozenset({"checkbox", "radio", "textbox", "combobox", "switch", "searchbox", "listbox", "slider"})
+SKIPPED_PARTS = ("[content_types]", "/theme/", "styles", "numbering", "settings", "fonttable", "websettings")
+EMU_PER_POINT = 12700
+
+
+def _local(tag: Any) -> str:
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _boxlike(width: float | None, height: float | None) -> bool:
+    """Whether a shape of this size (points) could be a drawn check box; an unknown size could."""
+    if width is None or height is None:
+        return True
+    low, high = controls.SQUARE
+    return (
+        low <= width <= high
+        and low <= height <= high
+        and max(width, height) <= controls.SQUARE_ASPECT * min(width, height)
+    )
+
+
+def _extent(shape: Any) -> tuple[float | None, float | None]:
+    for el in shape.iter():
+        if _local(el.tag) == "ext" and el.get("cx") is not None and el.get("cy") is not None:
+            try:
+                return int(el.get("cx")) / EMU_PER_POINT, int(el.get("cy")) / EMU_PER_POINT
+            except ValueError:
+                return None, None
+    return None, None
+
+
+def _points(style: str, key: str) -> float | None:
+    import re
+
+    hit = re.search(rf"(?:^|;)\s*{key}\s*:\s*([0-9.]+)\s*(pt|px|in|cm|mm)?", style)
+    if not hit:
+        return None
+    unit = {"pt": 1.0, "px": 0.75, "in": 72.0, "cm": 28.35, "mm": 2.835, None: 1.0}[hit.group(2)]
+    return float(hit.group(1)) * unit
+
+
+def _xml_part(root: Any, found: dict[str, Any]) -> None:
+    """What one XML part of a Word, PowerPoint or Excel file holds that can be or draw a control."""
+    done: set[int] = set()
+    for el in root.iter():
+        name = _local(el.tag)
+        ns = el.tag.rsplit("}", 1)[0] if "}" in el.tag else ""
+        if name in CONTROL_TAGS and "smartTag" not in ns:
+            found["controls"] += 1
+        elif name == "sdt":
+            kinds = {_local(c.tag) for pr in el if _local(pr.tag) == "sdtPr" for c in pr}
+            found["controls"] += bool(kinds & SDT_CONTROLS)
+        elif name in ("instrText", "fldSimple"):
+            code = (el.text or "") + str(
+                el.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}instr") or ""
+            )
+            found["controls"] += any(word in code.upper() for word in FIELD_CODES)
+        elif name == "sym" and el.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}char"):
+            w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+            font = symbol_font(str(el.get(w + "font") or ""))
+            try:
+                ch = chr(int(str(el.get(w + "char")), 16))
+            except ValueError:
+                found["unsure"] = "unreadable_characters"
+                continue
+            boxes, unresolved = _judge(ch, font) if font else (0, True)
+            found["boxes"] += boxes
+            if unresolved:
+                found["unsure"] = "unreadable_characters"
+        elif name == "r":
+            fonts = [
+                str(c.get(k) or "")
+                for pr in el
+                if _local(pr.tag) == "rPr"
+                for c in pr
+                if _local(c.tag) in ("rFonts", "latin", "sym", "rFont")
+                for k in (
+                    "ascii",
+                    "hAnsi",
+                    "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}ascii",
+                    "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}hAnsi",
+                    "typeface",
+                    "val",
+                )
+            ]
+            key = next((k for k in map(symbol_font, fonts) if k), None)
+            for t in el:
+                if _local(t.tag) == "t":
+                    boxes, unresolved = _judge(t.text or "", key)
+                    found["boxes"] += boxes
+                    if unresolved:
+                        found["unsure"] = "unreadable_characters"
+                    done.add(id(t))
+        elif name == "t" and id(el) not in done:
+            boxes, unresolved = _judge(el.text or "", None)
+            found["boxes"] += boxes
+            if unresolved:
+                found["unsure"] = "unreadable_characters"
+        elif name in ("wsp", "wpg", "wpc") or (name in VML_SHAPES and "vml" in ns):
+            if name == "wsp" and not _boxlike(*_extent(el)):
+                continue
+            if "vml" in ns:
+                style = str(el.get("style") or "")
+                if not _boxlike(_points(style, "width"), _points(style, "height")):
+                    continue
+            found["unsure"] = found["unsure"] or "drawn_shapes"
+        elif name == "sp" and ("presentationml" in ns or "spreadsheetDrawing" in ns):
+            plain = any(_local(x.tag) == "ph" for x in el.iter()) or any(
+                _local(x.tag) == "cNvSpPr" and x.get("txBox") == "1" for x in el.iter()
+            )
+            if not plain and _boxlike(*_extent(el)):
+                found["unsure"] = found["unsure"] or "drawn_shapes"
+
+
+def _scan_zip(data: bytes, found: dict[str, Any]) -> None:
+    import io
+    import zipfile
+
+    from defusedxml import ElementTree
+
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        for info in zf.infolist():
+            name = info.filename.lower()
+            if info.is_dir() or name.endswith(".rels") or any(k in name for k in SKIPPED_PARTS):
+                continue
+            if "/activex/" in name or "ctrlprops/" in name:
+                found["controls"] += 1
+            elif "/embeddings/" in name or "oleobject" in name:
+                found["unsure"] = found["unsure"] or "embedded_objects"
+            elif name.endswith((".xml", ".vml")):
+                try:
+                    _xml_part(ElementTree.fromstring(zf.read(info)), found)
+                except Exception:  # noqa: BLE001 - a part that cannot be parsed was not inspected
+                    found["unsure"] = found["unsure"] or "source_unreadable"
+
+
+def _scan_html(data: bytes, found: dict[str, Any]) -> None:
+    import re
+
+    from bs4 import BeautifulSoup
+
+    try:
+        raw = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raw = data.decode("latin-1")
+    soup = BeautifulSoup(raw, "html.parser")
+    boxes, unresolved = _judge(raw, None)
+    found["boxes"] += boxes
+    if unresolved:
+        found["unsure"] = "unreadable_characters"
+    for string in soup.find_all(string=True):  # entities are decoded here
+        boxes, unresolved = _judge(str(string), None)
+        found["boxes"] += boxes
+        if unresolved:
+            found["unsure"] = "unreadable_characters"
+    for el in soup.find_all(True):
+        name = str(el.name).lower()
+        if str(el.get("role") or "").lower() in ROLES or el.has_attr("contenteditable"):
+            found["controls"] += str(el.get("contenteditable", "true")).lower() != "false"
+        style = str(el.get("style") or "") + " " + str(el.get("face") or "")
+        if re.search(r"wingdings|webdings|symbol", style, re.IGNORECASE):
+            key = next((k for k in map(symbol_font, re.split(r"[;:,\s'\"]+", style)) if k), None)
+            boxes, unresolved = _judge(el.get_text(), key)
+            found["boxes"] += boxes
+            if unresolved:
+                found["unsure"] = "unreadable_characters"
+        if name in ("input", "select", "textarea"):  # anywhere, a hidden element and a template included
+            found["controls"] += 1
+        if name in ("iframe", "frame", "object", "embed", "canvas", "svg", "math"):
+            found["unsure"] = found["unsure"] or "unread_content"  # what they show is not in this file's text
+        elif name == "script" and str(el.get("type") or "").lower() not in (
+            "application/json",
+            "application/ld+json",
+        ):
+            found["unsure"] = found["unsure"] or "unread_content"
+
+
+def _scan(source: Any) -> dict[str, Any]:
+    """What the original itself holds of controls, box glyphs and what the reader did not inspect: the raw
+    parts of the file are read here, not only what ``MarkupSource`` keeps."""
+    found: dict[str, Any] = {"controls": 0, "boxes": 0, "unsure": None}
+    try:
+        if source.format == "html":
+            _scan_html(source.data, found)
+        else:
+            _scan_zip(source.data, found)
+    except Exception:  # noqa: BLE001 - what cannot be read was not inspected
+        found["unsure"] = found["unsure"] or "source_unreadable"
+    return found
+
+
 def _markup(source: Any, document: Any) -> list[Fact]:
     from kh_convert.evidence import markup_checks
 
     layer = _fact("source_text_layer", "not_applicable", "no_pages", (), 0, 0)
-    elements = len(source.controls)
-    glyphs = sum(1 for unit in source.units for ch in unit.text if ch in SYMBOL_BOX_GLYPHS)
+    scanned = _scan(source)
+    elements = max(len(source.controls), scanned["controls"])
+    glyphs = sum(1 for unit in source.units for ch in unit.text if ch in SYMBOL_BOX_GLYPHS) + scanned["boxes"]
     recognized = len(markup_checks._read(document).boxes)  # noqa: SLF001 - the reading of the markup checks
     pictures = int(source.pictures)
     counts = (elements, glyphs, recognized, pictures)
@@ -279,6 +490,8 @@ def _markup(source: Any, document: Any) -> list[Fact]:
         state, reason = "disproven", "recognized_control"
     elif pictures:
         state, reason = "unknown", "pictures_present"
+    elif scanned["unsure"]:  # something that can show a control was not, or could not be, inspected
+        state, reason = "unknown", scanned["unsure"]
     else:
         state, reason = "confirmed", None
     return [layer, _fact("no_form_controls", state, reason, (), *counts)]

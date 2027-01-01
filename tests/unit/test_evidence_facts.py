@@ -8,6 +8,8 @@ digits read as drawn. The originals are the form corpus, the layout corpus witho
 boxes, the pictures of ``raster_docs`` and the files of ``markup_docs``.
 """
 
+# ruff: noqa: E501 - the XML of the fixtures is one line each
+
 from __future__ import annotations
 
 import gzip
@@ -325,13 +327,206 @@ def markup_facts(name: str) -> list[facts.Fact]:
         source.close()
 
 
-@pytest.mark.parametrize("name", ["docx_table", "html_table"])
+CLEAN_HTML = b"<!DOCTYPE html><html><body><h1>Title</h1><p>Some text.</p><table><tr><td>a</td></tr></table></body></html>"
+
+
+def facts_of(original: bytes, content_type: str, document: DoclingDocument | None = None) -> facts.Fact:
+    """``no_form_controls`` of an original that is not one of the fixtures."""
+    source = markup.MarkupSource(original, content_type)
+    try:
+        return by_name(facts.facts(source, document or DoclingDocument(name="x")))["no_form_controls"]
+    finally:
+        source.close()
+
+
+def patched(name: str, parts: dict[str, Any]) -> bytes:
+    """The fixture ``name`` with parts of its zip replaced (``bytes``), added (``bytes``) or changed (a
+    function of the old bytes)."""
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(docs.original(name))) as old, zipfile.ZipFile(out, "w") as new:
+        for info in old.infolist():
+            data = old.read(info)
+            change = parts.pop(info.filename, None) if info.filename in parts else None
+            new.writestr(info, change(data) if callable(change) else data if change is None else change)
+        for extra, data in parts.items():
+            new.writestr(extra, data)
+    return out.getvalue()
+
+
+W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+DOCX = docs.content_type("docx")
+PPTX = docs.content_type("pptx")
+
+
+def in_body(xml: str) -> Any:
+    return lambda data: data.replace(b"</w:body>", xml.encode() + b"</w:body>", 1)
+
+
+def test_a_clean_html_file_confirms() -> None:
+    form = facts_of(CLEAN_HTML, "text/html")
+    assert (form.state, form.reason) == ("confirmed", None)
+
+
+@pytest.mark.parametrize(
+    ("original", "content_type", "state", "reason"),
+    [
+        # 1. symbol font characters: resolved by the symbol fonts, or unknown
+        (
+            patched(
+                "docx_table",
+                {
+                    "word/document.xml": in_body(
+                        '<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FE"/></w:r></w:p>'
+                    )
+                },
+            ),
+            DOCX,
+            "disproven",
+            "box_glyph",
+        ),
+        (
+            patched(
+                "docx_table",
+                {
+                    "word/document.xml": in_body(
+                        '<w:p><w:r><w:rPr><w:rFonts w:ascii="Wingdings"/></w:rPr><w:t>\u00fe</w:t></w:r></w:p>'
+                    )
+                },
+            ),
+            DOCX,
+            "disproven",
+            "box_glyph",
+        ),
+        (
+            patched(
+                "docx_table",
+                {
+                    "word/document.xml": in_body(
+                        '<w:p><w:r><w:sym w:font="Mystery Dingbats" w:char="F021"/></w:r></w:p>'
+                    )
+                },
+            ),
+            DOCX,
+            "unknown",
+            "unreadable_characters",
+        ),
+        (
+            patched(
+                "docx_table", {"word/document.xml": in_body("<w:p><w:r><w:t>a\ue123b</w:t></w:r></w:p>")}
+            ),
+            DOCX,
+            "unknown",
+            "unreadable_characters",
+        ),
+        # 2. parts the reader skips
+        (
+            patched(
+                "docx_table",
+                {
+                    "word/footer1.xml": f'<w:ftr {W} xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:sdt><w:sdtPr><w14:checkbox/></w:sdtPr><w:sdtContent/></w:sdt></w:ftr>'
+                },
+            ),
+            DOCX,
+            "disproven",
+            "form_field",
+        ),
+        (
+            patched(
+                "docx_table",
+                {
+                    "word/footnotes.xml": f"<w:footnotes {W}><w:p><w:r><w:t>\u2610 ok</w:t></w:r></w:p></w:footnotes>"
+                },
+            ),
+            DOCX,
+            "disproven",
+            "box_glyph",
+        ),
+        (
+            patched(
+                "docx_table",
+                {
+                    "word/comments.xml": f"<w:comments {W}><w:p><w:r><w:instrText> FORMCHECKBOX </w:instrText></w:r></w:p></w:comments>"
+                },
+            ),
+            DOCX,
+            "disproven",
+            "form_field",
+        ),
+        (
+            patched(
+                "pptx_table",
+                {
+                    "ppt/notesSlides/notesSlide1.xml": '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:r><a:t>\u2612</a:t></a:r></a:p></p:notes>'
+                },
+            ),
+            PPTX,
+            "disproven",
+            "box_glyph",
+        ),
+        # 3. drawn shapes that can be a box
+        (
+            patched(
+                "docx_table",
+                {
+                    "word/document.xml": in_body(
+                        '<w:p><w:r><w:pict><v:rect xmlns:v="urn:schemas-microsoft-com:vml" style="width:10pt;height:10pt"/></w:pict></w:r></w:p>'
+                    )
+                },
+            ),
+            DOCX,
+            "unknown",
+            "drawn_shapes",
+        ),
+        (
+            patched(
+                "pptx_table",
+                {
+                    "ppt/slideLayouts/slideLayout9.xml": '<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Box"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="127000" cy="127000"/></a:xfrm></p:spPr></p:sp></p:spTree></p:cSld></p:sldLayout>'
+                },
+            ),
+            PPTX,
+            "unknown",
+            "drawn_shapes",
+        ),
+        # 4. HTML that a reader drops or does not see as a control
+        (b'<p role="checkbox" aria-checked="true">x</p>', "text/html", "disproven", "form_field"),
+        (b'<div contenteditable="true">x</div>', "text/html", "disproven", "form_field"),
+        (b"<template><input type='checkbox'></template><p>x</p>", "text/html", "disproven", "form_field"),
+        (b"<p>a</p><script>document.body.append('x')</script>", "text/html", "unknown", "unread_content"),
+        (
+            b"<p>a</p><iframe src='https://example.invalid/'></iframe>",
+            "text/html",
+            "unknown",
+            "unread_content",
+        ),
+        (b"<p>a</p><p>&#9744; agreed</p>", "text/html", "disproven", "box_glyph"),
+        (b"<p style='font-family: Wingdings'>\xc3\xbe</p>", "text/html", "disproven", "box_glyph"),
+        (b"<p>a&#xE123;b</p>", "text/html", "unknown", "unreadable_characters"),
+    ],
+)
+def test_a_markup_original_is_confirmed_only_when_every_part_was_inspected(
+    original: bytes, content_type: str, state: str, reason: str
+) -> None:
+    if content_type == "text/html":
+        original = b"<!DOCTYPE html><html><body>" + original + b"</body></html>"
+    form = facts_of(original, content_type)
+    assert (form.state, form.reason) == (state, reason)
+
+
+@pytest.mark.parametrize("name", ["docx_table"])
 def test_a_file_without_controls_or_pictures_confirms_and_has_no_pages(name: str) -> None:
     found = by_name(markup_facts(name))
     layer, form = found["source_text_layer"], found["no_form_controls"]
     assert (layer.state, layer.reason, layer.pages) == ("not_applicable", "no_pages", ())
     assert (form.state, form.reason) == ("confirmed", None)
     assert form.numbers == (0.0, 0.0, 0.0, 0.0)
+
+
+def test_the_html_fixture_has_a_script_that_was_not_inspected() -> None:
+    form = by_name(markup_facts("html_table"))["no_form_controls"]
+    assert (form.state, form.reason) == ("unknown", "unread_content")
 
 
 @pytest.mark.parametrize("name", ["docx_form", "xlsx_form", "html_form"])
