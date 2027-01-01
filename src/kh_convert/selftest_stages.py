@@ -95,17 +95,11 @@ KIND_CHECKS: Mapping[str, frozenset[str]] = {
 # lists here what the models get wrong, so a miss is seen as one and never counted as a passed cell.
 # A page that is listed must be marked by one of its checks; a page that is listed and has no miss is said in
 # the summary (``expected_unused``).
-# selftest-layout.pdf pages 8, 13 and 19 (D1 at the page level): the real table models did not recognize the
-# table of the page (the first row of native-standard and the reference profile comes back as a heading, its
-# rows as plain text). No check of the evidence stage watches a heading that is a table's first row; the
-# page is marked by derived_coverage (native-standard, reference) and by heading_scope or derived_doubt
-# (native-quality), which is what the entry lists. Found by the first run of the image (checkpoint 2).
-_LOST_TABLE = frozenset({"derived_coverage", "derived_doubt", "heading_scope"})
-EXPECTED_DOUBT: Mapping[tuple[str, int], frozenset[str]] = {
-    ("selftest-layout.pdf", 8): _LOST_TABLE,
-    ("selftest-layout.pdf", 13): _LOST_TABLE,
-    ("selftest-layout.pdf", 19): _LOST_TABLE,
-}
+# Empty: every miss of the real models that checkpoint 2 found is marked by a check that watches its kind
+# (the column labels of a lost table read as a heading: heading_scope, heading_in_columns; a continued table
+# whose first data row became its header: table_header, continued_header_differs; a scope line read as a
+# caption: heading_scope, caption_in_heading_type).
+EXPECTED_DOUBT: Mapping[tuple[str, int], frozenset[str]] = {}
 
 
 # --- the documents ------------------------------------------------------------------------------------
@@ -707,6 +701,8 @@ class Run:
     seconds: float
     stage_seconds: Mapping[str, float] = field(default_factory=dict)  # recognize, derive, evidence
     peak_rss_bytes: int = 0  # of this process so far
+    stage_peak_rss_bytes: Mapping[str, int] = field(default_factory=dict)  # the peak during each stage
+    peak_reset: bool = False  # the kernel reset the peak before each stage; else each is the peak so far
 
 
 def stage_settings(artifacts: Path) -> Any:
@@ -720,9 +716,23 @@ def stage_settings(artifacts: Path) -> Any:
 
 
 def peak_rss_bytes() -> int:
+    """The peak resident memory of this process since it started, or since the last ``reset_peak``."""
+    with contextlib.suppress(OSError, ValueError):
+        for line in Path("/proc/self/status").read_text(encoding="ascii").splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1]) * 1024  # kB
     import resource
 
     return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024  # KiB on Linux
+
+
+def reset_peak() -> bool:
+    """Set the peak resident memory of this process back to the present one (Linux: ``clear_refs`` 5)."""
+    try:
+        Path("/proc/self/clear_refs").write_text("5", encoding="ascii")
+    except OSError:
+        return False
+    return True
 
 
 def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None = None) -> Run:
@@ -733,21 +743,28 @@ def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None =
 
     started = time.monotonic()
     job = {"job_id": "selftest"}
+    peaks: dict[str, int] = {}
+    reset = reset_peak()
     manifest, parts = recognize.run(
         {**job, "profile": profile, "content_type": doc.content_type}, {"original": doc.data}, settings
     )
     native = parts[0].data
     recognized = time.monotonic()
+    peaks["recognize"] = peak_rss_bytes()
+    reset = reset_peak() and reset
     derived_manifest, derived_parts = derive.run(
         {**job, "profile": profile, "token_budget": TOKEN_BUDGET}, {"native": native}, settings
     )
     out = {p.name: p.data for p in derived_parts}
     derived = time.monotonic()
+    peaks["derive"] = peak_rss_bytes()
+    reset = reset_peak() and reset
     given = {"original": doc.data, "markdown": out["markdown"], "chunks": out["chunks"], "native0": native}
     if other is not None:
         given["native1"] = other
     answer, _ = evidence.run({**job, "token_budget": TOKEN_BUDGET}, given, settings)
     finished = time.monotonic()
+    peaks["evidence"] = peak_rss_bytes()
     document = DoclingDocument.model_validate_json(frames.gunzip(native, 1 << 30))
     return Run(
         manifest,
@@ -762,7 +779,9 @@ def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None =
             "derive": round(derived - recognized, 1),
             "evidence": round(finished - derived, 1),
         },
-        peak_rss_bytes(),
+        max(peaks.values()),
+        peaks,
+        reset,
     )
 
 
@@ -802,6 +821,8 @@ def numbers_line(doc: Document, profile: str, run: Run) -> dict[str, Any]:
         "seconds": round(run.seconds, 1),
         "stage_seconds": dict(run.stage_seconds),
         "peak_rss_bytes": run.peak_rss_bytes,
+        "stage_peak_rss_bytes": dict(run.stage_peak_rss_bytes),
+        "peak_reset": run.peak_reset,
     }
 
 

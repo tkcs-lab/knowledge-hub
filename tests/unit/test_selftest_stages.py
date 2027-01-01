@@ -478,3 +478,22 @@ def test_extra_plain_text_is_no_claim_but_an_extra_heading_is_wrong():
         Finding(1, "heading")
     ]
     assert layout_report(lines, truth_line).wrong == []
+
+
+def test_the_numbers_line_carries_seconds_and_peak_memory_of_each_stage():
+    run = _fake_run(None, [])
+    run.stage_seconds = {"recognize": 1.0, "derive": 0.5, "evidence": 0.2}
+    run.stage_peak_rss_bytes = {"recognize": 30, "derive": 20, "evidence": 10}
+    run.peak_rss_bytes, run.peak_reset = 30, True
+    doc = Document("fake.pdf", "application/pdf", b"")
+    line = selftest_stages.numbers_line(doc, "native-standard", run)
+    assert line["stage_seconds"] == run.stage_seconds
+    assert line["stage_peak_rss_bytes"] == run.stage_peak_rss_bytes
+    assert (line["peak_rss_bytes"], line["peak_reset"]) == (30, True)
+
+
+def test_the_peak_memory_is_read_and_set_back_in_this_process():
+    before = selftest_stages.peak_rss_bytes()
+    assert before > 0
+    if selftest_stages.reset_peak():  # Linux: the peak starts again from the memory in use now
+        assert 0 < selftest_stages.peak_rss_bytes() <= before

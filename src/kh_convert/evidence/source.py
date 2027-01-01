@@ -38,6 +38,7 @@ class SourceError(Exception):
 class Word:
     text: str
     box: Box
+    font: str = ""  # the name of the font the page sets the word in, as docling-parse reads it
 
     @property
     def centre(self) -> tuple[float, float]:
@@ -147,7 +148,8 @@ class Source:
             if len(out.words) >= MAX_WORDS:
                 out.truncated = True
                 break
-            out.words.append(Word(text, _top_left(cell.rect.to_bounding_box(), extent)))
+            box = _top_left(cell.rect.to_bounding_box(), extent)
+            out.words.append(Word(text, box, str(getattr(cell, "font_name", "") or "")))
         for shape in parsed.shapes:
             if len(out.rules) >= MAX_RULES:
                 out.truncated = True

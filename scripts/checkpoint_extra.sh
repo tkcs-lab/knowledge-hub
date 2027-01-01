@@ -16,8 +16,10 @@ import json
 import sys
 
 total = {"recognize": 0.0, "derive": 0.0, "evidence": 0.0}
+stage_peak = {"recognize": 0, "derive": 0, "evidence": 0}
 peak = 0
 documents = 0
+reset = True
 for line in open(sys.argv[1], encoding="utf-8"):
     if not line.startswith("{"):
         continue
@@ -27,6 +29,16 @@ for line in open(sys.argv[1], encoding="utf-8"):
     documents += 1
     for name, value in row["stage_seconds"].items():
         total[name] += value
+    for name, value in (row.get("stage_peak_rss_bytes") or {}).items():
+        stage_peak[name] = max(stage_peak[name], value or 0)
+    reset = reset and bool(row.get("peak_reset"))
     peak = max(peak, row.get("peak_rss_bytes") or 0)
-print(json.dumps({"checkpoint_stages": {"runs": documents, "seconds": {k: round(v, 1) for k, v in total.items()}, "peak_rss_bytes": peak}}, sort_keys=True))
+summary = {
+    "runs": documents,
+    "seconds": {k: round(v, 1) for k, v in total.items()},
+    "peak_rss_bytes": peak,
+    "stage_peak_rss_bytes": stage_peak,
+    "peak_reset": reset,
+}
+print(json.dumps({"checkpoint_stages": summary}, sort_keys=True))
 PY
