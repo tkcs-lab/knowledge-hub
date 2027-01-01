@@ -506,7 +506,10 @@ def test_healthz_makes_no_upstream_call(gate: str, fake: Fake) -> None:
 def test_page_call_sends_exactly_the_rebuilt_request(gate: str, fake: Fake) -> None:
     status, body = _post(gate, headers={"X-Forwarded-For": "1.2.3.4", "X-Caller": "converter"})
     assert status == 200
+    created = body.pop("created")  # the gate's own time (p32b): Docling requires id and created
+    assert isinstance(created, int) and abs(created - time.time()) < 60
     assert body == {
+        "id": upstream.ANSWER_ID,
         "object": "chat.completion",
         "model": MODEL,
         "choices": [

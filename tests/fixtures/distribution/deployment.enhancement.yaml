@@ -1,0 +1,26 @@
+# Checkpoint 4 (plan 163, p32b), scripts/ci_enhancement_route.sh: the CI defaults with the real converter image
+# of the checkpoint and the enhancement on its direct route. The model machine is a network of its own whose
+# host address 10.213.7.1 publishes only the TLS proxy (deploy/model-host/Caddyfile) in front of a fake model
+# server on its loopback address. The authority and the key are throwaway files the script makes; the script
+# changes this file for the router route and for each refusal.
+version: 1
+hub:
+  bind_address: 127.0.0.1
+  port: 8080
+panel:
+  enabled: false
+converter:
+  image: kh-convert:checkpoint
+  enhancement:
+    enabled: true
+    endpoint: https://10.213.7.1:8443/v1/chat/completions
+    model: granite-docling-ci
+    ca_file: /var/lib/kh-ci-enhance/pki/model-ca.pem
+    confidential: true
+    confidential_endpoints:
+      - https://10.213.7.1:8443/v1/chat/completions
+    groups: [all]
+    timeout_seconds: 180
+resources:
+  converter_memory: 6g
+  converter_cpus: 2

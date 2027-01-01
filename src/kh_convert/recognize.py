@@ -154,6 +154,7 @@ class Route:
 
     url: str
     token: str
+    model: str | None = None  # the route's model name (SecurityPolicy.gate_model)
 
     def __repr__(self) -> str:
         return "Route(url=<policy>, token=<redacted>)"
@@ -171,7 +172,7 @@ def _route(resolved: Resolved, policy: SecurityPolicy, settings: StageSettings) 
         raise child.StageFailure("recognition_failed") from None
     if not token:
         raise child.StageFailure("recognition_failed")
-    return Route(policy.gate_route, token)
+    return Route(policy.gate_route, token, policy.gate_model)
 
 
 # --- the options of Docling ---------------------------------------------------------------------------
@@ -210,16 +211,28 @@ def pipeline_options(
     if route is None:
         return options
     engine = options.vlm_options.engine_options
-    engine = engine.model_copy(
-        update={
-            "url": route.url,
-            "headers": {"Authorization": f"Bearer {route.token}"},
-            "timeout": _request_timeout(resolved, policy),
-            "concurrency": int(resolved.operational.get(REQUEST_CONCURRENCY_KEY) or DEFAULT_CONCURRENCY),
-        }
-    )
+    update: dict[str, Any] = {
+        "url": route.url,
+        "headers": {"Authorization": f"Bearer {route.token}"},
+        "timeout": _request_timeout(resolved, policy),
+        "concurrency": int(resolved.operational.get(REQUEST_CONCURRENCY_KEY) or DEFAULT_CONCURRENCY),
+    }
+    if route.model is not None:
+        update["params"] = _route_params(options.vlm_options, engine, route.model)
+    engine = engine.model_copy(update=update)
     vlm = options.vlm_options.model_copy(update={"engine_options": engine})
     return options.model_copy(update={"vlm_options": vlm, "enable_remote_services": True})
+
+
+def _route_params(vlm_options: Any, engine: Any, model: str) -> dict[str, Any]:
+    """The request parameters of a page to the route: those Docling would send, with the route's model name.
+
+    Docling sends the preset's ``default_repo_id`` as ``model`` unless the engine's own ``params`` are set,
+    and those replace the preset's API parameters as a whole; so the preset's are copied first, then the
+    profile's, then the route's model name over both (p32b)."""
+    spec = getattr(vlm_options, "model_spec", None)
+    base = dict(spec.get_api_params(engine.engine_type)) if spec is not None else {}
+    return {**base, **dict(engine.params or {}), "model": model}
 
 
 def backend_options(resolved: Resolved, content_type: str, policy: SecurityPolicy) -> Any:

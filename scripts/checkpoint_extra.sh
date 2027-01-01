@@ -4,8 +4,9 @@
 # native-standard and native-quality and the native reference profile (checkpoint 2), then the format fixtures
 # (checkpoint 3): Word, PowerPoint, Excel and HTML files, and a PNG, a JPEG and a TIFF, each with its applicable
 # checks and its source facts. The output is one JSON line per page, document and format (numbers and codes
-# only); it is kept in checkpoint-stages.jsonl and summarised below, by stage and by format. Needs docker and
-# the image kh-convert:checkpoint.
+# only); it is kept in checkpoint-stages.jsonl and summarised below, by stage and by format. Then, on amd64 only,
+# checkpoint 4 (p32b): scripts/ci_enhancement_route.sh runs the shipped enhancement services with this image on
+# both routes of 3.10, and their refusals. Needs docker and the image kh-convert:checkpoint.
 set -euo pipefail
 
 image="${KH_CHECKPOINT_IMAGE:-kh-convert:checkpoint}"
@@ -79,3 +80,10 @@ print(json.dumps({"checkpoint_stages": summary}, sort_keys=True))
 if missing:
     sys.exit(f"checkpoint 3: the format fixtures of {missing} did not run")
 PY
+
+# Checkpoint 4 (p32b): the enhancement services, after the stage self-test, on amd64 only
+if [ "$(uname -m)" = x86_64 ]; then
+  bash "$(dirname "$0")/ci_enhancement_route.sh"
+else
+  echo "checkpoint 4: runs on amd64 only; this runner is $(uname -m)"
+fi

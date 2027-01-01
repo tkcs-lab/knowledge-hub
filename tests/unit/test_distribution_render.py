@@ -849,6 +849,7 @@ def test_the_native_converter_gets_no_security_file_the_enhancement_converter_do
     assert env(files, "convert.env")["KHC_TOKEN_FILE"] == "/run/secrets/kh_convert_token"
     assert json.loads(files["docvlm-security.json"]) == {
         "gate_route": "http://kh-private-docvlm-gate:8092/v1/chat/completions",
+        "gate_model": "placeholder-model",  # a page names the route's model (p32b)
         "vlm_available": True,
     }
 

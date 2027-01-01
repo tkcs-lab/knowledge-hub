@@ -51,9 +51,14 @@ TEMPERATURE = 0.0
 TIMEOUT_SECONDS = 240.0
 MAX_ANSWER_BYTES = 1024 * 1024
 
-# A token of the format other than the two document tags: location, table structure, text. An answer that
-# lost its special tokens (``skip_special_tokens`` applied somewhere on the way) holds none.
-SPECIAL_TOKEN = re.compile(r"<(?!/?doclang>)/?[a-z][a-z0-9_]*>")
+# The opening tag as Docling's own parser finds it (vlm_pipeline ``_DOCLANG_OPEN_RE``): docling-core 2.110
+# writes ``<doclang version="0.11">``, so attributes are allowed (p32b).
+OPEN_TAG_RE = re.compile(r"<doclang(?:\s[^<>]*)?>")
+# A token of the format other than the two document tags: location, table structure, text, also with
+# attributes or self-closing as docling-core 2.110 writes them (``<location value="42"/>``, ``<ched/>``). An
+# answer that lost its special tokens (``skip_special_tokens`` applied somewhere on the way) holds none.
+# Unverified against a real model: which of these the model emits as special tokens.
+SPECIAL_TOKEN = re.compile(r"<(?!/?doclang[\s/>])/?[a-z][a-z0-9_]*(?:\s[^<>]*)?/?>")
 _CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 Ready = Callable[[str, Path | None], dict[str, Any]]
@@ -184,13 +189,14 @@ def judge(model: str, status: int, raw: bytes) -> str:
     if answered != model:
         return MODEL_MISMATCH
     text = text.strip()
-    if not text.startswith(OPEN_TAG):
+    opening = OPEN_TAG_RE.match(text)
+    if opening is None:
         return OPEN_TAG_MISSING
     if finish != "stop":  # "length": the model was cut by its token limit
         return CUT
     if not text.endswith(CLOSE_TAG):
         return CLOSE_TAG_MISSING
-    if SPECIAL_TOKEN.search(text[len(OPEN_TAG) : -len(CLOSE_TAG)]) is None:
+    if SPECIAL_TOKEN.search(text[opening.end() : -len(CLOSE_TAG)]) is None:
         return SPECIAL_TOKENS_MISSING
     return OK
 

@@ -422,5 +422,115 @@
         }
       }
     }
+  },
+  {
+    "checkpoint": 4,
+    "commit": "ff9ef5b585c215df27292400e93f514a1b041a39",
+    "run_id": 53166831269,
+    "conclusion": "success",
+    "platforms": [
+      "amd64",
+      "arm64"
+    ],
+    "image_bytes": 2865699951,
+    "selftest": {
+      "image_bytes_arm64": 2690779029,
+      "network": "none",
+      "stages": "kh_convert.selftest --stages: selftest-stages: ok",
+      "enhancement_platform": "amd64",
+      "enhancement_image": "the converter image of this run (kh-convert:checkpoint)",
+      "model_host": "caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7 with deploy/model-host/Caddyfile, scripts/fake_model_server.py (model granite-docling-ci, not the preset's name)",
+      "enhancement": {
+        "cancel": {
+          "converter_child": "terminated",
+          "state": "cancelled",
+          "upstream": "unconfirmed"
+        },
+        "candidates": [
+          {
+            "checks": {
+              "control_state": "pass",
+              "cross_recognition": "uncertain",
+              "derived_coverage": "pass",
+              "derived_doubt": "pass",
+              "derived_headings": "pass",
+              "derived_tables": "pass",
+              "derived_unknown_header": "pass",
+              "heading_scope": "pass",
+              "label_value": "pass",
+              "table_alignment": "pass",
+              "table_boundary": "pass",
+              "table_groups": "pass",
+              "table_header": "pass",
+              "table_text_coverage": "pass",
+              "text_agreement": "uncertain"
+            },
+            "content_type": "application/pdf",
+            "eligibility": [
+              "finding_open",
+              "difference_unresolved",
+              "source_text_layer"
+            ],
+            "facts": {
+              "no_form_controls": "confirmed:None",
+              "source_text_layer": "unknown:text_layer_doubted"
+            },
+            "outcome": "uncertain",
+            "quality_version": 2,
+            "rendition_state": "passed"
+          },
+          {
+            "checks": {
+              "control_state": "pass",
+              "cross_recognition": "uncertain",
+              "derived_coverage": "pass",
+              "derived_doubt": "uncertain",
+              "derived_headings": "pass",
+              "derived_tables": "pass",
+              "derived_unknown_header": "pass",
+              "heading_scope": "pass",
+              "label_value": "pass",
+              "table_alignment": "pass",
+              "table_boundary": "pass",
+              "table_groups": "pass",
+              "table_header": "pass",
+              "table_text_coverage": "pass",
+              "text_agreement": "uncertain"
+            },
+            "content_type": "image/png",
+            "eligibility": [
+              "finding_open",
+              "difference_unresolved",
+              "source_text_layer",
+              "no_form_controls"
+            ],
+            "facts": {
+              "no_form_controls": "unknown:raster_source",
+              "source_text_layer": "disproven:raster_source"
+            },
+            "outcome": "uncertain",
+            "quality_version": 2,
+            "rendition_state": "passed"
+          }
+        ],
+        "model_host": {
+          "plain_text": 400,
+          "tls": true,
+          "without_key": 401
+        },
+        "refusals": {
+          "changed_endpoint_after_check": "probe_invalid",
+          "http_to_other_machine_same_host_false": "plaintext_route",
+          "http_to_other_machine_same_host_true": "plaintext_route",
+          "missing_key": "key_missing",
+          "model_server_without_key_check": "key_not_required",
+          "wrong_authority": "tls"
+        },
+        "routes": [
+          "direct",
+          "router"
+        ]
+      }
+    }
   }
 ]
