@@ -4,7 +4,7 @@
 
 ## Summary
 
-**Use it:** An administrator describes processing in named profiles in `kh.yaml`, with Docling's own option names, and checks them with `kh processing validate`, `catalog` and `effective`. One stage can be repeated without new OCR (`kh processing rederive`, `reassess`, `reindex`). A policy can ask for a second reading by a local model; it waits in a queue (`kh enhancement status`, `pause`, `drain`) and gives a candidate that an approver compares, promotes or rolls back. A policy may allow automatic promotion; fixed conditions that no policy can remove apply first. Search hits and reads say `not_assessed`, `clear`, `uncertain` or `failed`, with reasons and pages.
+**Use it:** An administrator describes processing in named profiles in `kh.yaml`, with Docling's own option names, and checks them with `kh processing validate`, `catalog` and `effective`. One stage can be repeated without new OCR (`kh processing rederive`, `reassess`, `reindex`). A policy can ask for a second reading by a local model; it waits in a queue (`kh enhancement status`, `pause`, `drain`) and gives a candidate that an approver compares, promotes or rolls back. A policy may allow automatic promotion; fixed conditions that no policy can remove apply first. Search hits and reads say `not_assessed`, `clear`, `uncertain` or `failed`, with reasons and pages. Every format is checked against its original; a policy may require text layers or no form controls.
 
 **Scope:** Docling moves to 2.159.2 with pinned models. Recognition, assessment, chunking, index and promotion become separate stored results. Existing installations keep their present path; the upgrade reprocesses nothing. New: approving a converted document waits until its index is ready, and a new enhancement policy holds the native text unless it allows provisional text. The checks find doubt; they repair nothing and "clear" is not a proof. Starting the model server, a verifying model, the live upgrade and tests with private documents are not included. Descriptions of pictures by the present picture gate work only with the present conversion path. Issues 161 and 162 stay open.
 
@@ -65,6 +65,9 @@ Two definitions of done are kept apart. **Implementation done**: all phases merg
 | A12 | A configuration fingerprint, an attempt and a result are three different identities; later stages bind to the result (3.4) | one key from original and fingerprint: a second attempt collides with the write-once object of the first, and a derivation cannot say which of two readings it was made from | Models are not always deterministic, and a partial reading may be followed by a full one |
 | A13 | Conditions for automatic promotion are fixed in the database; a policy can only add to them (3.9) | a policy lists all conditions: a short list would promote an uncertain text | The specification holds uncertain candidates, so no configuration may release one |
 | A14 | A requirement of verification is met by a person's record only (3.9) | a clear assessment counts as verification | "Nothing found" is not "correct" |
+| A15 | The two further conditions `source_text_layer` and `no_form_controls` read source facts in their own table, bound to document, result and original, with four states (3.17) | (a) a column of `kh.assessments`: a fact would be tied to one derivation and lost with a rederive; (b) infer them from the reading or from the absence of findings: a scanned page has recognized text, and a reader that missed a box finds no control | A fact is a statement about the original and the reading it was measured on; only `confirmed` meets, so missing, stale and doubtful evidence stay unmet |
+| A16 | Applicability per format and pipeline is fixed in `kh.required_checks` with a reason for each check that does not apply; the checks compare with the source of their format (3.18) | (a) a check is not applicable when it could not run: a picture would be clear without its controls being looked at; (b) PDF only: every picture, Office file and HTML page stays uncertain forever | A check is not applicable only for a property the format lacks; everything else that gives no answer is not run and keeps the text uncertain |
+| A17 | A derive version in the derived fingerprint before the first release (3.18) | add it when it is first needed: after a release it changes every derived fingerprint at once | The unique key of a rendition is made of the derived fingerprint, so a changed derivation must never reuse it |
 
 ### 3.3 Data model
 
@@ -74,6 +77,8 @@ All new tables use `FORCE ROW LEVEL SECURITY` and `kh_migrator_all`, and referen
 |---|---|---|---|
 | `kh.recognitions`, `kh.index_builds`, `kh.staged_chunks`, `kh.enhancements` | select, insert, update, delete | select on the recognition that the active rendition of a readable document names; `kh.staged_chunks` only as in 3.9 | through definers |
 | `kh.assessments` | select, insert | select for the active rendition of a readable document | through definers |
+| `kh.source_facts` (3.17) | select, insert | select for the result of the active rendition of a readable document | through definers |
+| `kh.fact_versions` (3.17) | select (written by migrations only) | none | none |
 | `kh.promotions`, `kh.verifications`, `kh.required_checks` | select (written by definers or migrations only) | none | through definers |
 | `kh.index_identity` | select, insert, update (only a process with `KH_WORKERS` writes it) | none | none |
 | `kh.candidate_grants`, `kh.enhancement_control` | select (written by migrator definers only) | none; one boolean definer answers whether the caller holds a grant | none |
@@ -81,7 +86,8 @@ All new tables use `FORCE ROW LEVEL SECURITY` and `kh_migrator_all`, and referen
 - **`kh.recognitions`**: one row per attempt. `id` (the identity of the attempt), `document_id`, `sha256` (original), `fingerprint` (configuration only), `attempt`, `job_id` (the job that works on it; null for an enhancement, whose lease is in `kh.enhancements`), `kind` (`native`, `enhanced`, `legacy`), `profile`, `effective` jsonb (redacted effective configuration), `versions` jsonb (Docling, core, parse, models with revisions, OCR engine and data), `state` (`running`, `succeeded`, `partial`, `failed`, `abandoned`), `pages` jsonb (per page outcome, numbers only), `diagnostics` jsonb (never content), `artifacts` jsonb (`document`: native Docling JSON), `native_sha256`, `result_id` (3.4), `created_at`, `finished_at`; unique `(document_id, sha256, fingerprint, attempt)`; at most one `running` per document, original and fingerprint. A trigger refuses a change of a finished row.
 - **`kh.renditions`** gains `recognition_id` null, `derived_fingerprint` null, `derivation_id` null (3.4), `first_active_at` null, `origin` (`native`, `enhanced`), set by a trigger from the kind of the recognition, never by the caller. For new rows `config_hash` is `sha256(result_id | derived fingerprint | text gate)`, so the unique key and every definer stay valid, and a rendition always belongs to one exact reading. `first_active_at` is set by a trigger when `kh.documents.active_rendition` first names the row, whichever definer does it.
 - **`kh.assessments`**: `id`, `rendition_id`, `recognition_id`, `result_id`, `derivation_id`, `chunks_sha256` (the exact texts that were checked), `compared_result_id` (the native result that `cross_recognition` read; null when there was none), `quality_version`, `applicable` (names of the checks that apply), `outcome` (`clear`, `uncertain`, `failed`), `checks` jsonb (list of `{check, version, outcome, reason, locators}`), `created_at`; unique nulls not distinct `(rendition_id, quality_version, compared_result_id)`; the newest row of the newest quality version counts; insert only; a trigger refuses a row whose `result_id`, `derivation_id` or `chunks_sha256` is not the one of its rendition. A rendition without a row is `not_assessed`; that word is never stored.
-- **`kh.required_checks`** (`quality_version`, `content_type`, `pipeline`, `checks`): written by migrations only. The database reads here which checks had to run, so a worker cannot leave one out unseen.
+- **`kh.required_checks`** (`quality_version`, `content_type`, `pipeline`, `checks`, and from quality version 2 `not_applicable`, the checks that do not apply with their reasons, 3.18): written by migrations only. The database reads here which checks had to run, so a worker cannot leave one out unseen.
+- **`kh.source_facts`** and **`kh.fact_versions`** (3.17): the measured facts of an original and a recognition result that the further conditions `source_text_layer` and `no_form_controls` read; insert only, written by `kh_indexer`, with the current version of each fact in `kh.fact_versions`.
 - **`kh.verifications`** (append-only, written by a definer of the review role): `document_id`, `rendition_id`, `derivation_id`, `assessment_id`, `revision_digest`, `person`, `accepted_findings`, `note`, `created_at`. It says that a person compared this exact text with the original (3.9).
 - **`kh.index_builds`**: `id`, `document_id`, `rendition_id`, `fingerprint`, `audience`, `embedded` (whether the group may be embedded), `embedding_model`, `dimension`, `chunks`, `chunks_sha256`, `state` (`building`, `ready`, `active`, `retired`, `failed`), `job_id`, `created_at`, `activated_at`; unique `(rendition_id, fingerprint, audience, embedded)`; partial unique index: one `active` per document. A retry sets a `failed` build back to `building`.
 - **`kh.staged_chunks`**: the columns of `kh.chunks` a build needs plus `build_id` (cascade) and `embed_sha256`, the hash of the exact string that was embedded; a trigger refuses any change after the build is `ready`, and activation compares the number of rows. `kh_app` reads a row only when `kh.staged_visible(build_id)` holds: a definer that reads the document's **current** group and state, `kh.can_read` for it, and an unexpired grant whose person is the caller (`kh.caller_sub() = 'u:' || email`; hub keys and administrators never match).
@@ -100,7 +106,7 @@ All new tables use `FORCE ROW LEVEL SECURITY` and `kh_migrator_all`, and referen
 | Fingerprint | Input |
 |---|---|
 | recognition | contract major, content type, pipeline, resolved recognition options after presets and defaults, Docling, docling-core, docling-parse and docling-ibm-models versions, identity and revision of each model **used by that profile**, OCR engine version and data hashes, page cap |
-| derived | recognition-independent: serializer, chunker, tokenizer identity and hash, token budget, normalization version, docling-core version |
+| derived | recognition-independent: serializer, chunker, tokenizer identity and hash, token budget, normalization version, derive version (3.18), docling-core version |
 | index | embedding provider and model, dimension, index schema version |
 | assessment | `quality_version` (integer), check set version |
 
@@ -408,7 +414,7 @@ When an administrator turns the enhancement off in `kh.yaml`, the requirement is
 | `derived_coverage` | every text of the reading is in the Markdown and in at least one chunk; nothing was cut; no embedding text is above the budget. The upstream triplet form leaves out the heading of the first column; this is reported as `first_column_heading_absent` and not repaired | D4 |
 | `derived_doubt` | each finding of the other checks lies on at least one chunk, or is stored as a finding of the whole page or document | all |
 
-The first ten checks look at the reading, the five `derived_` checks at the stored Markdown, chunks and embedding texts of one exact derivation. They compare the derived text with the reading it was made from; they never compare it with a guess and never change it. Marking a table as "without recognized headings" adds a notice and moves no value.
+The first ten checks look at the reading, the five `derived_` checks at the stored Markdown, chunks and embedding texts of one exact derivation. Which of them apply to a format and pipeline, and what each compares with for a picture, an Office file or HTML, is in 3.18. They compare the derived text with the reading it was made from; they never compare it with a guess and never change it. Marking a table as "without recognized headings" adds a notice and moves no value.
 
 **Differences between two readings.** `cross_recognition` asks at each difference what the page itself shows there: a readable text layer that `text_agreement` did not doubt, or the drawn state of a control. Only when that supports the enhanced reading and contradicts the native one is the difference resolved. Every other difference is an unresolved finding of the candidate. Spaces and line breaks are no difference.
 
@@ -434,7 +440,7 @@ A check that cannot run answers `not_run` with a reason. The verdict: any `faile
 | `person_decided` | no person rejected or rolled back a result of the same original and recognition fingerprint in this document, or accepted its native text instead (`accept_native`, `override`) |
 | `outdated` | the original is still the published or the newest pending one |
 
-**Further conditions of a policy** (`auto_requires`) can only be added: `source_text_layer` (every page has a readable text layer, so digits were compared with something other than OCR), `no_form_controls` (the document has no form fields or check boxes) and `recognitions_agree` (no difference to the native reading at all, resolved ones included). An empty list is allowed.
+**Further conditions of a policy** (`auto_requires`) can only be added: `source_text_layer` (every page has a readable text layer, so digits were compared with something other than OCR), `no_form_controls` (the document has no form fields or check boxes) and `recognitions_agree` (no difference to the native reading at all, resolved ones included). An empty list is allowed. The first two read the source facts of 3.17 and are met only by a `confirmed` fact of the current version for exactly this document, result and original.
 
 Meeting all conditions means "nothing speaks against it", not "it is correct". The history names the rule and the evidence, the text keeps the word `clear` and is never called verified.
 
@@ -525,6 +531,7 @@ Every phase uses exactly these names.
 | `stages.py` | the route table; each stage is loaded as `kh_convert.<module>:run` in the child; a missing module answers 501 `stage_unavailable` |
 | `recognize.py`, `derive.py`, `evidence/__init__.py` | `run(manifest, parts, settings) -> tuple[dict, list[Part]]` |
 | `evidence/tables.py`, `controls.py`, `text.py`, `headings.py`, `compare.py`, `derived.py`, `source.py` | one function per check of 3.9: `check(source, document) -> Measurement(check, version, status, items)`; an item is `{reason, page, box, numbers}`, never text |
+| `evidence/raster.py`, `evidence/markup.py`, `evidence/markup_checks.py`, `evidence/facts.py` | `RasterSource`, `MarkupSource` (3.18); the base checks for markup; `facts(source, document, measurements) -> list[Fact]` (3.17); a check module names the source kinds it reads in `KINDS` |
 
 **Hub** (`src/knowledge_hub/`)
 
@@ -535,7 +542,7 @@ Every phase uses exactly these names.
 | `processing/profiles.py` | `ProfilesConfig` (the `processing:` block; `ProcessingConfig` exists already and means the converter settings), `PRESET_NAMES`, `EnhancementPolicy`, `profile_for(content_type, policy) -> str` |
 | `processing/fingerprints.py` | `canonical(value) -> bytes`, `recognition(...)`, `derived(...)`, `index(...)`, `assessment(...)`; `result_id(...)`, `derivation_id(...)`, `rendition_hash(...)` |
 | `processing/stages.py` | `ensure_recognition`, `ensure_rendition`, `ensure_assessment`, `ensure_build`, each `(deps, ctx) -> row`, idempotent; each takes the identity of the result before it |
-| `processing/assessment.py` | `QUALITY_VERSION = 1`, `assess(evidence, applicable) -> Assessment(outcome, checks)` |
+| `processing/assessment.py` | `QUALITY_VERSION = 1` (2 from p22h), `APPLICABLE`, `NOT_APPLICABLE`, `FACT_VERSIONS`, `assess(evidence, applicable) -> Assessment(outcome, checks)` |
 | `processing/builds.py` | `build(deps, rendition_id, audience) -> build_id`, `rebuild_from_artifact`, job kind `build_index` |
 | `processing/backfill.py` | `plan`, `apply(batch)`, `revert` |
 | `enhancement/{queue,worker,route,auto}.py` | `request`, `claim`, `heartbeat`, `finish`, `wait_for_runtime`; the lane; `route_allowed(document, settings) -> Decision(code)`; `auto.try_promote(rendition_id)` |
@@ -543,7 +550,7 @@ Every phase uses exactly these names.
 | `docvlm_gate/{settings,server,upstream,check_upstream}.py` | started as `python -m knowledge_hub.docvlm_gate`; `POST /v1/chat/completions`, `GET /v1/ready`, `GET /healthz` |
 | `admin/processing_cmd.py`, `admin/enhancement_cmd.py`, `admin/candidates_cmd.py` | `kh processing`, `kh enhancement`, `kh candidates` |
 
-**Migrations**, one per phase and never two at the same time: `0032_processing_stages.sql` (recognitions, renditions, assessments, required checks, policy columns), `0033_stage_builds.sql` (builds, staged chunks, index identity, queue, promotions, verifications, grants, profile state, job kinds), `0034_activation_functions.sql` (`kh.activate_build`, `kh.publication_rule`, `kh.refresh_active_build`), `0035_build_activation.sql` (`kh.rendition_ready`, `kh.publish_revision`, `kh.revision_view`, `kh.published_revision`), `0036_stage_lifecycle.sql` (move, withdraw, purge, deletion queue), `0037_enhancement_queue.sql`, `0038_promotion_eligibility.sql` (`kh.auto_eligibility`, `kh.verify_rendition`), `0039_candidate_promotion.sql`, `0040_publication_policy.sql` (hold, required, override), `0041_candidate_grants.sql` (grants, `kh.staged_visible`).
+**Migrations**, one per phase and never two at the same time: `0032_processing_stages.sql` (recognitions, renditions, assessments, required checks, policy columns), `0033_stage_builds.sql` (builds, staged chunks, index identity, queue, promotions, verifications, grants, profile state, job kinds), `0034_activation_functions.sql` (`kh.activate_build`, `kh.publication_rule`, `kh.refresh_active_build`), `0035_build_activation.sql` (`kh.rendition_ready`, `kh.publish_revision`, `kh.revision_view`, `kh.published_revision`), `0036_stage_lifecycle.sql` (move, withdraw, purge, deletion queue), `0037_enhancement_queue.sql`, `0038_promotion_eligibility.sql` (`kh.auto_eligibility`, `kh.verify_rendition`), `0039_candidate_promotion.sql`, `0040_publication_policy.sql` (hold, required, override), `0041_candidate_grants.sql` (grants, `kh.staged_visible`), `0042_source_facts.sql` (`kh.source_facts`, `kh.fact_versions`, `kh.auto_eligibility`), `0043_format_assessment.sql` (quality version 2 of `kh.required_checks`).
 
 **Settings**: `KHC_SECURITY_FILE`, `KH_ENHANCEMENT_ROUTE_FILE`, `KH_ENHANCEMENT_MAX_QUEUED` (10000), `KH_CONVERTER_ENHANCE_URL`, `KH_CONVERTER_ENHANCE_TOKEN_FILE`, `KH_ENHANCEMENT_MAX_ATTEMPTS` (3), `KH_PROCESSING_KEEP_BUILDS` (1), `KH_PROCESSING_KEEP_DAYS` (30); the gate reads `KHD_ENDPOINT`, `KHD_API_KEY_FILE`, `KHD_TOKEN_FILE`, `KHD_MODEL`, `KHD_CA_FILE`, `KHD_SAME_HOST`, `KHD_ROUTER` (`none` or `bifrost`), `KHD_ROUTER_PROVIDER` (required with `bifrost`), `KHD_PROMPT_HASHES_FILE`, `KHD_TIMEOUT_SECONDS`, `KHD_MAX_IMAGE_BYTES`, `KHD_CONCURRENCY`.
 
@@ -555,7 +562,7 @@ Starting, stopping and scheduling the model server is not part of Knowledge Hub 
 
 ### 3.16 Specification and architecture model
 
-The specification change is `openspec/changes/staged-document-processing` (two new capabilities, seven changed ones). The architecture change is `sysml/changes/staged-document-processing`:
+The specification change is `openspec/changes/staged-document-processing` (two new capabilities, seven changed ones; amendment 1 adds the requirements "Assessment compares with the source of each format" to document-indexing and "Further conditions read measured source facts" to document-enhancement). The architecture change is `sysml/changes/staged-document-processing` (amendment 1 changes the descriptions of `Converter`, `DocumentProcessing` and `CandidateReview`):
 
 ```text
 added part def Ingestion::CandidateReview
@@ -577,6 +584,90 @@ added dependency Ingestion::dependency(Enhancement->DocumentProcessing)
 added dependency Ingestion::dependency(Indexer->Enhancement)
 ```
 
+### 3.17 Source facts of the further conditions (amendment 1)
+
+The owner decided on 2027-01-01 that `source_text_layer` and `no_form_controls` of `auto_requires` must work as 3.9 specifies. p28a merged them as always unmet, because no stored row said either thing. They become **source facts**: versioned statements about the original, measured from the original by the converter, bound to the exact recognition result and original, stored by the hub, and read by `kh.auto_eligibility`. They are not checks: they add nothing to the verdict of an assessment and are never shown as a finding.
+
+**States.** Each fact has one of four states, for the document and, for paged formats, for each page:
+
+| State | Meaning |
+|---|---|
+| `confirmed` | the original itself shows that the condition holds, by the evidence named below |
+| `disproven` | the original itself shows that the condition does not hold |
+| `unknown` | the evidence is missing, incomplete or doubtful; the reason says which |
+| `not_applicable` | the format has no such property (a Word file has no pages with a text layer) |
+
+Only `confirmed` meets a condition. `disproven`, `unknown`, `not_applicable`, a missing row and a row of an older version are unmet, and the code stays the name of the condition (`source_text_layer`, `no_form_controls`). `not_applicable` occurs only for formats that have no enhanced reading, so no automatic promotion is lost by it.
+
+**`source_text_layer`** (version 1): every page has a readable text layer, so digits were compared with something other than OCR.
+
+| Format | confirmed | disproven | unknown |
+|---|---|---|---|
+| PDF, per page | the page has words in its text layer (docling-parse, as `source.py` reads them), none with a replacement, control or private-use character (`text.UNREADABLE`), at least one of its lines was read by the independent OCR of `text_agreement` and no line of it was doubted | no word (`no_text_layer`), or an unreadable character (`unreadable_characters`) | OCR not available (`ocr_unavailable`), no line of the page read within the bound (`page_not_compared`), a line doubted by the OCR (`text_layer_doubted`), a page cut at `MAX_WORDS` (`page_truncated`) |
+| PDF, document | every page of the original `confirmed`, and the page count of the original equals the pages of the reading | any page `disproven` (reason of the first such page) | otherwise (reason of the first page that is `unknown`) |
+| Picture (PNG, JPEG, TIFF) | never | always: `raster_source` | never |
+| DOCX, PPTX, XLSX, HTML | never | never | `source_unreadable` when the markup cannot be read; otherwise `not_applicable` with `no_pages` |
+
+The text of the reading is never evidence for a text layer: a scanned page with a recognized text is `disproven` (`no_text_layer`). To compare every page, the fact reads one line of each page that `text_agreement` left unread by OCR (at most `MAX_FACT_AREAS = 200` more areas per document, the longest line of the page first); a page beyond that bound is `unknown` with `page_not_compared`. `text_agreement` itself is not changed.
+
+**`no_form_controls`** (version 1): the document has no form fields or check boxes.
+
+| Format | confirmed | disproven | unknown |
+|---|---|---|---|
+| PDF | no form field and no widget annotation (pypdfium2, the same reading as `control_state`), no check box glyph in the text layer (U+2610 to U+2612, U+25A1, U+2713 to U+2718, and the check box glyphs of `symbol_fonts.py`), no drawn square of control size (the squares that `control_state` finds), no check box or form item in the reading, and every page has a text layer | any of them found (`form_field`, `widget`, `box_glyph`, `drawn_box`, `recognized_control`, the first found) | a page without a text layer (`page_without_text_layer`: a scan can show a printed box that no vector reveals), a page cut at a bound (`page_truncated`), a form that cannot be read (`form_unreadable`) |
+| Picture | never | a drawn box of control size found in the image (`drawn_box`) or a control in the reading (`recognized_control`) | otherwise `raster_source`: a picture cannot prove that no control is drawn |
+| DOCX, PPTX, XLSX, HTML | no control element in the markup (DOCX `w14:checkbox`, `w:sdt` with a check box, `w:ffData`, fields `FORMCHECKBOX`, `FORMTEXT` and `FORMDROPDOWN`; PPTX `p:control`; XLSX parts `xl/ctrlProps/*` and `<control>` elements; HTML `input`, `select`, `textarea`, hidden inputs included), no check box glyph in the text, no embedded picture, no control in the reading | any control element, glyph or recognized control (`form_field`, `box_glyph`, `recognized_control`) | an embedded picture (`pictures_present`: it may show a form), markup that cannot be read (`source_unreadable`) |
+
+The absence of controls in the reading is never evidence on its own: a reading without controls on a scanned page gives `unknown`, a drawn box or a field that the reader missed gives `disproven`.
+
+**On the wire.** The evidence answer of 3.5 gains `facts`: a list of `{fact, version, state, reason, pages, numbers}` (`pages`: at most 2000 entries of `{page, state, reason}`; `numbers`: at most 20 counts such as fields, widgets, glyphs, boxes, pictures, pages compared and pages in all). Codes only, never a word. The facts speak about the part `original` and the reading `native0`, the rendition's own recognition. The manifest gains `content_type` (the content type the hub stored for the original) and `reading` (`{"pipeline": "standard" | "vlm" | "simple", "ocr_engine": <ocr_options.kind of the recognition's effective configuration, or null>}`); a converter that gets no `content_type` detects the format from the bytes, as before.
+
+**Storage.** `kh.source_facts` (migration 0042): `id`, `document_id`, `recognition_id`, `result_id`, `sha256` (the original), `fact`, `version`, `state`, `reason`, `pages` jsonb, `numbers` jsonb, `created_at`; unique `(document_id, result_id, sha256, fact, version)`; insert only. A trigger refuses a row whose recognition is not of the same document, whose `result_id` and `sha256` are not those of the recognition, whose recognition is not `succeeded` or `partial`, whose fact is unknown or whose version is not the current one in `kh.fact_versions` (`fact`, `version`; written by migrations only). Rights as `kh.assessments`: `kh_indexer` select and insert, `kh_app` select for the result of the active rendition of a readable document, `kh_review` through definers, nothing for `kh_bi` and `PUBLIC`. The row is deleted with its recognition or its document.
+
+**Collection.** `ensure_assessment` stores the facts of the answer in the transaction of its assessment row, only those of the current versions (`assessment.FACT_VERSIONS`, equal to `kh.fact_versions`, compared by a test); other names and versions are logged by name and dropped. An assessment row that exists is returned without a converter call only when both facts of the current versions exist for its document, result and original; otherwise evidence runs again and only the facts are added. Evidence that is not available stores no fact.
+
+**Eligibility.** `kh.auto_eligibility` (new version in 0042, copied from its newest definition) meets `source_text_layer` and `no_form_controls` only when a row of `kh.source_facts` exists with the rendition's document, the `result_id` of its recognition, its original, the fact, the version of `kh.fact_versions`, and the state `confirmed`. Nothing else in the function changes. So a new attempt, a new original, another document with the same original, a new fact version, a fact that was never measured and every result that existed before 0042 stay unmet until evidence is collected again (`kh processing reassess`).
+
+### 3.18 Format-aware assessment (amendment 1)
+
+The owner decided on 2027-01-01 that pictures, Office documents and HTML must be able to reach a clear assessment. Today the evidence stage answers `source_not_pdf` for every check of a non-PDF original except the derived ones, while `kh.required_checks` requires some of them, so such a text can never be clear (deviation of p22). The checks keep their names and meaning; what changes is the **source** they compare the reading with, and the check set of the new **quality version 2**.
+
+**Sources.** `evidence/__init__.py` chooses a source by `content_type` (else by the bytes) and checks the bytes against it (`source_mismatch` otherwise):
+
+| Kind | Content types | What it reads | Module |
+|---|---|---|---|
+| `pdf` | `application/pdf` | words of the text layer with boxes, ruled lines, filled areas, form fields (as today) | `evidence/source.py` |
+| `raster` | `image/png`, `image/jpeg`, `image/tiff` | page sizes from the reading, words with boxes from one independent Tesseract TSV reading per page, ruled lines from long straight dark runs, drawn boxes of control size with the share of ink inside | `evidence/raster.py` |
+| `markup` | the DOCX, PPTX and XLSX types of `kh.required_checks`, `text/html` | tables with cells, grid positions, spans and header marks; headings with levels; text units (paragraphs, list items, cells, text boxes, slide texts, sheet cells, HTML blocks); controls; the number of embedded pictures | `evidence/markup.py` |
+
+The readers use only what the image already has: Pillow and Tesseract for pictures; python-docx, python-pptx, openpyxl, beautifulsoup4 with `html.parser` and defusedxml for markup (pinned in `convert/requirements.txt` as dependencies of Docling; no new dependency). They read the original independently of Docling's backends, so a fault of a backend cannot hide itself, and they never change a value. Limits: at most 2000 zip parts, 64 MiB per part and 256 MiB in all after decompression, 200000 cells, 64 MiB of HTML, 50 picture pages, `Image.MAX_IMAGE_PIXELS` of 100 million pixels; beyond a limit every base check is `not_run` with `source_too_large`. A `SourcePage` gains `origin` (`text_layer` or `ocr`) and `has_words`; a check that needs word geometry asks `has_words`, a check about the text layer asks `has_text_layer`, so a PDF page behaves exactly as before.
+
+**Applicability per format and pipeline (quality version 2).** A = applies; N = not applicable, with the reason stored in `kh.required_checks.not_applicable`:
+
+| Check | PDF standard | PDF vlm | Picture standard | Picture vlm | DOCX, PPTX, XLSX, HTML (simple) |
+|---|---|---|---|---|---|
+| `table_text_coverage` | A (text layer) | A | A (OCR words in table areas) | A | A (source cell at each grid position; a value found at another position is `cell_moved`) |
+| `table_header` | A | A | A | A | A (header marks of the source: DOCX `w:tblHeader`, HTML `th` rows and `thead`, PPTX first row flag, XLSX header rows of a defined table; a table whose source marks no header gives no item) |
+| `table_groups` | A | A | A (ruled lines of the image) | A | A (spans and merged ranges; full-width label rows) |
+| `table_boundary` | A | A | A | A | A (number and order of source tables; joined and split tables) |
+| `table_alignment` | A | A | A (OCR lines, ruled lines of the image) | A | N `grid_from_source`: a markup cell has a grid position and no box; a shifted value is found by `table_text_coverage` |
+| `control_state` | A | A | A (drawn boxes and their ink) | A | A (controls of the markup and their state) |
+| `label_value` | A | A | A | A | A (label cell of the source row; key-value items) |
+| `text_agreement` | A | A | A: needs an OCR independent of the reading, else `not_run` with `ocr_not_independent` | A (Tesseract against the model's reading) | A (digits and words of each source text unit against the reading) |
+| `heading_scope` | A | A | A | A | A (heading marks of the source: DOCX outline levels and heading styles, HTML `h1` to `h6`, PPTX title placeholders, XLSX sheet names) |
+| `cross_recognition` | N `no_second_reading` | A | N `no_second_reading` | A | N `no_second_reading` |
+| the five `derived_` checks | A | A | A | A | A |
+
+The PDF rows are the rows of quality version 1, unchanged, and the PDF measurements are byte for byte those of today (a golden test over the layout and form corpus, written before the first change, guards it). The check versions stay 1: a check did not run on these formats before, so an earlier measurement cannot be mistaken for a new one; the new check set is what the new quality version names.
+
+**Not applicable and not run are different answers.** A check is not applicable only by the table above, fixed per quality version, content type and pipeline in a migration, with a reason that names a property the format does not have. Nothing that happens at run time makes a check not applicable. An applicable check that gives no answer is **not run** with its reason (`no_text_layer`, `no_ocr_words`, `ocr_unavailable`, `ocr_not_independent`, `reading_unknown`, `source_too_large`, `source_mismatch`, `not_installed`, `check_error`, `missing`, `unknown_version`) and the outcome is `uncertain` with `incomplete_checks`. A converter status `not_applicable` for an applicable check is stored as not run with its reason, as today, and never turns the check into a not applicable one. The assessment stores only the applicable checks in `applicable`; `kh processing effective` prints both lists for a profile, with the reasons. A check that does not apply but found something is kept, as today.
+
+**What stays with the limits.** A picture under a standard profile whose OCR engine is Tesseract (both built-in presets) has no independent reference for its characters: `text_agreement` is `not_run` (`ocr_not_independent`) and the assessment stays `uncertain`. The same picture can be clear through the enhancement (the model reads, Tesseract is the witness) or a profile with another OCR engine. A PDF page without a text layer stays as today. Markup checks read the main story: page headers and footers, comments, notes, hidden sheets and text inside embedded pictures are not compared; a finding on a format without pages has no page and no box and is shown on every passage of the document. The checks find doubt and repair nothing; no rule of a document or a layout is added, and "clear" still means only that the applicable checks ran and found nothing.
+
+**Existing rows.** Migration 0043 adds the rows of quality version 2 and the column `not_applicable` (default `{}` for version 1) and changes no assessment. Because `evidence_stale` asks for the newest quality version, every assessment of version 1 is stale for an automatic promotion from then on; an approver still sees it, reads still show it until a version 2 row exists, and `kh processing reassess` adds that row without recognition or derivation. Candidates therefore wait for an approver until they are assessed again. Nothing is reassessed by the migration (principle 5).
+
+**Derive version.** The derived fingerprint gains `derive_version` (`resolve.DERIVE_VERSION = 1`, p22g). The phases of this amendment change no derived output, but fix-kv-items changed the Markdown and chunks without a new fingerprint, and adding the key after a release would change every derived fingerprint at once. From p22g on, every change of what `derive.py` writes raises `DERIVE_VERSION` in the same commit; before a release that is a rule, after a release it is required, because the unique key of a rendition is made of the derived fingerprint.
+
 ## 4. Order, checks and correction
 
 | Wave | Phases |
@@ -595,12 +686,12 @@ added dependency Ingestion::dependency(Indexer->Enhancement)
 | 12 | p14 |
 | 13 | p14b |
 | 14 | p22 |
-| 15 | p23, p28a |
-| 16 | p24, p28 |
-| 17 | p27, p28b |
-| 18 | p28c |
-| 19 | p29 |
-| 20 | p27b |
+| 15 | p23, p28a, p22b, p22c, p22g |
+| 16 | p24, p28, p22d, p22e |
+| 17 | p27, p28b, p28d |
+| 18 | p28c, p22f |
+| 19 | p28e, p29 |
+| 20 | p22h, p27b |
 | 21 | p30, p32 |
 | 22 | p32b, p35, p37 |
 | 23 | p35b |
@@ -611,9 +702,10 @@ added dependency Ingestion::dependency(Indexer->Enhancement)
 | 28 | p39 |
 | 29 | p40 |
 
+- The phases of amendment 1 (p22b to p22h, p28d, p28e) start after the merged p22 and p28a; p28 keeps migration 0039, p28b and p28c keep 0040 and 0041, and p28e and p22h take 0042 and 0043. Waves 15 to 17 list merged phases beside the new ones by their dependencies only.
 - At most three phases run at once. Two phases that can run together share no file. All migrations are in one chain, because two phases that replace the same database function would silently drop each other's change.
 - **Checkpoints.** Each phase is one merge into the feature branch, after its verify commands and `pytest -q`. A stopped run continues with the first phase that is not merged. Every checkout runs `.venv/bin/python -m pip install -e ".[dev]"` after the merge of p1, because the tests of the converter's profiles then need Docling's option models. Until p31 nothing new is reachable in a deployment; until a profile is chosen nothing changes in behaviour, except the prepared index of p19.
-- **Real image checkpoints.** The unit tests of the converter use fakes, so three phases build and run the real image early: p1b after the dependency upgrade, p14b after the stages, p32b after the enhancement services. Each pushes its own branch; the workflow `converter-checkpoint.yml` that p1 adds runs for branches whose phase name ends in `-checkpoint`, revisions (`-rev<n>`) included, so it works before any pull request and before the file is on the main branch. The worker waits for the run of its commit, corrects faults within the limits below and records the run in `convert/checkpoints.json`. Where no run starts it uses a local Docker daemon. Later phases depend on each checkpoint, so a missing package or model stops the run at wave 2 and not at the end. No checkpoint waits for a person, and the final jobs of `ci.yml` stay.
+- **Real image checkpoints.** The unit tests of the converter use fakes, so four phases build and run the real image early: p1b after the dependency upgrade, p14b after the stages, p22f after the format-aware evidence and the source facts, p32b after the enhancement services. Each pushes its own branch; the workflow `converter-checkpoint.yml` that p1 adds runs for branches whose phase name ends in `-checkpoint`, revisions (`-rev<n>`) included, so it works before any pull request and before the file is on the main branch. The worker waits for the run of its commit, corrects faults within the limits below and records the run in `convert/checkpoints.json`. Where no run starts it uses a local Docker daemon. Later phases depend on each checkpoint, so a missing package or model stops the run at wave 2 and not at the end. No checkpoint waits for a person, and the final jobs of `ci.yml` stay.
 - **Correction.** A phase that fails its checks or its review goes back to its worker at most twice; then it stops as `blocked` and the phases that do not depend on it go on. A deviation from this plan is written to `docs/plans/163/deviations.md` with its reason. A deviation that touches 3.3 (rights), 3.4 (identities), 3.6 (closed classes), 3.8 (strict rules), 3.9 (promotion) or 3.10 is not taken by a worker; it stops the phase.
 - **Independent reviews.** The architecture and the security review of this design are done (their findings are in the text). During the run each phase is reviewed by a reader who did not write it, and at the end the security review of the whole diff blocks.
 - **Never during the run:** a release, a deployment, a migration of a live system, private documents, an operator host, closing an issue, a skipped or weakened test, a manual item marked as passed.
@@ -732,6 +824,31 @@ The architecture and the scope were approved. Eight findings had to be corrected
 
 No owner decision is open before the run.
 
+### Amendment 1 of 2027-01-01
+
+During the run (after p28a) the owner decided two additions and authorized them within the approved architecture and security boundaries; no further owner approval is needed. Completed work is kept: p12 to p14b, p22 and p28a stay as merged, and no merged migration is changed.
+
+| Owner requirement | Where in the design | Phases | Acceptance tests |
+|---|---|---|---|
+| Store the two missing policy facts as versioned, source-derived evidence bound to the exact recognition result and original | 3.17 (Storage), A15 | p28d, p28e | `test_source_facts.py` (guard, binding, other result, other document), `test_evidence_facts.py` |
+| States confirmed, disproven, unknown and not applicable | 3.17 (States) | p28d, p28e | `test_evidence_facts.py`, scenario "Text layer of every page" |
+| No readable text layer inferred from recognized text | 3.17 (source_text_layer) | p28d | a page without words with a reading full of text is `disproven` |
+| No absence of controls inferred from the recognizer | 3.17 (no_form_controls) | p28d | a scan without recognized controls is `unknown`; a field the reader missed is `disproven` |
+| Missing, incomplete, stale or uncertain evidence stays unmet | 3.17 (Eligibility) | p28e | one test per state, missing row, old version, other result |
+| Existing results stay safely unverified until evidence is collected again | 3.17 (Collection, Eligibility), 3.18 (Existing rows) | p28e, p22h | scenarios "Results without facts", "Existing assessments after the new check set" |
+| Format-aware assessment for pictures, Office documents and HTML, reusing Docling's dependencies and structured source evidence | 3.18 (Sources) | p22b, p22c, p22d, p22e | `test_evidence_raster_source.py`, `test_evidence_markup_source.py` |
+| Table, heading, content and derivation checks for non-PDF formats | 3.18 (Applicability) | p22d, p22e | `test_evidence_markup_checks.py`, `test_evidence_raster_checks.py` |
+| Applicability per format and pipeline; inapplicable is not "could not run"; never inapplicable to obtain clear | 3.18 (Applicability, Not applicable and not run), A16 | p22h | `test_assessment.py`, scenario "Inapplicable and not run" |
+| Mandatory promotion conditions preserved | 3.9 unchanged; 3.17 only replaces the two further conditions | p28e | the fixed codes stay in every answer |
+| No document-specific repair heuristics | 3.18 (What stays with the limits), 3.1 | p22d, p22e, p22f | briefs and review; checks change no value |
+| Positive and negative synthetic fixtures per format | 3.18 | p22b, p22c, p22d, p22e, p28d, p22f, p38 | `raster_docs.py`, `markup_docs.py`, `test_e2e_formats.py` |
+| Existing PDF coverage preserved | 3.18 (PDF rows unchanged, golden test) | p22b to p22h | `test_evidence_pdf_regression.py`, PDF rows of version 2 equal version 1 |
+| Clear keeps its meaning | 3.9 (Limits), 3.18 | p39 | guide text |
+| Where evidence cannot be obtained, stay uncertain and document the limit | 3.18 (What stays with the limits), section 7 | p22e, p22f, p39 | `ocr_not_independent` for pictures under the built-in presets, the report of p22f |
+| Rerun affected integration and security checks | section 4 (Checkpoints), p22f, p32b, p38 | p22f, p32b, p38, final review | checkpoint 3, checkpoint 4 extended, `test_e2e_formats.py`, the security review of the whole diff |
+
+The dependency manifest does not change: every library the readers use is already pinned in `convert/requirements.txt` as a dependency of Docling. The specification and the architecture change are amended in the same commit as this section.
+
 ## 6. Manual steps
 
 ### Before implementation
@@ -780,13 +897,17 @@ Prerequisite, not part of this plan: the runtime side (KH18) has moved the model
 - **`CREATE OR REPLACE` drops an earlier change.** Each migration copies the newest definition and the definer tests of all earlier phases run in each phase.
 - **Bifrost was read from its documentation only.** The probe of p32 and step 4 of ma2 decide; the direct endpoint is the other way.
 - **Activation of a very long document is slow.** p19 measures 5,000 chunks; above 30 seconds the phase stops.
-- **A checkpoint cannot build.** The three checkpoints need GitHub Actions on a pushed branch or a local Docker daemon. If neither works p1b stops at the start of the run, and only p0, p2, p3, p5 and the database phases that do not need the image go on.
+- **A checkpoint cannot build.** The four checkpoints need GitHub Actions on a pushed branch or a local Docker daemon. If neither works p1b stops at the start of the run, and only p0, p2, p3, p5 and the database phases that do not need the image go on.
 - **A strict policy also limits the way back.** With a required enhancement only an override can return to the native text. A policy without `override_approvers` leaves only withdrawal or an earlier enhanced text; the guide says so, and `kh processing validate` prints `no_way_back_to_native` for such a policy.
 - **Not every reference value was captured.** The table in 3.6 marks what was resolved from Docling's defaults and which model revisions are pinned by this plan. A repeated run may therefore differ from the experiment in those places.
 - **The production presets are not the validated configuration.** `native-quality` differs from the native reference in the options that 3.6 lists, among them cell matching and OCR scale. ma3 compares both; until then `legacy-v1` stays the default of every installation.
 - **Automatic promotion will be rare.** The fixed conditions hold every open finding and every difference that the page itself does not decide. That is intended; most candidates go to an approver.
 - **An unconfirmed model request stays unconfirmed.** No common interface of model servers can prove the end of a cancelled request, so only a person can note it.
-- **The run is long.** 56 phases in 29 waves; every merge is a safe place to stop.
+- **Markup readers and Docling disagree.** The readers of 3.18 are independent of Docling's backends on purpose; where Docling's reading really differs from the source, the right fixture keeps its finding and the test lists it. A reader that cannot be made reliable for a part of a format answers `not_run`, which keeps that format uncertain and is reported as a limitation.
+- **Pictures under the built-in presets stay uncertain.** Their OCR is Tesseract, so `text_agreement` has no independent witness (3.18). The enhancement or a profile with another OCR engine makes them assessable; a second engine in the image would be a new dependency and is not part of this plan.
+- **Source facts are rarely confirmed.** A text layer that the OCR doubts on one line is `unknown`, and a PDF that draws one box has controls. A policy with these further conditions therefore promotes few documents automatically; that is intended.
+- **Automatic promotion pauses after 0043.** Every assessment of quality version 1 is stale for the fixed conditions until `kh processing reassess` adds a version 2 row; approvers are not affected. The guide says so.
+- **The run is long.** 65 phases in 29 waves; every merge is a safe place to stop.
 
 
 ## Implementation manifest
@@ -825,7 +946,7 @@ final_checks:
   - "tld ops spec validate --profile .tld/toolkit.yaml exits 0 and openspec/changes/staged-document-processing does not exist"
   - "tld ops sysml render --check --profile .tld/toolkit.yaml and tld ops sysml check --profile .tld/toolkit.yaml exit 0 and sysml/changes/staged-document-processing does not exist"
   - "npm --prefix web run verify exits 0"
-  - "convert/checkpoints.json names three successful runs"
+  - "convert/checkpoints.json names four successful runs"
   - "The convert-image job of the pull request passes on both platforms, including the stage self-test without a network"
   - "The security-reviewer role reports no open blocking finding on the whole diff"
   - "No file under docs/plans/163, tests or src holds a real document, name, address or key"
@@ -2394,6 +2515,415 @@ phases:
     acceptance:
       - "Every case of step 2 runs for an enhanced and for a held native candidate"
       - "docs-changed: none; the report holds a changelog: line"
+  - id: p22b-raster-source
+    title: "Evidence source for pictures, and the choice of source by format"
+    depends_on: [p22-assessment]
+    complexity: M
+    touches:
+      - src/kh_convert/evidence/raster.py
+      - src/kh_convert/evidence/source.py
+      - src/kh_convert/evidence/__init__.py
+      - src/kh_convert/evidence/compare.py
+      - src/kh_convert/evidence/derived.py
+      - tests/support/raster_docs.py
+      - tests/unit/test_evidence_raster_source.py
+      - tests/unit/test_evidence_pdf_regression.py
+      - tests/fixtures/evidence/pdf_measurements.json
+      - tests/unit/test_evidence_derived.py
+    edit:
+      - src/kh_convert/evidence/raster.py
+      - src/kh_convert/evidence/source.py
+      - src/kh_convert/evidence/__init__.py
+      - src/kh_convert/evidence/compare.py
+      - src/kh_convert/evidence/derived.py
+      - tests/support/raster_docs.py
+      - tests/unit/test_evidence_raster_source.py
+      - tests/unit/test_evidence_pdf_regression.py
+      - tests/fixtures/evidence/pdf_measurements.json
+      - tests/unit/test_evidence_derived.py
+    read:
+      - src/kh_convert/evidence/text.py
+      - src/kh_convert/evidence/tables.py
+      - src/kh_convert/settings.py
+      - tests/support/native_docs.py
+      - tests/support/layout_truth.py
+      - tests/support/form_truth.py
+      - tests/unit/test_evidence_content.py
+    verify:
+      - run: .venv/bin/python -m ruff check .
+      - run: .venv/bin/python -m pytest -q -m unit
+    brief: |
+      Read first: docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
+      Design: 3.18 (Sources, What stays with the limits), 3.9 (Checks), 3.5 (/v2/evidence). No check changes its result for a PDF.
+      1. First, before any other edit: tests/unit/test_evidence_pdf_regression.py runs `kh_convert.evidence.execute(Source(pdf), document)` for layout_truth.PDF with native_docs.right(p) of every page and native_docs.wrong(...) of every class with the arguments that tests/unit/test_evidence_tables.py and tests/unit/test_evidence_content.py use, and for form_truth.PDF with native_docs.right(p, "form") of every page, with `text.read_area` replaced as tests/unit/test_evidence_content.py replaces it, and compares the wire form of every measurement with tests/fixtures/evidence/pdf_measurements.json. The file is written by the same test when the environment variable KH_WRITE_GOLDEN=1 is set, and is committed from the code as it is at the start of this phase. Commit these two files on their own first.
+      2. source.py: SourcePage gains `origin: str = "text_layer"` and `marks: list[Mark]` (default empty; `Mark(box: Box, ink: float)`, a drawn box of control size and the share of dark pixels inside it) and the property `has_words` (`bool(self.words)`); `has_text_layer` becomes `bool(self.words) and self.origin == "text_layer"`. `Source` gains `kind = "pdf"`.
+      3. raster.py: `RasterSource(data: bytes, sizes: Mapping[int, tuple[float, float]], settings: Any)` with `kind = "raster"`, `pages`, `data`, `cache`, `page(n) -> SourcePage | None` (read once) and `close()`. Pillow opens the picture with `Image.MAX_IMAGE_PIXELS = 100_000_000`; each frame of a TIFF is a page, at most `MAX_PAGES = 50` (the pages above give `truncated=True` pages without words); a picture Pillow cannot open, or one above the pixel cap, raises `SourceError("source_unreadable")` or `SourceError("source_too_large")`. `sizes` are the page sizes of the reading (`document.pages[n].size`); every box is scaled from pixels to them, origin top left. Each page: the image reduced so its longer side is at most 3000 pixels, grayscale, dark below 128; words from one call of Tesseract with TSV output per page (command `settings.tesseract_cmd`, languages `settings.ocr_lang`, `--tessdata-dir settings.tessdata_path` when that folder exists, the PNG on standard input, timeout 60 seconds, words with confidence below 0 dropped, at most `MAX_WORDS`), `origin="ocr"`; a Tesseract that cannot be started or times out leaves the page without words and sets `cache["ocr"] = "unavailable"`. Ruled lines: horizontal runs of dark pixels at least max(40 px, 4 % of the width) long, rows within 4 px joined into one `Rule`; vertical the same. Marks: squares whose side is between 6 and 24 points, made of four dark runs each covering at least 80 % of the side, none continuing more than 2 px beyond a corner; `ink` is the share of dark pixels inside, 2 px in from the sides; at most 2000 per page.
+      4. evidence/__init__.py: `CONTENT_TYPES` maps application/pdf to `pdf`; image/png, image/jpeg, image/tiff to `raster`; the DOCX, PPTX and XLSX types of kh.required_checks and text/html to `markup`. `source_kind(content_type, data) -> str`: the bytes must fit the kind (`%PDF-` after leading white space; PNG, JPEG and TIFF signatures; `PK\x03\x04` for DOCX, PPTX and XLSX; HTML bytes that decode as UTF-8 or Latin-1), else `mismatch`; without a content type the kind is read from the bytes in that order (HTML when the first character after white space and a byte order mark is `<`), else `unknown`. The manifest keys `content_type` and `reading` go to `source.cache["content_type"]` and `source.cache["reading"]`. `MODULES` keeps its rows and gains the row `markup_checks` with the nine base checks of 3.9 in their order. `MODULES_FOR = {"pdf": ("tables", "controls", "text", "headings", "compare", "derived"), "raster": (the same), "markup": ("markup_checks", "compare", "derived")}`. `execute(source, document, other, derived, only, kind="pdf")` runs the modules of `MODULES_FOR[kind]`; a loaded module whose attribute `KINDS` (default `("pdf",)`) does not hold `kind` gives `not_run` with `source_kind_unsupported` for each of its checks; a missing module gives `not_installed` as today. run(): `pdf` as today; `raster` builds RasterSource with the page sizes of native0 and runs execute with `kind="raster"`; `markup` imports `kh_convert.evidence.markup.MarkupSource` (p22c adds it; a missing module gives `not_installed` for every base check and runs only `derived` with no source), builds it from the original and the content type and runs execute with `kind="markup"`; a `SourceError` of a picture or markup gives `not_run` with its code for every base check and runs `derived` with no source; `mismatch` and `unknown` give `source_mismatch` and `source_unknown` the same way. The answer of a PDF is unchanged.
+      5. compare.py gets `KINDS = ("pdf", "raster", "markup")`, derived.py `KINDS = ("pdf", "raster", "markup")`; derived.py receives `source=None` for markup (it maps boxes only with a source that has pages). Nothing else in them changes.
+      6. tests/support/raster_docs.py: `picture(name) -> bytes` (PNG drawn with Pillow at 150 dpi: a ruled table with a header row, a group row and a subtotal, a heading line, one marked and one empty check box of 12 points, a line of digits; `tiff` with two such frames; `jpeg`), `right(name) -> DoclingDocument` built with docling-core as native_docs builds a page (cells, headings, check box items with boxes in the page size of the picture), `wrong(name, fault)` with the faults `cell_lost`, `header_lost`, `tables_joined`, `subtotal_moved`, `control_flipped`, `control_missing`, `heading_in_table`, `digit_changed`, and `tsv(name) -> str`, the Tesseract TSV of the drawn truth for a fake engine.
+      7. tests/unit/test_evidence_raster_source.py: words scaled to the reading's page size; the ruled lines and both marks found with ink above 0.15 and below 0.03; two TIFF pages; a missing Tesseract leaves the page without words and `cache["ocr"]`; the pixel cap gives `source_too_large`; a PNG sent as application/pdf gives `source_mismatch` for every base check and the derived checks still run; a raster source runs compare and derived and answers `source_kind_unsupported` for the other base checks (until p22e).
+      8. tests/unit/test_evidence_derived.py: the test with the original `PK\x03\x04 no pdf` asserts that every base check has the wire status not_applicable and the derived checks pass; it no longer names the reason.
+      Stop with status=blocked if step 1 cannot produce the same golden file twice in a row (name the measurement that changes), or if the golden test fails after step 2 to 5.
+    acceptance:
+      - "tests/unit/test_evidence_pdf_regression.py passes and tests/fixtures/evidence/pdf_measurements.json is committed before any change of src/kh_convert/evidence"
+      - "tests/unit/test_evidence_raster_source.py covers words, ruled lines, marks, TIFF pages, a missing OCR engine, the pixel cap and the content type mismatch"
+      - "docs-changed: none; the report holds a changelog: line"
+  - id: p22c-markup-source
+    title: "Evidence source for Word, PowerPoint, Excel and HTML originals"
+    depends_on: [p22-assessment]
+    complexity: M
+    touches:
+      - src/kh_convert/evidence/markup.py
+      - tests/support/markup_docs.py
+      - tests/unit/test_evidence_markup_source.py
+    edit:
+      - src/kh_convert/evidence/markup.py
+      - tests/support/markup_docs.py
+      - tests/unit/test_evidence_markup_source.py
+    read:
+      - src/kh_convert/recognize.py
+      - convert/requirements.txt
+      - tests/support/native_docs.py
+    verify:
+      - run: .venv/bin/python -m ruff check .
+      - run: .venv/bin/python -m pytest -q -m unit
+    brief: |
+      Read first: docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
+      Design: 3.18 (Sources, What stays with the limits), 3.17 (no_form_controls for markup). No Docling backend is called: the reader is independent of them.
+      1. markup.py: `MarkupSource(data: bytes, content_type: str)` with `kind = "markup"`, `format` (`docx`, `pptx`, `xlsx`, `html`), `data`, `cache`, and the lists `tables: list[MTable]`, `headings: list[MHeading]`, `units: list[MUnit]`, `controls: list[MControl]`, `pictures: int`. `MTable(index, rows: list[list[MCell]], header_rows: frozenset[int] | None, sheet: str | None)` (None: the source marks no header); `MCell(text, row, col, row_span, col_span)`, where a spanned cell repeats its text at every grid position it covers, as Docling's grid does; `MHeading(text, level, order)`; `MUnit(text, kind, order)` with kind `paragraph`, `list_item`, `cell`, `text_box`, `slide_text`, `sheet_cell` or `html_block`; `MControl(kind, state, hidden, order)` with kind `checkbox`, `radio`, `text`, `choice` or `other` and state `selected`, `unselected`, `unanswered` or `unknown`. Texts are NFKC with white space collapsed; they stay inside these objects and never leave the module in a measurement.
+      2. Limits before any parser runs: for a zip, at most 2000 members, 64 MiB per member and 256 MiB in all after decompression, read from the zip's own directory and enforced while reading; at most 200000 cells; HTML at most 64 MiB. Above a limit: `SourceError("source_too_large")` (`kh_convert.evidence.source.SourceError`, as it is on the main branch); a zip or document that cannot be read: `SourceError("source_unreadable")`.
+      3. DOCX with python-docx: the paragraphs and tables of the body in order, nested tables after their parent, text boxes (`w:txbxContent`) as `text_box` units; headings from the style's outline level or a style named `Heading N`, `Title` as level 0; header rows from `w:tblHeader`; spans from `w:gridSpan` and `w:vMerge`; controls from `w14:checkbox` in `w:sdt` (state from `w14:checked`), `w:ffData` (`w:checkBox` with `w:default` and `w:checked`, `w:textInput`, `w:ddList`) and the fields `FORMCHECKBOX`, `FORMTEXT`, `FORMDROPDOWN`; pictures: the image relationships of the main part. Page headers, footers, comments and notes are not read.
+      4. PPTX with python-pptx: slides in order; a title placeholder is a heading of level 1; tables of graphic frames with the first row flag as header row and `gridSpan`/`rowSpan`; text frames as `slide_text` units; `p:control` elements as controls of kind `other`, state `unknown`; picture shapes counted.
+      5. XLSX with openpyxl (`data_only=True`, not read only): visible sheets in order; each sheet name is a heading of level 1; every non-empty cell a `sheet_cell` unit; one MTable per sheet holding the used range with merged ranges as spans and the header rows of each defined table (`ws.tables`, `headerRowCount`); controls: one of kind `other`, state `unknown`, per member `xl/ctrlProps/*.xml` (its `checked` attribute gives the state of a check box) and per `<control>` element of a sheet; pictures: the members under `xl/media/`.
+      6. HTML with beautifulsoup4 and `html.parser`: the body without `script`, `style`, `template`, `noscript` and elements with the `hidden` attribute; `h1` to `h6` as headings; tables with `th`-only rows and `thead` rows as header rows, `colspan` and `rowspan` as spans (each capped at 1000); block elements as `html_block` units; `input` (type checkbox, radio, hidden or other), `select` and `textarea` as controls, a hidden input with `hidden=True` and never its value; `img`, `svg`, `canvas`, `object` and `embed` counted as pictures.
+      7. Check box glyphs of the text (U+2610 to U+2612, U+25A1) are counted in `glyphs: int`.
+      8. tests/support/markup_docs.py: `original(name) -> bytes` builds, with python-docx, python-pptx, openpyxl and a literal HTML string, the fixtures `docx_table` (a table with a marked header row, a merged group row, a subtotal, two headings, digits in a paragraph), `docx_form` (the same with a check box content control and a legacy check box), `docx_picture` (a picture), `pptx_table`, `xlsx_table` (a defined table with a header row and a merged range), `xlsx_form` (a `xl/ctrlProps` member added by rewriting the zip), `html_table`, `html_form`; `truth(name)` is what the builder wrote; `right(name) -> DoclingDocument` converts the original with `docling.document_converter.DocumentConverter` restricted to its format (no model is needed for these formats); `wrong(name, fault)` edits a copy of `right` with the faults `cell_lost`, `cell_moved`, `header_lost`, `span_lost`, `tables_joined`, `control_flipped`, `control_missing`, `heading_level`, `text_as_heading`, `digit_changed`, `paragraph_lost`, `label_lost`.
+      9. tests/unit/test_evidence_markup_source.py: for each fixture the parsed tables, header rows, spans, headings, units, controls, glyphs and pictures equal `truth(name)`; a hidden input is counted and its value is in no attribute of the source; each limit gives `source_too_large` (limits lowered by monkeypatch); a broken zip and a zip without the main part give `source_unreadable`; `right(name)` converts each fixture in under 10 seconds.
+      Stop with status=blocked if `right(name)` needs a model download or a network, or if python-docx, python-pptx, openpyxl, beautifulsoup4 or defusedxml is not importable in .venv (name it; no dependency is added by this phase).
+    acceptance:
+      - "tests/unit/test_evidence_markup_source.py compares every fixture with its truth and covers each limit"
+      - "grep -rn \"import docling.backend\" src/kh_convert/evidence/markup.py prints nothing"
+      - "docs-changed: none; the report holds a changelog: line"
+  - id: p22d-markup-checks
+    title: "Table, control, text and heading checks for markup originals"
+    depends_on: [p22b-raster-source, p22c-markup-source]
+    complexity: M
+    touches:
+      - src/kh_convert/evidence/markup_checks.py
+      - tests/unit/test_evidence_markup_checks.py
+    edit:
+      - src/kh_convert/evidence/markup_checks.py
+      - tests/unit/test_evidence_markup_checks.py
+    read:
+      - src/kh_convert/evidence/__init__.py
+      - src/kh_convert/evidence/markup.py
+      - src/kh_convert/evidence/tables.py
+      - src/kh_convert/evidence/text.py
+      - tests/support/markup_docs.py
+      - tests/unit/test_evidence_pdf_regression.py
+    verify:
+      - run: .venv/bin/python -m ruff check .
+      - run: .venv/bin/python -m pytest -q -m unit
+    brief: |
+      Read first: docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
+      Design: 3.18 (the markup column of the applicability table; Not applicable and not run), 3.9 (Checks). Every check detects; none changes the document, and no rule names a document, a layout or a word list of one.
+      1. markup_checks.py: `KINDS = ("markup",)`, `VERSION = 1`, `check(source: MarkupSource, document) -> list[Measurement]` with the nine base checks in the order of 3.9. The recognized side is read with `text.read(document)` and the document's TableItems (`data.grid`, `column_header`, `row_header`, `row_span`, `col_span`), section headers, titles, check box items and key-value items. Every item: reason, `page=None`, `box=None`, numbers (table index, row, column or order; never text). Texts are compared NFKC with white space collapsed.
+      2. table_text_coverage: source tables are paired with recognized tables in order (XLSX: each recognized table is placed in the sheet grid at the offset where most of its cells equal the sheet's cells; no offset with at least half of its cells equal gives `table_not_in_source`); for each grid position a source text missing from the recognized cell is `cell_moved` when it stands at another position of the same recognized table and `cell_not_in_reading` otherwise; a recognized text where the source cell is empty is `cell_filled_in_reading`.
+      3. table_header: only for a table whose `header_rows` is not None: a source header row without `column_header` cells is `header_not_recognized`, a `column_header` row that the source does not mark is `data_as_header`; a paragraph directly before a table with at most 8 tokens that holds a unit or period token (the token test of tables.py `_header`) is `unit_line_outside_table`.
+      4. table_groups: a span of the source that the recognized cell does not have, or the other way, is `span_differs`; a source row with one text over all columns that is not one spanned recognized cell is `group_row_lost`.
+      5. table_boundary: a different number of tables is `table_count_differs` (numbers: source, recognized); a recognized table that holds the rows of two consecutive source tables is `tables_joined`; a source table whose rows are in two recognized tables is `table_split`.
+      6. table_alignment: `not_run` with `grid_from_source`, always (3.18: it does not apply to markup; the hub's table does not require it).
+      7. control_state: source controls that are not hidden are paired with recognized check boxes and form items in order; `control_not_recognized`, `control_state_differs`, `control_unreadable` (kind `other` or state `unknown`); a source check box glyph whose unit lost it in the reading is `box_glyph_lost`; hidden controls are counted in the numbers of one item `hidden_controls` and never paired.
+      8. label_value: a recognized table row with a value cell and an empty first cell where the source row has a label is `value_without_label`; a key-value item with an empty key is `value_without_label`.
+      9. text_agreement: each source unit is looked up in the recognized texts; a unit of which fewer than half of the words of four or more letters are found is `source_text_not_in_reading`; a digit run of a unit that the recognized text of the document does not hold (counted, each found run used once) is `number_not_in_reading`; replacement, control or private-use characters in the recognized text that the source does not have are `unreadable_characters`. At most 20000 units; beyond that one item `units_not_read` with the numbers.
+      10. heading_scope: a source heading whose text is no recognized heading is `heading_not_recognized`; a recognized heading whose text is a source paragraph without heading mark is `text_recognized_as_heading`, one that is a source table cell is `heading_in_table`; when two headings keep their order but the source levels go up and the recognized ones go down, or the other way, `heading_level_differs`.
+      11. tests/unit/test_evidence_markup_checks.py: for every fixture of markup_docs, `right(name)` through `evidence.run` with its content type gives no item from any check, except the differences listed in `KNOWN_READING_DIFFERENCES` (a new constant of the test: format, check, reason and why, each proven by comparing the reading with `truth(name)`); every fault of `wrong(name, fault)` gives an item of its check: cell_lost and cell_moved table_text_coverage, header_lost table_header, span_lost table_groups, tables_joined table_boundary, control_flipped and control_missing control_state, heading_level and text_as_heading heading_scope, digit_changed and paragraph_lost text_agreement, label_lost label_value; table_alignment is `not_run` with `grid_from_source`; the derived checks run on markup with `source=None`; a hidden input value is in no output; no measurement holds a word of a fixture (the check of tests/unit/test_evidence_tables.py); tests/unit/test_evidence_pdf_regression.py still passes.
+      Stop with status=blocked if a right fixture gives an item where the reading equals the truth and no rule can keep it clean while its wrong twin is found; name the fixture and the check.
+    acceptance:
+      - "One parametrized test covers every fault of markup_docs on every fixture that holds it, and every right fixture"
+      - "tests/unit/test_evidence_pdf_regression.py passes unchanged"
+      - "docs-changed: none; the report holds a changelog: line"
+  - id: p22e-raster-checks
+    title: "Table, control, text and heading checks for pictures"
+    depends_on: [p22b-raster-source]
+    complexity: M
+    touches:
+      - src/kh_convert/evidence/tables.py
+      - src/kh_convert/evidence/controls.py
+      - src/kh_convert/evidence/text.py
+      - src/kh_convert/evidence/headings.py
+      - tests/unit/test_evidence_raster_checks.py
+    edit:
+      - src/kh_convert/evidence/tables.py
+      - src/kh_convert/evidence/controls.py
+      - src/kh_convert/evidence/text.py
+      - src/kh_convert/evidence/headings.py
+      - tests/unit/test_evidence_raster_checks.py
+    read:
+      - src/kh_convert/evidence/__init__.py
+      - src/kh_convert/evidence/raster.py
+      - src/kh_convert/evidence/source.py
+      - tests/support/raster_docs.py
+      - tests/unit/test_evidence_pdf_regression.py
+      - tests/unit/test_evidence_content.py
+    verify:
+      - run: .venv/bin/python -m ruff check .
+      - run: .venv/bin/python -m pytest -q -m unit
+    brief: |
+      Read first: docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
+      Design: 3.18 (the picture columns of the applicability table, What stays with the limits), 3.9 (Checks). A PDF gives exactly the measurements of today (tests/unit/test_evidence_pdf_regression.py).
+      1. tables.py, controls.py, text.py and headings.py get `KINDS = ("pdf", "raster")`. In tables.py, headings.py and the label_value part of controls.py every test of `has_text_layer` that decides whether words can be used becomes `has_words`; the reason of a page without words stays `no_text_layer` for a PDF page and is `no_ocr_words` for a raster page (`page.origin == "ocr"`). Their versions stay 1.
+      2. controls.py control_state for a raster source: the recognized check boxes of the page (`text.read(document)` with their boxes) are paired with `page.marks` by overlap, or a mark that ends at most one mark width left of the control's box; a mark with ink of at least 0.15 is selected, at most 0.03 unselected, between the two `mark_unreadable`; `control_state_differs`, `control_not_recognized` (a mark without a recognized control), `control_without_mark` (a recognized control without a mark); a page without words or marks because it was not read gives `page_not_read`. The form field and widget part of control_state runs for a PDF only.
+      3. text.py text_agreement for a raster source: runs only when the reading is independent of the OCR engine of the evidence: `source.cache["reading"]["pipeline"] == "vlm"`, or its `ocr_engine` is a string other than `tesseract`; otherwise `not_run` with `ocr_not_independent`, and without `reading` `not_run` with `reading_unknown`. When it runs: the OCR words of the page are grouped into lines (word centres within half a line height); a digit run of an OCR line that the recognized page does not hold (each held run used once) is `ocr_number_not_in_reading` with the line's box; replacement, control or private-use characters in the recognized text are `unreadable_characters`; pages of the source that were not read give one item `areas_not_read` with the numbers. `cache["ocr"] == "unavailable"` gives `not_run` with `ocr_unavailable`. The PDF path and `read_area` are not changed.
+      4. tests/unit/test_evidence_raster_checks.py with the pictures of raster_docs and their `tsv` as the fake Tesseract: `right(name)` gives no item from any check with `reading = {"pipeline": "vlm", "ocr_engine": null}`; with `{"pipeline": "standard", "ocr_engine": "tesseract"}` the same except text_agreement, which is `not_run` with `ocr_not_independent`; each fault gives an item of its check: cell_lost table_text_coverage, header_lost table_header, tables_joined table_boundary, subtotal_moved table_alignment, control_flipped and control_missing control_state, heading_in_table heading_scope, digit_changed text_agreement (vlm reading); a picture without OCR words gives `no_ocr_words` for the word checks; tests/unit/test_evidence_pdf_regression.py passes.
+      Stop with status=blocked if the golden PDF test changes, or if a right picture cannot stay clean while its wrong twin is found; name the pair.
+    acceptance:
+      - "One parametrized test covers every fault of raster_docs and every right picture with both readings"
+      - "tests/unit/test_evidence_pdf_regression.py passes unchanged"
+      - "docs-changed: none; the report holds a changelog: line"
+  - id: p28d-source-facts
+    title: "Measure the source facts of a text layer and of form controls"
+    depends_on: [p22d-markup-checks, p22e-raster-checks]
+    complexity: M
+    touches:
+      - src/kh_convert/evidence/facts.py
+      - src/kh_convert/evidence/__init__.py
+      - src/kh_convert/evidence/controls.py
+      - src/knowledge_hub/processing/contract_v2.py
+      - tests/unit/test_evidence_facts.py
+      - tests/unit/test_processing_contract.py
+    edit:
+      - src/kh_convert/evidence/facts.py
+      - src/kh_convert/evidence/__init__.py
+      - src/kh_convert/evidence/controls.py
+      - src/knowledge_hub/processing/contract_v2.py
+      - tests/unit/test_evidence_facts.py
+      - tests/unit/test_processing_contract.py
+    read:
+      - src/kh_convert/evidence/text.py
+      - src/kh_convert/evidence/source.py
+      - src/kh_convert/evidence/raster.py
+      - src/kh_convert/evidence/markup.py
+      - src/kh_convert/symbol_fonts.py
+      - tests/support/native_docs.py
+      - tests/support/layout_truth.py
+      - tests/support/form_truth.py
+      - tests/support/raster_docs.py
+      - tests/support/markup_docs.py
+      - tests/unit/test_evidence_content.py
+    verify:
+      - run: .venv/bin/python -m ruff check .
+      - run: .venv/bin/python -m pytest -q -m unit
+    brief: |
+      Read first: docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
+      Design: 3.17 (States, source_text_layer, no_form_controls, On the wire). The facts change no measurement and no verdict.
+      1. controls.py: a public `form_inventory(source: Source) -> FormInventory(fields: int, widgets: int, hidden: int, readable: bool)` from the same pypdfium2 reading that control_state uses (no second reading of a different kind), and a public `drawn_boxes(source, number) -> int` counting the squares of control size that control_state finds on a page. control_state gives the same measurements as before (golden test).
+      2. facts.py: `VERSIONS = {"source_text_layer": 1, "no_form_controls": 1}`, `MAX_FACT_AREAS = 200`, `MAX_PAGES = 2000`, `BOX_GLYPHS` (U+2610, U+2611, U+2612, U+25A1, U+2713 to U+2718) and the check box glyphs of `symbol_fonts.py`; `facts(source, document, measurements) -> list[Fact]` with `Fact(fact, version, state, reason, pages: tuple[FactPage, ...], numbers: tuple[float, ...])` and `FactPage(page, state, reason)`, each with `wire()`. It implements the two tables of 3.17 exactly, in the order of their columns; the reason of the document is that of the first page that decides it. For a PDF the text layer of a page is judged from `text.line_readings(source, document)` (the lines of text_agreement, read once) and, for each page without a read line, one more `text.read_area` of its longest line, at most MAX_FACT_AREAS; a page above MAX_PAGES makes the document `unknown` with `pages_truncated` unless a page is `disproven`. A page of the original that the reading does not have counts as `unknown` with `page_not_in_reading`. The recognized controls are the check box items and the form items of the reading (`text.read(document)`).
+      3. evidence/__init__.py run(): after the measurements, `facts` of the source kind (pdf, raster, markup; a source that could not be built gives both facts `unknown` with its code, `source_text_layer` of a picture excepted, which is `disproven` with `raster_source`), validated by `validate_facts` (keys exactly fact, version, state, reason, pages, numbers; codes by CODE; states of 3.17; at most MAX_PAGES pages and 20 numbers), in the answer as `facts`.
+      4. contract_v2.py: `FactPage(_Strict)` with `page: Page`, `state: Literal["confirmed", "disproven", "unknown", "not_applicable"]`, `reason: Code | None`; `SourceFact(_Strict)` with `fact: Code`, `version: int` (1 to 10000), `state` (the same literal), `reason: Code | None`, `pages: list[FactPage]` (at most 2000), `numbers: list[float]` (at most 20); `EvidenceV2.facts: list[SourceFact] = Field(default=[], max_length=10)`. An answer without `facts` stays valid.
+      5. tests/unit/test_evidence_facts.py, with read_area replaced as in test_evidence_content.py: the form corpus gives `no_form_controls` disproven with `form_field`; a PDF made of the layout corpus pages without check boxes (pypdfium2 `import_pages` into a new document in the test) with an agreeing fake OCR gives `source_text_layer` confirmed and `no_form_controls` confirmed; the same PDF with a reading that has a check box item gives `recognized_control`; page 20 with its digits swapped gives `source_text_layer` unknown with `text_layer_doubted`; a page without words with a reading full of text gives `disproven` with `no_text_layer` (never confirmed); a scanned page with a reading without controls gives `no_form_controls` unknown with `page_without_text_layer`; a missing OCR engine gives `unknown` with `ocr_unavailable`; MAX_FACT_AREAS lowered to 1 gives `page_not_compared`; pictures give `source_text_layer` disproven `raster_source` and `no_form_controls` unknown `raster_source`, or disproven `drawn_box` for the picture with check boxes; `docx_table` and `html_table` give `no_form_controls` confirmed and `source_text_layer` not_applicable `no_pages`, `docx_form`, `xlsx_form` and `html_form` disproven `form_field`, `docx_picture` unknown `pictures_present`; a broken zip gives both `unknown` with `source_unreadable`. No fact holds a word (the same check as for measurements).
+      6. tests/unit/test_processing_contract.py: an answer with facts parses; an unknown state, a text in a reason and 2001 pages are refused; an answer without facts parses.
+      Stop with status=blocked if a fact can only be confirmed from the text of the reading, or if the golden PDF test changes.
+    acceptance:
+      - "tests/unit/test_evidence_facts.py covers every state and reason of the two tables of 3.17 that a synthetic fixture can produce"
+      - "tests/unit/test_evidence_pdf_regression.py passes unchanged"
+      - "docs-changed: none; the report holds a changelog: line"
+  - id: p22g-derive-version
+    title: "A derive version in the derived fingerprint"
+    depends_on: [p22-assessment]
+    complexity: S
+    touches:
+      - src/kh_convert/profiles/resolve.py
+      - src/kh_convert/derive.py
+      - tests/unit/test_profile_resolve.py
+    edit:
+      - src/kh_convert/profiles/resolve.py
+      - src/kh_convert/derive.py
+      - tests/unit/test_profile_resolve.py
+    read:
+      - tests/unit/test_fingerprints.py
+    verify:
+      - run: .venv/bin/python -m ruff check .
+      - run: .venv/bin/python -m pytest -q -m unit
+    brief: |
+      Read first: docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
+      Design: 3.18 (Derive version), 3.4 (derived fingerprint).
+      1. resolve.py: below `NORMALIZATION_VERSION = 1` add `DERIVE_VERSION = 1  # raised with every change of what derive.py writes (plan 163, 3.18)` and the key `"derive_version": DERIVE_VERSION` in the derived input, after `normalization_version`. The legacy derived input (`{"legacy": True}`) does not change.
+      2. derive.py: in the module docstring add the sentence "Any change of the Markdown or of the chunk file this module writes raises `profiles.resolve.DERIVE_VERSION` in the same commit (plan 163, 3.18)." No code changes.
+      3. tests/unit/test_profile_resolve.py: the derived input holds `derive_version` equal to `DERIVE_VERSION`; a monkeypatched `DERIVE_VERSION = 2` changes the derived input and not the recognition input.
+      Stop with status=blocked if a test outside this phase's files fails because it holds a fixed derived fingerprint; name it.
+    acceptance:
+      - "grep -n \"derive_version\" src/kh_convert/profiles/resolve.py prints the key"
+      - "docs-changed: none; the report holds a changelog: line"
+  - id: p22f-formats-checkpoint
+    title: "Checkpoint 3: format-aware evidence and source facts in the real image"
+    depends_on: [p22d-markup-checks, p22e-raster-checks, p28d-source-facts, p22g-derive-version]
+    complexity: M
+    touches:
+      - convert/checkpoints.json
+      - scripts/checkpoint_extra.sh
+      - src/kh_convert/selftest.py
+      - src/kh_convert/selftest_stages.py
+      - tests/unit/test_selftest_stages.py
+      - tests/unit/test_convert_checkpoints.py
+      - Dockerfile.convert
+      - .github/workflows/converter-checkpoint.yml
+      - src/kh_convert/evidence/__init__.py
+      - src/kh_convert/evidence/source.py
+      - src/kh_convert/evidence/raster.py
+      - src/kh_convert/evidence/markup.py
+      - src/kh_convert/evidence/markup_checks.py
+      - src/kh_convert/evidence/facts.py
+      - src/kh_convert/evidence/tables.py
+      - src/kh_convert/evidence/controls.py
+      - src/kh_convert/evidence/text.py
+      - src/kh_convert/evidence/headings.py
+      - tests/support/raster_docs.py
+      - tests/support/markup_docs.py
+    edit:
+      - convert/checkpoints.json
+      - scripts/checkpoint_extra.sh
+      - src/kh_convert/selftest.py
+      - src/kh_convert/selftest_stages.py
+      - tests/unit/test_selftest_stages.py
+      - tests/unit/test_convert_checkpoints.py
+      - Dockerfile.convert
+      - .github/workflows/converter-checkpoint.yml
+      - src/kh_convert/evidence/__init__.py
+      - src/kh_convert/evidence/source.py
+      - src/kh_convert/evidence/raster.py
+      - src/kh_convert/evidence/markup.py
+      - src/kh_convert/evidence/markup_checks.py
+      - src/kh_convert/evidence/facts.py
+      - src/kh_convert/evidence/tables.py
+      - src/kh_convert/evidence/controls.py
+      - src/kh_convert/evidence/text.py
+      - src/kh_convert/evidence/headings.py
+      - tests/support/raster_docs.py
+      - tests/support/markup_docs.py
+    read:
+      - convert/requirements.txt
+    verify:
+      - run: .venv/bin/python -m ruff check .
+      - run: .venv/bin/python -m pytest -q -m unit
+    brief: |
+      Read first: docs/architecture/release.md, and the named sections of docs/plans/163/plan.md
+      Design: section 4 (Real image checkpoints), 3.17, 3.18. The branch of this phase ends in `-checkpoint`, so converter-checkpoint.yml runs for it.
+      1. selftest_stages.py: `APPLICABLE_V2`, the applicability table of 3.18 as data (content type and pipeline to applicable checks, and to not applicable checks with their reasons). The stage self-test also builds in the image, with the libraries the image has, the fixtures of tests/support/raster_docs.py and tests/support/markup_docs.py (their builder code moves into selftest_stages.py as data and functions; the two support modules import it from there), runs recognize with native-standard (pictures with the real layout models and Tesseract; markup with the simple pipeline), derive and evidence with the manifest keys `content_type` and `reading`, and checks: every applicable check of APPLICABLE_V2 ran (wire status other than not_applicable), except `EXPECTED_NOT_RUN = {("image/*", "standard", "text_agreement"): "ocr_not_independent"}`; a wrong value without an item is a fault as in p14b; the facts have the states that 3.17 gives for each fixture, where the real OCR may turn a `confirmed` text layer into `unknown` (`text_layer_doubted`), which the report lists by page. It prints numbers and codes, never text.
+      2. scripts/checkpoint_extra.sh runs it with --network none after the present stage self-test.
+      3. Push, wait for the run of exactly your commit and correct faults as in p1b steps 1, 2 and 5, only in the files of this phase. A correction never makes a check not applicable, never adds an entry to EXPECTED_NOT_RUN and never names a fixture in a rule; a check that cannot be made reliable on a format answers `not_run` with a reason, and the report says so as a limitation.
+      4. Add checkpoint 3 (this run) to convert/checkpoints.json with seconds and peak memory per format and stage; test_convert_checkpoints.py accepts four checkpoints, in the order p1b, p14b, p22f, p32b.
+      5. test_selftest_stages.py: APPLICABLE_V2 holds every known check for every row, either applicable or not applicable with a reason; the comparison code fails on a not run applicable check that is not in EXPECTED_NOT_RUN.
+      Stop with status=blocked as in p1b, or if a format needs a network or a model that convert/models.json does not pin.
+    acceptance:
+      - "convert/checkpoints.json names a successful run of checkpoint 3 with DOCX, PPTX, XLSX, HTML, PNG, JPEG and TIFF originals"
+      - "The report lists every limitation found in the real image by format, check and reason"
+      - "docs-changed: none; the report holds a changelog: line"
+  - id: p28e-source-facts-store
+    title: "Store the source facts and let the further conditions read them"
+    depends_on: [p28c-candidate-grants, p28d-source-facts, p27-enhancement-route]
+    complexity: M
+    worker_level: strong
+    worker_level_reason: "decides which further conditions of an automatic promotion are met"
+    touches:
+      - src/knowledge_hub/migrations/0042_source_facts.sql
+      - src/knowledge_hub/processing/stages.py
+      - src/knowledge_hub/processing/stage_client.py
+      - src/knowledge_hub/processing/assessment.py
+      - tests/support/fake_stages.py
+      - tests/integration/test_source_facts.py
+      - tests/integration/test_promotion_eligibility.py
+      - tests/integration/test_migrate_runner.py
+      - tests/integration/test_migration_0017.py
+      - tests/unit/test_stage_client.py
+    edit:
+      - src/knowledge_hub/migrations/0042_source_facts.sql
+      - src/knowledge_hub/processing/stages.py
+      - src/knowledge_hub/processing/stage_client.py
+      - src/knowledge_hub/processing/assessment.py
+      - tests/support/fake_stages.py
+      - tests/integration/test_source_facts.py
+      - tests/integration/test_promotion_eligibility.py
+      - tests/integration/test_migrate_runner.py
+      - tests/integration/test_migration_0017.py
+      - tests/unit/test_stage_client.py
+    read:
+      - src/knowledge_hub/migrations/0032_processing_stages.sql
+      - src/knowledge_hub/migrations/0038_promotion_eligibility.sql
+      - src/knowledge_hub/migrations/0041_candidate_grants.sql
+      - src/knowledge_hub/processing/contract_v2.py
+      - tests/integration/test_assessment_store.py
+    verify:
+      - run: .venv/bin/python -m ruff check .
+      - run: .venv/bin/python -m pytest -q
+    brief: |
+      Read first: docs/guides/governance.md, docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
+      Design: 3.17 (Storage, Collection, Eligibility), 3.3, 3.9 (Further conditions). Pattern commits: 1ff7054 (p28a) for the function and its tests, 35680eb (p22) for ensure_assessment.
+      1. 0042_source_facts.sql: `kh.fact_versions (fact text PRIMARY KEY, version int NOT NULL CHECK (version >= 1))` with the rows (`source_text_layer`, 1) and (`no_form_controls`, 1); `kh.source_facts` with the columns of 3.17 (`state` CHECK in confirmed, disproven, unknown, not_applicable; `reason` NULL or matching `^[a-z][a-z0-9_]{0,63}$`; `pages` and `numbers` jsonb arrays), `document_id` REFERENCES kh.documents ON DELETE CASCADE, `recognition_id` REFERENCES kh.recognitions ON DELETE CASCADE, unique `(document_id, result_id, sha256, fact, version)`; the guard trigger `kh.source_facts_guard` (SECURITY DEFINER, as kh.assessments_guard of 0032): no UPDATE; DELETE only when the recognition is gone; INSERT only when the recognition exists, is of `document_id`, is `succeeded` or `partial`, its `result_id` and `sha256` equal the row's, and the fact and version are a row of kh.fact_versions, else error 23514. FORCE ROW LEVEL SECURITY and the rights of 3.3 and 3.17 (kh_migrator_all; kh_indexer select and insert on kh.source_facts, select on kh.fact_versions; kh_app select on kh.source_facts only for a row whose document's active rendition has a recognition with the row's result_id and the row's sha256; nothing else for any role, PUBLIC revoked).
+      2. The same migration: kh.auto_eligibility copied from its newest definition (`grep -l "FUNCTION kh.auto_eligibility" src/knowledge_hub/migrations/*.sql | sort | tail -1`), with only the branch of `source_text_layer` and `no_form_controls` replaced: the name is unmet unless a row of kh.source_facts exists with `document_id = rn.document_id`, `result_id = rec.result_id`, `sha256 = rn.sha256`, the fact, the version of kh.fact_versions for it and `state = 'confirmed'`; a null recognition or result is unmet. The comment block at its head says so. EXECUTE stays revoked from PUBLIC.
+      3. assessment.py: `FACT_VERSIONS = {"source_text_layer": 1, "no_form_controls": 1}` and `FACT_STATES`.
+      4. stage_client.py: `evidence(..., content_type: str | None = None, reading: dict[str, Any] | None = None)` puts both into the manifest when given.
+      5. stages.py ensure_assessment: sends `content_type=ctx.content_type` and `reading = {"pipeline": <the pipeline it already computes>, "ocr_engine": <effective.recognition.options.ocr_options.kind of the rendition's recognition, else None>}`; stores the facts of the answer whose name and version are in FACT_VERSIONS, in the transaction of the assessment row, `ON CONFLICT DO NOTHING`, and logs the names of the others; a found assessment row is returned without a converter call only when both facts of FACT_VERSIONS exist for the rendition's document, result and original; otherwise evidence runs, the found assessment row stays, and only the facts are stored. A busy, unreachable or refused stage and an answer with other hashes store no fact.
+      6. tests/support/fake_stages.py: the fake evidence answers with the facts it is given (default: both `confirmed`).
+      7. tests/integration/test_source_facts.py: the guard (update refused; a row for another document, another result, another original, a failed recognition, an unknown fact and an old version refused; deletion with the recognition and with a purge); kh_app sees the facts of the active rendition only and kh_bi none; with `auto_requires` [source_text_layer], [no_form_controls] and both, and all fixed conditions met: confirmed facts give an empty list; each of disproven, unknown, not_applicable, no row, a row of another attempt's result, a row of another document with the same original, and a row of version 1 after the test (as migrator) sets kh.fact_versions to 2, gives exactly the name; the fixed codes stay in every answer; a rendition assessed before this migration (assessment row, no fact) is unmet until `kh processing reassess`, which stores the facts without a new recognition, derivation or assessment row; a stage that is unavailable stores no fact.
+      8. tests/integration/test_promotion_eligibility.py: the test that expects both names always unmet now expects them unmet without a confirmed fact and met with one.
+      9. tests/unit/test_stage_client.py: the manifest holds `content_type` and `reading` when given and neither when not.
+      10. test_migrate_runner.py and test_migration_0017.py: the new migration counted as the earlier phases did.
+      Stop with status=blocked if a fact cannot be bound to the exact result and original from stored rows, or if a definer of 0039 to 0041 replaced kh.auto_eligibility in a way that the copy would undo (name the migration).
+    acceptance:
+      - "Named tests cover the scenarios \"Text layer of every page\", \"No form controls\", \"Facts bound to one result\", \"Results without facts\" of document-enhancement"
+      - "No role can execute kh.auto_eligibility; kh_bi and PUBLIC have no right on kh.source_facts or kh.fact_versions"
+      - "docs-changed: none; the report holds a changelog: line"
+  - id: p22h-quality-version-2
+    title: "Quality version 2: the check set per format and pipeline"
+    depends_on: [p28e-source-facts-store, p22f-formats-checkpoint]
+    complexity: M
+    worker_level: strong
+    worker_level_reason: "the required checks decide what clear means and whether an automatic promotion has its evidence"
+    touches:
+      - src/knowledge_hub/migrations/0043_format_assessment.sql
+      - src/knowledge_hub/processing/assessment.py
+      - src/knowledge_hub/admin/processing_cmd.py
+      - tests/support/fake_stages.py
+      - tests/unit/test_assessment.py
+      - tests/unit/test_processing_cmd.py
+      - tests/integration/test_assessment_store.py
+      - tests/integration/test_migrate_runner.py
+      - tests/integration/test_migration_0017.py
+    edit:
+      - src/knowledge_hub/migrations/0043_format_assessment.sql
+      - src/knowledge_hub/processing/assessment.py
+      - src/knowledge_hub/admin/processing_cmd.py
+      - tests/support/fake_stages.py
+      - tests/unit/test_assessment.py
+      - tests/unit/test_processing_cmd.py
+      - tests/integration/test_assessment_store.py
+      - tests/integration/test_migrate_runner.py
+      - tests/integration/test_migration_0017.py
+    read:
+      - src/knowledge_hub/migrations/0032_processing_stages.sql
+      - src/knowledge_hub/migrations/0042_source_facts.sql
+      - src/knowledge_hub/processing/stages.py
+      - src/kh_convert/selftest_stages.py
+    verify:
+      - run: .venv/bin/python -m ruff check .
+      - run: .venv/bin/python -m pytest -q
+    brief: |
+      Read first: docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
+      Design: 3.18 (Applicability, Not applicable and not run, Existing rows), 3.9 (verdict).
+      1. 0043_format_assessment.sql: `ALTER TABLE kh.required_checks ADD COLUMN not_applicable jsonb NOT NULL DEFAULT '{}'` with the constraints `jsonb_typeof(not_applicable) = 'object'` and `NOT (not_applicable ?| checks)`; the rows of quality version 2 for the twelve (content type, pipeline) pairs of version 1, from the table of 3.18: PDF as version 1 (standard with `{"cross_recognition": "no_second_reading"}`); pictures with all nine base checks and the derived ones, vlm with cross_recognition, standard with `{"cross_recognition": "no_second_reading"}`; DOCX, PPTX, XLSX and HTML simple with the base checks except table_alignment and the derived ones, and `{"table_alignment": "grid_from_source", "cross_recognition": "no_second_reading"}`. No assessment is changed or added.
+      2. assessment.py: `QUALITY_VERSION = 2`; `APPLICABLE` and a new `NOT_APPLICABLE` (same keys, check to reason) equal to the rows of version 2; `not_applicable_checks(content_type, pipeline) -> Mapping[str, str]`; CHECK_VERSIONS and the verdict rules stay; a converter answer `not_applicable` for an applicable check stays not run with its reason.
+      3. processing_cmd.py: `kh processing effective` prints for the profile's content type and pipeline `checks: {applicable: [...], not_applicable: {check: reason}}` of QUALITY_VERSION, also in `--json`.
+      4. tests/support/fake_stages.py: the fake evidence measures the checks of APPLICABLE for the content type it is given.
+      5. tests/unit/test_assessment.py: every known check is, for each row of version 2, applicable or not applicable with a reason, never both; the PDF rows equal version 1; APPLICABLE equals `kh_convert.selftest_stages.APPLICABLE_V2`; for DOCX, PPTX, XLSX, HTML, PNG vlm and PDF, measurements of every applicable check without an item give clear; each applicable check answered `not_applicable` with `grid_from_source`, `source_kind_unsupported`, `ocr_not_independent` or `no_ocr_words` gives uncertain with `incomplete_checks` and that reason; PNG standard with text_agreement `ocr_not_independent` is uncertain; a table_alignment measurement with a finding on a DOCX is kept and makes it uncertain.
+      6. tests/integration/test_assessment_store.py: the rows of version 2 equal APPLICABLE and NOT_APPLICABLE; an assessment of version 1 made before 0043 gives `evidence_stale` in kh.auto_eligibility after it and is still returned by the read of the rendition's assessment; `kh processing reassess` adds a version 2 row and calls neither recognize nor derive; a DOCX and a PNG (vlm) rendition reach clear with the fake evidence; scenarios "Office document and HTML", "Picture", "Inapplicable and not run", "Existing assessments after the new check set".
+      7. tests/unit/test_processing_cmd.py: the two lists for a PDF, a DOCX and a PNG profile.
+      8. test_migrate_runner.py and test_migration_0017.py: the new migration counted.
+      Stop with status=blocked if a row of version 2 would list a check as not applicable that 3.18 does not, or if the PDF rows differ from version 1.
+    acceptance:
+      - "Named tests cover the scenarios \"Office document and HTML\", \"Picture\", \"Inapplicable and not run\", \"Existing assessments after the new check set\" of document-indexing"
+      - "The PDF rows of quality version 2 equal those of version 1 (test)"
+      - "docs-changed: none; the report holds a changelog: line"
   - id: p29-retrieval-fields
     title: "Show doubt in search, reads and citations"
     depends_on: [p28c-candidate-grants, p2-layout-corpus]
@@ -2441,7 +2971,7 @@ phases:
     brief: |
       Read first: docs/architecture/ai-consumption.md, docs/architecture/design.md (Search), and the named sections of docs/plans/163/plan.md
       Design: 3.11.
-      1. sql.py and snippet.py: assessment, assessment_reasons (at most five), recognition, provisional (from kh.provisional of 0040) and form_uncertain for each hit; the newest assessment of the chunk's rendition is joined, and the findings whose page and box touch the chunk are reported on that hit, before the snippet is cut; `build_search_query(filters, builds=None)` as in 3.9 with builds unused by the tools.
+      1. sql.py and snippet.py: assessment, assessment_reasons (at most five), recognition, provisional (from kh.provisional of 0040) and form_uncertain for each hit; the newest assessment of the chunk's rendition is joined, and the findings whose page and box touch the chunk are reported on that hit, before the snippet is cut; a finding without a page (Word, PowerPoint, Excel and HTML originals have none, 3.18) is reported on every hit of its rendition; `build_search_query(filters, builds=None)` as in 3.9 with builds unused by the tools.
       2. tools/search.py and tools/docs.py: the same fields for hits, sections and whole reads; null for records, datasets and authored text; "not_assessed" without a row. Values that exist keep their names and meaning.
       3. The server instructions gain two sentences: what uncertain asks of the reader (say so and point to the page) and that clear means only that the stated checks found nothing.
       4. api/models.py (its answers forbid unknown fields) gets the fields; then `.venv/bin/kh api openapi --which hub --out web/openapi.json` and `npm --prefix web run gen:api`.
@@ -2585,7 +3115,7 @@ phases:
       - "docs-changed: none; the report holds a changelog: line"
   - id: p32-enhancement-check
     title: "Check the endpoint before confidential use"
-    depends_on: [p31-gate-distribution, p27b-enhancement-lane]
+    depends_on: [p31-gate-distribution, p27b-enhancement-lane, p28e-source-facts-store]
     complexity: M
     touches:
       - src/kh_convert/probe.py
@@ -2629,8 +3159,8 @@ phases:
       - "Named tests cover the scenarios \"Separation\", \"Endpoint check\""
       - "docs-changed: none; the report holds a changelog: line"
   - id: p32b-enhancement-checkpoint
-    title: "Checkpoint 3: the protected route and the shipped services with real images"
-    depends_on: [p32-enhancement-check, p14b-stages-checkpoint]
+    title: "Checkpoint 4: the protected route, the shipped services, and the assessment of candidates with real images"
+    depends_on: [p32-enhancement-check, p14b-stages-checkpoint, p22f-formats-checkpoint, p22h-quality-version-2]
     complexity: M
     worker_level: strong
     worker_level_reason: "proves the only supported way for confidential pages to another machine"
@@ -2668,22 +3198,26 @@ phases:
       - .github/workflows/converter-checkpoint.yml
     read:
       - scripts/ci_distribution.sh
+      - scripts/ci_distribution_upgrade.sh
       - src/knowledge_hub/docvlm_gate/settings.py
+      - src/knowledge_hub/migrations/0042_source_facts.sql
+      - src/knowledge_hub/migrations/0043_format_assessment.sql
     verify:
       - run: .venv/bin/python -m ruff check .
       - run: .venv/bin/python -m pytest -q -m unit
     brief: |
       Read first: docs/guides/local-confidential.md, docs/reference/distribution.md, and the named sections of docs/plans/163/plan.md
-      Design: 3.10 (Two machines) and section 4 (Real image checkpoints).
+      Design: 3.10 (Two machines), 3.17, 3.18 and section 4 (Real image checkpoints).
       1. deploy/model-host/Caddyfile: the TLS proxy of 3.10 with places for the address, certificate and key file; the key is read from a file, no body is logged, only the loopback address is a target.
       2. scripts/fake_model_server.py (standard library): the two routes a model server needs, answers DocLang for the synthetic page, can be slow, cut its answer or drop the special tokens.
-      3. scripts/ci_enhancement_route.sh: makes a throwaway authority; starts the fake model server and the proxy with exactly that Caddyfile (image pinned by digest) in a network of their own, as the second machine; installs the real stack with enhancement on; runs `khctl enhancement check` and enhances one synthetic PDF. Both routes of 3.10 run, the router as a small stand-in that uses the second hop. Then each of these must be refused with its code and without a request for a page: http to the other machine, with and without `same_host: true`, a wrong authority, a missing key, a model server without a key check behind the router, a changed endpoint after the check. A cancel during a slow answer must report child terminated and upstream unconfirmed.
-      4. checkpoint_extra.sh runs the script on amd64 after the stage self-test. Push, wait and correct as in p1b steps 1, 2 and 5; add checkpoint 3 to convert/checkpoints.json.
+      3. scripts/ci_enhancement_route.sh: makes a throwaway authority; starts the fake model server and the proxy with exactly that Caddyfile (image pinned by digest) in a network of their own, as the second machine; installs the real stack with enhancement on; runs `khctl enhancement check` and enhances one synthetic PDF. Both routes of 3.10 run, the router as a small stand-in that uses the second hop. Then each of these must be refused with its code and without a request for a page: http to the other machine, with and without `same_host: true`, a wrong authority, a missing key, a model server without a key check behind the router, a changed endpoint after the check. A cancel during a slow answer must report child terminated and upstream unconfirmed. After the enhancement of the synthetic PDF, and of one synthetic PNG of the stage self-test, the script reads the database with psql in the postgres container, as scripts/ci_distribution_upgrade.sh does, and requires for each candidate: an assessment of quality version 2 that lists every check of kh.required_checks for its content type and the pipeline vlm and none of them `not_run`; both rows of kh.source_facts with the version of kh.fact_versions, bound to the candidate's result and original (for the PNG `source_text_layer` is `disproven` with `raster_source`); and kh.auto_eligibility for a policy with `auto_requires` [source_text_layer, no_form_controls] names no fixed condition that the fake model's answer does not explain and names each of the two further conditions exactly when its fact is not `confirmed`.
+      4. checkpoint_extra.sh runs the script on amd64 after the stage self-test. Push, wait and correct as in p1b steps 1, 2 and 5; add checkpoint 4 to convert/checkpoints.json.
       5. test_model_host_example.py checks the example without Docker: TLS on, key required, loopback target, no body log.
       Stop with status=blocked as in p1b.
     acceptance:
       - "Named tests cover the scenarios \"Two machines\", \"Plain text to another machine\""
       - "convert/checkpoints.json names a successful run of the shipped enhancement services with the real converter image"
+      - "The run of checkpoint 4 shows the quality version 2 assessment and both source facts of the PDF and the PNG candidate"
       - "docs-changed: none; the report holds a changelog: line"
   - id: p35-reader-api
     title: "Reader API with places of findings"
@@ -2995,13 +3529,14 @@ phases:
       - "docs-changed: none; the report holds a changelog: line"
   - id: p38-end-to-end
     title: "End to end proof of classes, lifecycle and confidentiality"
-    depends_on: [p14-converter-selftest, p34-panel-pages, p36-reader-pages, p37-retention-metrics]
+    depends_on: [p14-converter-selftest, p34-panel-pages, p36-reader-pages, p37-retention-metrics, p22h-quality-version-2]
     complexity: M
     touches:
       - tests/support/stage_app.py
       - tests/integration/test_e2e_failure_classes.py
       - tests/integration/test_e2e_lifecycle.py
       - tests/integration/test_e2e_confidential.py
+      - tests/integration/test_e2e_formats.py
       - scripts/ci_distribution_check.py
       - scripts/ci_distribution_upgrade_0131.sh
       - .github/workflows/ci.yml
@@ -3010,11 +3545,15 @@ phases:
       - tests/integration/test_e2e_failure_classes.py
       - tests/integration/test_e2e_lifecycle.py
       - tests/integration/test_e2e_confidential.py
+      - tests/integration/test_e2e_formats.py
       - scripts/ci_distribution_check.py
       - scripts/ci_distribution_upgrade_0131.sh
       - .github/workflows/ci.yml
     read:
       - tests/support/native_docs.py
+      - tests/support/raster_docs.py
+      - tests/support/markup_docs.py
+      - src/kh_convert/evidence/facts.py
       - tests/support/fake_stages.py
       - tests/support/seed_0131.py
       - src/kh_convert/derive.py
@@ -3026,20 +3565,22 @@ phases:
       - run: .venv/bin/python -m pytest -q
     brief: |
       Read first: docs/guides/document-processing.md, docs/guides/local-confidential.md, and the named sections of docs/plans/163/plan.md
-      Design: 3.7 to 3.11. This phase holds tests only. Report a product fault with its failing test and the phase that made it; the orchestrator then starts a correction worker on this phase with the files of that phase, at most two rounds, each listed in the deviations file.
+      Design: 3.7 to 3.11, 3.17 and 3.18. This phase holds tests only. Report a product fault with its failing test and the phase that made it; the orchestrator then starts a correction worker on this phase with the files of that phase, at most two rounds, each listed in the deviations file.
       1. stage_app.py: the real derive and evidence code behind the v2 routes with recognition from native_docs, the hub, the fake embedding service and a fake model endpoint.
       2. test_e2e_failure_classes.py: for each of D1 to D12, right and wrong: the raw answer of search and get_doc is exact or says uncertain with a reason on that passage; never a wrong value without a mark; for D1, D2, D10 and D12 also with the fault made in the derived files only. Classes that a check cannot find on scans are listed in `KNOWN_LIMITS` and asserted as not clear.
       3. test_e2e_lifecycle.py: upload, native, provisional answer, a cancelled enhancement that leaves it provisional, enhancement, evaluation, promotion, rollback, daily cleanup, purge, with a restart after every step and exact hashes of the frozen recognition.
       4. test_e2e_confidential.py: ordinary and local-only groups through both instances, a second person without rights, a group moved meanwhile, a document whose text gives instructions (it reaches the MCP answer only as data and changes no other field), a malicious redirect; the fake endpoint receives nothing it should not.
-      5. scripts/ci_distribution_upgrade_0131.sh (from scripts/ci_distribution_upgrade.sh, which stays) upgrades 0.13.1 and compares search results; ci.yml runs it beside the present upgrade job; the distribution job runs scripts/ci_enhancement_route.sh. The report names ci.yml under Security.
+      5. test_e2e_formats.py: stage_app with the recognition of raster_docs and markup_docs (markup read by its real Docling reading) and the real evidence code: for DOCX, PPTX, XLSX, HTML, PNG, JPEG and TIFF, each right fixture is `clear` in the raw answer of search and get_doc, except pictures under a standard profile with Tesseract, which are `uncertain` with `ocr_not_independent` and listed in `KNOWN_LIMITS`; each wrong fixture says uncertain with a reason on the passage or, for a format without pages, on every passage of the document; never a wrong value without a mark. A PDF without controls whose text layer the fake OCR confirms is promoted automatically under a policy with `auto_requires` [source_text_layer, no_form_controls], a form PDF and a scan are not, with the names in the answer; a candidate assessed before 0043 is not promoted until it is reassessed.
+      6. scripts/ci_distribution_upgrade_0131.sh (from scripts/ci_distribution_upgrade.sh, which stays) upgrades 0.13.1 and compares search results; ci.yml runs it beside the present upgrade job; the distribution job runs scripts/ci_enhancement_route.sh. The report names ci.yml under Security.
       Stop with status=blocked after the second correction round.
     acceptance:
       - "One parametrized test covers D1 to D12 through the raw MCP answer"
       - "test_e2e_lifecycle.py restarts the worker after each step"
+      - "test_e2e_formats.py covers a right and a wrong fixture of each of the seven non-PDF content types and the two further conditions"
       - "docs-changed: none; the report holds a changelog: line"
   - id: p39-guides
     title: "Guides and reference for operators"
-    depends_on: [p38-end-to-end]
+    depends_on: [p38-end-to-end, p22h-quality-version-2]
     complexity: M
     touches:
       - docs/guides/document-processing.md
@@ -3073,15 +3614,17 @@ phases:
       - src/knowledge_hub/admin/enhancement_cmd.py
       - src/knowledge_hub/admin/candidates_cmd.py
       - src/kh_convert/profiles/resolve.py
+      - src/knowledge_hub/processing/assessment.py
+      - src/kh_convert/evidence/facts.py
     verify:
       - run: .venv/bin/python -m ruff check .
       - run: .venv/bin/python -m pytest -q -m unit
     brief: |
       Read first: docs/README.md, docs/guides/document-processing.md, and the named sections of docs/plans/163/plan.md
-      Design: 3.6 to 3.13 and 3.15.
+      Design: 3.6 to 3.13, 3.15, 3.17 and 3.18.
       1. processing-profiles.md: the profile format, presets, discovery, validation, the effective configuration, the two example profiles of 3.6, the reference profiles with their sources, the two derivations of the experiment, its operational numbers and the differences to the production presets, what is closed and why, how to add a provisioned model, what a new Docling version needs.
       2. document-enhancement.md: enabling, the policy block, the queue, evaluation, promotion, rollback; the security conditions; the steps to verify on a router and on the model server (one provider and model, no content log, no public route); the arrangement with two machines, direct and through a router, step by step with the Caddyfile, the authority, the keys and `ca_cert_pem`; what drained, terminated and unconfirmed mean; the contract of 3.15; what only a test on real hardware can show, and the prerequisite of 3.15 on the runtime side; what ends the provisional mark, what a full queue does, and the way back under a strict policy.
-      3. document-processing.md: stages, the four words of the assessment and their limits, commands to repeat a stage, and that picture descriptions need legacy-v1. docs/reference/processing.md: all new settings, keys and commands. processing-profiles.md also has the sections "Upgrade and backfill" (with the way back by the backup) and "Return from an experimental replay converter" (pause the sync, back up, backfill, select a supported profile, reprocess, check, resume). runbook.md, configuration.md: one link each; no file may pass 400 lines (tests/unit/test_docs_links.py). The other files: new fields and the memory of the second converter.
+      3. document-processing.md: stages, the four words of the assessment and their limits, commands to repeat a stage, and that picture descriptions need legacy-v1; the applicability table of 3.18 for each format and pipeline with the reasons of the checks that do not apply, the difference between not applicable and not run, what each check compares with for a picture, an Office file and HTML, and the limits of 3.18 (pictures under the built-in presets stay uncertain; headers, footers, comments, notes, hidden sheets and text inside pictures are not compared; a finding without a page is shown on every passage); that clear means only that the applicable checks ran and found nothing; that after the upgrade to quality version 2 `kh processing reassess` is needed before an automatic promotion. document-enhancement.md: the two further conditions, the four states and reasons of each fact per format (3.17), that only `confirmed` meets, and that results from before the upgrade meet neither until reassessed. docs/reference/processing.md: all new settings, keys and commands. processing-profiles.md also has the sections "Upgrade and backfill" (with the way back by the backup) and "Return from an experimental replay converter" (pause the sync, back up, backfill, select a supported profile, reprocess, check, resume). runbook.md, configuration.md: one link each; no file may pass 400 lines (tests/unit/test_docs_links.py). The other files: new fields and the memory of the second converter.
       4. test_guide_examples.py loads every YAML example of the two new guides through the resolver or the configuration models.
       5. Do not edit docs/README.md; report the three new files with docs-changed: lines.
       Stop with status=blocked if an example does not validate.
@@ -3140,7 +3683,7 @@ phases:
       - run: .venv/bin/python -m pytest -q
     brief: |
       Read first: docs/README.md, docs/architecture/design.md, docs/architecture/release.md, and the named sections of docs/plans/163/plan.md
-      1. docs/architecture/design.md: rewrite the parts on document processing, search, roles, zones and retention to what was built, with a link to the new docs/architecture/processing.md, which holds the stages, the data model, the confidential route and the decisions A1 to A14 of plan section 3.2 with their rejected alternatives. No file may pass 400 lines. release.md: the model pins and the inventory.
+      1. docs/architecture/design.md: rewrite the parts on document processing, search, roles, zones and retention to what was built, with a link to the new docs/architecture/processing.md, which holds the stages, the data model, the confidential route, the source facts and the format-aware assessment (plan 3.17, 3.18) and the decisions A1 to A17 of plan section 3.2 with their rejected alternatives. No file may pass 400 lines. release.md: the model pins and the inventory.
       2. docs/README.md: rows for guides/processing-profiles.md (read when you write or change a processing profile) , guides/document-enhancement.md (read when you enable, operate or review the second recognition), reference/processing.md (read when you look up a processing setting, key or command) and architecture/processing.md (read when you change a stage, its data or the promotion rules); correct the rows of document-processing.md, local-confidential.md, governance.md and release.md. Run `tld ops docs-index check --profile .tld/toolkit.yaml` until it exits 0.
       3. CHANGELOG.md, under `## [Unreleased]`: the changelog lines of all phase reports, grouped; no version heading.
       4. Specs: (1) reconcile openspec/changes/staged-document-processing/ with the deviations file; (2) `git diff --quiet $(git merge-base HEAD origin/main) origin/main -- openspec/specs` must exit 0, otherwise stop with status=blocked; (3) `tld ops spec archive --profile .tld/toolkit.yaml staged-document-processing`; (4) `tld ops spec validate --profile .tld/toolkit.yaml` exits 0; (5) `grep -rn "TBD" openspec/specs` prints nothing; (6) commit.

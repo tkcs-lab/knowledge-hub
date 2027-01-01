@@ -7,6 +7,8 @@ Issue #163: recognition, checking, chunking, indexing and publication of a conve
 - Conversion runs in separate stages that are stored and repeated on their own.
 - Administrators describe processing in profiles with Docling's own option names; a separate security policy keeps addresses, paths, code and downloads out of their reach.
 - A converted text carries an assessment: not assessed, clear under the stated checks, uncertain or failed.
+- PDFs, pictures, Word, PowerPoint, Excel and HTML originals are each checked against their own original; which checks apply is fixed per format and pipeline.
+- The further conditions of an automatic promotion about a text layer and form controls read facts measured from the original.
 - The text and its index are published in one step.
 - An optional second recognition by a local model runs in a durable queue and gives a candidate that a person or an explicit rule promotes.
 - Full pages of a local-only group may reach only an approved private endpoint, under stated conditions.

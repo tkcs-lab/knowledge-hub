@@ -165,6 +165,25 @@ The system SHALL treat a verification requirement as met only when an approver s
 - **WHEN** a text has a clear assessment, an ordinary approval or the verification of another derivation or document
 - **THEN** the requirement is not met
 
+### Requirement: Further conditions read measured source facts
+The system SHALL meet the further conditions "readable text layer on every page" and "no form controls" only by a confirmed fact of the current version, measured from the original and bound to the document, the recognition result and the original. Disproven, unknown, not applicable, missing and older facts SHALL leave the condition unmet. Recognized text SHALL NOT count as a text layer, nor a reading without controls as their absence.
+
+#### Scenario: Text layer of every page
+- **WHEN** a policy requires a readable text layer and one page of the original has no text layer, unreadable characters, or a text layer that the independent OCR doubts or did not read
+- **THEN** the candidate is not promoted automatically and the condition is named, although the page has a recognized text
+
+#### Scenario: No form controls
+- **WHEN** a policy requires a document without form controls and the original has a form field, a drawn check box or a check box glyph, or a page without a text layer
+- **THEN** the candidate is not promoted automatically and the condition is named, although the reader found no control
+
+#### Scenario: Facts bound to one result
+- **WHEN** the facts were measured on another recognition result, another original or another document with the same original
+- **THEN** they do not meet the condition
+
+#### Scenario: Results without facts
+- **WHEN** a result was assessed before the facts were measured, or the fact version changed since
+- **THEN** the condition stays unmet until the evidence is collected again, and nothing else of the result changes
+
 ### Requirement: A promoted text stays until a person or a new original replaces it
 The system SHALL keep a promoted text active when the same original is converted, derived, assessed or indexed again, or when only its title or labels change.
 
