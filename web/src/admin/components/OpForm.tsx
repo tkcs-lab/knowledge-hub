@@ -45,6 +45,14 @@ interface Props {
   /** Disables the Preview and the apply button. */
   disabled?: boolean;
   submitLabel?: string;
+  /** The text of the Preview button. */
+  previewLabel?: string;
+  /** Apply stays off until a preview of exactly these arguments succeeded, whatever the panel says it can preview. */
+  requirePreview?: boolean;
+  /** Called with the result of each preview; the output is the operation's text. */
+  onPreview?: (ok: boolean, output: string) => void;
+  /** Do not print the raw output of a preview (the caller shows it in its own way). */
+  hidePreviewOutput?: boolean;
   pollMs?: number;
   onApplied?: (job: OpJob) => void;
 }
@@ -99,6 +107,10 @@ export function OpForm({
   alwaysConfirm = false,
   disabled = false,
   submitLabel = "Apply",
+  previewLabel = "Preview",
+  requirePreview = false,
+  onPreview,
+  hidePreviewOutput = false,
   pollMs = 1000,
   onApplied,
 }: Props) {
@@ -135,12 +147,12 @@ export function OpForm({
   const invalid = fields.some((f) =>
     f.options ? f.required !== false && (picked[f.name] ?? []).length === 0 : fieldError(f, values[f.name] ?? "") !== "",
   );
-  const canApply = !busy && !disabled && ready && !invalid && (!previewable || previewed === key);
+  const canApply = !busy && !disabled && ready && !invalid && (!(previewable || requirePreview) || previewed === key);
 
   async function run(dryRun: boolean) {
     if (busyRef.current) return;
     const body = args();
-    if (!dryRun && (!previewable || alwaysConfirm) && !window.confirm(confirmText ?? defaultConfirm(submitLabel, body))) return;
+    if (!dryRun && (!(previewable || requirePreview) || alwaysConfirm) && !window.confirm(confirmText ?? defaultConfirm(submitLabel, body))) return;
     busyRef.current = true;
     setPhase({ kind: "busy", text: dryRun ? "Previewing…" : "Applying…" });
     try {
@@ -159,6 +171,7 @@ export function OpForm({
         setPreviewed(ok ? JSON.stringify(body) : null);
         setDigest(ok ? (job.preview_digest ?? null) : null);
         setPhase({ kind: "preview", ok, output: job.output });
+        onPreview?.(ok, job.output);
         return;
       }
       setPreviewed(null);
@@ -219,9 +232,9 @@ export function OpForm({
           ),
         )}
         <Group gap="xs">
-          {previewable || !ready ? (
+          {previewable || requirePreview || !ready ? (
             <Button type="button" variant="default" disabled={busy || disabled || !ready} onClick={() => void run(true)}>
-              Preview
+              {previewLabel}
             </Button>
           ) : null}
           <Button type="submit" disabled={!canApply}>
@@ -238,8 +251,8 @@ export function OpForm({
           {phase.kind === "error" ? <Alert color="red" role="alert">{phase.message}</Alert> : null}
           {phase.kind === "preview" ? (
             <Stack gap={4}>
-              <Text c={phase.ok ? "green" : "red"}>{phase.ok ? "Preview succeeded" : "Preview failed"}</Text>
-              <Code block>{pretty(phase.output)}</Code>
+              <Text c={phase.ok ? "green" : "red"}>{phase.ok ? `${previewLabel} succeeded` : `${previewLabel} failed`}</Text>
+              {hidePreviewOutput ? null : <Code block>{pretty(phase.output)}</Code>}
             </Stack>
           ) : null}
           {phase.kind === "applied" ? (
