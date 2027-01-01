@@ -175,7 +175,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p23-processing-commands
 
-- pending
+- worker: kh processing validate fails only on errors; other codes are warnings. Administrator profile names cannot equal built-in names (the plan's YAML example does). reprocess --profile queues every target; --retry-failed still uses the v1 config hash (p21).
 
 ## p24-backfill
 
