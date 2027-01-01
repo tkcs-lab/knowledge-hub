@@ -226,7 +226,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p29-retrieval-fields
 
-- pending
+- worker: The assessment is read in a second statement of the same transaction, so build_search_query needs no stage tables (test_upgrade_0131 runs it at migration 0031). A chunk box with bottom origin touches every finding of its page. Hits from builds (staged rows) are not_assessed: p30 needs kh.candidate_findings for them. header_unknown comes from the chunk text notice, a locator flag or a no_header finding.
+- scope: web/src/shared/mocks/hub/{catalog,document,search}.ts edited for the required new fields; CHANGELOG.md.
 
 ## p27b-enhancement-lane
 
