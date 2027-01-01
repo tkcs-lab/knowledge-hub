@@ -299,7 +299,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p22e-raster-checks
 
-- pending
+- worker: Added a picture-only heuristic in table_boundary (blank_band_between_rules: two tables read as one); recognized check boxes now carry their box in text.read.
+- scope: CHANGELOG.md is outside touches (the changelog line).
 
 ## p28d-source-facts
 
