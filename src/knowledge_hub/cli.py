@@ -253,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
         return _api(argv[1:])
     admin_commands = (
         *("label", "group", "person", "repo", "move", "records", "authority", "document"),
-        *("reindex", "reprocess", "renditions", "bench-processing", "eval-search"),
+        *("reindex", "reprocess", "processing", "renditions", "bench-processing", "eval-search"),
     )
     if argv and argv[0] in admin_commands:
         from knowledge_hub.admin.cli import main as admin_main

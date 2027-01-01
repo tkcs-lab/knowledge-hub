@@ -101,6 +101,8 @@ class Resolution:
     # the administrator's profiles of kh.yaml, only when ``profile`` is one of them: the converter resolves
     # a profile that is not a built-in preset from this map (the stages send it with every request)
     profiles: dict[str, Any] | None = None
+    # the resolver says the profile would send pages to a model (3.6): only an enhancement may use it
+    sends_pages: bool = False
 
 
 @dataclass
@@ -179,13 +181,30 @@ def resolve_request(profile: str, content_type: str, profiles: ProfilesConfig | 
     }
 
 
+SENDS_PAGES = "sends_pages_needs_enhancement"
+
+
 async def resolve(
-    stages: StageClient, profile: str, content_type: str, profiles: ProfilesConfig | None
+    stages: StageClient,
+    profile: str,
+    content_type: str,
+    profiles: ProfilesConfig | None,
+    *,
+    for_enhancement: bool = False,
 ) -> Resolution:
-    """Resolve a profile for a content type and compute both fingerprints (3.4, 3.6)."""
+    """Resolve a profile for a content type and compute both fingerprints (3.4, 3.6).
+
+    A profile that sends pages is refused with ``sends_pages_needs_enhancement`` unless ``for_enhancement``:
+    it can only be the profile of an enhancement, whose result is always a candidate.
+    """
     answer = await stages.resolve(resolve_request(profile, content_type, profiles))
     if not answer.ok:
         raise ProfileProblem(profile, [p.model_dump() for p in answer.errors])
+    if answer.sends_pages and not for_enhancement:
+        raise ProfileProblem(
+            profile,
+            [{"path": "", "code": SENDS_PAGES, "message": "the profile sends pages; it is no native one"}],
+        )
     budget = answer.derived_input.get("token_budget", DEFAULT_TOKEN_BUDGET)
     if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1:
         budget = DEFAULT_TOKEN_BUDGET
@@ -197,6 +216,7 @@ async def resolve(
         token_budget=budget,
         effective=answer.effective,
         profiles=dict(profiles.profiles) if profiles is not None and profile in profiles.profiles else None,
+        sends_pages=answer.sends_pages,
     )
 
 
@@ -490,6 +510,41 @@ async def ensure_recognition(deps: StageDeps, ctx: StageCtx) -> Recognition | No
         )
         row = await cur.fetchone()
     return None if row is None else _recognition(row)
+
+
+async def existing_recognition(deps: StageDeps, ctx: StageCtx) -> Recognition | None:
+    """The stored recognition a later stage starts from. Never calls the converter (3.7, re-running one
+    stage); None when there is none, and the job then ends without a result."""
+    return await _finished(deps.pool, ctx)
+
+
+_USABLE_RENDITION = (
+    "SELECT id, state, config_hash, quality FROM kh.renditions"
+    " WHERE document_id = %s AND sha256 = %s AND state IN ('passed', 'degraded')"
+)
+
+
+async def existing_rendition(deps: StageDeps, ctx: StageCtx) -> Rendition | None:
+    """The rendition a later stage starts from, never converting: the one this profile derives from the
+    stored recognition, else the document's active rendition of this original."""
+    rec = await _finished(deps.pool, ctx)
+    found = None
+    async with deps.pool.connection() as conn:
+        if rec is not None:
+            h = rendition_config_hash(rec.result_id, ctx.resolution.derived_fingerprint)
+            cur = await conn.execute(
+                _USABLE_RENDITION + " AND config_hash = %s", (ctx.document_id, ctx.sha256, h)
+            )
+            found = await cur.fetchone()
+        if found is None:
+            cur = await conn.execute(
+                _USABLE_RENDITION + " AND id = (SELECT active_rendition FROM kh.documents WHERE id = %s)",
+                (ctx.document_id, ctx.sha256, ctx.document_id),
+            )
+            found = await cur.fetchone()
+    if found is None:
+        return None
+    return Rendition(str(found[0]), found[1], found[2], found[3] or {})
 
 
 # --- stage 2: rendition (derivation and the text gate) --------------------------------------------
