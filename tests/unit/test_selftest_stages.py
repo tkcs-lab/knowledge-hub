@@ -462,3 +462,38 @@ def test_engines_are_registered_in_the_image(artifacts: Path):
     pytest.importorskip("torch")  # the layout and table engines of Docling import it; the image has it
     problem = selftest_stages.engines_problem(selftest_stages.stage_settings(artifacts))
     assert "not registered" not in (problem or "")
+
+
+def test_extra_plain_text_is_no_claim_but_an_extra_heading_is_wrong():
+    from kh_convert.selftest_stages import layout_report
+
+    truth = {1: {"headings": ["Title"], "not_headings": [], "tables": [], "controls": [], "pairs": []}}
+    extra_text = {1: {"headings": ["Title"], "not_headings": ["Background"], "tables": []}}
+    extra_heading = {1: {"headings": ["Title", "Item Price"], "not_headings": [], "tables": []}}
+    assert layout_report(extra_text, truth).wrong == []
+    assert layout_report(extra_heading, truth).wrong == [Finding(1, "heading")]
+    lines = {1: {"headings": ["Title"], "not_headings": ["Code"], "tables": []}}
+    truth_line = {1: {"headings": ["Title"], "not_headings": ["Code"], "tables": []}}
+    assert layout_report({1: {"headings": ["Title", "Code"], "not_headings": []}}, truth_line).wrong == [
+        Finding(1, "heading")
+    ]
+    assert layout_report(lines, truth_line).wrong == []
+
+
+def test_the_numbers_line_carries_seconds_and_peak_memory_of_each_stage():
+    run = _fake_run(None, [])
+    run.stage_seconds = {"recognize": 1.0, "derive": 0.5, "evidence": 0.2}
+    run.stage_peak_rss_bytes = {"recognize": 30, "derive": 20, "evidence": 10}
+    run.peak_rss_bytes, run.peak_reset = 30, True
+    doc = Document("fake.pdf", "application/pdf", b"")
+    line = selftest_stages.numbers_line(doc, "native-standard", run)
+    assert line["stage_seconds"] == run.stage_seconds
+    assert line["stage_peak_rss_bytes"] == run.stage_peak_rss_bytes
+    assert (line["peak_rss_bytes"], line["peak_reset"]) == (30, True)
+
+
+def test_the_peak_memory_is_read_and_set_back_in_this_process():
+    before = selftest_stages.peak_rss_bytes()
+    assert before > 0
+    if selftest_stages.reset_peak():  # Linux: the peak starts again from the memory in use now
+        assert 0 < selftest_stages.peak_rss_bytes() <= before

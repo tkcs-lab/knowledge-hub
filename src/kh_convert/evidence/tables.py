@@ -78,6 +78,7 @@ class View:
     col_x: dict[int, tuple[float, float]] = field(default_factory=dict)  # left and right edge of a column
     pitch: float = 12.0
     region: Box | None = None
+    follows: int | None = None  # the table of the page before that this one may continue (see ``analyse``)
 
     @property
     def head_rows(self) -> set[int]:
@@ -296,9 +297,15 @@ def analyse(source: Source, document: Any) -> Analysis:
     owner: dict[tuple[int, int], tuple[str, int]] = {}
     pools: dict[int, _Pool] = {}
     budget = MAX_CELLS
+    previous: Any = None  # the item before, in reading order, with its view when it is a located table
+    captions_of: set[str] = set()
     for item, _ in document.iterate_items():
-        if not isinstance(item, TableItem) or not item.prov or len(views) >= MAX_TABLES:
+        if not getattr(item, "prov", None) or getattr(item, "self_ref", None) in captions_of:
+            continue  # a group, or the caption of a table, which belongs to its table
+        before, previous = previous, (item, None)
+        if not isinstance(item, TableItem) or len(views) >= MAX_TABLES:
             continue
+        captions_of.update(ref.cref for ref in item.captions)
         number = item.prov[0].page_no
         page = source.page(number)
         if page is None or not page.has_text_layer:
@@ -324,8 +331,15 @@ def analyse(source: Source, document: Any) -> Analysis:
             )
         captions = [ref.resolve(document).text for ref in item.captions]
         view = View(number, len(views), item.data.num_rows, item.data.num_cols, cells, captions, page)
+        # a table that is the first item of its page, right after a table that ended the page before with as
+        # many columns, may continue it: nothing stands between the two, not even a heading
+        if before is not None and before[1] is not None:
+            last = before[1]
+            if last.page == number - 1 and last.cols == view.cols:
+                view.follows = last.index
         pool = pools.setdefault(number, _Pool(page))
         views.append(view)
+        previous = (item, view)
     for number in sorted({v.page for v in views}):
         pool = pools[number]
         for view in (v for v in views if v.page == number):
@@ -414,6 +428,23 @@ def _numeric(text: str) -> bool:
     return bool(NUMERIC.match(text.strip())) and not YEAR.match(text.strip())
 
 
+def _head_tokens(view: View) -> list[str]:
+    """The words of the header rows of a table, row by row and column by column."""
+    cells = sorted((c for c in view.cells.values() if c.header), key=lambda c: (c.row, c.col))
+    return [t for c in cells for t in tokens(c.text)]
+
+
+def _continued(analysis: Analysis, view: View) -> View | None:
+    """The table of the page before that ``view`` continues: same columns where both were located."""
+    if view.follows is None:
+        return None
+    before = analysis.tables[view.follows]
+    for c in view.col_x.keys() & before.col_x.keys():
+        if abs(view.col_x[c][0] - before.col_x[c][0]) > 2 * TOLERANCE:
+            return None
+    return before
+
+
 def _header(analysis: Analysis, view: View) -> list[Item]:
     items: list[Item] = []
     body = view.rows - len(view.head_rows)
@@ -430,6 +461,13 @@ def _header(analysis: Analysis, view: View) -> list[Item]:
         ]
         if first and body > 0 and not rows_text and all(_numeric(c.text) for c in first):
             items.append(Item("header_is_data", view.page, view.box(), shape))
+        before = _continued(analysis, view)
+        if before is not None and view.head_rows and _head_tokens(view) != _head_tokens(before):
+            # the rows continue a table of the page before, yet their header is not that table's: a first data
+            # row taken as the header, or a table of its own whose header is not known
+            items.append(
+                Item("continued_header_differs", view.page, view.box(), (*shape, float(before.index)))
+            )
     # a unit or period line that stands directly above the table and that no cell or caption holds
     if view.region is not None:
         top = view.region[1]

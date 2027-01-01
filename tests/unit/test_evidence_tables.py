@@ -295,3 +295,36 @@ def test_a_check_that_fails_is_fail_with_a_code(monkeypatch: pytest.MonkeyPatch,
     by_check = {m.check: m for m in evidence.execute(pdf, native_docs.right(18))}
     assert {by_check[c].status for c in TABLE_CHECKS} == {"fail"}
     assert by_check["table_header"].items[0].reason == "check_error"
+
+
+# --- a table that continues on the next page ---
+
+
+def continued(head_of_page_15: str) -> DoclingDocument:
+    """Pages 14 and 15 of the corpus: the list of page 14 goes on at the top of page 15 under its header
+    (``repeated``), or the first row of page 15 is taken as that header (``data``)."""
+    truth = layout_truth.truth_document()
+    table = truth[15]["tables"][0]
+    if head_of_page_15 == "data":
+        table["head"], table["rows"] = table["rows"][:1], table["rows"][1:]
+    return native_docs.build([14, 15], truth={14: truth[14], 15: truth[15]})
+
+
+def test_a_continued_table_whose_header_is_its_first_data_row_is_found(pdf: Source) -> None:
+    right = measure(pdf, continued("repeated"))
+    assert right["table_header"].status == "pass", right["table_header"].items
+    wrong = items_of(pdf, continued("data"))
+    reasons = {(i.reason, i.page) for i in wrong["table_header"]}
+    assert ("continued_header_differs", 15) in reasons
+    item = next(i for i in wrong["table_header"] if i.reason == "continued_header_differs")
+    assert item.box is not None and item.numbers[-1] == 0.0  # the table of page 14 that it continues
+
+
+def test_a_table_after_a_heading_continues_nothing(pdf: Source) -> None:
+    truth = layout_truth.truth_document()
+    table = truth[15]["tables"][0]
+    table["head"], table["rows"] = table["rows"][:1], table["rows"][1:]
+    truth[15]["headings"] = ["Item list, continued"]  # a heading of its own between the two tables
+    document = native_docs.build([14, 15], truth={14: truth[14], 15: truth[15]})
+    found = items_of(pdf, document).get("table_header", [])
+    assert "continued_header_differs" not in {i.reason for i in found}

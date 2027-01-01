@@ -385,3 +385,33 @@ def test_the_registered_modules_answer_every_check_in_order(pdf: Source) -> None
         ("not_run", "derived_parts_missing")
     }
     evidence.validate([m.wire() for m in measurements])
+
+
+def test_column_labels_read_as_one_heading_are_found_by_their_place_on_the_page(pdf: Source) -> None:
+    """Page 8 with the table lost: its column labels are a heading, its rows plain lines (the right twin of
+    page 8 is clean in the test above)."""
+    truth = layout_truth.truth_document()
+    page = truth[8]
+    table = page["tables"].pop()
+    page["headings"].append(" ".join(table["head"][0]))
+    page["not_headings"] += [" ".join(row) for row in table["rows"]]
+    items = found(pdf, native_docs.build([8], truth={8: page}))["heading_scope"]
+    assert [(i.reason, i.page) for i in items] == [("heading_in_columns", 8)]
+    assert items[0].box is not None
+
+
+def test_a_heading_line_read_as_the_caption_of_its_table_is_found(pdf: Source) -> None:
+    """Page 23 with each scope line read as the caption of the table below it and the header row as data, as
+    the reference profile reads it (the right twin of page 23, and page 18 whose unit line is a caption in
+    the type of the table, are clean in the test above)."""
+    truth = layout_truth.truth_document()
+    page = truth[23]
+    for table in page["tables"]:
+        page["headings"].remove(table["scope"])
+        table["unit"], table["scope"] = table["scope"], ""
+        table["head"], table["rows"] = [], [*table["head"], *table["rows"]]
+    items = found(pdf, native_docs.build([23], truth={23: page}))["heading_scope"]
+    assert [(i.reason, i.page, i.numbers) for i in items] == [
+        ("caption_in_heading_type", 23, (0.0,)),
+        ("caption_in_heading_type", 23, (1.0,)),
+    ]

@@ -49,6 +49,7 @@ HTML = "text/html"
 PNG = "image/png"
 
 PROFILES = ("native-standard", "native-quality")
+REFERENCE = "reference-kh16-native"  # the native reference profile, run on the layout corpus
 TOKEN_BUDGET = 512
 HERE = Path(__file__).parent
 REMOTE = "http://203.0.113.7/remote.png"  # TEST-NET-3: never routed, and nothing may try it
@@ -94,6 +95,10 @@ KIND_CHECKS: Mapping[str, frozenset[str]] = {
 # lists here what the models get wrong, so a miss is seen as one and never counted as a passed cell.
 # A page that is listed must be marked by one of its checks; a page that is listed and has no miss is said in
 # the summary (``expected_unused``).
+# Empty: every miss of the real models that checkpoint 2 found is marked by a check that watches its kind
+# (the column labels of a lost table read as a heading: heading_scope, heading_in_columns; a continued table
+# whose first data row became its header: table_header, continued_header_differs; a scope line read as a
+# caption: heading_scope, caption_in_heading_type).
 EXPECTED_DOUBT: Mapping[tuple[str, int], frozenset[str]] = {}
 
 
@@ -113,7 +118,7 @@ class Document:
 
 # the committed PDFs; the first three have a truth, the others are run for their numbers
 PDF_FILES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
-    ("selftest-layout.pdf", "layout", PROFILES),
+    ("selftest-layout.pdf", "layout", (*PROFILES, REFERENCE)),
     ("selftest-form.pdf", "form", PROFILES),
     ("selftest-tables.pdf", "tables", PROFILES),
     ("selftest.pdf", None, PROFILES[:1]),
@@ -325,7 +330,7 @@ def _graph(item: Any) -> dict[Any, str]:
     return {cell.label: cell.text for cell in item.graph.cells}
 
 
-def _read_table(doc: Any, item: Any, previous: Any) -> dict[str, Any]:
+def _read_table(doc: Any, item: Any, previous: Any, subheading: bool) -> dict[str, Any]:
     from docling_core.types.doc import SectionHeaderItem
 
     data = item.data
@@ -345,7 +350,7 @@ def _read_table(doc: Any, item: Any, previous: Any) -> dict[str, Any]:
     count = len(header_rows)
     spans = [{**s, "row": s["row"] - count} for s in spans]
     caption = "".join(ref.resolve(doc).text for ref in item.captions)
-    scope = previous.text if isinstance(previous, SectionHeaderItem) and previous.level >= 2 else ""
+    scope = previous.text if isinstance(previous, SectionHeaderItem) and subheading else ""
     return {
         "head": [grid[r] for r in sorted(header_rows)],
         "rows": grid[count:],
@@ -375,7 +380,12 @@ def read_layout(doc: Any) -> dict[int, dict[str, Any]]:
         if isinstance(item, SectionHeaderItem | TitleItem):
             page["headings"].append(item.text)
         elif isinstance(item, TableItem):
-            page["tables"].append(_read_table(doc, item, previous))
+            # Docling gives a PDF's section headers one level; a heading that follows another on the page is a
+            # subheading (the scope of the table below it), as is any header of level 2 or more
+            sub = isinstance(previous, SectionHeaderItem) and (
+                previous.level >= 2 or len(page["headings"]) >= 2
+            )
+            page["tables"].append(_read_table(doc, item, previous, sub))
         elif isinstance(item, KeyValueItem):
             cells = _graph(item)
             label, value = cells.get(GraphCellLabel.KEY, ""), cells.get(GraphCellLabel.VALUE, "")
@@ -422,6 +432,7 @@ class Finding:
 
     page: int
     kind: str
+    detail: str = field(default="", compare=False)  # what was expected and found; printed only on request
 
 
 @dataclass
@@ -474,10 +485,14 @@ def layout_report(
                     continue
                 report.unresolved.append(Finding(number, key[0]))
             elif found[key] != value:
-                report.wrong.append(Finding(number, key[0]))
+                report.wrong.append(
+                    Finding(number, key[0], f"{key!r}: expected {value!r}, found {found[key]!r}")
+                )
         for key, value in found.items():
+            if key[0] == "not_heading":
+                continue  # the truth names the lines that must not be headings; other text makes no claim
             if key not in expected and not (key[0] in ("scope", "unit") and not value):
-                report.wrong.append(Finding(number, key[0]))
+                report.wrong.append(Finding(number, key[0], f"{key!r}: not in the truth, found {value!r}"))
     return report
 
 
@@ -542,13 +557,17 @@ def table_report(markdown: str, expected: list[tuple[int, list[Any], list[list[A
         want_rows = _cells(rows, got_rows, False)
         want_head = _cells([headings], [got_head], False)[0]
         if got_head != want_head:
-            report.wrong.append(Finding(page, "cell"))
+            report.wrong.append(
+                Finding(page, "cell", f"table {number} head: expected {want_head!r}, found {got_head!r}")
+            )
         for r, want in enumerate(want_rows):
             got = got_rows[r] if r < len(got_rows) else None
             if got is None:
                 report.unresolved.append(Finding(page, "cell"))
             elif got != want:
-                report.wrong.append(Finding(page, "cell"))
+                report.wrong.append(
+                    Finding(page, "cell", f"table {number} row {r}: expected {want!r}, found {got!r}")
+                )
         report.wrong += [Finding(page, "cell") for _ in got_rows[len(want_rows) :]]
     if len(written) > len(expected):
         report.wrong.append(Finding(expected[-1][0], "cell"))
@@ -680,6 +699,10 @@ class Run:
     chunks: int
     measurements: list[dict[str, Any]]
     seconds: float
+    stage_seconds: Mapping[str, float] = field(default_factory=dict)  # recognize, derive, evidence
+    peak_rss_bytes: int = 0  # of this process so far
+    stage_peak_rss_bytes: Mapping[str, int] = field(default_factory=dict)  # the peak during each stage
+    peak_reset: bool = False  # the kernel reset the peak before each stage; else each is the peak so far
 
 
 def stage_settings(artifacts: Path) -> Any:
@@ -692,6 +715,26 @@ def stage_settings(artifacts: Path) -> Any:
     )
 
 
+def peak_rss_bytes() -> int:
+    """The peak resident memory of this process since it started, or since the last ``reset_peak``."""
+    with contextlib.suppress(OSError, ValueError):
+        for line in Path("/proc/self/status").read_text(encoding="ascii").splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1]) * 1024  # kB
+    import resource
+
+    return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024  # KiB on Linux
+
+
+def reset_peak() -> bool:
+    """Set the peak resident memory of this process back to the present one (Linux: ``clear_refs`` 5)."""
+    try:
+        Path("/proc/self/clear_refs").write_text("5", encoding="ascii")
+    except OSError:
+        return False
+    return True
+
+
 def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None = None) -> Run:
     """recognize, derive and evidence in this process, with the real stage modules."""
     from docling_core.types.doc import DoclingDocument
@@ -700,18 +743,28 @@ def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None =
 
     started = time.monotonic()
     job = {"job_id": "selftest"}
+    peaks: dict[str, int] = {}
+    reset = reset_peak()
     manifest, parts = recognize.run(
         {**job, "profile": profile, "content_type": doc.content_type}, {"original": doc.data}, settings
     )
     native = parts[0].data
+    recognized = time.monotonic()
+    peaks["recognize"] = peak_rss_bytes()
+    reset = reset_peak() and reset
     derived_manifest, derived_parts = derive.run(
         {**job, "profile": profile, "token_budget": TOKEN_BUDGET}, {"native": native}, settings
     )
     out = {p.name: p.data for p in derived_parts}
+    derived = time.monotonic()
+    peaks["derive"] = peak_rss_bytes()
+    reset = reset_peak() and reset
     given = {"original": doc.data, "markdown": out["markdown"], "chunks": out["chunks"], "native0": native}
     if other is not None:
         given["native1"] = other
     answer, _ = evidence.run({**job, "token_budget": TOKEN_BUDGET}, given, settings)
+    finished = time.monotonic()
+    peaks["evidence"] = peak_rss_bytes()
     document = DoclingDocument.model_validate_json(frames.gunzip(native, 1 << 30))
     return Run(
         manifest,
@@ -721,6 +774,14 @@ def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None =
         int(derived_manifest["chunk_count"]),
         answer["measurements"],
         time.monotonic() - started,
+        {
+            "recognize": round(recognized - started, 1),
+            "derive": round(derived - recognized, 1),
+            "evidence": round(finished - derived, 1),
+        },
+        max(peaks.values()),
+        peaks,
+        reset,
     )
 
 
@@ -758,6 +819,10 @@ def numbers_line(doc: Document, profile: str, run: Run) -> dict[str, Any]:
         "checks": dict(sorted(statuses.items())),
         "doubt": doubt,
         "seconds": round(run.seconds, 1),
+        "stage_seconds": dict(run.stage_seconds),
+        "peak_rss_bytes": run.peak_rss_bytes,
+        "stage_peak_rss_bytes": dict(run.stage_peak_rss_bytes),
+        "peak_reset": run.peak_reset,
     }
 
 
@@ -783,6 +848,18 @@ def stages_problems(docs: list[Document], settings: Any, say: Callable[[dict[str
             for page in verdict.pages:
                 say(page.line(doc.name, profile))
             problems += [f"{profile}: {p}" for p in verdict.problems]
+            if os.environ.get("KH_SELFTEST_DETAIL"):  # the corpus is synthetic: its words may be printed
+                for f in report.wrong:
+                    say(
+                        {
+                            "stage": "fault",
+                            "document": doc.name,
+                            "profile": profile,
+                            "page": f.page,
+                            "kind": f.kind,
+                            "detail": f.detail,
+                        }
+                    )
             if verdict.expected_unused:
                 say(
                     {

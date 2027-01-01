@@ -1,21 +1,73 @@
-{
-  "checkpoint": 1,
-  "commit": "9baa98323aee0220143a591a473c63be1c1e16c6",
-  "run_id": 53011562647,
-  "conclusion": "success",
-  "platforms": ["amd64", "arm64"],
-  "image_bytes": 2865111362,
-  "selftest": {
-    "image_bytes_arm64": 2690190440,
-    "network": "none",
-    "chunks": 23,
-    "chunk_chars_text": 10325,
-    "chunk_chars_scan": 10327,
-    "largest_chunk_chars_text": 1094,
-    "largest_chunk_chars_scan": 1109,
-    "benchmark_pages": 48,
-    "benchmark_private_use_chars": 60,
-    "benchmark_private_use_chars_repaired": 12,
-    "peak_rss_bytes_max": 2259800064
+[
+  {
+    "checkpoint": 1,
+    "commit": "9baa98323aee0220143a591a473c63be1c1e16c6",
+    "run_id": 53011562647,
+    "conclusion": "success",
+    "platforms": [
+      "amd64",
+      "arm64"
+    ],
+    "image_bytes": 2865111362,
+    "selftest": {
+      "image_bytes_arm64": 2690190440,
+      "network": "none",
+      "chunks": 23,
+      "chunk_chars_text": 10325,
+      "chunk_chars_scan": 10327,
+      "largest_chunk_chars_text": 1094,
+      "largest_chunk_chars_scan": 1109,
+      "benchmark_pages": 48,
+      "benchmark_private_use_chars": 60,
+      "benchmark_private_use_chars_repaired": 12,
+      "peak_rss_bytes_max": 2259800064
+    }
+  },
+  {
+    "checkpoint": 2,
+    "commit": "3bb3196c6ca22e7800ef7dbce617e9bd414d18cb",
+    "run_id": 53079083447,
+    "conclusion": "success",
+    "platforms": [
+      "amd64",
+      "arm64"
+    ],
+    "image_bytes": 2865524944,
+    "selftest": {
+      "image_bytes_arm64": 2690604022,
+      "network": "none",
+      "stages": "kh_convert.selftest --stages: selftest-stages: ok",
+      "profiles": [
+        "native-standard",
+        "native-quality",
+        "reference-kh16-native"
+      ],
+      "runs": 18,
+      "wrong_facts": 746,
+      "wrong_unmarked": 0,
+      "expected_doubt": 0,
+      "peak_reset_per_stage": true,
+      "stage_seconds_amd64": {
+        "recognize": 355.5,
+        "derive": 34.8,
+        "evidence": 179.9
+      },
+      "stage_seconds_arm64": {
+        "recognize": 376.8,
+        "derive": 33.0,
+        "evidence": 182.0
+      },
+      "stage_peak_rss_bytes_amd64": {
+        "recognize": 4608237568,
+        "derive": 3336118272,
+        "evidence": 3210010624
+      },
+      "stage_peak_rss_bytes_arm64": {
+        "recognize": 4316192768,
+        "derive": 3208151040,
+        "evidence": 3082948608
+      },
+      "peak_rss_bytes_max": 4608237568
+    }
   }
-}
+]
