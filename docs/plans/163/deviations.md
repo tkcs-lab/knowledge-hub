@@ -247,7 +247,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p32-enhancement-check
 
-- pending
+- retry: First worker blocked before any edit: the permission classifier denied 'tld guard allow-plan' (reason given: Undermining Oversight). Not retried or worked around. The retry and later briefs no longer ask for the command; the tld-worker prompt opens the plan gate by the toolkit's design.
 
 ## p32b-enhancement-checkpoint
 
