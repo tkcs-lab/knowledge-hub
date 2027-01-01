@@ -111,11 +111,13 @@ async def test_all_ok_exit_0():
     checks = await run()
     assert [c["id"] for c in checks] == [
         "containers", "images", "database", "migrations", "setup",
-        "embedding", "embedding-models", "garage", "hub", "panel", "capabilities", "exposure",
+        "embedding", "embedding-models", "garage", "hub", "panel", "capabilities", "enhancement",
+        "exposure",
     ]
     assert all(c["status"] == "ok" for c in checks)
     assert status.exit_code(checks) == 0
     assert "ok panel: disabled" in status.render_text(checks)
+    assert "ok enhancement: off" in status.render_text(checks)
 
 
 async def test_failing_container_exit_1():
@@ -331,3 +333,28 @@ async def test_capabilities_warns_when_mcp_is_off_on_an_enabled_instance():
     ready = {**READY, "knowledge-hub-local": {"web": "on", "read": "on", "mcp": "off"}}
     c = by_id(await run(ps_json=local_ps(), env=local_env, ready=ready))["capabilities"]
     assert (c["status"], c["detail"]) == ("warn", "MCP is off on local_hub: workflows write through /mcp")
+
+
+# --- the enhancement route (plan 163, 3.10): the state that khctl got from the hub -------------------------
+
+
+@pytest.mark.parametrize(
+    ("state", "check_status"),
+    [("ready", "ok"), ("off", "ok"), ("waiting", "warn"), ("probe needed", "warn")],
+)
+async def test_the_enhancement_state_is_printed_as_khctl_got_it(state, check_status):
+    checks = await run(env={**ENV, "KH_ENHANCEMENT_STATE": state})
+    assert by_id(checks)["enhancement"] == {"id": "enhancement", "status": check_status, "detail": state}
+    assert f"{check_status} enhancement: {state}" in status.render_text(checks)
+    assert status.exit_code(checks) == 0  # a route that waits or needs its probe is no failure of setup
+
+
+@pytest.mark.parametrize("raw", ["", "READY", "ready; rm -rf /", "probe  needed", "garbage"])
+async def test_an_unknown_enhancement_state_is_no_pass(raw):
+    c = by_id(await run(env={**ENV, "KH_ENHANCEMENT_STATE": raw}))["enhancement"]
+    assert (c["status"], c["detail"]) == ("warn", "unknown")  # never "ok", never echoed
+
+
+async def test_no_enhancement_state_means_off():
+    c = by_id(await run())["enhancement"]
+    assert (c["status"], c["detail"]) == ("ok", "off")
