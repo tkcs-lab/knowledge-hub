@@ -86,3 +86,17 @@ def test_paths_use_bare_uuid_parameters():
             for name, param in by_name.items():
                 if name in ("id", "rev"):
                     assert param["schema"] == {"format": "uuid", "type": "string"}
+
+
+def test_answers_carry_the_retrieval_fields_and_forbid_others():
+    fields = {"assessment", "assessment_reasons", "recognition", "provisional"}
+    assert fields <= set(models.SearchHit.model_fields) & set(models.DocumentDetail.model_fields)
+    assert fields <= set(models.DocumentRow.model_fields)
+    assert {"form_uncertain"} <= set(models.SearchHit.model_fields) & set(models.DocumentDetail.model_fields)
+    for model in (models.SearchHit, models.DocumentDetail, models.DocumentRow):
+        assert model.model_config.get("extra") == "forbid"
+        for name in fields:  # optional: an older answer without them still validates
+            assert not model.model_fields[name].is_required()
+    assert models.SearchHit.model_fields["assessment"].annotation == models.AssessmentValue | None
+    assert set(models.AssessmentValue.__args__) == {"not_assessed", "clear", "uncertain", "failed"}
+    assert set(models.RecognitionKind.__args__) == {"native", "enhanced", "legacy"}

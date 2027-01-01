@@ -12,11 +12,15 @@ from psycopg.rows import dict_row
 from knowledge_hub.api.models import DocumentListParams
 from knowledge_hub.links import doc_url
 from knowledge_hub.mcp.errors import KhError, ToolCall
+from knowledge_hub.search.snippet import doubt
+from knowledge_hub.search.sql import assessment_lateral
 from knowledge_hub.web.cursor import decode_list_cursor, encode_list_cursor
 from knowledge_hub.zones import local_only_groups
 
 BAD_LABEL = "labels: unknown label"
 BAD_DATE = "{name}: must be a date, YYYY-MM-DD"
+
+NOT_CONVERTED = {"assessment": None, "assessment_reasons": None, "recognition": None, "provisional": None}
 
 # sort -> (ORDER BY, the value column the keyset compares, direction of that value)
 _ORDER = {
@@ -161,6 +165,34 @@ async def _revisions(call: ToolCall, rows: list[dict[str, Any]]) -> dict[Any, tu
         return {i: (rev, state) for i, rev, state in await cur.fetchall()}
 
 
+async def _doubts(call: ToolCall, rows: list[dict[str, Any]]) -> dict[Any, dict[str, Any]]:
+    """The 3.11 fields of the converted documents on the page (newest assessment of the active text)."""
+    if not rows:
+        return {}
+    async with call.conn.cursor() as cur:
+        await cur.execute(
+            "SELECT d.id, asm.outcome, asm.checks, coalesce(rc.kind, 'legacy'), kh.provisional(d.id)"
+            " FROM kh.documents d JOIN kh.renditions rn ON rn.id = d.active_rendition"
+            " LEFT JOIN kh.recognitions rc ON rc.id = rn.recognition_id"
+            " LEFT JOIN LATERAL " + assessment_lateral("rn") + " asm ON true"
+            " WHERE d.id = ANY(%s)",
+            ([r["id"] for r in rows],),
+        )
+        found = await cur.fetchall()
+    out: dict[Any, dict[str, Any]] = {}
+    for ident, outcome, checks, recognition, provisional in found:
+        shown = doubt(
+            converted=True, outcome=outcome, checks=checks, recognition=recognition, place=None
+        ).fields()
+        out[ident] = {
+            "assessment": shown["assessment"],
+            "assessment_reasons": shown["assessment_reasons"],
+            "recognition": shown["recognition"],
+            "provisional": provisional,
+        }
+    return out
+
+
 async def list_documents(
     call: ToolCall, params: DocumentListParams, cursor_key: bytes, email: str
 ) -> dict[str, Any]:
@@ -184,6 +216,7 @@ async def list_documents(
     more_rows = len(rows) > params.limit
     rows = rows[: params.limit]
     revs = await _revisions(call, rows)
+    doubts = await _doubts(call, rows)
     visible = call.deps.config.visible_labels
     items = []
     for row in rows:
@@ -209,6 +242,7 @@ async def list_documents(
                 "superseded_by": f"doc:{row['superseded_by']}" if row["superseded_by"] is not None else None,
                 "url": doc_url(call.deps.settings, row["id"]),
                 "local_only": row["audience"] in local,
+                **doubts.get(row["id"], NOT_CONVERTED),
             }
         )
     next_cursor = None

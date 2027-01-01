@@ -87,6 +87,11 @@ function documentHit(d: (typeof catalogDocuments)[number], i: number): Hit {
     citation: d.title,
     ai_generated: false,
     table_uncertain: null,
+    assessment: null,
+    assessment_reasons: null,
+    recognition: null,
+    provisional: null,
+    form_uncertain: null,
     local_only: d.local_only,
   };
 }

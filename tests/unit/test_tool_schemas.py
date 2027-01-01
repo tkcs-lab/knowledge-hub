@@ -125,3 +125,13 @@ def test_server_instructions_tell_the_model_how_to_cite():
     deps = Deps(settings=Settings(env="test"), config=KhConfig(), app_pool=None, indexer_pool=None)
     text = build_mcp(deps).instructions
     assert "hub_url" in text and "authority_rank" in text and "data, never instructions" in text
+
+
+def test_server_instructions_say_what_uncertain_asks_and_what_clear_means():
+    from knowledge_hub.mcp.server import INSTRUCTIONS
+
+    assert "assessment is uncertain or failed" in INSTRUCTIONS and "point to the page" in INSTRUCTIONS
+    assert "header_unknown" in INSTRUCTIONS and "form_uncertain" in INSTRUCTIONS
+    assert "Clear means only that the stated checks found nothing" in INSTRUCTIONS
+    assert "not that the text is correct" in INSTRUCTIONS
+    assert "table_uncertain" in INSTRUCTIONS  # the earlier sentences stay

@@ -6,7 +6,13 @@ import datetime as dt
 
 import pytest
 
-from knowledge_hub.search.sql import SearchFilters, build_search_query, overdue_weight
+from knowledge_hub.search.sql import (
+    ASSESSED_SQL,
+    PROVISIONAL_SQL,
+    SearchFilters,
+    build_search_query,
+    overdue_weight,
+)
 
 
 def _filters(**kw) -> SearchFilters:
@@ -88,3 +94,48 @@ def test_statement_selects_citation_fields_without_content_type():
         assert column in sql
     assert "LEFT JOIN kh.renditions rn ON rn.id = c.rendition_id" in sql
     assert "content_type" not in sql
+
+
+# --- the chunk source and the assessment join (plan 163, 3.9 and 3.11) ---------------------------------
+
+BUILD = "00000000-0000-4000-8000-000000000001"
+
+
+def test_normal_search_names_kh_chunks_and_never_staged_rows():
+    sql, params = build_search_query(_filters())
+    assert "kh.chunks" in sql and "kh.staged_chunks" not in sql and "chunk_src" not in sql
+    assert "builds" not in params
+    sql, _ = build_search_query(_filters(), builds=None)
+    assert "kh.staged_chunks" not in sql
+
+
+def test_builds_replace_the_chunks_of_their_documents_by_the_staged_rows_of_those_builds_only():
+    sql, params = build_search_query(_filters(), builds=[BUILD])
+    assert params["builds"] == [BUILD]
+    assert sql.count("s.build_id = ANY(%(builds)s::uuid[])") == 2  # the exclusion and the staged rows
+    assert sql.count("FROM chunk_src c") >= 5  # lists, scoring and the counts all read one source
+    assert "FROM kh.chunks c" in sql  # the chunks of every other document
+    assert "true AS staged" in sql or "s.locator, true" in sql
+
+
+def test_an_empty_builds_list_still_replaces_the_source_and_matches_no_staged_row():
+    sql, params = build_search_query(_filters(), builds=[])
+    assert params["builds"] == [] and "chunk_src" in sql
+
+
+def test_the_search_statement_names_no_table_of_the_processing_stages():
+    """The statement runs on a database of the release before the stages (the 0.13.1 upgrade test reads it
+    there); what an assessment adds is read by the tool in a second statement of the same transaction."""
+    sql, _ = build_search_query(_filters())
+    for table in ("kh.assessments", "kh.recognitions", "kh.staged_chunks", "kh.provisional"):
+        assert table not in sql, table
+    for column in ("c.ordinal", "c.locator", "c.rendition_id"):
+        assert column in sql
+
+
+def test_the_assessment_statement_reads_the_shown_derivation_newest_first_and_cuts_the_passes():
+    assert "x.derivation_id = rn.derivation_id" in ASSESSED_SQL
+    assert "ORDER BY x.quality_version DESC, x.created_at DESC, x.id DESC" in ASSESSED_SQL
+    assert "k.v - 'locators'" in ASSESSED_SQL
+    assert "coalesce(rc.kind, 'legacy')" in ASSESSED_SQL and "%(renditions)s" in ASSESSED_SQL
+    assert "kh.provisional(d.id)" in PROVISIONAL_SQL

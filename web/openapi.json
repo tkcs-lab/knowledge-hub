@@ -537,6 +537,39 @@
             ],
             "title": "Approved By"
           },
+          "assessment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_assessed",
+                  "clear",
+                  "uncertain",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Assessment"
+          },
+          "assessment_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Assessment Reasons"
+          },
           "audience": {
             "title": "Audience",
             "type": "string"
@@ -570,6 +603,18 @@
             },
             "title": "Derived From",
             "type": "array"
+          },
+          "form_uncertain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Form Uncertain"
           },
           "history_count": {
             "title": "History Count",
@@ -632,6 +677,18 @@
             "title": "Policy",
             "type": "string"
           },
+          "provisional": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Provisional"
+          },
           "published_at": {
             "anyOf": [
               {
@@ -642,6 +699,23 @@
               }
             ],
             "title": "Published At"
+          },
+          "recognition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "enhanced",
+                  "legacy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recognition"
           },
           "rendition": {
             "anyOf": [
@@ -1002,6 +1076,39 @@
       "DocumentRow": {
         "additionalProperties": false,
         "properties": {
+          "assessment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_assessed",
+                  "clear",
+                  "uncertain",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Assessment"
+          },
+          "assessment_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Assessment Reasons"
+          },
           "authority": {
             "title": "Authority",
             "type": "string"
@@ -1050,6 +1157,35 @@
           "local_only": {
             "title": "Local Only",
             "type": "boolean"
+          },
+          "provisional": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Provisional"
+          },
+          "recognition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "enhanced",
+                  "legacy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recognition"
           },
           "review_by": {
             "anyOf": [
@@ -2101,6 +2237,39 @@
             "title": "Ai Generated",
             "type": "boolean"
           },
+          "assessment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not_assessed",
+                  "clear",
+                  "uncertain",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Assessment"
+          },
+          "assessment_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Assessment Reasons"
+          },
           "audience": {
             "title": "Audience",
             "type": "string"
@@ -2153,6 +2322,18 @@
               }
             ],
             "title": "Extraction"
+          },
+          "form_uncertain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Form Uncertain"
           },
           "heading_path": {
             "title": "Heading Path"
@@ -2216,9 +2397,38 @@
             ],
             "title": "Page To"
           },
+          "provisional": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Provisional"
+          },
           "published_at": {
             "title": "Published At",
             "type": "string"
+          },
+          "recognition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "native",
+                  "enhanced",
+                  "legacy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recognition"
           },
           "rendition": {
             "anyOf": [
