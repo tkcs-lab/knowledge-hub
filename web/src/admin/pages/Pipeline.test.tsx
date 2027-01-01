@@ -40,6 +40,26 @@ describe("Pipeline", () => {
     expect(screen.getByRole("button", { name: "Move" })).toBeTruthy();
   });
 
+  it("names the stage of each failed job", async () => {
+    show(<Pipeline />);
+    expect(await screen.findByText("Index a document")).toBeTruthy();
+    expect(screen.getByText("Index a record")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Stage" })).toBeTruthy();
+  });
+
+  it("shows a job kind it does not know as it is", async () => {
+    server.use(
+      http.get("*/api/pipeline", () =>
+        HttpResponse.json({
+          failed: [{ id: 9, kind: "future_kind", attempts: 1, dead: false, last_error: "x", created_at: null, run_after: null }],
+          jobs: { queued: 0, running: 0, done: 0, failed_retrying: 1, failed_dead: 0 }, oldest_queued_age_s: null, stuck_running: 0, records_without_chunks: 0,
+        }),
+      ),
+    );
+    show(<Pipeline />);
+    expect(await screen.findByText("future_kind")).toBeTruthy();
+  });
+
   it("asks for a confirm before it queues embeddings", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     show(<Pipeline />);

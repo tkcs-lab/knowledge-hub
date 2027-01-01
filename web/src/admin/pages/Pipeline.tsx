@@ -6,6 +6,17 @@ import { queryKeys } from "../../shared/api/queries";
 import OpForm from "../components/OpForm";
 import QueryState from "../components/QueryState";
 
+/** The stage a job kind belongs to; a kind that is not listed is shown as it is. */
+export const STAGE: Record<string, string> = {
+  process_revision: "Recognise, derive and assess",
+  build_index: "Build the index",
+  index_document: "Index a document",
+  embed_record: "Embed a record",
+  index_record: "Index a record",
+  dataset_refresh: "Refresh a dataset",
+  validate_profiles: "Check a profile",
+};
+
 export default function Pipeline() {
   const qc = useQueryClient();
   const pipeline = useQuery({ queryKey: queryKeys.admin.pipeline, queryFn: async () => unwrap(await adminApi.GET("/api/pipeline")) });
@@ -28,12 +39,12 @@ export default function Pipeline() {
             <Title order={2} size="h3">Failed jobs</Title>
             {p.failed.length === 0 ? <Text>No failed jobs.</Text> : (
               <Table aria-label="Failed jobs">
-                <Table.Thead><Table.Tr>{["Id", "Kind", "Attempts", "State", "Error", "Created", ""].map((h) => <Table.Th key={h}>{h}</Table.Th>)}</Table.Tr></Table.Thead>
+                <Table.Thead><Table.Tr>{["Id", "Stage", "Attempts", "State", "Error", "Created", ""].map((h) => <Table.Th key={h}>{h}</Table.Th>)}</Table.Tr></Table.Thead>
                 <Table.Tbody>
                   {p.failed.map((j) => (
                     <Table.Tr key={j.id}>
                       <Table.Td>{j.id}</Table.Td>
-                      <Table.Td>{j.kind}</Table.Td>
+                      <Table.Td>{STAGE[j.kind] ?? j.kind}</Table.Td>
                       <Table.Td>{j.attempts}</Table.Td>
                       <Table.Td><Badge color={j.dead ? "red" : "yellow"}>{j.dead ? "dead" : "retrying"}</Badge></Table.Td>
                       <Table.Td>{j.last_error}</Table.Td>
