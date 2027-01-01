@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from botocore.stub import Stubber
 
 from knowledge_hub.blobs.s3 import BlobExistsError, BlobNotFound, S3BlobStore
@@ -17,14 +19,23 @@ SEEDED_BODIES: dict[str, bytes] = {}
 class MemoryBlobStore:
     def __init__(self) -> None:
         self.objects: dict[str, tuple[bytes, str]] = {}
+        self.times: dict[str, datetime] = {}  # the time of the last change; tests can set it
 
     async def put(self, key: str, data: bytes, content_type: str) -> None:
         self.objects[key] = (data, content_type)
+        self.times[key] = datetime.now(UTC)
 
     async def put_new(self, key: str, data: bytes, content_type: str) -> None:
         if key in self.objects:
             raise BlobExistsError(key)
         self.objects[key] = (data, content_type)
+        self.times[key] = datetime.now(UTC)
+
+    def set_time(self, key: str, when: datetime) -> None:
+        """Set the time of the last change of a stored object."""
+        if key not in self.objects:
+            raise KeyError(key)
+        self.times[key] = when
 
     def tamper(self, key: str, data: bytes) -> None:
         """Replace the bytes of a stored object, keeping its content type."""
@@ -40,9 +51,15 @@ class MemoryBlobStore:
 
     async def delete(self, key: str) -> None:
         self.objects.pop(key, None)
+        self.times.pop(key, None)
 
     async def list_keys(self, prefix: str) -> list[str]:
         return sorted(k for k in self.objects if k.startswith(prefix))
+
+    async def list_objects(self, prefix: str) -> list[tuple[str, datetime]]:
+        return [
+            (k, self.times.get(k, datetime.now(UTC))) for k in sorted(self.objects) if k.startswith(prefix)
+        ]
 
 
 def make_s3_store_with_stubber() -> tuple[S3BlobStore, Stubber]:

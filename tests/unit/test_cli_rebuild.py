@@ -23,6 +23,8 @@ def stubs(monkeypatch):
         dataset_history_days=730,
         record_purge_days=30,
         document_purge_days=90,
+        processing_keep_builds=1,
+        processing_keep_days=30,
     )
     deps = SimpleNamespace(indexer_pool="pool", settings=settings, blobs=None)
 
@@ -103,10 +105,17 @@ def test_daily_and_requeue(monkeypatch, capsys, stubs):
         return 2, 1, 0
 
     monkeypatch.setattr(daily_mod, "purge_uploads", purge_uploads)
+
+    async def purge_processing(pool, blobs, keep_builds, keep_days, **kw):
+        assert pool == "pool" and blobs is stubs.deps.blobs and (keep_builds, keep_days) == (1, 30)
+        return daily_mod.Cleanup(builds=1)
+
+    monkeypatch.setattr(daily_mod, "purge_processing", purge_processing)
     assert cli.main(["daily"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].endswith("; records purged: 3")
     assert lines[2] == "uploads purged: 2 expired, 1 consumed"
+    assert lines[3].startswith("processing cleanup: builds 1;")
 
 
 def test_settings_error_exits_2(monkeypatch, capsys):

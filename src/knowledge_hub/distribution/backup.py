@@ -35,7 +35,14 @@ REFERENCE_QUERIES = (
         "kh.renditions",
         "SELECT jsonb_path_query(artifacts, 'strict $.**.key') #>> '{}' FROM kh.renditions",
     ),
+    (
+        "kh.recognitions",
+        "SELECT jsonb_path_query(artifacts, 'strict $.**.key') #>> '{}' FROM kh.recognitions",
+    ),
 )
+# Tables of a newer schema (plan 163, 0032): the upgrade bridge runs the queries above against the 0.11.0 and
+# 0.12.0 schema, where such a table does not exist yet and holds no object.
+NEWER_TABLES = frozenset({"kh.recognitions"})
 BI_ROLES_QUERY = "SELECT rolname FROM pg_roles WHERE rolname ~ '^kh_bi_[a-z2-7]{10}$' ORDER BY rolname"
 HEAD_QUERY = "SELECT max(name) FROM kh.schema_migrations"
 BI_ROLE_PATTERN = re.compile(r"^kh_bi_[a-z2-7]{10}$")
@@ -118,8 +125,15 @@ def _copy_objects(store: ObjectStore, root: Path) -> list[dict[str, Any]]:
     return entries
 
 
+def _exists(conn: Any, table: str) -> bool:
+    rows = conn.execute("SELECT to_regclass(%s)", (table,)).fetchall()
+    return bool(rows) and rows[0][0] is not None
+
+
 def _missing_reference(conn: Any, keys: set[str]) -> str | None:
     for table, query in REFERENCE_QUERIES:
+        if table in NEWER_TABLES and not _exists(conn, table):
+            continue
         for (key,) in conn.execute(query).fetchall():
             if key == "":
                 return f"backup: {table} holds a row with an empty object key"

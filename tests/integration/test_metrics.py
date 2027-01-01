@@ -11,10 +11,12 @@ import httpx
 import psycopg
 import pytest
 
+from knowledge_hub import app as app_module
 from knowledge_hub.app import build_app
 from knowledge_hub.embed.base import FakeEmbedder
 from knowledge_hub.mcp.server import Deps
-from knowledge_hub.metrics import METRICS
+from knowledge_hub.metrics import METRICS, ProcessingSnapshot
+from tests.integration import test_candidate_promotion as promotion
 from tests.integration.test_process_revision import (
     admin,  # noqa: F401  (fixture)
     blobs,  # noqa: F401  (fixture)
@@ -217,3 +219,82 @@ async def test_search_writes_one_audit_line(mcp_client, caplog):
     assert lines[0]["tool"] == "search" and lines[0]["outcome"] == "ok"
     assert lines[0]["count"] == len(res.data["hits"])
     assert "quokka" not in caplog.text
+
+
+# --------------------------------------------------------------------------- processing figures (p37, 3.12)
+
+candidate_db = promotion.db  # groups, policies and the index identity of the promotion tests
+
+QUEUE_STATES = ("not_queued", "queued", "running", "waiting_runtime", "succeeded", "failed", "cancelled")
+
+
+def value(text: str, name: str, **labels: str) -> int:
+    wanted = ",".join(f'{k}="{v}"' for k, v in labels.items())
+    row = f"{name}{{{wanted}}}" if wanted else name
+    (found,) = [line for line in text.splitlines() if line.startswith(row + " ")]
+    return int(found.rsplit(" ", 1)[1])
+
+
+async def test_scrape_lists_every_processing_figure_with_fixed_words(mcp_client):
+    text = (await scrape(mcp_client.http)).text
+    for state in QUEUE_STATES:
+        assert value(text, "kh_enhancement_queue", state=state) == 0
+    assert value(text, "kh_enhancement_oldest_wait_seconds") == 0
+    for stage, outcome in (("recognition", "partial"), ("rendition", "degraded"), ("build", "retired")):
+        assert value(text, "kh_stage_results", stage=stage, outcome=outcome) == 0
+    for outcome in ("clear", "uncertain", "failed"):
+        assert value(text, "kh_assessment_results", outcome=outcome) == 0
+    for action in ("promote", "reject", "rollback", "override", "accept_native"):
+        assert value(text, "kh_promotions", action=action) == 0
+
+
+async def test_processing_figures_follow_the_queue_and_the_decisions(mcp_client, candidate_db, fresh_db):
+    w = promotion.world(candidate_db, fresh_db)
+    enh = promotion.candidate(candidate_db, w, "enh")
+    promotion.promote(fresh_db, w, enh)
+    promotion.rollback(fresh_db, w, w["native"])
+    candidate_db.execute(
+        "INSERT INTO kh.enhancements (document_id, sha256, fingerprint, requested_by, state, not_before)"
+        " VALUES (%s, %s, 'fp-a', 'auto', 'queued', now() - interval '2 hours'),"
+        "        (%s, %s, 'fp-b', 'auto', 'waiting_runtime', now() - interval '1 hour'),"
+        "        (%s, %s, 'fp-c', 'auto', 'failed', now() - interval '9 hours')",
+        (w["doc"], w["original"]) * 3,
+    )
+    text = (await scrape(mcp_client.http)).text
+    assert value(text, "kh_enhancement_queue", state="queued") == 1
+    assert value(text, "kh_enhancement_queue", state="waiting_runtime") == 1
+    assert value(text, "kh_enhancement_queue", state="failed") == 1
+    assert 7200 <= value(text, "kh_enhancement_oldest_wait_seconds") < 7300  # only the waiting ones count
+    assert value(text, "kh_promotions", action="promote") == 1
+    assert value(text, "kh_promotions", action="rollback") == 1
+    assert value(text, "kh_stage_results", stage="recognition", outcome="succeeded") == 2
+    assert value(text, "kh_stage_results", stage="build", outcome="active") == 1
+    assert value(text, "kh_assessment_results", outcome="clear") == 1
+    # a title, a group, a person or an id is never a label
+    assert "@" not in text and not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-", text)
+    for word in (w["doc"], "Scan", "approver", "hr", "mgmt", "fp-a"):
+        assert word not in text
+
+
+def test_processing_labels_come_from_fixed_sets():
+    text = METRICS.render(
+        processing=ProcessingSnapshot(
+            queue={"invented": 5, "queued": 2},
+            stages={("recognition", "made-up"): 3, ("nothing", "queued"): 1, ("build", "ready"): 4},
+            assessments={"doc:123": 9},
+            promotions={"alice@example.org": 7},
+        )
+    )
+    assert "invented" not in text and "made-up" not in text and "nothing" not in text
+    assert "doc:123" not in text and "alice" not in text
+    assert value(text, "kh_enhancement_queue", state="queued") == 2
+    assert value(text, "kh_stage_results", stage="build", outcome="ready") == 4
+
+
+async def test_a_failing_snapshot_leaves_the_other_figures(mcp_client, monkeypatch):
+    async def broken(pool):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(app_module, "processing_snapshot", broken)
+    text = (await scrape(mcp_client.http)).text
+    assert 'kh_index_jobs{state="queued"} 0' in text and "kh_enhancement_queue" not in text
