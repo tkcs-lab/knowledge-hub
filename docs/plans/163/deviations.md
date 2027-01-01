@@ -259,7 +259,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p35-reader-api
 
-- pending
+- worker: Findings are built in web/reads.py (REST document answer only, MCP get_doc unchanged), capped at 200.
+- scope: web/src/shared/mocks/hub/document.ts (the new required field) and CHANGELOG.md.
 
 ## p35b-candidate-api
 
