@@ -6,6 +6,13 @@ as the first resolution of this process; the connection goes to that address whi
 one deadline. A failure before the endpoint was contacted is ``contacted=False`` (the gate answers 503),
 every later one ``contacted=True`` (424).
 Upstream text never leaves this module: every failure is a fixed category.
+
+With a router the gate also checks the router's second hop on every readiness call (p32b): the address and
+authority of ``converter.enhancement.upstream`` reach the gate as ``KHD_UPSTREAM_ENDPOINT`` and
+``KHD_UPSTREAM_CA_FILE``, and ``check_upstream`` must answer ``ok`` (TLS against that authority, a request
+without a key refused, no plain text). Otherwise the gate is not ready with ``upstream_<code>``, so the
+conformance probe and the enhancement lane, which both ask for readiness first, send no page. Both values
+are part of the configuration hash.
 """
 
 from __future__ import annotations
@@ -14,11 +21,13 @@ import base64
 import hashlib
 import http.client
 import json
+import os
 import socket
 import ssl
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from knowledge_hub.docvlm_gate.settings import Settings, address_allowed, literal_address, loopback_ok
@@ -27,6 +36,8 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 READY_SECONDS = 5.0
 FINISH_REASONS = frozenset({"stop", "length"})
 BIFROST_PASSTHROUGH = "x-bf-passthrough-extra-params"
+UPSTREAM_ENDPOINT_ENV = "KHD_UPSTREAM_ENDPOINT"
+UPSTREAM_CA_ENV = "KHD_UPSTREAM_CA_FILE"
 
 Resolver = Callable[[str, int], list[str]]
 
@@ -88,9 +99,24 @@ def tls_context(ca_file: str) -> ssl.SSLContext:
     return context
 
 
-def configuration_hash(settings: Settings, address: str) -> str:
-    """SHA-256 over address, resolved address, SHA-256 of the key, model, router and the gate's settings."""
-    value = {
+def second_hop(settings: Settings, environ: Mapping[str, str] | None = None) -> dict[str, str] | None:
+    """The router's second hop as the gate was given it: ``{endpoint, ca_file, ca_sha256}``; None without a
+    router. With a router and no endpoint, ``endpoint`` is empty (the readiness check then fails)."""
+    if settings.router == "none":
+        return None
+    env = os.environ if environ is None else environ
+    ca_file = env.get(UPSTREAM_CA_ENV, "")
+    try:
+        ca_sha256 = hashlib.sha256(Path(ca_file).read_bytes()).hexdigest() if ca_file else ""
+    except OSError:
+        ca_sha256 = ""
+    return {"endpoint": env.get(UPSTREAM_ENDPOINT_ENV, ""), "ca_file": ca_file, "ca_sha256": ca_sha256}
+
+
+def configuration_hash(settings: Settings, address: str, environ: Mapping[str, str] | None = None) -> str:
+    """SHA-256 over address, resolved address, SHA-256 of the key, model, router and the gate's settings, and
+    with a router the address and the authority's SHA-256 of its second hop."""
+    value: dict[str, Any] = {
         "endpoint": settings.endpoint,
         "resolved_address": address,
         "key_sha256": settings.key_sha256,
@@ -106,6 +132,9 @@ def configuration_hash(settings: Settings, address: str) -> str:
             "concurrency": settings.concurrency,
         },
     }
+    hop = second_hop(settings, environ)
+    if hop is not None:
+        value["upstream"] = {"endpoint": hop["endpoint"], "ca_sha256": hop["ca_sha256"]}
     canonical = json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 
@@ -315,13 +344,30 @@ def complete(settings: Settings, page: dict[str, Any], resolver: Resolver, pin: 
     return answer(settings, raw)
 
 
-def ready(settings: Settings, resolver: Resolver, pin: Pin) -> dict[str, Any]:
-    """Ask the endpoint's model list with a short limit: {ready, reason, configuration_hash}."""
+def check_second_hop(hop: dict[str, str], resolver: Resolver = resolve) -> str:
+    """``ok`` or the code of ``check_upstream`` for the router's second hop; ``not_named`` without one."""
+    from knowledge_hub.docvlm_gate import check_upstream  # it imports this module
+
+    if not hop["endpoint"]:
+        return "not_named"
+    return check_upstream.check(hop["endpoint"], hop["ca_file"], resolver)
+
+
+def ready(
+    settings: Settings, resolver: Resolver, pin: Pin, environ: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """Ask the endpoint's model list with a short limit: {ready, reason, configuration_hash}. With a router,
+    its second hop is checked first; a failed check is ``upstream_<code>`` and asks nothing of the router."""
     try:
         address = destination(settings, resolver, pin)
     except UpstreamError as exc:
         return {"ready": False, "reason": exc.category, "configuration_hash": None}
-    digest = configuration_hash(settings, address)
+    digest = configuration_hash(settings, address, environ)
+    hop = second_hop(settings, environ)
+    if hop is not None:
+        code = check_second_hop(hop, resolver)
+        if code != "ok":
+            return {"ready": False, "reason": f"upstream_{code}"[:64], "configuration_hash": digest}
     try:
         status, raw = exchange(
             settings,

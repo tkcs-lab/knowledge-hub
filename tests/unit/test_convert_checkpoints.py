@@ -111,3 +111,37 @@ def test_checkpoint_3_names_a_run_of_every_format_original():
     for arch in third[0]["platforms"]:  # seconds and peak memory of each format, by platform
         assert numbers["stage_seconds_by_format"][arch].keys() >= FORMATS
         assert numbers["stage_peak_rss_bytes_by_format"][arch].keys() >= FORMATS
+
+
+# checkpoint 4 (p32b, scripts/ci_enhancement_route.sh): each refusal with its code, none with a page request
+REFUSALS = {
+    "changed_endpoint_after_check": "probe_invalid",
+    "http_to_other_machine_same_host_false": "plaintext_route",
+    "http_to_other_machine_same_host_true": "plaintext_route",
+    "wrong_authority": "tls",
+    "missing_key": "key_missing",
+    "model_server_without_key_check": "key_not_required",
+}
+FACTS = {"source_text_layer", "no_form_controls"}
+
+
+@pytest.mark.skipif(not FILE.exists(), reason="no checkpoint recorded yet")
+def test_checkpoint_4_names_both_routes_every_refusal_and_both_candidates():
+    fourth = [r for r in _records() if r["checkpoint"] == 4]
+    if not fourth:
+        pytest.skip("checkpoint 4 is not recorded yet")
+    assert "amd64" in fourth[0]["platforms"]
+    run = fourth[0]["selftest"]["enhancement"]
+    assert run["routes"] == ["direct", "router"]
+    assert run["refusals"] == REFUSALS
+    assert run["cancel"] == {"state": "cancelled", "upstream": "unconfirmed", "converter_child": "terminated"}
+    candidates = {c["content_type"]: c for c in run["candidates"]}
+    assert set(candidates) == {"application/pdf", "image/png"}
+    for candidate in candidates.values():
+        assert candidate["quality_version"] == 2
+        assert candidate["checks"] and "not_run" not in candidate["checks"].values()
+        assert set(candidate["facts"]) == FACTS
+        for name in FACTS:  # a further condition is named exactly when its fact is not confirmed
+            confirmed = candidate["facts"][name].startswith("confirmed:")
+            assert (name in candidate["eligibility"]) != confirmed
+    assert candidates["image/png"]["facts"]["source_text_layer"] == "disproven:raster_source"

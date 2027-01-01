@@ -209,6 +209,10 @@ def _enhancement(
         gate["KHD_CA_FILE"] = "/etc/kh-docvlm/ca.pem"
     if cfg.router != "none":
         gate["KHD_ROUTER_PROVIDER"] = _safe(f"{p}.router_provider", cfg.router_provider)
+    if cfg.upstream is not None:
+        # the gate checks the router's second hop on every readiness call (p32b), as khctl's check does
+        gate["KHD_UPSTREAM_ENDPOINT"] = _safe(f"{p}.upstream.endpoint", cfg.upstream.endpoint)
+        gate["KHD_UPSTREAM_CA_FILE"] = "/etc/kh-docvlm/upstream-ca.pem"
     convert = {
         "KHC_TOKEN_FILE": _secret("kh_convert_enhance_token"),
         "KHC_ARTIFACTS_PATH": "/opt/kh-convert/models",
