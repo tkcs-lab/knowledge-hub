@@ -301,6 +301,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - worker: Added a picture-only heuristic in table_boundary (blank_band_between_rules: two tables read as one); recognized check boxes now carry their box in text.read.
 - scope: CHANGELOG.md is outside touches (the changelog line).
+- worker: Flaky in the worker's full run, passed alone and in the merge run: tests/integration/test_confidential_matrix.py::test_hidden_id_looks_unknown_through_routes. Find the cause in the final review (it guards confidentiality).
 
 ## p28d-source-facts
 
