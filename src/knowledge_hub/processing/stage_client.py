@@ -184,13 +184,23 @@ class StageClient:
     # -- framed routes -----------------------------------------------------------------------------
 
     async def recognize(
-        self, original: bytes, content_type: str, profile: str, *, job_id: str | None = None
+        self,
+        original: bytes,
+        content_type: str,
+        profile: str,
+        *,
+        job_id: str | None = None,
+        profiles: dict[str, Any] | None = None,
     ) -> Recognized:
+        """``profiles`` is the administrator's profile map of ``kh.yaml``; it is sent only for a profile that
+        is defined there, so the converter can resolve it (a built-in preset needs no map)."""
         job_id = _job(job_id)
         lim = self._limits
         if len(original) > lim.original_bytes:
             raise StageRejected("original_too_large")
-        manifest = {"job_id": job_id, "profile": profile, "content_type": content_type}
+        manifest: dict[str, Any] = {"job_id": job_id, "profile": profile, "content_type": content_type}
+        if profiles:
+            manifest["profiles"] = profiles
         body = self._frame(manifest, [Part("original", original)])
         cap = lim.manifest_bytes + lim.native_gz_bytes + 64
         reply = await self._call("POST", "/v2/recognize", content=body, job_id=job_id, cap=cap)
@@ -213,11 +223,21 @@ class StageClient:
         return Recognized(job_id, answer, canonical_bytes, digest)
 
     async def derive(
-        self, native: bytes, profile: str, token_budget: int, *, job_id: str | None = None
+        self,
+        native: bytes,
+        profile: str,
+        token_budget: int,
+        *,
+        job_id: str | None = None,
+        profiles: dict[str, Any] | None = None,
     ) -> Derived:
+        """``profiles`` as for ``recognize``: the derivation options of a profile of ``kh.yaml`` reach the
+        converter through it."""
         job_id = _job(job_id)
         lim = self._limits
-        manifest = {"job_id": job_id, "profile": profile, "token_budget": token_budget}
+        manifest: dict[str, Any] = {"job_id": job_id, "profile": profile, "token_budget": token_budget}
+        if profiles:
+            manifest["profiles"] = profiles
         body = self._frame(manifest, [Part("native", gzip.compress(native))])
         cap = lim.manifest_bytes + lim.markdown_bytes + lim.chunks_gz_bytes + 64
         reply = await self._call("POST", "/v2/derive", content=body, job_id=job_id, cap=cap)

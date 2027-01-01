@@ -127,9 +127,10 @@ def _policy(settings: StageSettings) -> SecurityPolicy:
 
 
 def _inventory(settings: StageSettings) -> Inventory:
-    """The models of this converter. The image does not keep ``convert/models.json`` (p9, open), so the
-    inventory is read from the artifacts folder when it holds one and is empty otherwise: a profile that
-    needs a model then fails to resolve, and a profile that needs none still runs."""
+    """The models of this converter: the manifest that the image keeps in the artifacts folder (the build
+    copies ``convert/models.json`` there; the service verified every file against it at start). A folder
+    without one (a test, a development run) has an empty inventory: a profile that needs a model then fails
+    to resolve, and a profile that needs none still runs."""
     manifest = Path(settings.artifacts_path) / "models.json"
     try:
         return Inventory(load_manifest(manifest)) if manifest.is_file() else Inventory(())

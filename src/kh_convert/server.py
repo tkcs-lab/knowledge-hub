@@ -1,9 +1,11 @@
 """The converter's HTTP service: contract v1 (plan 111, 3.7, 3.8) and stage contract v2 (plan 163, 3.5).
 
 v1: GET /v1/info and POST /v1/convert. v2: the framed stages ``recognize``, ``derive`` and ``evidence``,
-``GET /v2/ready``, ``POST /v2/jobs/{id}/lease`` and ``DELETE /v2/jobs/{id}``. Every conversion and every
-stage runs in a fresh ``spawn`` child process (``child.py``). The parent watches the child's resident memory
-and its time, kills it (with its process group) past either limit, and answers itself then.
+``GET /v2/ready``, ``POST /v2/jobs/{id}/lease``, ``DELETE /v2/jobs/{id}`` and the JSON routes
+``GET /v2/info``, ``GET /v2/catalog`` and ``POST /v2/resolve`` (``control.py``, run in the same watched
+child). Every conversion and every stage runs in a fresh ``spawn`` child process (``child.py``). The parent
+watches the child's resident memory and its time, kills it (with its process group) past either limit, and
+answers itself then.
 
 v2 errors are ``{"code": ...}`` with a fixed code, never a text: 400 for a malformed request or frame (no
 child is started), 401 without the token, 404 ``unknown_job``, 409 for a job id that already runs, 410
@@ -45,6 +47,7 @@ from kh_convert import __version__, frames, stages, worker
 from kh_convert import child as child_process
 from kh_convert.chunks import TOKENIZER
 from kh_convert.describe import failed_enrichment
+from kh_convert.profiles.model import ProfileError
 from kh_convert.settings import DescribeSettings, Settings, load_or_exit
 
 log = logging.getLogger("kh_convert.server")
@@ -56,6 +59,7 @@ LEASE_SECONDS = 90.0
 CANCEL_SECONDS = 30.0
 READY_SECONDS = 5.0
 DEFAULT_STAGE_SECONDS = 7200.0  # the default policy's ceiling of document_timeout
+CONTROL_SECONDS = 300.0  # info, catalog and resolve read no document: they never need a stage's time
 
 OCR_LANG = re.compile(r"^[a-z]{3}(\+[a-z]{3})*$")
 # name: (default, low, high). The hub sends every value; the defaults serve manual calls.
@@ -395,6 +399,37 @@ def parse_params(query: Any, describe_active: bool = False) -> dict[str, Any] | 
     return params
 
 
+async def _json_body(request: Request) -> dict[str, Any] | None:
+    """The JSON object of a request, at most ``stages.JSON_BYTES``; None when it is not one."""
+    length = request.headers.get("content-length")
+    if length is not None and (not length.isdigit() or int(length) > stages.JSON_BYTES):
+        return None
+    body = bytearray()
+    try:
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > stages.JSON_BYTES:
+                return None
+    except ClientDisconnect:
+        return None
+    try:
+        value = json.loads(bytes(body))
+    except (ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def verify_models(cfg: Settings) -> None:
+    """Verify every model file against the manifest in the artifacts folder, at start (3.6, "Models"). A
+    folder without a manifest (a test, a development run) has no inventory to verify; any difference in an
+    image that has one raises ``ProfileError`` and the service does not start."""
+    from kh_convert.profiles.inventory import MANIFEST_NAME, load_inventory
+
+    manifest = cfg.artifacts_path / MANIFEST_NAME
+    if manifest.is_file():
+        load_inventory(manifest, cfg.artifacts_path, cfg.tessdata_path, cfg.security)
+
+
 def create_app(
     cfg: Settings,
     *,
@@ -413,7 +448,10 @@ def create_app(
     slots = {name: asyncio.Semaphore(size) for name, size in stages.SLOTS.items()}
     jobs: dict[str, Job] = {}
     targets = {name: route.target for name, route in stages.ROUTES.items()}
+    targets[stages.CONTROL.name] = stages.CONTROL.target
     targets.update(stage_targets or {})
+    control_slot = asyncio.Semaphore(stages.SLOTS[stages.LIGHT_SLOT])  # waits: a resolve is never busy
+    control_cache: dict[str, bytes] = {}  # info and catalog: the policy and the inventory do not change
     if stage_seconds is None:
         ceiling = DEFAULT_STAGE_SECONDS
         if cfg.security is not None:
@@ -423,6 +461,8 @@ def create_app(
         artifacts_path=str(cfg.artifacts_path),
         security_file=str(cfg.security_file) if cfg.security_file is not None else None,
         gate_token_file=str(cfg.gate_token_file) if cfg.gate_token_file is not None else None,
+        tesseract_cmd=cfg.tesseract_cmd,
+        ocr_lang=cfg.ocr_lang,
     )
 
     def authorized(request: Request) -> bool:
@@ -478,16 +518,21 @@ def create_app(
     # -- v2 ------------------------------------------------------------------------------------------
 
     def run_job(
-        job: Job, route: stages.StageRoute, manifest: dict[str, Any], parts: dict[str, bytes]
+        job: Job,
+        route: stages.StageRoute,
+        manifest: dict[str, Any],
+        parts: dict[str, bytes],
+        seconds: float | None = None,
     ) -> Response:
         """Run one stage child to its end; the answer of the request. Called in a worker thread."""
+        limit = stage_seconds if seconds is None else seconds
 
         def stop(elapsed: float) -> str | None:
             if job.reason is not None:
                 return job.reason
             if job.leased and time.monotonic() - job.lease_at > lease_seconds:
                 return "lease_expired"
-            if elapsed >= stage_seconds:
+            if elapsed >= limit:
                 return "timeout"
             return None
 
@@ -633,6 +678,42 @@ def create_app(
         finished = await asyncio.to_thread(job.done.wait, CANCEL_SECONDS)
         return JSONResponse({"terminated": bool(finished and job.gone)})
 
+    def control(op: str) -> Callable[[Request], Any]:
+        async def handler(request: Request) -> Response:
+            if not authorized(request):
+                return error(401, "unauthorized")
+            manifest: dict[str, Any] = {}
+            if op == "resolve":
+                body = await _json_body(request)
+                if body is None:
+                    return error(400, "bad_request")
+                manifest = body
+            manifest["op"] = op
+            if op in control_cache:
+                return Response(control_cache[op], media_type="application/json")
+            if not stages.available(targets[stages.CONTROL.name]):
+                return error(501, "stage_unavailable")
+            async with control_slot:
+                job = Job(f"control-{op}")
+                response = await asyncio.to_thread(
+                    run_job, job, stages.CONTROL, manifest, {}, min(stage_seconds, CONTROL_SECONDS)
+                )
+            if response.status_code != 200:
+                return response
+            try:
+                _, parts = frames.decode(
+                    bytes(response.body), stages.CONTROL.limits_out(), frozenset(stages.CONTROL.parts_out)
+                )
+            except frames.FrameError:
+                return error(500, "internal")
+            if set(parts) != {"json"}:
+                return error(500, "internal")
+            if op != "resolve":
+                control_cache[op] = parts["json"]
+            return Response(parts["json"], media_type="application/json")
+
+        return handler
+
     async def unwired(request: Request) -> Response:
         if not authorized(request):
             return error(401, "unauthorized")
@@ -646,6 +727,7 @@ def create_app(
         Route("/v2/jobs/{job}", cancel, methods=["DELETE"]),
     ]
     routes += [Route(route.path, framed(route), methods=["POST"]) for route in stages.ROUTES.values()]
+    routes += [Route(path, control(op), methods=[method]) for method, path, op in stages.CONTROL_ROUTES]
     routes += [Route(path, unwired, methods=[method]) for method, path in stages.UNWIRED]
     return Starlette(routes=routes)
 
@@ -668,6 +750,10 @@ def not_dumpable() -> bool:
 def main() -> None:
     not_dumpable()  # before the token is read into memory of a server that spawns conversion children
     cfg = load_or_exit()
+    try:
+        verify_models(cfg)
+    except ProfileError as exc:
+        sys.exit(f"kh-convert: the models do not match their manifest: {exc}")
     import uvicorn
 
     uvicorn.run(

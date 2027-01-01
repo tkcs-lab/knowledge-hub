@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -19,6 +20,10 @@ DEFAULT_ARTIFACTS_PATH = "/opt/kh-convert/models"
 DEFAULT_MAX_BYTES = 52428800
 DEFAULT_MEMORY_BYTES = 6442450944
 DEFAULT_PORT = 8090
+DEFAULT_TESSDATA_PATH = "/opt/kh/tessdata-best"
+DEFAULT_TESSERACT_CMD = "tesseract"
+DEFAULT_OCR_LANG = "eng+hun"
+_OCR_LANG = re.compile(r"^[a-z]{3}(\+[a-z]{3})*$")
 
 
 class SettingsError(ValueError):
@@ -99,6 +104,11 @@ class Settings:
     security: SecurityPolicy | None = None
     security_file: Path | None = None
     gate_token_file: Path | None = None  # the gate's token, required with a gate route
+    # OCR for the stages (plan 163, 3.6): the command and languages of evidence/text.py, and the folder of the
+    # Tesseract language data that the model inventory verifies
+    tesseract_cmd: str = DEFAULT_TESSERACT_CMD
+    ocr_lang: str = DEFAULT_OCR_LANG
+    tessdata_path: Path = Path(DEFAULT_TESSDATA_PATH)
 
     def __repr__(self) -> str:  # never print the token
         return (
@@ -233,7 +243,24 @@ def load(environ: Mapping[str, str] | None = None) -> Settings:
         security=security,
         security_file=security_file,
         gate_token_file=gate_token_file,
+        tesseract_cmd=_tesseract_cmd(env),
+        ocr_lang=_ocr_lang(env),
+        tessdata_path=Path(env.get("KHC_TESSDATA_PATH") or DEFAULT_TESSDATA_PATH),
     )
+
+
+def _tesseract_cmd(env: Mapping[str, str]) -> str:
+    command = env.get("KHC_TESSERACT_CMD") or DEFAULT_TESSERACT_CMD
+    if "\x00" in command or command != command.strip():
+        raise SettingsError("KHC_TESSERACT_CMD must be a command name or a path")
+    return command
+
+
+def _ocr_lang(env: Mapping[str, str]) -> str:
+    lang = env.get("KHC_OCR_LANG") or DEFAULT_OCR_LANG
+    if not _OCR_LANG.match(lang):
+        raise SettingsError("KHC_OCR_LANG must be language codes joined by +, for example eng+hun")
+    return lang
 
 
 def load_or_exit(environ: Mapping[str, str] | None = None) -> Settings:

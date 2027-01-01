@@ -163,10 +163,12 @@ jobs:
           set -euo pipefail
           docker build -f Dockerfile.convert -t kh-convert:ci .
 
-      - name: Self-test (no network)
+      # the v1 self-test, then the stages (recognize, derive, evidence) on documents with a known truth; both
+      # architectures, no network: the image must not need one at run time
+      - name: Self-test and stages (no network)
         run: |
           set -euo pipefail
-          docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest
+          docker run --rm --network none --entrypoint python kh-convert:ci -m kh_convert.selftest --stages
 
       - name: Repair benchmark (no network)
         if: matrix.arch == 'amd64'

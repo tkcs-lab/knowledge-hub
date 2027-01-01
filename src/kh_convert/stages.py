@@ -3,7 +3,7 @@
 Each framed route names the parts it takes, with a cap for each, the parts its answer may hold, its slot
 and the module of its stage. A stage is ``kh_convert.<module>:run(manifest, parts, settings) ->
 (manifest, parts)`` and is imported only inside the watched child; a module that is not installed answers
-501 ``stage_unavailable``, decided without a child. The JSON routes without a module here answer 501 too,
+501 ``stage_unavailable``, decided without a child. The JSON routes of ``UNWIRED`` answer 501 too,
 until the phase that owns them wires them.
 
 Wire shapes, fixed by the hub's ``processing/stage_client.py``: the manifest of every framed request holds
@@ -46,6 +46,9 @@ class StageSettings:
     artifacts_path: str
     security_file: str | None = None
     gate_token_file: str | None = None
+    # the OCR command and languages of evidence/text.py (KHC_TESSERACT_CMD, KHC_OCR_LANG)
+    tesseract_cmd: str = "tesseract"
+    ocr_lang: str = "eng+hun"
 
 
 @dataclass(frozen=True)
@@ -111,13 +114,25 @@ ROUTES: Mapping[str, StageRoute] = {
     ),
 }
 
-# the JSON routes of 3.5 that no phase has wired yet: (method, path), each answers 501 stage_unavailable
-UNWIRED: tuple[tuple[str, str], ...] = (
-    ("GET", "/v2/info"),
-    ("GET", "/v2/catalog"),
-    ("POST", "/v2/resolve"),
-    ("POST", "/v2/probe"),
+# The JSON routes that read the installed Docling, the model inventory and the profiles (3.5): (method, path,
+# operation). They run ``kh_convert.control`` in the same watched child as a stage, so the service process
+# imports no model code; the child answers with one part, ``json``, which the service sends as it is.
+CONTROL = StageRoute(
+    name="control",
+    module="control",
+    parts_in={},
+    required=frozenset(),
+    parts_out={"json": JSON_BYTES},
+    slot=LIGHT_SLOT,
 )
+CONTROL_ROUTES: tuple[tuple[str, str, str], ...] = (
+    ("GET", "/v2/info", "info"),
+    ("GET", "/v2/catalog", "catalog"),
+    ("POST", "/v2/resolve", "resolve"),
+)
+
+# the JSON routes of 3.5 that no phase has wired yet: (method, path), each answers 501 stage_unavailable
+UNWIRED: tuple[tuple[str, str], ...] = (("POST", "/v2/probe"),)
 
 
 def _split(target: str) -> tuple[str, str]:
