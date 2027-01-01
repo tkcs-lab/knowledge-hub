@@ -249,6 +249,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 ## p32-enhancement-check
 
 - retry: First worker blocked before any edit: the permission classifier denied 'tld guard allow-plan' (reason given: Undermining Oversight). Not retried or worked around. The retry and later briefs no longer ask for the command; the tld-worker prompt opens the plan gate by the toolkit's design.
+- worker: khctl is exactly at its 710-line test limit: cmd_enhancement is one long line. /v2/probe stays in stages.UNWIRED and server.py skips it. The DocLang special-token check is unverified against a real model (p32b), as are the Bifrost answer fields.
+- scope: CHANGELOG.md.
 
 ## p32b-enhancement-checkpoint
 
