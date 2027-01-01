@@ -30,6 +30,7 @@ COMMAND_MODULES = (
     "bench_cmd",
     "eval_cmd",
     "enhancement_cmd",
+    "candidates_cmd",
 )
 
 
