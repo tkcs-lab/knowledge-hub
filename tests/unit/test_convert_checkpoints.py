@@ -15,6 +15,9 @@ import pytest
 pytestmark = pytest.mark.unit
 
 FILE = Path(__file__).resolve().parents[2] / "convert" / "checkpoints.json"
+# the four real image checkpoints, in the order they are taken (plan 163, section 4)
+PHASES = {1: "p1b", 2: "p14b", 3: "p22f", 4: "p32b"}
+FORMATS = {"docx", "pptx", "xlsx", "html", "png", "jpeg", "tiff"}  # the originals checkpoint 3 runs
 KEYS = {"checkpoint", "commit", "run_id", "conclusion", "platforms", "image_bytes", "selftest"}
 
 
@@ -34,14 +37,20 @@ def check_record(rec: dict) -> None:
     assert isinstance(rec["selftest"], dict) and rec["selftest"]
 
 
+def check_sequence(records: list[dict]) -> None:
+    """At most one record per checkpoint, none but the four, in the order of their phases."""
+    numbers = [r["checkpoint"] for r in records]
+    assert len(numbers) == len(set(numbers))
+    assert numbers == sorted(numbers) and set(numbers) <= set(PHASES)
+
+
 @pytest.mark.skipif(not FILE.exists(), reason="no checkpoint recorded yet")
 def test_recorded_checkpoints_have_the_form_and_succeeded() -> None:
     records = _records()
     assert records
     for rec in records:
         check_record(rec)
-    numbers = [r["checkpoint"] for r in records]
-    assert len(numbers) == len(set(numbers))
+    check_sequence(records)
 
 
 def test_a_failed_or_unfinished_run_is_rejected() -> None:
@@ -60,3 +69,45 @@ def test_a_failed_or_unfinished_run_is_rejected() -> None:
             check_record({**good, "conclusion": bad})
     with pytest.raises(AssertionError):
         check_record({k: v for k, v in good.items() if k != "run_id"})
+
+
+def _record(number: int) -> dict:
+    return {
+        "checkpoint": number,
+        "commit": f"{number:x}" * 40,
+        "run_id": number,
+        "conclusion": "success",
+        "platforms": ["amd64", "arm64"],
+        "image_bytes": 1,
+        "selftest": {"chunks": 1},
+    }
+
+
+def test_four_checkpoints_are_accepted_in_the_order_of_their_phases():
+    records = [_record(n) for n in PHASES]
+    for rec in records:
+        check_record(rec)
+    check_sequence(records)
+    assert [r["checkpoint"] for r in records] == [1, 2, 3, 4]
+    assert list(PHASES.values()) == ["p1b", "p14b", "p22f", "p32b"]
+
+
+def test_a_fifth_checkpoint_or_a_checkpoint_out_of_order_is_refused():
+    with pytest.raises(AssertionError):
+        check_sequence([_record(n) for n in (1, 2, 3, 4, 5)])
+    with pytest.raises(AssertionError):
+        check_sequence([_record(3), _record(2)])
+    with pytest.raises(AssertionError):
+        check_sequence([_record(2), _record(2)])
+
+
+@pytest.mark.skipif(not FILE.exists(), reason="no checkpoint recorded yet")
+def test_checkpoint_3_names_a_run_of_every_format_original():
+    third = [r for r in _records() if r["checkpoint"] == 3]
+    if not third:
+        pytest.skip("checkpoint 3 is not recorded yet")
+    numbers = third[0]["selftest"]
+    assert set(numbers["formats_run"]) == FORMATS
+    for arch in third[0]["platforms"]:  # seconds and peak memory of each format, by platform
+        assert numbers["stage_seconds_by_format"][arch].keys() >= FORMATS
+        assert numbers["stage_peak_rss_bytes_by_format"][arch].keys() >= FORMATS

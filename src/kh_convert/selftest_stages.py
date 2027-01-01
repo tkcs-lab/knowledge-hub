@@ -14,7 +14,14 @@ downloaded. What is checked:
    never wrong and unmarked.** A fact is marked when a check that watches its kind found doubt (status
    ``uncertain`` or ``fail``) on its page. Known misses of the real models are listed in ``EXPECTED_DOUBT`` by
    document, page and check; they are never counted as passed.
-3. A DOCX, a PPTX, an HTML file and a PDF that name a remote image or an external relation run through the
+3. The format fixtures (plan 163, p22f): Word, PowerPoint, Excel and HTML files built here (simple pipeline)
+   and a PNG, a JPEG and a TIFF drawn here (the real layout models and Tesseract), each through recognize,
+   derive and evidence with the manifest keys ``content_type`` and ``reading``. Every check that
+   ``APPLICABLE_V2`` lists as applicable for the format must have run, except the ones of
+   ``EXPECTED_NOT_RUN``; a wrong fact needs an item as in 2; the source facts have the states that 3.17 gives
+   for each fixture. The limits found (checks that did not run and why, facts that are unknown and why) are
+   printed by format, check and reason.
+4. A DOCX, a PPTX, an HTML file and a PDF that name a remote image or an external relation run through the
    real recognition with ``socket.connect`` and ``socket.getaddrinfo`` replaced by a recorder that raises: the
    record must stay empty.
 
@@ -26,6 +33,8 @@ the corpus files (``scripts/make_layout_pdf.py`` and ``scripts/make_form_pdf.py`
 from __future__ import annotations
 
 import contextlib
+import copy
+import functools
 import io
 import json
 import os
@@ -36,7 +45,7 @@ import sys
 import time
 import zipfile
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -703,6 +712,7 @@ class Run:
     peak_rss_bytes: int = 0  # of this process so far
     stage_peak_rss_bytes: Mapping[str, int] = field(default_factory=dict)  # the peak during each stage
     peak_reset: bool = False  # the kernel reset the peak before each stage; else each is the peak so far
+    facts: list[dict[str, Any]] = field(default_factory=list)  # the source facts of the evidence answer
 
 
 def stage_settings(artifacts: Path) -> Any:
@@ -735,6 +745,15 @@ def reset_peak() -> bool:
     return True
 
 
+def reading_of(recognized: Mapping[str, Any]) -> dict[str, Any]:
+    """How a recognition was made, as the hub writes it into the manifest of the evidence stage: the pipeline
+    and the kind of the OCR engine of its effective configuration (None when it has none)."""
+    effective = recognized.get("effective") or {}
+    options = ((effective.get("recognition") or {}).get("options")) or {}
+    engine = (options.get("ocr_options") or {}).get("kind")
+    return {"pipeline": effective.get("pipeline"), "ocr_engine": engine if isinstance(engine, str) else None}
+
+
 def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None = None) -> Run:
     """recognize, derive and evidence in this process, with the real stage modules."""
     from docling_core.types.doc import DoclingDocument
@@ -762,7 +781,13 @@ def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None =
     given = {"original": doc.data, "markdown": out["markdown"], "chunks": out["chunks"], "native0": native}
     if other is not None:
         given["native1"] = other
-    answer, _ = evidence.run({**job, "token_budget": TOKEN_BUDGET}, given, settings)
+    manifest_of_evidence = {
+        **job,
+        "token_budget": TOKEN_BUDGET,
+        "content_type": doc.content_type,
+        "reading": reading_of(manifest),
+    }
+    answer, _ = evidence.run(manifest_of_evidence, given, settings)
     finished = time.monotonic()
     peaks["evidence"] = peak_rss_bytes()
     document = DoclingDocument.model_validate_json(frames.gunzip(native, 1 << 30))
@@ -782,6 +807,7 @@ def run_stages(doc: Document, profile: str, settings: Any, other: bytes | None =
         max(peaks.values()),
         peaks,
         reset,
+        list(answer.get("facts") or []),
     )
 
 
@@ -807,9 +833,10 @@ def numbers_line(doc: Document, profile: str, run: Run) -> dict[str, Any]:
     outcomes = Counter(p["outcome"] for p in run.manifest.get("pages", []))
     doubt = {check: sum(n.values()) for check, n in sorted(marks(run.measurements).items())}
     statuses = Counter(m["status"] for m in run.measurements)
-    return {
+    line = {
         "stage": "document",
         "document": doc.name,
+        "format": FORMAT_NAMES.get(doc.content_type.split(";")[0], "other"),
         "profile": profile,
         "state": run.manifest.get("state"),
         "pages": len(run.manifest.get("pages", [])),
@@ -824,6 +851,9 @@ def numbers_line(doc: Document, profile: str, run: Run) -> dict[str, Any]:
         "stage_peak_rss_bytes": dict(run.stage_peak_rss_bytes),
         "peak_reset": run.peak_reset,
     }
+    if run.facts:  # the source facts (3.17): states and codes, and the pages that are not confirmed
+        line["facts"] = facts_line(run.facts)
+    return line
 
 
 def stages_problems(docs: list[Document], settings: Any, say: Callable[[dict[str, Any]], None]) -> list[str]:
@@ -1005,6 +1035,1018 @@ def legacy_comparison(result: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+# --- the fixtures of the format checkpoint (plan 163, p22f) ------------------------------------------------
+# Pictures (pic_*) and Word, PowerPoint, Excel and HTML files (mk_*): synthetic, with a known truth. The
+# modules tests/support/raster_docs.py and markup_docs.py import them from here, so the image and the
+# unit tests build the same bytes.
+
+PIC_DPI = 150
+PIC_WIDTH, PIC_HEIGHT = 1275, 1650  # pixels
+PIC_POINT = 72 / PIC_DPI
+PIC_NAMES = ("png", "jpeg", "tiff")
+PIC_BOX = 25  # pixels: a check box of 12 points
+PIC_ROW = 60
+PIC_COLUMNS_A = (100, 500, 800, 1100)
+PIC_COLUMNS_B = (100, 500, 1100)
+PIC_TOP_A, PIC_TOP_B = 200, 600
+PIC_DIGITS = "Ref 2024 4711 0815"
+
+PicBox = tuple[float, float, float, float]
+
+
+def _pic_font(size: int) -> Any:
+    from PIL import ImageFont
+
+    return ImageFont.load_default(size=size)
+
+
+def pic_truth() -> dict[str, Any]:
+    """What the pic_original shows, in pixels: texts with their boxes and the facts the reading must hold."""
+    from PIL import Image, ImageDraw
+
+    draw = ImageDraw.Draw(Image.new("L", (PIC_WIDTH, PIC_HEIGHT), 255))
+    # text, box, font size, origin of the drawing
+    words: list[tuple[str, PicBox, int, tuple[float, int]]] = []
+
+    def put(text: str, x: int, y: int, size: int) -> PicBox:
+        font = _pic_font(size)
+        x0 = float(x)
+        boxes: list[PicBox] = []
+        for word in text.split():
+            boxes.append(draw.textbbox((x0, y), word, font=font))
+            words.append((word, boxes[-1], size, (x0, y)))
+            x0 += draw.textlength(word + " ", font=font)
+        return (boxes[0][0], min(b[1] for b in boxes), boxes[-1][2], max(b[3] for b in boxes))
+
+    heading = {"text": "Quarterly Report", "box": put("Quarterly Report", 100, 90, 44)}
+
+    def table(
+        columns: tuple[int, ...], top: int, head: list[str], rows: list[list[str]], group: int | None
+    ) -> Any:
+        cells: list[list[dict[str, Any]]] = []
+        for r, row in enumerate([head, *rows]):
+            line = []
+            for c, text in enumerate(row):
+                spanned = group == r - 1 and c == 0
+                right = columns[-1] if spanned else columns[c + 1]
+                y0, y1 = top + r * PIC_ROW, top + (r + 1) * PIC_ROW
+                box = (float(columns[c]), float(y0), float(right), float(y1))
+                if text:
+                    put(text, columns[c] + 12, top + r * PIC_ROW + 14, 30)
+                line.append({"text": text, "box": box, "span": len(columns) - 1 if spanned else 1})
+                if spanned:
+                    break
+            cells.append(line)
+        end = top + (len(rows) + 1) * PIC_ROW
+        return {"columns": columns, "top": top, "bottom": end, "cells": cells, "group": group}
+
+    a = table(
+        PIC_COLUMNS_A,
+        PIC_TOP_A,
+        ["Item", "Quantity", "Price"],
+        [["Hardware"], ["Cable", "12", "3.50"], ["Adapter", "7", "9.20"], ["Subtotal", "", "12.70"]],
+        0,
+    )
+    b = table(PIC_COLUMNS_B, PIC_TOP_B, ["Code", "Remark"], [["A17", "Checked on site"]], None)
+    controls = []
+    for i, (label, state) in enumerate((("Accepted", "selected"), ("Declined", "unselected"))):
+        y = 830 + i * 60
+        text = put(label, 145, y - 2, 30)
+        controls.append(
+            {
+                "label": label,
+                "state": state,
+                "square": (100.0, float(y), 100.0 + PIC_BOX, float(y + PIC_BOX)),
+                "text": text,
+            }
+        )
+    digits = {"text": PIC_DIGITS, "box": put(PIC_DIGITS, 100, 1000, 30)}
+    return {"heading": heading, "tables": [a, b], "controls": controls, "digits": digits, "words": words}
+
+
+def _pic_image() -> Any:
+    from PIL import Image, ImageDraw
+
+    t = pic_truth()
+    image = Image.new("L", (PIC_WIDTH, PIC_HEIGHT), 255)
+    draw = ImageDraw.Draw(image)
+    for table in t["tables"]:
+        columns, top = table["columns"], table["top"]
+        for r in range(len(table["cells"]) + 1):
+            draw.line([(columns[0], top + r * PIC_ROW), (columns[-1], top + r * PIC_ROW)], fill=0, width=2)
+        for r, line in enumerate(table["cells"]):
+            for x in columns if len(line) == len(columns) - 1 else (columns[0], columns[-1]):
+                draw.line([(x, top + r * PIC_ROW), (x, top + (r + 1) * PIC_ROW)], fill=0, width=2)
+    for text, _box, size, origin in t["words"]:
+        draw.text(origin, text, font=_pic_font(size), fill=0)
+    for control in t["controls"]:
+        x0, y0, x1, y1 = (int(v) for v in control["square"])
+        draw.rectangle([x0, y0, x1, y1], outline=0, width=2)
+        if control["state"] == "selected":
+            draw.line([(x0 + 5, y0 + 5), (x1 - 5, y1 - 5)], fill=0, width=3)
+            draw.line([(x0 + 5, y1 - 5), (x1 - 5, y0 + 5)], fill=0, width=3)
+    return image
+
+
+def pic_original(name: str) -> bytes:
+    """The pic_original as PNG, JPEG or a TIFF of two frames."""
+    if name not in PIC_NAMES:
+        raise ValueError(name)
+    image = _pic_image()
+    out = io.BytesIO()
+    if name == "png":
+        image.save(out, format="PNG", dpi=(PIC_DPI, PIC_DPI))
+    elif name == "jpeg":
+        image.save(out, format="JPEG", quality=95, dpi=(PIC_DPI, PIC_DPI))
+    else:
+        image.save(
+            out,
+            format="TIFF",
+            save_all=True,
+            append_images=[image.copy()],
+            dpi=(PIC_DPI, PIC_DPI),
+            compression="tiff_lzw",
+        )
+    return out.getvalue()
+
+
+def pic_pages(name: str) -> int:
+    return 2 if name == "tiff" else 1
+
+
+MK_NAMES = (
+    "docx_table",
+    "docx_form",
+    "docx_picture",
+    "pptx_table",
+    "xlsx_table",
+    "xlsx_form",
+    "html_table",
+    "html_form",
+)
+MK_CONTENT_TYPES = {
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "html": "text/html",
+}
+MK_SECRET = "MK_SECRET-TOKEN-4711"  # the value of the hidden input of html_form: it must be in no measurement
+
+MK_PARAGRAPH = "Revenue grew 12 percent to 3450 units in 2024."
+MK_HEAD = ["Region", "Q1", "Q2", "Total"]
+MK_GROUP = ["North region", "", "", ""]
+MK_BODY = [["Alpha", "10", "20", "30"], ["Beta", "15", "25", "40"], ["Subtotal", "25", "45", "70"]]
+MK_MAIN_CELLS = [MK_HEAD, MK_GROUP, *MK_BODY]
+MK_MAIN_MERGES = [(1, 0, 1, 4)]
+MK_SECOND_CELLS = [["Item", "Count"], ["Widgets", "7"], ["", "8"]]
+MK_SECOND_MERGES = [(1, 0, 2, 1)]
+MK_NOTE = "Figures are in thousands."
+
+
+def mk_format_of(name: str) -> str:
+    return name.split("_")[0]
+
+
+def mk_content_type(name: str) -> str:
+    return MK_CONTENT_TYPES[mk_format_of(name)]
+
+
+@dataclass
+class MarkupTruth:
+    """What the builder wrote, in reading order; ``rows`` repeat a spanned text at each position it covers."""
+
+    format: str
+    tables: list[dict[str, Any]] = field(default_factory=list)
+    headings: list[tuple[str, int]] = field(default_factory=list)
+    units: list[tuple[str, str]] = field(default_factory=list)
+    controls: list[tuple[str, str, bool]] = field(default_factory=list)
+    glyphs: int = 0
+    pictures: int = 0
+
+    def heading(self, text: str, level: int, kind: str = "paragraph") -> None:
+        self.headings.append((text, level))
+        self.units.append((text, kind))
+
+    def unit(self, text: str, kind: str = "paragraph") -> None:
+        self.units.append((text, kind))
+
+    def table(
+        self,
+        cells: list[list[str]],
+        merges: list[tuple[int, int, int, int]],
+        header: tuple[int, ...] | None,
+        sheet: str | None = None,
+        unit_kind: str = "cell",
+    ) -> None:
+        rows = [list(row) for row in cells]
+        for r, c, rs, cs in merges:
+            for rr in range(r, r + rs):
+                for cc in range(c, c + cs):
+                    rows[rr][cc] = cells[r][c]
+        self.tables.append({"rows": rows, "header_rows": header, "spans": list(merges), "sheet": sheet})
+        covered = {
+            (rr, cc)
+            for r, c, rs, cs in merges
+            for rr in range(r, r + rs)
+            for cc in range(c, c + cs)
+            if (rr, cc) != (r, c)
+        }
+        for r, row in enumerate(cells):
+            for c, text in enumerate(row):
+                if text and (r, c) not in covered:
+                    self.unit(text, unit_kind)
+
+    def control(self, kind: str, state: str, hidden: bool = False) -> None:
+        self.controls.append((kind, state, hidden))
+
+    def finish(self) -> MarkupTruth:
+        self.glyphs = sum(1 for text, _ in self.units for ch in text if ch in "\u2610\u2611\u2612\u25a1")
+        return self
+
+
+# -- the builders ------------------------------------------------------------------------------------------
+
+
+def _mk_png() -> bytes:
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(out, "PNG")
+    return out.getvalue()
+
+
+def _mk_docx_table(
+    doc: Any, cells: list[list[str]], merges: list[tuple[int, int, int, int]], header: bool
+) -> None:
+    from docx.oxml import OxmlElement
+
+    table = doc.add_table(rows=len(cells), cols=len(cells[0]))
+    for r, row in enumerate(cells):
+        for c, text in enumerate(row):
+            table.cell(r, c).text = text
+    for r, c, rs, cs in merges:
+        table.cell(r, c).merge(table.cell(r + rs - 1, c + cs - 1))
+    if header:
+        table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+
+
+_mk_W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+_mk_W14 = 'xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"'
+
+
+def _mk_docx_xml(xml: str) -> Any:
+    from docx.oxml import parse_xml
+
+    return parse_xml(xml)
+
+
+def _mk_docx_checkbox_control(paragraph: Any, checked: bool, label: str) -> None:
+    glyph = "\u2612" if checked else "\u2610"
+    paragraph._p.append(
+        _mk_docx_xml(
+            f'<w:sdt {_mk_W} {_mk_W14}><w:sdtPr><w14:checkbox><w14:checked w14:val="{int(checked)}"/>'
+            "</w14:checkbox></w:sdtPr><w:sdtContent><w:r><w:t>"
+            f"{glyph}</w:t></w:r></w:sdtContent></w:sdt>"
+        )
+    )
+    paragraph.add_run(f" {label}")
+
+
+def _mk_docx_legacy(paragraph: Any, inner: str, instr: str) -> None:
+    paragraph._p.append(
+        _mk_docx_xml(
+            f'<w:r {_mk_W}><w:fldChar w:fldCharType="begin"><w:ffData>{inner}</w:ffData></w:fldChar></w:r>'
+        )
+    )
+    paragraph._p.append(_mk_docx_xml(f"<w:r {_mk_W}><w:instrText> {instr} </w:instrText></w:r>"))
+    paragraph._p.append(_mk_docx_xml(f'<w:r {_mk_W}><w:fldChar w:fldCharType="end"/></w:r>'))
+
+
+def _mk_docx(name: str) -> tuple[bytes, MarkupTruth]:
+    from docx import Document
+
+    t = MarkupTruth("docx")
+    doc = Document()
+    doc.add_heading("Quarterly summary", level=1)
+    t.heading("Quarterly summary", 1)
+    doc.add_paragraph(MK_PARAGRAPH)
+    t.unit(MK_PARAGRAPH)
+    doc.add_heading("Regional detail", level=2)
+    t.heading("Regional detail", 2)
+    _mk_docx_table(doc, MK_MAIN_CELLS, MK_MAIN_MERGES, True)
+    t.table(MK_MAIN_CELLS, MK_MAIN_MERGES, (0,))
+    if name == "docx_table":
+        doc.add_paragraph(MK_NOTE)
+        t.unit(MK_NOTE)
+        _mk_docx_table(doc, MK_SECOND_CELLS, MK_SECOND_MERGES, True)
+        t.table(MK_SECOND_CELLS, MK_SECOND_MERGES, (0,))
+    elif name == "docx_form":
+        p = doc.add_paragraph()
+        _mk_docx_checkbox_control(p, True, "Approved by the manager")
+        t.unit("\u2612 Approved by the manager")
+        t.control("checkbox", "selected")
+        p = doc.add_paragraph("Reviewed")
+        _mk_docx_legacy(p, '<w:checkBox><w:sizeAuto/><w:default w:val="0"/></w:checkBox>', "FORMCHECKBOX")
+        t.unit("Reviewed")
+        t.control("checkbox", "unselected")
+        p = doc.add_paragraph("Comment")
+        _mk_docx_legacy(p, "<w:textInput/>", "FORMTEXT")
+        t.unit("Comment")
+        t.control("text", "unanswered")
+    else:  # docx_picture
+        doc.add_paragraph("The picture shows the site.")
+        t.unit("The picture shows the site.")
+        doc.add_picture(io.BytesIO(_mk_png()))
+        t.pictures = 1
+    out = io.BytesIO()
+    doc.save(out)
+    return out.getvalue(), t.finish()
+
+
+def _mk_pptx_table(slide: Any, cells: list[list[str]], merges: list[tuple[int, int, int, int]]) -> None:
+    from pptx.util import Inches
+
+    shape = slide.shapes.add_table(len(cells), len(cells[0]), Inches(0.5), Inches(1.6), Inches(8), Inches(2))
+    table = shape.table
+    for r, row in enumerate(cells):
+        for c, text in enumerate(row):
+            table.cell(r, c).text = text
+    for r, c, rs, cs in merges:
+        table.cell(r, c).merge(table.cell(r + rs - 1, c + cs - 1))
+
+
+def _mk_pptx() -> tuple[bytes, MarkupTruth]:
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    t = MarkupTruth("pptx")
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])  # title only
+    slide.shapes.title.text = "Sales overview"
+    t.heading("Sales overview", 1, "slide_text")
+    _mk_pptx_table(slide, MK_MAIN_CELLS, MK_MAIN_MERGES)
+    t.table(MK_MAIN_CELLS, MK_MAIN_MERGES, (0,))
+    box = slide.shapes.add_textbox(Inches(0.5), Inches(5), Inches(8), Inches(1))
+    box.text_frame.text = "Units shipped 4200 in 2024"
+    t.unit("Units shipped 4200 in 2024", "slide_text")
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    slide.shapes.title.text = "Outlook"
+    t.heading("Outlook", 1, "slide_text")
+    box = slide.shapes.add_textbox(Inches(0.5), Inches(2), Inches(8), Inches(1))
+    box.text_frame.text = MK_NOTE
+    t.unit(MK_NOTE, "slide_text")
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue(), t.finish()
+
+
+def _mk_xlsx(form: bool) -> tuple[bytes, MarkupTruth]:
+    from openpyxl import Workbook
+    from openpyxl.worksheet.table import Table
+
+    t = MarkupTruth("xlsx")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sales"
+    for r, row in enumerate(MK_MAIN_CELLS, start=1):
+        for c, text in enumerate(row, start=1):
+            value: Any = int(text) if text.isdigit() else text
+            if text:
+                ws.cell(row=r, column=c, value=value)
+    ws.merge_cells("A2:D2")
+    ws.add_table(Table(displayName="Regional", ref="A1:D5"))
+    t.headings.append(("Sales", 1))
+    t.table(MK_MAIN_CELLS, MK_MAIN_MERGES, (0,), "Sales", "sheet_cell")
+    notes = wb.create_sheet("Notes")
+    for r, row in enumerate(MK_SECOND_CELLS, start=1):
+        for c, text in enumerate(row, start=1):
+            if text:
+                notes.cell(row=r, column=c, value=int(text) if text.isdigit() else text)
+    notes.merge_cells("A2:A3")
+    t.headings.append(("Notes", 1))
+    t.table(MK_SECOND_CELLS, MK_SECOND_MERGES, None, "Notes", "sheet_cell")
+    hidden = wb.create_sheet("Hidden")
+    hidden.cell(row=1, column=1, value="Not read")
+    hidden.sheet_state = "hidden"
+    out = io.BytesIO()
+    wb.save(out)
+    data = out.getvalue()
+    if form:
+        data = _mk_xlsx_controls(data)
+        t.control("checkbox", "selected")
+        t.control("checkbox", "unselected")
+        t.control("other", "unknown")
+    return data, t.finish()
+
+
+_mk_SPREADSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_mk_CTRL = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"
+_mk_CONTROLS_XML = (
+    '<controls xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+    '<mc:AlternateContent><mc:Choice Requires="x14"><control shapeId="1027" r:id="rId91" name="Control 3"/>'
+    '</mc:Choice><mc:Fallback><control shapeId="1027" r:id="rId91" name="Control 3"/></mc:Fallback>'
+    "</mc:AlternateContent></controls>"
+)
+
+
+def _mk_xlsx_controls(data: bytes) -> bytes:
+    """The workbook with two ``xl/ctrlProps`` members and one ``<control>`` element, by rewriting the zip."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            blob = src.read(info)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                blob = blob.replace(b"</worksheet>", _mk_CONTROLS_XML.encode() + b"</worksheet>")
+            dst.writestr(info.filename, blob)
+        dst.writestr(
+            "xl/ctrlProps/ctrlProp1.xml",
+            f'<formControlPr xmlns="{_mk_CTRL}" objectType="CheckBox" checked="Checked"/>',
+        )
+        dst.writestr(
+            "xl/ctrlProps/ctrlProp2.xml", f'<formControlPr xmlns="{_mk_CTRL}" objectType="CheckBox"/>'
+        )
+    return out.getvalue()
+
+
+MK_HTML_TABLE = """<!DOCTYPE html>
+<html><head><title>Summary page</title><style>p { color: red; }</style>
+<script>var zebra = "Hidden script text";</script></head>
+<body>
+<h1>Quarterly summary</h1>
+<p>Revenue grew 12 percent to 3450 units in 2024.</p>
+<h2>Regional detail</h2>
+<table>
+<thead><tr><th>Region</th><th>Q1</th><th>Q2</th><th>Total</th></tr></thead>
+<tbody>
+<tr><td colspan="4">North region</td></tr>
+<tr><td>Alpha</td><td>10</td><td>20</td><td>30</td></tr>
+<tr><td>Beta</td><td>15</td><td>25</td><td>40</td></tr>
+<tr><td>Subtotal</td><td>25</td><td>45</td><td>70</td></tr>
+</tbody>
+</table>
+<div hidden>Text of a hidden element</div>
+<p>Figures are in thousands.</p>
+<table>
+<tr><th>Item</th><th>Count</th></tr>
+<tr><td rowspan="2">Widgets</td><td>7</td></tr>
+<tr><td>8</td></tr>
+</table>
+<template><p>Text of a template</p></template>
+<noscript>Text for no script</noscript>
+</body></html>
+"""
+MK_HTML_FORM = f"""<!DOCTYPE html>
+<html><head><title>Request form</title></head>
+<body>
+<h1>Request form</h1>
+<p>Please answer all questions.</p>
+<form action="/never-followed">
+<p><label>Approved <input type="checkbox" name="a" checked></label></p>
+<p><label>Reviewed <input type="checkbox" name="b"></label></p>
+<p><label>Option <input type="radio" name="o" value="1"></label></p>
+<p>Name <input type="text" name="n" value="Alice Example"></p>
+<p>Comment <textarea name="c"></textarea></p>
+<p>Colour <select name="s"><option>Red</option><option selected>Blue</option></select></p>
+<input type="hidden" name="token" value="{MK_SECRET}">
+<div hidden><input type="text" name="h" value="kept in a hidden element"></div>
+<p><input type="submit" value="Send"></p>
+</form>
+<p><img src="site.png" alt=""></p>
+<svg width="10" height="10"></svg>
+</body></html>
+"""
+
+
+def _mk_html(name: str) -> tuple[bytes, MarkupTruth]:
+    t = MarkupTruth("html")
+    if name == "html_table":
+        t.heading("Quarterly summary", 1, "html_block")
+        t.unit(MK_PARAGRAPH, "html_block")
+        t.heading("Regional detail", 2, "html_block")
+        t.table(MK_MAIN_CELLS, MK_MAIN_MERGES, (0,))
+        t.unit(MK_NOTE, "html_block")
+        second = [["Item", "Count"], ["Widgets", "7"], ["", "8"]]
+        t.table(second, MK_SECOND_MERGES, (0,))
+        return MK_HTML_TABLE.encode(), t.finish()
+    t.heading("Request form", 1, "html_block")
+    t.unit("Please answer all questions.", "html_block")
+    for label in ("Approved", "Reviewed", "Option", "Name", "Comment", "Colour"):
+        t.unit(label, "html_block")
+    for control in (
+        ("checkbox", "selected", False),
+        ("checkbox", "unselected", False),
+        ("radio", "unselected", False),
+        ("text", "selected", False),
+        ("text", "unanswered", False),
+        ("choice", "selected", False),
+        ("other", "unknown", True),
+        ("text", "selected", True),
+        ("other", "unknown", False),
+    ):
+        t.control(*control)
+    t.pictures = 2
+    return MK_HTML_FORM.encode(), t.finish()
+
+
+@functools.cache
+def _mk_build(name: str) -> tuple[bytes, MarkupTruth]:
+    if name not in MK_NAMES:
+        raise KeyError(name)
+    fmt = mk_format_of(name)
+    if fmt == "docx":
+        return _mk_docx(name)
+    if fmt == "pptx":
+        return _mk_pptx()
+    if fmt == "xlsx":
+        return _mk_xlsx(name == "xlsx_form")
+    return _mk_html(name)
+
+
+def mk_original(name: str) -> bytes:
+    return _mk_build(name)[0]
+
+
+def mk_truth(name: str) -> MarkupTruth:
+    return copy.deepcopy(_mk_build(name)[1])
+
+
+# --- what applies to which format (3.18, quality version 2) -----------------------------------------------
+
+CHECKS_BASE = (
+    "table_text_coverage",
+    "table_header",
+    "table_groups",
+    "table_boundary",
+    "table_alignment",
+    "control_state",
+    "label_value",
+    "text_agreement",
+    "heading_scope",
+)
+CHECKS_DERIVED = (
+    "derived_tables",
+    "derived_headings",
+    "derived_unknown_header",
+    "derived_coverage",
+    "derived_doubt",
+)
+KNOWN_CHECKS = (*CHECKS_BASE, "cross_recognition", *CHECKS_DERIVED)
+MARKUP = "markup/*"  # the DOCX, PPTX, XLSX and HTML content types of ``kh.required_checks``
+PICTURE = "image/*"  # PNG, JPEG and TIFF
+
+
+@dataclass(frozen=True)
+class Applicability:
+    """A row of the table of 3.18: the checks that apply, and those that do not with the property of the
+    format that they need and it lacks. Every known check is in exactly one of the two."""
+
+    applicable: frozenset[str]
+    not_applicable: Mapping[str, str]
+
+
+def _row(not_applicable: Mapping[str, str]) -> Applicability:
+    return Applicability(frozenset(KNOWN_CHECKS) - frozenset(not_applicable), dict(not_applicable))
+
+
+# (content type family, pipeline) -> applicability. Fixed per quality version: nothing that happens at run
+# time
+# makes a check not applicable; an applicable check that gives no answer is *not run* with a reason.
+APPLICABLE_V2: Mapping[tuple[str, str], Applicability] = {
+    (PDF, "standard"): _row({"cross_recognition": "no_second_reading"}),
+    (PDF, "vlm"): _row({}),
+    (PICTURE, "standard"): _row({"cross_recognition": "no_second_reading"}),
+    (PICTURE, "vlm"): _row({}),
+    (MARKUP, "simple"): _row(
+        {"table_alignment": "grid_from_source", "cross_recognition": "no_second_reading"}
+    ),
+}
+
+# Applicable checks that the image is known not to run, by (family, pipeline, check) -> the reason. A picture
+# under a standard profile is read by Tesseract, so the Tesseract witness of ``text_agreement`` is not an
+# independent reference for its characters (3.18). Nothing else is listed, and a correction never adds to it.
+EXPECTED_NOT_RUN: Mapping[tuple[str, str, str], str] = {
+    (PICTURE, "standard", "text_agreement"): "ocr_not_independent",
+}
+
+FORMAT_NAMES: Mapping[str, str] = {
+    PDF: "pdf",
+    "image/png": "png",
+    "image/jpeg": "jpeg",
+    "image/tiff": "tiff",
+    **{v: k for k, v in MK_CONTENT_TYPES.items()},
+}
+
+
+def family_of(content_type: str) -> str:
+    base = content_type.split(";")[0].strip().lower()
+    if base == PDF:
+        return PDF
+    return PICTURE if base.startswith("image/") else MARKUP
+
+
+def not_run_reasons(measurements: list[dict[str, Any]]) -> dict[str, str]:
+    """``{check: reason}`` of the measurements that did not run (the wire writes them ``not_applicable``
+    with one item that holds the reason)."""
+    found: dict[str, str] = {}
+    for m in measurements:
+        if m.get("status") == "not_applicable":
+            items = m.get("items") or [{}]
+            found[str(m["check"])] = str(items[0].get("reason"))
+    return found
+
+
+def applicability_problems(
+    document: str, content_type: str, pipeline: str | None, measurements: list[dict[str, Any]]
+) -> list[str]:
+    """Every applicable check of APPLICABLE_V2 ran (its wire status is not ``not_applicable``), except those
+    of EXPECTED_NOT_RUN, which must be not run for exactly their reason. A check that is not in the table of
+    the format is a problem as well."""
+    family = family_of(content_type)
+    row = APPLICABLE_V2.get((family, str(pipeline)))
+    if row is None:
+        return [f"{document}: no applicability row for {family} with the pipeline {pipeline}"]
+    problems: list[str] = []
+    answered = {str(m["check"]) for m in measurements}
+    idle = not_run_reasons(measurements)
+    for check in KNOWN_CHECKS:
+        if check not in row.applicable:
+            continue
+        expected = EXPECTED_NOT_RUN.get((family, str(pipeline), check))
+        if check not in answered:
+            problems.append(f"{document}: applicable check {check} is missing from the answer")
+        elif check in idle and idle[check] != expected:
+            problems.append(f"{document}: applicable check {check} did not run ({idle[check]})")
+        elif check not in idle and expected is not None:
+            problems.append(f"{document}: {check} ran although {expected} is expected")
+    problems += [
+        f"{document}: {check} is not a known check" for check in sorted(answered - set(KNOWN_CHECKS))
+    ]
+    return problems
+
+
+# --- the facts that 3.17 gives for each fixture ---------------------------------------------------------
+
+_BOXES = frozenset({"drawn_box", "recognized_control"})
+# fixture -> fact -> (state, the reasons that are accepted). A picture has no text layer and cannot prove no
+# control is drawn; its fixture draws two boxes, so the controls are disproven by what is found in the image.
+EXPECTED_FACTS: Mapping[str, Mapping[str, tuple[str, frozenset[str | None]]]] = {
+    "docx_table": {
+        "source_text_layer": ("not_applicable", frozenset({"no_pages"})),
+        "no_form_controls": ("confirmed", frozenset({None})),
+    },
+    "docx_form": {
+        "source_text_layer": ("not_applicable", frozenset({"no_pages"})),
+        "no_form_controls": ("disproven", frozenset({"form_field", "box_glyph", "recognized_control"})),
+    },
+    "docx_picture": {
+        "source_text_layer": ("not_applicable", frozenset({"no_pages"})),
+        "no_form_controls": ("unknown", frozenset({"pictures_present"})),
+    },
+    "pptx_table": {
+        "source_text_layer": ("not_applicable", frozenset({"no_pages"})),
+        "no_form_controls": ("confirmed", frozenset({None})),
+    },
+    "xlsx_table": {
+        "source_text_layer": ("not_applicable", frozenset({"no_pages"})),
+        "no_form_controls": ("confirmed", frozenset({None})),
+    },
+    "xlsx_form": {
+        "source_text_layer": ("not_applicable", frozenset({"no_pages"})),
+        "no_form_controls": ("disproven", frozenset({"form_field", "recognized_control"})),
+    },
+    # the page holds a script, which the raw scan cannot inspect (p28d)
+    "html_table": {
+        "source_text_layer": ("not_applicable", frozenset({"no_pages"})),
+        "no_form_controls": ("unknown", frozenset({"drawn_shapes", "unread_content"})),
+    },
+    "html_form": {
+        "source_text_layer": ("not_applicable", frozenset({"no_pages"})),
+        "no_form_controls": ("disproven", frozenset({"form_field", "recognized_control"})),
+    },
+    **{
+        f"picture_{name}": {
+            "source_text_layer": ("disproven", frozenset({"raster_source"})),
+            "no_form_controls": ("disproven", _BOXES),
+        }
+        for name in PIC_NAMES
+    },
+}
+
+
+def facts_problems(document: str, facts: list[dict[str, Any]]) -> list[str]:
+    """The facts of the answer against ``EXPECTED_FACTS``; codes and states only."""
+    expected = EXPECTED_FACTS.get(document)
+    if expected is None:
+        return []
+    by_name = {str(f["fact"]): f for f in facts}
+    problems: list[str] = []
+    for name, (state, reasons) in expected.items():
+        got = by_name.get(name)
+        if got is None:
+            problems.append(f"{document}: the fact {name} is missing")
+        elif got["state"] != state or got["reason"] not in reasons:
+            problems.append(f"{document}: {name} is {got['state']} ({got['reason']}), expected {state}")
+    return problems
+
+
+def facts_line(facts: list[dict[str, Any]]) -> dict[str, Any]:
+    """The facts as numbers and codes: state and reason, and the pages that are not confirmed, by reason."""
+    out: dict[str, Any] = {}
+    for f in facts:
+        pages: dict[str, list[int]] = {}
+        for page in f.get("pages") or []:
+            if page["state"] != "confirmed":
+                pages.setdefault(f"{page['state']}:{page['reason']}", []).append(int(page["page"]))
+        out[str(f["fact"])] = {
+            "state": f["state"],
+            "reason": f["reason"],
+            "pages_not_confirmed": pages,
+            "numbers": list(f.get("numbers") or []),
+        }
+    return out
+
+
+# --- the truth of the fixtures, in the shape of LAYOUT_TRUTH --------------------------------------------
+
+PIC_CONTENT_TYPES = {"png": PNG, "jpeg": "image/jpeg", "tiff": "image/tiff"}
+
+
+def pic_layout_truth(name: str) -> dict[int, dict[str, Any]]:
+    """What a picture shows: the heading, the cells of both tables (the group row spans three columns), the
+    two check boxes with their states. Every frame of a TIFF shows the same page."""
+    t = pic_truth()
+    tables = []
+    for table in t["tables"]:
+        width = len(table["columns"]) - 1
+        grid: list[list[str]] = []
+        spans: list[dict[str, Any]] = []
+        groups: list[dict[str, Any]] = []
+        for r, line in enumerate(table["cells"]):
+            row = [""] * width
+            for c, cell in enumerate(line):
+                row[c] = cell["text"]
+                if cell["span"] > 1:
+                    spans.append({"label": cell["text"], "row": r - 1, "col": c, "rows": 1})
+                    groups.append({"label": cell["text"], "row": r - 1})
+            grid.append(row)
+        tables.append(
+            {"head": grid[:1], "rows": grid[1:], "spans": spans, "groups": groups, "scope": "", "unit": ""}
+        )
+    page = {
+        "headings": [t["heading"]["text"]],
+        "not_headings": [],
+        "tables": tables,
+        "controls": [{"label": c["label"], "state": c["state"]} for c in t["controls"]],
+        "pairs": [],
+    }
+    return {n: copy.deepcopy(page) for n in range(1, pic_pages(name) + 1)}
+
+
+def mk_layout_truth(name: str) -> dict[int, dict[str, Any]]:
+    """What a Word, PowerPoint, Excel or HTML file holds: its headings and the cells of its tables, a spanned
+    cell once at its first position. The file has no pages: everything is page 1."""
+    t = mk_truth(name)
+    tables = []
+    for table in t.tables:
+        rows = [list(r) for r in table["rows"]]
+        for r, c, rs, cs in table["spans"]:
+            for rr in range(r, r + rs):
+                for cc in range(c, c + cs):
+                    if (rr, cc) != (r, c):
+                        rows[rr][cc] = ""
+        count = len(table["header_rows"] or ())
+        spans = [
+            {"label": rows[r][c], "row": r - count, "col": c, "rows": rs}
+            for r, c, rs, cs in table["spans"]
+            if r >= count
+        ]
+        tables.append(
+            {
+                "head": rows[:count],
+                "rows": rows[count:],
+                "spans": spans,
+                "groups": [],
+                "scope": "",
+                "unit": "",
+            }
+        )
+    page = {
+        "headings": [h for h, _ in t.headings],
+        "not_headings": [],
+        "tables": tables,
+        "controls": _control_states(c[1] for c in t.controls if c[0] in ("checkbox", "radio") and not c[2]),
+        "pairs": [],
+    }
+    return {1: page}
+
+
+def _control_states(states: Iterable[str]) -> list[dict[str, str]]:
+    """Check boxes and radio buttons as the truth of a file knows them: a state, not a label. They are named
+    by their state and their number, so that a reading with more or other states than the file has is wrong,
+    and one that lacks a control (a check box that Docling does not read) is absent."""
+    seen: Counter[str] = Counter()
+    found = []
+    for state in states:
+        seen[state] += 1
+        found.append({"label": f"{state}-{seen[state]}", "state": state})
+    return found
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.split())
+
+
+def read_markup(document: Any, truth: Mapping[int, Mapping[str, Any]]) -> dict[int, dict[str, Any]]:
+    """A Docling reading of a file without pages in the shape of ``mk_layout_truth``: all its items are page
+    1, texts have their whitespace collapsed, a table whose source marks no header is compared without the
+    header flags of the reading, and the groups of the reading (a label, not a fact of the file) are left
+    out."""
+    merged = _empty()
+    for page in read_layout(document).values():
+        for key in merged:
+            merged[key] += page[key]
+    merged["headings"] = [_plain(h) for h in merged["headings"]]
+    merged["controls"] = _control_states(c["state"] for c in merged["controls"])
+    wanted = list(truth[1]["tables"])
+    for i, table in enumerate(merged["tables"]):
+        table["groups"] = []
+        table["scope"] = ""  # the heading above a table is a convention of the reader, not a fact of the file
+        table["head"] = [[_plain(c) for c in row] for row in table["head"]]
+        table["rows"] = [[_plain(c) for c in row] for row in table["rows"]]
+        for span in table["spans"]:
+            span["label"] = _plain(span["label"])
+        if i < len(wanted) and not wanted[i]["head"]:
+            count = len(table["head"])
+            table["rows"] = table["head"] + table["rows"]
+            table["head"] = []
+            for span in table["spans"]:
+                span["row"] += count
+    return {1: merged}
+
+
+def _digits_of(text: str) -> list[str]:
+    return re.findall(r"\d+", text)
+
+
+def _reading_text(document: Any, page: int | None) -> str:
+    """The strings of the items of a page (every page when None), with the cells of the tables."""
+    from docling_core.types.doc import TableItem
+
+    strings: list[str] = []
+    for item, _ in document.iterate_items():
+        if page is not None and _page_of(item) != page:
+            continue
+        strings.append(str(getattr(item, "text", "") or ""))
+        if isinstance(item, TableItem):
+            strings += [cell.text for cell in item.data.table_cells]
+    return " ".join(strings)
+
+
+def numbers_report(document: Any, expected: Mapping[int, list[str]], paged: bool) -> Report:
+    """Every run of digits that a page shows must be in the reading of that page (of the file, when it has no
+    pages): a missing one is a wrong ``sentence``, so a reading that changed a number is never silent."""
+    report = Report()
+    for page, tokens in expected.items():
+        held = Counter(_digits_of(_reading_text(document, page if paged else None)))
+        report.facts[page] += len(tokens)
+        for token in tokens:
+            if held[token] > 0:
+                held[token] -= 1
+            else:
+                report.wrong.append(Finding(page, "sentence", f"the digits {token} are not in the reading"))
+    return report
+
+
+def format_report(doc: Document, run: Run) -> Report | None:
+    """A picture or a markup file against its truth; None for another document."""
+    kind, _, name = (doc.truth or "").partition(":")
+    if kind == "picture":
+        truth = pic_layout_truth(name)
+        report = layout_report(read_layout(run.document), truth)
+        tokens = _digits_of(pic_truth()["digits"]["text"])
+        digits = numbers_report(run.document, {n: tokens for n in truth}, True)
+        report.facts.update(digits.facts)
+        report.wrong += digits.wrong
+        return report
+    if kind == "markup":
+        truth = mk_layout_truth(name)
+        report = layout_report(read_markup(run.document, truth), truth)
+        held = mk_truth(name)
+        tokens = [d for unit, _ in held.units for d in _digits_of(unit)]
+        extra = numbers_report(run.document, {1: tokens}, False)
+        report.facts[1] += extra.facts[1]
+        report.wrong += extra.wrong
+        return report
+    return None
+
+
+def collapsed_marks(measurements: list[dict[str, Any]]) -> dict[str, Counter[int]]:
+    """``marks`` for a file without pages (Word, Excel, HTML, and a PowerPoint whose slides are not pages of
+    the source): a finding on any page, or on none, marks the only page that the comparison has."""
+    found: dict[str, Counter[int]] = {}
+    for m in measurements:
+        if m.get("status") in ("uncertain", "fail"):
+            found.setdefault(str(m["check"]), Counter())[1] += len(m.get("items") or [])
+    return found
+
+
+def format_documents() -> list[Document]:
+    """The Word, PowerPoint, Excel and HTML fixtures and the three pictures, recognized with
+    ``native-standard`` (the simple pipeline for markup, the layout models and Tesseract for pictures)."""
+    found = [
+        Document(name, mk_content_type(name), mk_original(name), f"markup:{name}", PROFILES[:1])
+        for name in MK_NAMES
+    ]
+    found += [
+        Document(
+            f"picture_{name}", PIC_CONTENT_TYPES[name], pic_original(name), f"picture:{name}", PROFILES[:1]
+        )
+        for name in PIC_NAMES
+    ]
+    return found
+
+
+def doubt_reasons(measurements: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """``{check: {reason: items}}`` of the measurements that found doubt: what each limit of a format is, by
+    check and reason code. Codes and counts only."""
+    found: dict[str, dict[str, int]] = {}
+    for m in measurements:
+        if m.get("status") not in ("uncertain", "fail"):
+            continue
+        counts = found.setdefault(str(m["check"]), {})
+        for item in m.get("items") or []:
+            counts[str(item["reason"])] = counts.get(str(item["reason"]), 0) + 1
+    return {check: dict(sorted(counts.items())) for check, counts in sorted(found.items())}
+
+
+def format_line(doc: Document, run: Run, problems: list[str]) -> dict[str, Any]:
+    """Numbers and codes of one format run: what ran, what did not and why, the facts, the time and memory."""
+    reading = reading_of(run.manifest)
+    idle = not_run_reasons(run.measurements)
+    family = family_of(doc.content_type)
+    row = APPLICABLE_V2.get((family, str(reading.get("pipeline"))))
+    return {
+        "stage": "format",
+        "document": doc.name,
+        "format": FORMAT_NAMES.get(doc.content_type, "other"),
+        "profile": PROFILES[0],
+        "pipeline": reading.get("pipeline"),
+        "ocr_engine": reading.get("ocr_engine"),
+        "ran": sorted(str(m["check"]) for m in run.measurements if str(m["check"]) not in idle),
+        "not_run": dict(sorted(idle.items())),
+        "not_applicable": sorted(row.not_applicable) if row else None,
+        "doubt_reasons": doubt_reasons(run.measurements),
+        "facts": facts_line(run.facts),
+        "problems": len(problems),
+    }
+
+
+def formats_problems(docs: list[Document], settings: Any, say: Callable[[dict[str, Any]], None]) -> list[str]:
+    """Run each format fixture through the three stages and check it: every applicable check ran (or is in
+    EXPECTED_NOT_RUN), a wrong fact has an item of a check that watches its kind, and the facts have the
+    states
+    of ``EXPECTED_FACTS``. Prints numbers and codes."""
+    problems: list[str] = []
+    for doc in docs:
+        try:
+            run = run_stages(doc, PROFILES[0], settings)
+        except Exception as exc:  # noqa: BLE001 - a failing stage is the finding; its text may hold content
+            code = getattr(exc, "code", type(exc).__name__)
+            problems.append(f"{doc.name}: the stages failed with {code}")
+            say({"stage": "format", "document": doc.name, "failed": str(code)})
+            continue
+        reading = reading_of(run.manifest)
+        mine = applicability_problems(doc.name, doc.content_type, reading.get("pipeline"), run.measurements)
+        mine += facts_problems(doc.name, run.facts)
+        report = format_report(doc, run)
+        if report is not None:
+            found = (
+                marks(run.measurements)
+                if family_of(doc.content_type) == PICTURE
+                else collapsed_marks(run.measurements)
+            )
+            verdict = judge(doc.name, report, found)
+            for page in verdict.pages:
+                say(page.line(doc.name, PROFILES[0]))
+            mine += verdict.problems
+            if os.environ.get("KH_SELFTEST_DETAIL"):  # the fixtures are synthetic: their words may be printed
+                for f in report.wrong:
+                    say(
+                        {
+                            "stage": "fault",
+                            "document": doc.name,
+                            "page": f.page,
+                            "kind": f.kind,
+                            "detail": f.detail,
+                        }
+                    )
+        say(numbers_line(doc, PROFILES[0], run))
+        say(format_line(doc, run, mine))
+        problems += mine
+    return problems
+
+
 # --- the self-test ---------------------------------------------------------------------------------------
 
 
@@ -1038,6 +2080,7 @@ def run(
         say(legacy_comparison(legacy))
     if not problems:  # without the models every run would fail for the same reason
         problems += stages_problems(documents(folder), settings, say)
+        problems += formats_problems(format_documents(), settings, say)
         problems += no_network_problems(remote_documents(), settings, say)
     for problem in problems:
         print(f"selftest-stages: FAILED: {problem}", file=sys.stderr)

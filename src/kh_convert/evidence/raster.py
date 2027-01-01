@@ -39,6 +39,11 @@ def _open(data: bytes) -> Any:
     Image.MAX_IMAGE_PIXELS = MAX_PIXELS
     try:
         image = Image.open(io.BytesIO(data))
+        # Pillow refuses only beyond twice the limit (and warns between one and two); the size is in the
+        # header, so the check comes before any pixel is decoded
+        if image.size[0] * image.size[1] > MAX_PIXELS:
+            image.close()
+            raise SourceError("source_too_large")
         image.load()  # the first frame must decode; a later one that does not fails when its page is read
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError) as exc:
         raise SourceError("source_unreadable") from exc

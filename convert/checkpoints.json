@@ -69,5 +69,358 @@
       },
       "peak_rss_bytes_max": 4608237568
     }
+  },
+  {
+    "checkpoint": 3,
+    "commit": "8507b916cc55bdb42ae0e4e57d922a6f25f5d92a",
+    "run_id": 53127586831,
+    "conclusion": "success",
+    "platforms": [
+      "amd64",
+      "arm64"
+    ],
+    "image_bytes": 2865687454,
+    "selftest": {
+      "image_bytes_arm64": 2690766532,
+      "network": "none",
+      "stages": "kh_convert.selftest --stages: selftest-stages: ok",
+      "runs": 29,
+      "formats_run": [
+        "docx",
+        "html",
+        "jpeg",
+        "png",
+        "pptx",
+        "tiff",
+        "xlsx"
+      ],
+      "stage_seconds_amd64": {
+        "derive": 57.3,
+        "evidence": 190.9,
+        "recognize": 298.2
+      },
+      "stage_seconds_arm64": {
+        "derive": 56.2,
+        "evidence": 186.0,
+        "recognize": 404.4
+      },
+      "stage_peak_rss_bytes_amd64": {
+        "derive": 3501322240,
+        "evidence": 3410358272,
+        "recognize": 4919398400
+      },
+      "stage_peak_rss_bytes_arm64": {
+        "derive": 3054653440,
+        "evidence": 2930741248,
+        "recognize": 4078997504
+      },
+      "peak_rss_bytes_max": 4919398400,
+      "stage_seconds_by_format": {
+        "amd64": {
+          "docx": {
+            "derive": 9.7,
+            "evidence": 0.0,
+            "recognize": 0.0
+          },
+          "html": {
+            "derive": 4.0,
+            "evidence": 0.0,
+            "recognize": 0.0
+          },
+          "jpeg": {
+            "derive": 2.0,
+            "evidence": 0.4,
+            "recognize": 4.2
+          },
+          "pdf": {
+            "derive": 24.1,
+            "evidence": 189.0,
+            "recognize": 278.8
+          },
+          "png": {
+            "derive": 5.9,
+            "evidence": 0.8,
+            "recognize": 7.7
+          },
+          "pptx": {
+            "derive": 5.8,
+            "evidence": 0.0,
+            "recognize": 0.0
+          },
+          "tiff": {
+            "derive": 1.9,
+            "evidence": 0.7,
+            "recognize": 7.5
+          },
+          "xlsx": {
+            "derive": 3.9,
+            "evidence": 0.0,
+            "recognize": 0.0
+          }
+        },
+        "arm64": {
+          "docx": {
+            "derive": 9.5,
+            "evidence": 0.0,
+            "recognize": 0.0
+          },
+          "html": {
+            "derive": 3.8,
+            "evidence": 0.0,
+            "recognize": 0.0
+          },
+          "jpeg": {
+            "derive": 2.0,
+            "evidence": 0.3,
+            "recognize": 5.0
+          },
+          "pdf": {
+            "derive": 23.8,
+            "evidence": 184.4,
+            "recognize": 380.7
+          },
+          "png": {
+            "derive": 5.7,
+            "evidence": 0.7,
+            "recognize": 9.5
+          },
+          "pptx": {
+            "derive": 5.7,
+            "evidence": 0.0,
+            "recognize": 0.0
+          },
+          "tiff": {
+            "derive": 1.9,
+            "evidence": 0.6,
+            "recognize": 9.2
+          },
+          "xlsx": {
+            "derive": 3.8,
+            "evidence": 0.0,
+            "recognize": 0.0
+          }
+        }
+      },
+      "stage_peak_rss_bytes_by_format": {
+        "amd64": {
+          "docx": {
+            "derive": 3434520576,
+            "evidence": 3310579712,
+            "recognize": 3307384832
+          },
+          "html": {
+            "derive": 3445911552,
+            "evidence": 3319545856,
+            "recognize": 3318243328
+          },
+          "jpeg": {
+            "derive": 3501322240,
+            "evidence": 3376451584,
+            "recognize": 3565539328
+          },
+          "pdf": {
+            "derive": 3384954880,
+            "evidence": 3236429824,
+            "recognize": 4919398400
+          },
+          "png": {
+            "derive": 3456966656,
+            "evidence": 3331129344,
+            "recognize": 3583299584
+          },
+          "pptx": {
+            "derive": 3437715456,
+            "evidence": 3311644672,
+            "recognize": 3310579712
+          },
+          "tiff": {
+            "derive": 3482255360,
+            "evidence": 3410358272,
+            "recognize": 3709526016
+          },
+          "xlsx": {
+            "derive": 3441074176,
+            "evidence": 3316146176,
+            "recognize": 3314036736
+          }
+        },
+        "arm64": {
+          "docx": {
+            "derive": 2983583744,
+            "evidence": 2858209280,
+            "recognize": 2856239104
+          },
+          "html": {
+            "derive": 2789748736,
+            "evidence": 2664759296,
+            "recognize": 2662662144
+          },
+          "jpeg": {
+            "derive": 3041124352,
+            "evidence": 2915069952,
+            "recognize": 3231191040
+          },
+          "pdf": {
+            "derive": 2980438016,
+            "evidence": 2855673856,
+            "recognize": 4078997504
+          },
+          "png": {
+            "derive": 3037331456,
+            "evidence": 2914668544,
+            "recognize": 3218509824
+          },
+          "pptx": {
+            "derive": 2986799104,
+            "evidence": 2861469696,
+            "recognize": 2859368448
+          },
+          "tiff": {
+            "derive": 3054653440,
+            "evidence": 2930741248,
+            "recognize": 3246178304
+          },
+          "xlsx": {
+            "derive": 2786209792,
+            "evidence": 2660564992,
+            "recognize": 2658463744
+          }
+        }
+      },
+      "not_run_by_format": {
+        "docx": {
+          "cross_recognition": "no_second_reading",
+          "table_alignment": "grid_from_source"
+        },
+        "html": {
+          "cross_recognition": "no_second_reading",
+          "table_alignment": "grid_from_source"
+        },
+        "jpeg": {
+          "cross_recognition": "no_second_reading",
+          "text_agreement": "ocr_not_independent"
+        },
+        "png": {
+          "cross_recognition": "no_second_reading",
+          "text_agreement": "ocr_not_independent"
+        },
+        "pptx": {
+          "cross_recognition": "no_second_reading",
+          "table_alignment": "grid_from_source"
+        },
+        "tiff": {
+          "cross_recognition": "no_second_reading",
+          "text_agreement": "ocr_not_independent"
+        },
+        "xlsx": {
+          "cross_recognition": "no_second_reading",
+          "table_alignment": "grid_from_source"
+        }
+      },
+      "doubt_by_format": {
+        "docx": {
+          "control_state": {
+            "control_not_recognized": 1
+          },
+          "table_header": {
+            "unit_line_outside_table": 1
+          }
+        },
+        "html": {
+          "control_state": {
+            "control_unreadable": 1,
+            "hidden_controls": 1
+          },
+          "table_header": {
+            "unit_line_outside_table": 1
+          }
+        },
+        "jpeg": {
+          "control_state": {
+            "control_not_recognized": 2
+          },
+          "table_boundary": {
+            "column_pattern_change": 2
+          },
+          "table_header": {
+            "no_header": 1
+          }
+        },
+        "png": {
+          "control_state": {
+            "control_not_recognized": 2
+          },
+          "table_boundary": {
+            "column_pattern_change": 2
+          },
+          "table_header": {
+            "no_header": 1
+          }
+        },
+        "tiff": {
+          "control_state": {
+            "control_not_recognized": 4
+          },
+          "table_boundary": {
+            "column_pattern_change": 4
+          },
+          "table_header": {
+            "no_header": 2
+          }
+        },
+        "xlsx": {
+          "control_state": {
+            "control_not_recognized": 2,
+            "control_unreadable": 1
+          }
+        }
+      },
+      "facts_by_fixture": {
+        "docx_form": {
+          "no_form_controls": "disproven:form_field",
+          "source_text_layer": "not_applicable:no_pages"
+        },
+        "docx_picture": {
+          "no_form_controls": "unknown:pictures_present",
+          "source_text_layer": "not_applicable:no_pages"
+        },
+        "docx_table": {
+          "no_form_controls": "confirmed:None",
+          "source_text_layer": "not_applicable:no_pages"
+        },
+        "html_form": {
+          "no_form_controls": "disproven:form_field",
+          "source_text_layer": "not_applicable:no_pages"
+        },
+        "html_table": {
+          "no_form_controls": "unknown:unread_content",
+          "source_text_layer": "not_applicable:no_pages"
+        },
+        "picture_jpeg": {
+          "no_form_controls": "disproven:drawn_box",
+          "source_text_layer": "disproven:raster_source"
+        },
+        "picture_png": {
+          "no_form_controls": "disproven:drawn_box",
+          "source_text_layer": "disproven:raster_source"
+        },
+        "picture_tiff": {
+          "no_form_controls": "disproven:drawn_box",
+          "source_text_layer": "disproven:raster_source"
+        },
+        "pptx_table": {
+          "no_form_controls": "confirmed:None",
+          "source_text_layer": "not_applicable:no_pages"
+        },
+        "xlsx_form": {
+          "no_form_controls": "disproven:form_field",
+          "source_text_layer": "not_applicable:no_pages"
+        },
+        "xlsx_table": {
+          "no_form_controls": "confirmed:None",
+          "source_text_layer": "not_applicable:no_pages"
+        }
+      }
+    }
   }
 ]
