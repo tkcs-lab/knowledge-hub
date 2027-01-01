@@ -153,7 +153,8 @@ async def test_a_file_that_changed_after_the_preview_saves_nothing(panel_env, fr
 async def test_a_worker_that_sees_another_file_refuses(panel_env, fresh_db, indexer_pool, capsys, tmp_path):
     other = tmp_path / "other.yaml"
     other.write_text(panel_env.read_text() + "# the hub's copy differs\n")
-    assert hashlib.sha256(other.read_bytes()).hexdigest() != hashlib.sha256(panel_env.read_bytes()).hexdigest()
+    digest = hashlib.sha256
+    assert digest(other.read_bytes()).hexdigest() != digest(panel_env.read_bytes()).hexdigest()
     stages = Stages()
     before = panel_env.read_text()
     task = asyncio.create_task(run_worker(worker(indexer_pool, stages, other)))
