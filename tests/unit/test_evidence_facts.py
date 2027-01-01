@@ -1,0 +1,493 @@
+"""The source facts of the further conditions (plan 163, 3.17): ``kh_convert.evidence.facts``.
+
+``source_text_layer`` and ``no_form_controls`` are read from the original; the reading never proves either
+(a scanned page with recognized text is ``disproven``, never ``confirmed``; no recognized control proves
+nothing). The OCR call (``text.read_area``) is replaced by a fake that reads what the page draws, as in
+``test_evidence_content.py``: the text layer of the words in the area, with one page whose layer swaps two
+digits read as drawn. The originals are the form corpus, the layout corpus without its two pages of check
+boxes, the pictures of ``raster_docs`` and the files of ``markup_docs``.
+"""
+
+from __future__ import annotations
+
+import gzip
+import io
+import json
+import stat
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from docling_core.types.doc import (
+    BoundingBox,
+    CoordOrigin,
+    DocItemLabel,
+    DoclingDocument,
+    ProvenanceItem,
+)
+
+from kh_convert import evidence
+from kh_convert.evidence import facts, markup, text
+from kh_convert.evidence.raster import RasterSource
+from kh_convert.evidence.source import Box, Source
+from tests.support import form_truth, layout_truth, native_docs, raster_docs
+from tests.support import markup_docs as docs
+
+pytestmark = pytest.mark.unit
+
+SWAP = str.maketrans("47", "74")
+CHECK_BOX_PAGES = (11, 12)
+KEPT = [n for n in sorted(layout_truth.TRUTH) if n not in CHECK_BOX_PAGES]
+SWAPPED_PAGE = KEPT.index(20) + 1  # page 20 of the corpus, in the PDF without the check box pages
+
+
+def drawn(source: Source, number: int, box: Box) -> str:
+    page = source.page(number)
+    assert page is not None
+    inside = [
+        w
+        for w in page.words
+        if box[0] - 2 <= w.centre[0] <= box[2] + 2 and box[1] - 2 <= w.centre[1] <= box[3] + 2
+    ]
+    line = " ".join(w.text for w in sorted(inside, key=lambda w: w.box[0]))
+    return line.translate(SWAP) if number == SWAPPED_PAGE and source.cache.get("swap") else line
+
+
+@pytest.fixture(autouse=True)
+def fake_ocr(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(text, "read_area", drawn)
+
+
+def layout_without_boxes() -> bytes:
+    import pypdfium2 as pdfium
+
+    original = pdfium.PdfDocument(layout_truth.PDF.read_bytes())
+    new = pdfium.PdfDocument.new()
+    new.import_pages(original, pages=[n - 1 for n in KEPT])
+    out = io.BytesIO()
+    new.save(out)
+    original.close()
+    new.close()
+    return out.getvalue()
+
+
+def layout_reading() -> DoclingDocument:
+    truth = layout_truth.truth_document()
+    return native_docs.build(
+        list(range(1, len(KEPT) + 1)), truth={new: truth[old] for new, old in enumerate(KEPT, start=1)}
+    )
+
+
+@pytest.fixture(scope="module")
+def layout_pdf() -> bytes:
+    return layout_without_boxes()
+
+
+@pytest.fixture
+def layout(layout_pdf: bytes) -> Iterator[Source]:
+    source = Source(layout_pdf)
+    source.cache["swap"] = False
+    yield source
+    source.close()
+
+
+def by_name(found: list[facts.Fact]) -> dict[str, facts.Fact]:
+    assert [f.fact for f in found] == ["source_text_layer", "no_form_controls"]
+    assert {f.version for f in found} == {1}
+    return {f.fact: f for f in found}
+
+
+def states(fact: facts.Fact) -> dict[int, tuple[str, str | None]]:
+    return {p.page: (p.state, p.reason) for p in fact.pages}
+
+
+def with_box(document: DoclingDocument, page: int = 1) -> DoclingDocument:
+    prov = ProvenanceItem(
+        page_no=page,
+        bbox=BoundingBox(l=72, t=100, r=84, b=112, coord_origin=CoordOrigin.TOPLEFT),
+        charspan=(0, 1),
+    )
+    document.add_text(label=DocItemLabel.CHECKBOX_SELECTED, text="Agreed", prov=prov)
+    return document
+
+
+# --- a PDF ---
+
+
+def test_the_form_corpus_has_form_fields() -> None:
+    source = Source(form_truth.FORM_PDF.read_bytes())
+    try:
+        inventory = facts.controls.form_inventory(source)
+        assert inventory.readable and inventory.fields > 0 and inventory.widgets >= inventory.fields
+        assert inventory.hidden == 1  # the hidden note field of the form corpus
+        found = by_name(facts.facts(source, native_docs.corpus("form")))
+    finally:
+        source.close()
+    form = found["no_form_controls"]
+    assert (form.state, form.reason) == ("disproven", "form_field")
+    assert form.numbers[0] == inventory.fields and form.numbers[1] == inventory.widgets
+    assert {p.reason for p in form.pages if p.state == "disproven"} == {"form_field"}
+
+
+def test_pages_with_a_text_layer_the_ocr_agrees_with_and_no_box_are_confirmed(layout: Source) -> None:
+    found = by_name(facts.facts(layout, layout_reading()))
+    for fact in found.values():
+        assert (fact.state, fact.reason) == ("confirmed", None), states(fact)
+        assert [p.state for p in fact.pages] == ["confirmed"] * len(KEPT)
+    assert found["source_text_layer"].numbers == (float(len(KEPT)), float(len(KEPT)))
+    assert found["no_form_controls"].numbers[:5] == (0.0, 0.0, 0.0, 0.0, 0.0)
+    assert facts.controls.drawn_boxes(layout, 1) == 0
+
+
+def test_a_reading_with_a_check_box_disproves_no_form_controls_and_nothing_else(layout: Source) -> None:
+    found = by_name(facts.facts(layout, with_box(layout_reading(), 3)))
+    form = found["no_form_controls"]
+    assert (form.state, form.reason) == ("disproven", "recognized_control")
+    assert states(form)[3] == ("disproven", "recognized_control")
+    assert found["source_text_layer"].state == "confirmed"
+
+
+def test_a_drawn_box_and_a_box_glyph_of_the_original_disprove() -> None:
+    source = Source(layout_truth.PDF.read_bytes())  # pages 11 and 12 draw check boxes
+    try:
+        source.cache["swap"] = False
+        assert facts.controls.drawn_boxes(source, 11) == 4 and facts.controls.drawn_boxes(source, 1) == 0
+        form = by_name(facts.facts(source, native_docs.corpus()))["no_form_controls"]
+    finally:
+        source.close()
+    assert (form.state, form.reason) == ("disproven", "drawn_box")
+    assert states(form)[11] == ("disproven", "drawn_box") and states(form)[12][0] == "disproven"
+
+    page = SimpleNamespace(
+        words=[
+            SimpleNamespace(text="\u2610 Option", font=""),
+            SimpleNamespace(text="plain", font=""),
+        ]
+    )
+    assert facts._glyphs(page) == (1, False)  # noqa: SLF001
+    wingdings = SimpleNamespace(words=[SimpleNamespace(text="\uf0fc q", font="/ABCDEF+Wingdings")])
+    assert facts._glyphs(wingdings) == (2, False)  # noqa: SLF001 - U+F0FC a check mark, q a shadowed box
+    unknown = SimpleNamespace(words=[SimpleNamespace(text="\ue123", font="/ABCDEF+Arial")])
+    assert facts._glyphs(unknown) == (0, True)  # noqa: SLF001 - a glyph that cannot be known may be a box
+
+
+def test_digits_swapped_on_one_page_make_the_text_layer_doubted(layout: Source) -> None:
+    layout.cache["swap"] = True
+    found = by_name(facts.facts(layout, layout_reading()))
+    layer = found["source_text_layer"]
+    assert (layer.state, layer.reason) == ("unknown", "text_layer_doubted")
+    assert states(layer)[SWAPPED_PAGE] == ("unknown", "text_layer_doubted")
+    assert sum(p.state == "confirmed" for p in layer.pages) == len(KEPT) - 1
+    assert found["no_form_controls"].state == "confirmed"  # a doubted layer has no box
+
+
+def scanned_page() -> bytes:
+    import pypdfium2 as pdfium
+
+    page = pdfium.PdfDocument(layout_truth.PDF.read_bytes())[0]
+    image = page.render(scale=1.0).to_pil().convert("RGB")
+    out = io.BytesIO()
+    image.save(out, format="PDF")
+    return out.getvalue()
+
+
+def test_a_scanned_page_with_recognized_text_is_disproven_never_confirmed() -> None:
+    source = Source(scanned_page())
+    try:
+        found = by_name(facts.facts(source, native_docs.right(1)))
+    finally:
+        source.close()
+    layer, form = found["source_text_layer"], found["no_form_controls"]
+    assert (layer.state, layer.reason) == ("disproven", "no_text_layer")
+    assert states(layer) == {1: ("disproven", "no_text_layer")}
+    # the reading has no control and the page no vector that shows one: that proves nothing
+    assert (form.state, form.reason) == ("unknown", "page_without_text_layer")
+
+
+def test_a_missing_ocr_engine_is_unknown_never_confirmed(
+    layout: Source, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(*_: Any) -> str:
+        raise text.OcrUnavailable
+
+    monkeypatch.setattr(text, "read_area", missing)
+    layer = by_name(facts.facts(layout, layout_reading()))["source_text_layer"]
+    assert (layer.state, layer.reason) == ("unknown", "ocr_unavailable")
+    assert {p.reason for p in layer.pages} == {"ocr_unavailable"}
+
+
+def test_a_page_beyond_the_bound_is_not_compared(layout: Source, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(text, "MAX_AREAS", 1)  # text_agreement reads one line of the document
+    monkeypatch.setattr(facts, "MAX_FACT_AREAS", 1)  # and the fact one more, for the first page left
+    layer = by_name(facts.facts(layout, layout_reading()))["source_text_layer"]
+    assert (layer.state, layer.reason) == ("unknown", "page_not_compared")
+    confirmed = [p.page for p in layer.pages if p.state == "confirmed"]
+    assert len(confirmed) == 2 and layer.numbers[0] == 2.0
+    assert {p.reason for p in layer.pages if p.state == "unknown"} == {"page_not_compared"}
+
+
+def test_a_page_the_reading_does_not_have_is_unknown(layout: Source) -> None:
+    truth = layout_truth.truth_document()
+    shorter = native_docs.build(
+        list(range(1, len(KEPT))), truth={new: truth[old] for new, old in enumerate(KEPT, start=1)}
+    )
+    layer = by_name(facts.facts(layout, shorter))["source_text_layer"]
+    assert (layer.state, layer.reason) == ("unknown", "page_not_in_reading")
+    assert states(layer)[len(KEPT)] == ("unknown", "page_not_in_reading")
+
+
+def test_a_document_of_more_pages_than_the_bound_is_unknown_unless_a_page_is_disproven(
+    layout: Source, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(facts, "MAX_PAGES", 3)
+    found = by_name(facts.facts(layout, layout_reading()))
+    for fact in found.values():
+        assert (fact.state, fact.reason) == ("unknown", "pages_truncated")
+        assert [p.page for p in fact.pages] == [1, 2, 3]
+    disproven = by_name(facts.facts(layout, with_box(layout_reading(), 2)))["no_form_controls"]
+    assert (disproven.state, disproven.reason) == ("disproven", "recognized_control")
+
+
+def test_a_reading_with_another_page_count_is_not_confirmed(layout: Source) -> None:
+    longer = layout_reading()
+    longer.add_page(page_no=len(KEPT) + 1, size=native_docs.PAGE_SIZE)
+    layer = by_name(facts.facts(layout, longer))["source_text_layer"]
+    assert (layer.state, layer.reason) == ("unknown", "page_count_differs")
+
+
+# --- a picture ---
+
+
+def engine(tmp_path: Path, tsv: str) -> SimpleNamespace:
+    """A fake Tesseract: reads the picture from standard input and prints ``tsv``."""
+    (tmp_path / "answer.tsv").write_text(tsv, encoding="utf-8")
+    command = tmp_path / "tesseract"
+    command.write_text(f'#!/bin/sh\ncat > /dev/null\ncat "{tmp_path}/answer.tsv"\n', encoding="utf-8")
+    command.chmod(command.stat().st_mode | stat.S_IXUSR)
+    return SimpleNamespace(tesseract_cmd=str(command), ocr_lang="eng", tessdata_path=tmp_path / "none")
+
+
+def blank_picture() -> bytes:
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("L", (raster_docs.WIDTH, raster_docs.HEIGHT), 255).save(out, format="PNG")
+    return out.getvalue()
+
+
+SIZES = {1: (612.0, 792.0), 2: (612.0, 792.0)}
+HEADER = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+
+
+def test_a_picture_has_no_text_layer_and_a_drawn_box_disproves_the_controls(tmp_path: Path) -> None:
+    source = RasterSource(raster_docs.picture("png"), SIZES, engine(tmp_path, raster_docs.tsv("png")))
+    try:
+        found = by_name(facts.facts(source, raster_docs.right("png")))
+        assert facts.controls.drawn_boxes(source, 1) > 0
+    finally:
+        source.close()
+    layer, form = found["source_text_layer"], found["no_form_controls"]
+    assert (layer.state, layer.reason) == ("disproven", "raster_source")
+    assert (form.state, form.reason) == ("disproven", "drawn_box")
+
+
+def test_a_picture_without_a_box_cannot_prove_that_no_control_is_drawn(tmp_path: Path) -> None:
+    source = RasterSource(blank_picture(), SIZES, engine(tmp_path, HEADER + "\n"))
+    try:
+        found = by_name(facts.facts(source, DoclingDocument(name="blank")))
+        recognized = by_name(facts.facts(source, with_box(DoclingDocument(name="blank"))))
+    finally:
+        source.close()
+    assert (found["source_text_layer"].state, found["source_text_layer"].reason) == (
+        "disproven",
+        "raster_source",
+    )
+    assert (found["no_form_controls"].state, found["no_form_controls"].reason) == (
+        "unknown",
+        "raster_source",
+    )
+    assert (recognized["no_form_controls"].state, recognized["no_form_controls"].reason) == (
+        "disproven",
+        "recognized_control",
+    )
+
+
+# --- a Word, PowerPoint, Excel or HTML file ---
+
+
+def markup_facts(name: str) -> list[facts.Fact]:
+    source = markup.MarkupSource(docs.original(name), docs.content_type(name))
+    try:
+        return facts.facts(source, docs.right(name))
+    finally:
+        source.close()
+
+
+@pytest.mark.parametrize("name", ["docx_table", "html_table"])
+def test_a_file_without_controls_or_pictures_confirms_and_has_no_pages(name: str) -> None:
+    found = by_name(markup_facts(name))
+    layer, form = found["source_text_layer"], found["no_form_controls"]
+    assert (layer.state, layer.reason, layer.pages) == ("not_applicable", "no_pages", ())
+    assert (form.state, form.reason) == ("confirmed", None)
+    assert form.numbers == (0.0, 0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("name", ["docx_form", "xlsx_form", "html_form"])
+def test_a_control_element_disproves(name: str) -> None:
+    form = by_name(markup_facts(name))["no_form_controls"]
+    assert (form.state, form.reason) == ("disproven", "form_field")
+    assert form.numbers[0] >= 1
+
+
+def test_an_embedded_picture_may_show_a_form() -> None:
+    form = by_name(markup_facts("docx_picture"))["no_form_controls"]
+    assert (form.state, form.reason) == ("unknown", "pictures_present")
+    assert form.numbers[3] == 1.0
+
+
+def test_a_box_glyph_of_the_text_disproves_a_file_without_control_elements() -> None:
+    source = markup.MarkupSource(docs.original("html_table"), docs.content_type("html_table"))
+    try:
+        source.units.append(markup.MUnit("\u2713 yes", "paragraph", 9999))
+        form = by_name(facts.facts(source, docs.right("html_table")))["no_form_controls"]
+    finally:
+        source.close()
+    assert (form.state, form.reason) == ("disproven", "box_glyph")
+
+
+# --- the stage ---
+
+
+def stage(name: str, document: DoclingDocument, original: bytes, content_type: str) -> dict[str, Any]:
+    native = json.dumps(json.loads(document.model_dump_json())).encode()
+    answer, parts = evidence.run(
+        {"content_type": content_type}, {"original": original, "native0": gzip.compress(native)}, None
+    )
+    assert parts == []
+    return answer
+
+
+def test_the_stage_answers_the_facts_and_the_strict_model_takes_them() -> None:
+    from knowledge_hub.processing.contract_v2 import EvidenceV2
+
+    answer = stage(
+        "docx_form", docs.right("docx_form"), docs.original("docx_form"), docs.content_type("docx")
+    )
+    assert [f["fact"] for f in answer["facts"]] == ["source_text_layer", "no_form_controls"]
+    assert {f["state"] for f in answer["facts"]} == {"not_applicable", "disproven"}
+    parsed = EvidenceV2.model_validate(answer)
+    assert [f.reason for f in parsed.facts] == ["no_pages", "form_field"]
+
+
+def test_a_pdf_through_the_stage_has_its_facts_and_the_same_measurements(layout_pdf: bytes) -> None:
+    answer = stage("pdf", layout_reading(), layout_pdf, "application/pdf")
+    assert {f["fact"]: f["state"] for f in answer["facts"]} == {
+        "source_text_layer": "confirmed",
+        "no_form_controls": "confirmed",
+    }
+    assert len(answer["facts"][0]["pages"]) == len(KEPT)
+    assert {m["check"] for m in answer["measurements"]} >= {"text_agreement", "control_state"}
+
+
+def test_a_broken_zip_gives_source_unreadable() -> None:
+    answer = stage("docx_table", docs.right("docx_table"), b"PK\x03\x04 not a zip", docs.content_type("docx"))
+    assert [(f["state"], f["reason"]) for f in answer["facts"]] == [("unknown", "source_unreadable")] * 2
+
+
+def test_a_picture_that_cannot_be_read_is_still_no_text_layer() -> None:
+    found = {f.fact: f for f in facts.unbuilt("raster", "source_unreadable")}
+    assert (found["source_text_layer"].state, found["source_text_layer"].reason) == (
+        "disproven",
+        "raster_source",
+    )
+    assert (found["no_form_controls"].state, found["no_form_controls"].reason) == (
+        "unknown",
+        "source_unreadable",
+    )
+    mismatch = {f.fact: f for f in facts.unbuilt("raster", "source_mismatch")}
+    assert mismatch["source_text_layer"].state == "unknown"
+
+
+# --- no fact holds a word ---
+
+
+def all_facts(tmp_path: Path) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    form = Source(form_truth.FORM_PDF.read_bytes())
+    out += [f.wire() for f in facts.facts(form, native_docs.corpus("form"))]
+    form.close()
+    for name in docs.NAMES:
+        out += [f.wire() for f in markup_facts(name)]
+    raster = RasterSource(raster_docs.picture("png"), SIZES, engine(tmp_path, raster_docs.tsv("png")))
+    out += [f.wire() for f in facts.facts(raster, raster_docs.right("png"))]
+    raster.close()
+    return out
+
+
+def test_no_fact_holds_a_word(tmp_path: Path) -> None:
+    wires = all_facts(tmp_path)
+    for i in range(0, len(wires), 2):  # the two facts of one original
+        evidence.validate_facts(wires[i : i + 2])
+    blob = json.dumps(wires)
+    secrets = [docs.SECRET, docs.PARAGRAPH, docs.NOTE, *form_truth.HIDDEN_VALUES, raster_docs.DIGITS]
+    assert not [s for s in secrets if s in blob]
+    for wire in wires:
+        assert set(wire) == {"fact", "version", "state", "reason", "pages", "numbers"}
+        assert all(isinstance(v, int | float) for v in wire["numbers"])
+        assert all(set(p) == {"page", "state", "reason"} for p in wire["pages"])
+
+
+VALID: dict[str, Any] = {
+    "fact": "source_text_layer",
+    "version": 1,
+    "state": "confirmed",
+    "reason": None,
+    "pages": [{"page": 1, "state": "confirmed", "reason": None}],
+    "numbers": [1.0],
+}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"state": "maybe"},
+        {"reason": "A word here"},
+        {"extra": 1},
+        {"numbers": [float(n) for n in range(21)]},
+        {"pages": [{"page": 1, "state": "confirmed", "reason": "Some Text"}]},
+        {"pages": [{"page": 0, "state": "confirmed", "reason": None}]},
+        {"pages": [{"page": n, "state": "unknown", "reason": None} for n in range(1, 2002)]},
+        {"version": True},
+    ],
+)
+def test_validate_facts_refuses_anything_that_could_carry_text(change: dict[str, Any]) -> None:
+    evidence.validate_facts([VALID])
+    with pytest.raises(ValueError):
+        evidence.validate_facts([{**VALID, **change}])
+
+
+def test_a_reader_that_fails_gives_unknown_and_changes_no_measurement(
+    layout_pdf: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> list[Any]:
+        raise RuntimeError("secret words")
+
+    measured = stage("pdf", layout_reading(), layout_pdf, "application/pdf")["measurements"]
+    monkeypatch.setattr(facts, "facts", broken)
+    answer = stage("pdf", layout_reading(), layout_pdf, "application/pdf")
+    assert [(f["state"], f["reason"]) for f in answer["facts"]] == [("unknown", "check_error")] * 2
+    assert answer["measurements"] == measured
+    assert "secret" not in json.dumps(answer)
+
+
+def test_form_inventory_of_a_pdf_without_a_form_is_readable_and_empty(layout: Source) -> None:
+    assert facts.controls.form_inventory(layout) == facts.controls.FormInventory(0, 0, 0, True)
+
+
+def test_an_unreadable_form_is_said(layout: Source, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout.cache["form_pages"] = None
+    assert facts.controls.form_inventory(layout) == facts.controls.FormInventory(0, 0, 0, False)
+    form = by_name(facts.facts(layout, layout_reading()))["no_form_controls"]
+    assert (form.state, form.reason) == ("unknown", "form_unreadable")

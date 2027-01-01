@@ -150,3 +150,51 @@ def test_table_figures_and_the_chunk_flag_are_optional_and_strict() -> None:
             "boxes": []}
     assert ConvertChunk(**base).table_uncertain is None
     assert ConvertChunk(**base, table_uncertain=False).table_uncertain is False
+
+
+def _evidence(**extra: object) -> dict:
+    return {"measurements": [], **extra}
+
+
+def _fact(**change: object) -> dict:
+    return {
+        "fact": "source_text_layer",
+        "version": 1,
+        "state": "confirmed",
+        "reason": None,
+        "pages": [{"page": 1, "state": "confirmed", "reason": None}],
+        "numbers": [1.0, 3.0],
+        **change,
+    }
+
+
+@pytest.mark.unit
+def test_an_evidence_answer_with_facts_parses_and_one_without_stays_valid() -> None:
+    from knowledge_hub.processing.contract_v2 import EvidenceV2
+
+    assert EvidenceV2.model_validate(_evidence()).facts == []
+    two = [_fact(), _fact(fact="no_form_controls", state="unknown")]
+    answer = EvidenceV2.model_validate(_evidence(facts=two))
+    assert [f.fact for f in answer.facts] == ["source_text_layer", "no_form_controls"]
+    assert answer.facts[0].pages[0].state == "confirmed"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _fact(state="maybe"),
+        _fact(reason="Some words here"),
+        _fact(pages=[{"page": 1, "state": "unsure", "reason": None}]),
+        _fact(pages=[{"page": 1, "state": "confirmed", "reason": "free text"}]),
+        _fact(pages=[{"page": n, "state": "unknown", "reason": None} for n in range(1, 2002)]),
+        _fact(numbers=[float(n) for n in range(21)]),
+        _fact(extra=1),
+        _fact(version=0),
+    ],
+)
+def test_a_fact_with_an_unknown_state_a_text_or_too_many_pages_is_refused(bad: dict) -> None:
+    from knowledge_hub.processing.contract_v2 import EvidenceV2
+
+    with pytest.raises(ValidationError):
+        EvidenceV2.model_validate(_evidence(facts=[bad]))

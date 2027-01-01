@@ -26,6 +26,8 @@ MAX_MEASUREMENTS = 64
 MAX_ITEMS = 2000
 MAX_NUMBERS = 20
 MAX_MAP = 256
+MAX_FACT_PAGES = 2000
+MAX_FACTS = 10
 MAX_PROBLEMS = 200
 
 Hex64 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -263,8 +265,31 @@ class EvidenceItem(_Strict):
     numbers: list[float] = Field(default=[], max_length=MAX_NUMBERS)
 
 
+FactState = Literal["confirmed", "disproven", "unknown", "not_applicable"]
+
+
+class FactPage(_Strict):
+    """What one page of the original shows of a source fact: a state and a code, never text."""
+
+    page: Page
+    state: FactState
+    reason: Code | None = None
+
+
+class SourceFact(_Strict):
+    """A statement about the original, measured from it (plan 163, 3.17); only ``confirmed`` meets one."""
+
+    fact: Code
+    version: Annotated[int, Field(ge=1, le=10_000)]
+    state: FactState
+    reason: Code | None = None
+    pages: list[FactPage] = Field(max_length=MAX_FACT_PAGES)
+    numbers: list[float] = Field(max_length=MAX_NUMBERS)
+
+
 class EvidenceV2(_Strict):
     measurements: list[Measurement] = Field(max_length=MAX_MEASUREMENTS)
+    facts: list[SourceFact] = Field(default=[], max_length=MAX_FACTS)
     # the SHA-256 of the Markdown and of the chunk file that the derived checks read; absent without them
     markdown_sha256: Hex64 | None = None
     chunks_sha256: Hex64 | None = None
