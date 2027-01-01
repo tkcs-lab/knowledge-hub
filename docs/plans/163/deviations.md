@@ -106,6 +106,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - retry: First worker blocked after its second failed correction (runs 53067675180, 53071392735, 53074649576): two wrong facts without a mark (a continued headerless table read with a data row as header; a wrong table scope in the reference profile). Follow-up worker on the same branch to add real checks.
 - level: The follow-up worker of p14b runs at the strong level.
+- worker: Three new heuristic findings (table_header continued_header_differs; heading_scope heading_in_columns and caption_in_heading_type; Word records its font); two reader rules in the self-test judge (extra plain text makes no claim; a heading after a heading is the table scope); checkpoint time limit 170 minutes.
+- review: Open: the new checks and thresholds are tuned on the synthetic corpus only; the real-model run has 746 wrong facts, all marked, but marking is per page and check group, so it says little about how precise a mark is.
+- scope: Edited tests/unit/test_evidence_tables.py and test_evidence_content.py outside touches (added twin tests).
 
 ## p15-stage-tables
 
