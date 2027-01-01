@@ -328,7 +328,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p28e-source-facts-store
 
-- pending
+- level: strong: decides which further conditions of an automatic promotion are met.
+- worker: A source fact may also be deleted when its document is gone (design 3.17; the purge cascade order is not fixed). An assessment without facts calls evidence again on every pass until facts arrive. The shared fake evidence stage echoes the sent hashes and adds facts.
+- scope: tests/integration/test_rls_policies.py and test_schema_tables.py list the new tables; CHANGELOG.md.
 
 ## p22h-quality-version-2
 
