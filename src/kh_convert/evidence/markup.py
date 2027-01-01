@@ -155,6 +155,10 @@ class MarkupSource:
             raise SourceError(_UNREADABLE) from None
         self.glyphs = sum(1 for u in self.units for ch in u.text if ch in GLYPHS)
 
+    def close(self) -> None:
+        """Nothing is open: the file was read in the constructor. ``evidence.run`` closes every source."""
+        self.cache.clear()
+
     # -- recording, used by the readers --------------------------------------------------------------------
 
     def _tick(self) -> int:
