@@ -249,16 +249,20 @@ def _enhancement(
             }
         }
     }
+    route_text = _json(route)
+    security_text = _json({"vlm_available": True, "gate_route": DOCVLM_ROUTE, "gate_model": model})
+    # khctl swaps generated/ as a whole, and a container keeps the file it mounted at its start: the hashes
+    # of the two mounted files are part of the environment, so a changed file recreates the container that
+    # reads it (p32b; without this the hub kept the route file of the direct route after a change)
+    convert["KHC_SECURITY_SHA256"] = hashlib.sha256(security_text.encode()).hexdigest()
     files = {
         "compose.enhancement.yaml": HEADER + yaml.safe_dump(override, sort_keys=False),
         "convert-enhance.env": _env(convert),
         "docvlm-gate.env": _env(gate),
         "docvlm-prompts.txt": prompts,
         # gate_model: every page names the route's model, as the probe does (p32b)
-        "docvlm-security.json": _json(
-            {"vlm_available": True, "gate_route": DOCVLM_ROUTE, "gate_model": model}
-        ),
-        "enhancement-route.json": _json(route),
+        "docvlm-security.json": security_text,
+        "enhancement-route.json": route_text,
     }
     variables = {
         "KH_DOCVLM_CA_FILE": _safe(f"{p}.ca_file", cfg.ca_file or "/dev/null"),
@@ -270,6 +274,7 @@ def _enhancement(
         "KH_CONVERTER_ENHANCE_URL": CONVERT_ENHANCE_URL,
         "KH_CONVERTER_ENHANCE_TOKEN_FILE": _secret("kh_convert_enhance_token"),
         "KH_ENHANCEMENT_ROUTE_FILE": "/etc/kh-enhancement/route.json",
+        "KH_ENHANCEMENT_ROUTE_SHA256": hashlib.sha256(route_text.encode()).hexdigest(),
     }
     return files, variables, hub
 

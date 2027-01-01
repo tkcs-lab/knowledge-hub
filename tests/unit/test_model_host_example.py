@@ -10,6 +10,7 @@ encryption or without a key check sends no page. Scenarios "Two machines" and "P
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import importlib.util
 import ipaddress
 import json
@@ -475,7 +476,16 @@ def test_the_checkpoint_deployment_renders_the_direct_route_and_the_router_route
         confidential_endpoints=[router],
         upstream={"endpoint": e["endpoint"], "ca_file": e.pop("ca_file")},
     )
-    gate = render(DeploymentConfig.model_validate(raw), _kh())["docvlm-gate.env"]
+    routed = render(DeploymentConfig.model_validate(raw), _kh())
+    gate = routed["docvlm-gate.env"]
+    # a changed route file changes the hub's environment, so khctl's compose up recreates the hub, which
+    # otherwise keeps the route file it mounted at its start (p32b)
+    digest = hashlib.sha256(routed["enhancement-route.json"].encode()).hexdigest()
+    assert f"KH_ENHANCEMENT_ROUTE_SHA256='{digest}'" in routed["hub.env"]
+    assert digest not in files["hub.env"]
+    security = hashlib.sha256(routed["docvlm-security.json"].encode()).hexdigest()
+    assert f"KHC_SECURITY_SHA256='{security}'" in routed["convert-enhance.env"]
+    assert "KH_ENHANCEMENT" not in routed["local.env"]
     assert "KHD_UPSTREAM_ENDPOINT='https://10.213.7.1:8443/v1/chat/completions'" in gate
     assert "KHD_UPSTREAM_CA_FILE='/etc/kh-docvlm/upstream-ca.pem'" in gate
 
