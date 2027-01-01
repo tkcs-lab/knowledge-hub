@@ -6,6 +6,7 @@ Pure: no I/O and no subprocess. Every value reaches the command line after a ``-
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections.abc import Callable
@@ -15,6 +16,7 @@ from typing import Any
 from knowledge_hub.config import GROUP_RE, LABEL_RE, LOGIN_RE
 from knowledge_hub.datasets.model import COLUMN_RE, COLUMN_TYPES, MAX_TEXT, DatasetError, check_dataset_name
 from knowledge_hub.processing.formats import PROCESSED_TYPES
+from knowledge_hub.processing.profiles import PRESET_NAMES, PROFILE_NAME_RE
 from knowledge_hub.revisions import lifecycle
 
 MAX_LIST = 50
@@ -30,6 +32,11 @@ SHA256_RE = re.compile(r"[0-9a-f]{64}")
 DOC_ID_RE = re.compile(r"doc:[0-9a-f-]{36}")
 KEY_ID_RE = re.compile(r"[a-z2-7]{10}")
 MAX_REPROCESS_LIMIT = 10000
+MAX_PROFILE_TEXT = 16384  # the same limit as ``kh profile set`` (a test compares them)
+PROFILE_KEYS = frozenset({"extends", "recognition", "derivation"})
+MAX_HOURS = 168
+MAX_NOTE = 200
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 MAX_DOCS = 40  # plan 157, 3.5: the panel takes fewer documents than the command
 DATASET_DELETE_MAX_ROWS = 100000
 
@@ -53,10 +60,16 @@ class Op:
     needs_by: bool = False
     native_dry_run: bool = False  # the command has its own ``--dry-run`` (not the config-edit one)
     needs_digest: bool = False  # applies only with the ``preview_digest`` of a dry run (plan 157, 3.5)
+    digest_key: str | None = None  # needs the digest only when this argument is true (``processing --all``)
+    writes_config: bool = False  # writes ``kh.yaml`` but is no plain config edit (``profile.save``)
 
     @property
     def is_config_op(self) -> bool:
         return self.kind == "cli" and self.config_op
+
+    @property
+    def restarts_hub(self) -> bool:
+        return self.is_config_op or self.writes_config
 
     @property
     def previewable(self) -> bool:
@@ -226,6 +239,54 @@ def _docs(value: Any) -> list[str]:
 
 
 _key_id = _pattern("key id", KEY_ID_RE)
+
+
+def _profile_name(value: Any) -> str:
+    if not isinstance(value, str) or not PROFILE_NAME_RE.fullmatch(value) or value in PRESET_NAMES:
+        raise OpError("profile name is 1 to 40 of a-z, 0-9 and -, and not a built-in name")
+    return value
+
+
+def _profile_text(value: Any) -> str:
+    """One JSON object of at most ``MAX_PROFILE_TEXT`` characters, no control character, only the three
+    sections of a profile; ``kh profile set`` checks it again and runs the converter's resolver on it."""
+    if not isinstance(value, str) or not value or len(value) > MAX_PROFILE_TEXT:
+        raise OpError(f"text must be 1 to {MAX_PROFILE_TEXT} characters")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise OpError("text has a control character; send compact JSON")
+    try:
+        body = json.loads(value)
+    except ValueError:
+        raise OpError("text is not valid JSON") from None
+    if not isinstance(body, dict) or not body:
+        raise OpError("text must be a JSON object")
+    extra = sorted(set(body) - PROFILE_KEYS)
+    if extra:
+        raise OpError(f"text has an unexpected section: {str(extra[0])[:40]}")
+    return value
+
+
+def _uuid(label: str) -> Callable[[Any], str]:
+    return _pattern(label, UUID_RE)
+
+
+def _hours(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_HOURS:
+        raise OpError(f"hours must be an integer from 1 to {MAX_HOURS}")
+    return value
+
+
+def _note(value: Any) -> str:
+    bad = isinstance(value, str) and any(ord(c) < 32 or ord(c) == 127 for c in value)
+    if not isinstance(value, str) or len(value) > MAX_NOTE or bad:
+        raise OpError(f"note is at most {MAX_NOTE} characters without control characters")
+    return value
+
+
+def _admission(value: Any) -> str:
+    if value not in ("on", "off"):
+        raise OpError("state must be on or off")
+    return value
 DATASET_NAME_MESSAGE = (
     "dataset name is not valid: use lower case letters, digits and single underscores, "
     "start with a letter, do not end with an underscore, at most 40 characters"
@@ -285,10 +346,18 @@ RULES: dict[str, Callable[[Any], Any]] = {
     "limit": _reprocess_limit,
     "retry_failed": _bool,
     "cancel_queued": _bool,
+    "text": _profile_text,
+    "enhancement_id": _uuid("enhancement id"),
+    "build": _uuid("build id"),
+    "hours": _hours,
+    "note": _note,
+    "state": _admission,
 }
 
 # ``name`` means a label or a group depending on the op.
-_NAME_RULES: dict[str, Callable[[Any], str]] = {"label": _label, "group": _group_name}
+_NAME_RULES: dict[str, Callable[[Any], str]] = {
+    "label": _label, "group": _group_name, "profile": _profile_name,
+}
 
 
 # ---- argv builders (the part after ``kh``; ``cfg`` options are added by ``argv``) ----
@@ -394,6 +463,40 @@ def _reprocess_cmd(args: dict[str, Any]) -> list[str]:
     return out + _opt(args, "limit")
 
 
+def _processing_cmd(action: str) -> Callable[[dict[str, Any]], list[str]]:
+    def build(a: dict[str, Any]) -> list[str]:
+        out = ["processing", action, CFG]
+        out += _flag(a, "all", "--all") + _opt(a, "doc", "document") + _opt(a, "group") + _opt(a, "limit")
+        return out
+
+    return build
+
+
+def _enhancement_cmd(action: str, positional: str | None = None) -> Callable[[dict[str, Any]], list[str]]:
+    def build(a: dict[str, Any]) -> list[str]:
+        out = ["enhancement", action, CFG, BY]
+        if action == "acknowledge-upstream":
+            out += _opt(a, "note")
+        if action == "request":
+            out += _opt(a, "doc", "document")
+        return [*out, "--", a[positional]] if positional else out
+
+    return build
+
+
+def _grant_cmd(a: dict[str, Any]) -> list[str]:
+    return ["candidates", "grant", CFG, BY, f"--build={a['build']}", f"--email={a['email']}",
+            f"--hours={a['hours']}"]
+
+
+def _revoke_cmd(a: dict[str, Any]) -> list[str]:
+    return ["candidates", "revoke", CFG, BY, f"--build={a['build']}", f"--email={a['email']}"]
+
+
+def _backfill_cmd(mode: str) -> Callable[[dict[str, Any]], list[str]]:
+    return lambda a: ["processing", "backfill", CFG, f"--{mode}", *_opt(a, "limit")]
+
+
 def _inproc(_args: dict[str, Any]) -> list[str]:
     raise OpError("this operation runs in the panel process and has no command line")
 
@@ -415,8 +518,13 @@ def _cli(
     needs_by: bool = False,
     native_dry_run: bool = False,
     needs_digest: bool = False,
+    digest_key: str | None = None,
+    writes_config: bool = False,
 ) -> Op:
-    return Op(name, "cli", keys, optional, build, config_op, needs_by, native_dry_run, needs_digest)
+    return Op(
+        name, "cli", keys, optional, build, config_op, needs_by, native_dry_run, needs_digest, digest_key,
+        writes_config,
+    )
 
 
 def _in(name: str, optional: tuple[str, ...] = ()) -> Op:
@@ -612,6 +720,59 @@ def _build_ops() -> dict[str, Op]:
             lambda a: ["key", "revoke", "--", a["id"]],
             config_op=False,
         ),
+        _cli(
+            "profile.save",
+            ("name", "text"),
+            lambda a: ["profile", "set", CFG, BY, "--", a["name"], a["text"]],
+            config_op=False,
+            needs_by=True,
+            native_dry_run=True,
+            needs_digest=True,
+            writes_config=True,
+        ),
+        *(
+            _cli(
+                f"processing.{action}",
+                (),
+                _processing_cmd(action),
+                optional=("all", "doc", "group", "limit"),
+                config_op=False,
+                native_dry_run=True,
+                digest_key="all",
+            )
+            for action in ("rederive", "reassess", "reindex")
+        ),
+        _cli("processing.backfill_preview", (), _backfill_cmd("dry-run"), config_op=False),
+        _cli(
+            "processing.backfill_apply", ("confirm",), _backfill_cmd("apply"), optional=("limit",),
+            config_op=False,
+        ),
+        _cli("processing.backfill_revert", ("confirm",), _backfill_cmd("revert"), config_op=False),
+        _cli(
+            "enhancement.request", ("doc",), _enhancement_cmd("request"), config_op=False, needs_by=True
+        ),
+        _cli(
+            "enhancement.admission", ("state",), _enhancement_cmd("admission", "state"), config_op=False,
+            needs_by=True,
+        ),
+        *(
+            _cli(f"enhancement.{a}", (), _enhancement_cmd(a), config_op=False, needs_by=True)
+            for a in ("pause", "drain", "resume")
+        ),
+        *(
+            _cli(
+                f"enhancement.{a}", ("enhancement_id",), _enhancement_cmd(a, "enhancement_id"),
+                config_op=False, needs_by=True,
+            )
+            for a in ("cancel", "retry")
+        ),
+        _cli(
+            "enhancement.acknowledge_upstream", (), _enhancement_cmd("acknowledge-upstream"),
+            optional=("note",), config_op=False, needs_by=True,
+        ),
+        _cli("candidates.grant", ("build", "email", "hours"), _grant_cmd, config_op=False, needs_by=True),
+        _cli("candidates.revoke", ("build", "email"), _revoke_cmd, config_op=False, needs_by=True),
+        _in("profiles.validate"),
         _in("jobs.retry", optional=("ids",)),
         _in("jobs.reclaim"),
         _in("embeddings.requeue"),
@@ -624,6 +785,7 @@ PREVIEWABLE_OPS: list[str] = sorted(name for name, op in OPS.items() if op.previ
 
 # which kind of name each op takes
 _NAME_KIND = {
+    "profile.save": "profile",
     "label.add": "label",
     "label.describe": "label",
     "label.archive": "label",
@@ -668,6 +830,10 @@ def validate(
         raise OpError("confirm must be true")
     if op == "documents.reprocess":
         _check_reprocess(clean, dry_run)
+    if spec.digest_key is not None:
+        _check_selection(clean)
+    if op.startswith("processing.backfill") and "confirm" in clean and clean["confirm"] is not True:
+        raise OpError("confirm must be true")
     sha: str | None = None
     if config_sha256 is not None:
         if not spec.is_config_op:
@@ -675,12 +841,12 @@ def validate(
         if not isinstance(config_sha256, str) or not SHA256_RE.fullmatch(config_sha256):
             raise OpError("config_sha256 must be 64 lower case hex digits")
         sha = config_sha256
-    digest = _check_digest(spec, dry_run, preview_digest)
+    digest = _check_digest(spec, dry_run, preview_digest, clean)
     return ValidatedOp(spec, clean, dry_run, sha, digest)
 
 
-def _check_digest(spec: Op, dry_run: bool, value: object) -> str | None:
-    if not spec.needs_digest:
+def _check_digest(spec: Op, dry_run: bool, value: object, args: dict[str, Any]) -> str | None:
+    if not spec.needs_digest and not (spec.digest_key and args.get(spec.digest_key) is True):
         if value is not None:
             raise OpError("preview_digest is not available for this operation")
         return None
@@ -693,6 +859,14 @@ def _check_digest(spec: Op, dry_run: bool, value: object) -> str | None:
     if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
         raise OpError("preview_digest must be 64 lower case hex digits")
     return value
+
+
+def _check_selection(args: dict[str, Any]) -> None:
+    """``kh processing rederive|reassess|reindex``: exactly one of ``all`` (true), ``doc`` or ``group``."""
+    if "all" in args and args["all"] is not True:
+        raise OpError("all must be true when it is given")
+    if len([k for k in ("all", "doc", "group") if k in args]) != 1:
+        raise OpError("give exactly one of all, doc or group")
 
 
 def _check_reprocess(args: dict[str, Any], dry_run: bool) -> None:

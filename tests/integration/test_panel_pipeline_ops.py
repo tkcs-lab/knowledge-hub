@@ -66,3 +66,60 @@ async def test_jobs_reclaim(ctx, fresh_db):
     assert await run_inproc("jobs.reclaim", {}, ctx) == "reclaimed 1 jobs"
     assert _q(fresh_db, "SELECT state FROM kh.index_jobs WHERE id = %s", (old,)) == [("queued",)]
     assert _q(fresh_db, "SELECT state FROM kh.index_jobs WHERE id = %s", (young,)) == [("running",)]
+
+
+# ---- p33b: profiles.validate queues the job and waits at most 30 seconds for it ----
+
+import asyncio  # noqa: E402
+
+from knowledge_hub.panel import pipeline_ops  # noqa: E402
+from knowledge_hub.panel.ops import OpError  # noqa: E402
+
+
+def _finish_later(world, state, delay, error=None):
+    """Stands in for the worker: the first validate_profiles job becomes ``state`` after ``delay`` seconds."""
+
+    async def finish():
+        await asyncio.sleep(delay)
+        with psycopg.connect(world.admin_dsn(FRESH_DB), autocommit=True) as conn:
+            conn.execute(
+                "UPDATE kh.index_jobs SET state = %s, last_error = %s WHERE kind = 'validate_profiles'",
+                (state, error),
+            )
+            if state == "done":
+                conn.execute("DELETE FROM kh.profile_state")
+                conn.execute(
+                    "INSERT INTO kh.profile_state"
+                    " (kind, profile, content_type, converter, problems, effective)"
+                    " VALUES ('profile', 'quality', 'application/pdf', 'native',"
+                    " '[{\"path\": \"p\", \"code\": \"unknown_option\", \"message\": \"m\"}]'::jsonb,"
+                    " '{}'::jsonb),"
+                    " ('profile', 'fine', 'application/pdf', 'native', '[]'::jsonb, '{}'::jsonb)"
+                )
+
+    return asyncio.create_task(finish())
+
+
+async def test_profiles_validate_waits_for_the_job_and_counts(ctx, fresh_db):
+    task = _finish_later(fresh_db, "done", 0.3)
+    text = await run_inproc("profiles.validate", {}, ctx)
+    await task
+    assert text == "validated 2 profile rows; 1 with problems"
+    assert _q(fresh_db, "SELECT kind FROM kh.index_jobs") == [("validate_profiles",)]
+
+
+async def test_profiles_validate_gives_up_after_the_wait_and_leaves_the_job_queued(ctx, fresh_db):
+    with pytest.raises(OpError, match="did not finish in 0.3 seconds"):
+        await pipeline_ops.validate_profiles(ctx.pool, wait=0.3, poll=0.05)
+    assert _q(fresh_db, "SELECT state FROM kh.index_jobs") == [("queued",)]
+
+
+async def test_profiles_validate_reports_a_failed_job(ctx, fresh_db):
+    task = _finish_later(fresh_db, "failed", 0.2, "RuntimeError: no stage client configured")
+    with pytest.raises(OpError, match="no stage client configured"):
+        await pipeline_ops.validate_profiles(ctx.pool, wait=5, poll=0.05)
+    await task
+
+
+def test_the_wait_is_at_most_thirty_seconds():
+    assert pipeline_ops.VALIDATE_WAIT_SECONDS <= 30

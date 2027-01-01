@@ -133,6 +133,7 @@ INPROC = [
     ("jobs.retry", {"ids": [1, 2]}),
     ("jobs.reclaim", {}),
     ("embeddings.requeue", {}),
+    ("profiles.validate", {}),
 ]
 
 
@@ -292,7 +293,7 @@ def test_dataset_argv_parses_with_the_dataset_parser(op, args, expected):
 
 
 def test_ops_table_has_34_operations():
-    assert len(OPS) == 34
+    assert len(OPS) == 34 + len(P33B)
 
 
 def test_repo_rebuild_is_unknown():
@@ -303,7 +304,7 @@ def test_repo_rebuild_is_unknown():
 
 def test_every_op_has_an_example():
     covered = {e[0] for e in EXAMPLES} | {e[0] for e in INPROC} | {e[0] for e in DATASET_EXAMPLES}
-    covered |= set(LIFECYCLE)  # argv and refusals: test_panel_ops, plan 157 section below
+    covered |= set(LIFECYCLE) | {e[0] for e in P33B_EXAMPLES}  # argv and refusals: sections below
     assert covered == set(OPS)
 
 
@@ -789,3 +790,159 @@ def test_forty_docs_pass_and_extra_arguments_do_not():
         validate("dataset.delete", {"dataset": "deals", "delete_saved_queries": "yes"}, True, None)
     with pytest.raises(OpError, match="missing argument: docs"):
         validate("documents.withdraw", {}, True, None)
+
+
+# ---- p33b: profiles, stages, the queue and candidate grants ----
+
+BUILD = "0a1b2c3d-0000-4000-8000-0123456789ab"
+ROW = "1a1b2c3d-0000-4000-8000-0123456789ab"
+PROFILE = json.dumps({"extends": "native-standard"}, separators=(",", ":"))
+P33B = (
+    "profile.save", "processing.rederive", "processing.reassess", "processing.reindex",
+    "processing.backfill_preview", "processing.backfill_apply", "processing.backfill_revert",
+    "enhancement.request", "enhancement.admission", "enhancement.pause", "enhancement.drain",
+    "enhancement.resume", "enhancement.cancel", "enhancement.retry", "enhancement.acknowledge_upstream",
+    "candidates.grant", "candidates.revoke", "profiles.validate",
+)
+# (op, args, dry_run, digest, expected argv)
+P33B_EXAMPLES = [
+    ("profile.save", {"name": "quality", "text": PROFILE}, True, None,
+     ["profile", "set", CFG, "--dry-run", "--by=a@b.test", "--", "quality", PROFILE]),
+    ("profile.save", {"name": "quality", "text": PROFILE}, False, SHA,
+     ["profile", "set", CFG, f"--confirm={SHA}", "--by=a@b.test", "--", "quality", PROFILE]),
+    ("processing.rederive", {"all": True}, True, None, ["processing", "rederive", CFG, "--dry-run", "--all"]),
+    ("processing.rederive", {"all": True}, False, SHA,
+     ["processing", "rederive", CFG, f"--confirm={SHA}", "--all"]),
+    ("processing.reassess", {"doc": DOC_A}, False, None,
+     ["processing", "reassess", CFG, f"--document={DOC_A}"]),
+    ("processing.reindex", {"group": "all", "limit": 5}, True, None,
+     ["processing", "reindex", CFG, "--dry-run", "--group=all", "--limit=5"]),
+    ("processing.backfill_preview", {}, False, None, ["processing", "backfill", CFG, "--dry-run"]),
+    ("processing.backfill_apply", {"confirm": True, "limit": 50}, False, None,
+     ["processing", "backfill", CFG, "--apply", "--limit=50"]),
+    ("processing.backfill_revert", {"confirm": True}, False, None,
+     ["processing", "backfill", CFG, "--revert"]),
+    ("enhancement.request", {"doc": DOC_A}, False, None,
+     ["enhancement", "request", CFG, "--by=a@b.test", f"--document={DOC_A}"]),
+    ("enhancement.admission", {"state": "off"}, False, None,
+     ["enhancement", "admission", CFG, "--by=a@b.test", "--", "off"]),
+    ("enhancement.pause", {}, False, None, ["enhancement", "pause", CFG, "--by=a@b.test"]),
+    ("enhancement.drain", {}, False, None, ["enhancement", "drain", CFG, "--by=a@b.test"]),
+    ("enhancement.resume", {}, False, None, ["enhancement", "resume", CFG, "--by=a@b.test"]),
+    ("enhancement.cancel", {"enhancement_id": ROW}, False, None,
+     ["enhancement", "cancel", CFG, "--by=a@b.test", "--", ROW]),
+    ("enhancement.retry", {"enhancement_id": ROW}, False, None,
+     ["enhancement", "retry", CFG, "--by=a@b.test", "--", ROW]),
+    ("enhancement.acknowledge_upstream", {"note": "looked"}, False, None,
+     ["enhancement", "acknowledge-upstream", CFG, "--by=a@b.test", "--note=looked"]),
+    ("candidates.grant", {"build": BUILD, "email": "e@x.test", "hours": 24}, False, None,
+     ["candidates", "grant", CFG, "--by=a@b.test", f"--build={BUILD}", "--email=e@x.test", "--hours=24"]),
+    ("candidates.revoke", {"build": BUILD, "email": "e@x.test"}, False, None,
+     ["candidates", "revoke", CFG, "--by=a@b.test", f"--build={BUILD}", "--email=e@x.test"]),
+]
+
+
+@pytest.mark.parametrize(("op", "args", "dry", "digest", "expected"), P33B_EXAMPLES)
+def test_p33b_argv_and_the_real_parser(op, args, dry, digest, expected):
+    valid = validate(op, args, dry, None, digest)
+    out = argv(valid, "/etc/kh.yaml", "a@b.test")
+    assert out == ["--config=/etc/kh.yaml" if t == CFG else t for t in expected]
+    ns = parser().parse_args(out)
+    assert str(ns.config) == "/etc/kh.yaml"
+    if valid.op.needs_by:
+        assert ns.by == "a@b.test"
+    assert getattr(ns, "dry_run", False) is (dry or op == "processing.backfill_preview")
+    if digest:
+        assert ns.confirm == digest
+
+
+def test_p33b_operations_are_the_ones_named_and_none_promotes_or_rolls_back():
+    assert set(P33B) <= set(OPS)
+    for name in OPS:
+        assert "promote" not in name and "rollback" not in name
+    assert {op for op in PREVIEWABLE_OPS if op.startswith(("profile.", "processing."))} == {
+        "profile.save", "processing.rederive", "processing.reassess", "processing.reindex",
+    }
+
+
+def test_profile_limits_are_those_of_the_command():
+    from knowledge_hub.admin import profile_cmd
+
+    assert ops.MAX_PROFILE_TEXT == profile_cmd.MAX_TEXT
+    assert ops.PROFILE_KEYS == profile_cmd.TOP_KEYS
+
+
+BAD_P33B = [
+    ("profile.save", {"name": "quality", "text": PROFILE, "extra": 1}),
+    ("profile.save", {"name": "native-standard", "text": PROFILE}),
+    ("profile.save", {"name": "Quality", "text": PROFILE}),
+    ("profile.save", {"name": "quality"}),
+    ("profile.save", {"name": "quality", "text": "not json"}),
+    ("profile.save", {"name": "quality", "text": "[1]"}),
+    ("profile.save", {"name": "quality", "text": "{}"}),
+    ("profile.save", {"name": "quality", "text": '{"policies": {}}'}),
+    ("profile.save", {"name": "quality", "text": '{"admins": ["x@y.z"]}'}),
+    ("profile.save", {"name": "quality", "text": '{"extends": "native-standard"}\n'}),
+    ("profile.save", {"name": "quality", "text": "{" + " " * 16384 + "}"}),
+    ("processing.rederive", {}),
+    ("processing.rederive", {"all": True, "doc": DOC_A}),
+    ("processing.rederive", {"all": False}),
+    ("processing.rederive", {"doc": "doc:x"}),
+    ("processing.rederive", {"group": "all", "words": "more"}),
+    ("processing.rederive", {"all": True, "limit": 0}),
+    ("processing.reassess", {"group": "--all"}),
+    ("processing.backfill_preview", {"limit": 5}),
+    ("processing.backfill_apply", {}),
+    ("processing.backfill_apply", {"confirm": False}),
+    ("processing.backfill_apply", {"confirm": True, "limit": "5"}),
+    ("processing.backfill_revert", {"confirm": True, "limit": 5}),
+    ("enhancement.request", {"doc": DOC_A, "profile": "x"}),
+    ("enhancement.request", {"doc": "rec:" + DOC_A[4:]}),
+    ("enhancement.admission", {"state": "maybe"}),
+    ("enhancement.admission", {"state": "--on"}),
+    ("enhancement.pause", {"note": "x"}),
+    ("enhancement.cancel", {"enhancement_id": "--help"}),
+    ("enhancement.retry", {}),
+    ("enhancement.acknowledge_upstream", {"note": "a\nb"}),
+    ("enhancement.acknowledge_upstream", {"note": "x" * 201}),
+    ("candidates.grant", {"build": BUILD, "email": "e@x.test", "hours": 169}),
+    ("candidates.grant", {"build": BUILD, "email": "e@x.test", "hours": 0}),
+    ("candidates.grant", {"build": BUILD, "email": "e@x.test", "hours": True}),
+    ("candidates.grant", {"build": "--x", "email": "e@x.test", "hours": 1}),
+    ("candidates.grant", {"build": BUILD, "email": "e@x.test"}),
+    ("candidates.revoke", {"build": BUILD, "email": "not an email"}),
+]
+
+
+@pytest.mark.parametrize(("op", "args"), BAD_P33B)
+def test_p33b_argument_rules_refuse_extra_and_wrong_words(op, args):
+    with pytest.raises(OpError):
+        validate(op, args, False, None, SHA if op == "profile.save" else None)
+
+
+def test_p33b_digest_rules():
+    save = {"name": "quality", "text": PROFILE}
+    with pytest.raises(OpError, match="preview_digest is required"):
+        validate("profile.save", save, False, None)
+    with pytest.raises(OpError):
+        validate("profile.save", save, False, None, "xyz")
+    with pytest.raises(OpError):
+        validate("profile.save", save, False, SHA)  # a config hash is not its way
+    # --all needs the digest, one document or one group does not
+    with pytest.raises(OpError, match="preview_digest is required"):
+        validate("processing.reindex", {"all": True}, False, None)
+    validate("processing.reindex", {"doc": DOC_A}, False, None)
+    with pytest.raises(OpError, match="not available"):
+        validate("processing.reindex", {"doc": DOC_A}, False, None, SHA)
+    with pytest.raises(OpError, match="not available"):
+        validate("enhancement.pause", {}, True, None)
+    with pytest.raises(OpError, match="not available"):
+        validate("candidates.grant", {"build": BUILD, "email": "e@x.test", "hours": 1}, False, None, SHA)
+
+
+def test_profile_save_is_a_hub_restarting_write_and_hostile_text_stays_one_token():
+    hostile = json.dumps({"extends": "--config=/x"}, separators=(",", ":"))
+    valid = validate("profile.save", {"name": "quality", "text": hostile}, False, None, SHA)
+    assert valid.op.restarts_hub
+    out = argv(valid, "/etc/kh.yaml", "a@b.test")
+    assert out[out.index("--") + 1 :] == ["quality", hostile]
