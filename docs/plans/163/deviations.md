@@ -289,7 +289,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p22c-markup-source
 
-- pending
+- worker: Controls inside hidden HTML elements are listed (hidden=True) although their text is excluded, so a hidden form cannot confirm no_form_controls; more DOCX content controls are read; markup_docs gained APPLIES and faults_of.
+- worker: For p22d: Docling readings differ from the source (DOCX group row text with trailing newlines, check box content control loses its glyph, HTML h1 reads as a title).
+- conflict: CHANGELOG.md: both lines kept.
 
 ## p22d-markup-checks
 
