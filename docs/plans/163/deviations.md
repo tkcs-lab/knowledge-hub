@@ -240,6 +240,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - worker: grant, revoke, search and compare need --by <admin>; compare needs --as; only staged rows are marked candidate in search output.
 - review: Orchestrator review: 1 blocking. search and compare read group membership from static configuration, not the present membership (directory snapshot). Sent back to the worker for a follow-up.
+- review: Fixed: the command now loads the present membership (the hub's rule: fresh directory snapshot, else static) and membership is a required argument. A static config member stays a member when only the directory drops them, as in every request path.
 
 ## p31-gate-distribution
 
