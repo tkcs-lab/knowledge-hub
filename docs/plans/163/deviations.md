@@ -298,7 +298,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p22d-markup-checks
 
-- pending
+- scope: 3-line close() added to evidence/markup.py (outside touches): every markup original crashed in the evidence stage without it.
+- worker: unit_line_outside_table fires on the correct docx_table and html_table fixtures (the sentence stands before the table and no cell holds it). Follows the brief; the conservative uncertain outcome stays, listed in KNOWN_READING_DIFFERENCES. Tables split or joined are found by rows, so a narrow workbook block may not be detected; the other listed differences are check boxes Docling does not read and unreadable or hidden controls.
 
 ## p22e-raster-checks
 
