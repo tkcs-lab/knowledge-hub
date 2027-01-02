@@ -589,4 +589,4 @@ def test_the_model_shows_why_a_star_key_is_refused() -> None:
 def test_the_ci_script_and_the_guide_use_the_check() -> None:
     assert "check-key" in (ROOT / "scripts" / "ci_enhancement_route.sh").read_text()
     guide = (ROOT / "docs" / "guides" / "document-enhancement.md").read_text()
-    assert "check-key" in guide and "unproven" in guide
+    assert "check-key" in guide and "unproven" in guide.lower()
