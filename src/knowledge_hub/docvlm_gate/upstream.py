@@ -403,6 +403,9 @@ def ready(
         code = check_second_hop(hop, resolver, HOP_SECONDS)
         if code != "ok":
             return {"ready": False, "reason": f"upstream_{code}"[:64], "configuration_hash": digest}
+    left = READY_SECONDS - (time.monotonic() - started)
+    if left < 0.1:  # resolution and the second hop spent the budget: the runtime is not asked now
+        return {"ready": False, "reason": "timeout", "configuration_hash": digest}
     try:
         status, raw = exchange(
             settings,
@@ -410,7 +413,7 @@ def ready(
             settings.models_path,
             None,
             {},
-            max(0.1, min(READY_SECONDS - (time.monotonic() - started), settings.timeout_seconds)),
+            min(left, settings.timeout_seconds),
             lambda h, p: [address],
             pin,
         )

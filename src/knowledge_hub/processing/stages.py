@@ -771,19 +771,30 @@ class AssessmentRow:
     quality_version: int
     compared_result_id: str | None
     created: bool  # this call stored the row
+    missing: str | None = None  # with ``id`` None: "busy" (429) or "unavailable" (5xx, transport, timeout)
 
 
-class EvidenceNotAvailable(StageBusy):
-    """The evidence stage was busy or unreachable, so the text has no assessment: it may not be built yet
-    (review finding F11). A job re-queues without using an attempt; an enhancement run waits."""
+class EvidenceBusy(StageBusy):
+    """The evidence stage was busy (429), so the text has no assessment and may not be built yet (review
+    finding F11). A job re-queues without using an attempt, as for any busy stage; an enhancement run
+    waits."""
+
+
+class EvidenceUnavailable(StageUnavailable):
+    """The evidence stage did not answer (5xx, transport error, timeout), so the text has no assessment and
+    may not be built yet (F11). This uses an attempt: a job retries, and its last attempt stores the outcome
+    ``uncertain`` (``evidence_unavailable``) instead, so a converter without the stage or a document whose
+    evidence always fails ends as before; an enhancement run waits or fails by its own rules."""
 
 
 def require_assessment(row: AssessmentRow | None) -> None:
-    """Before the build of a staged text: raise ``EvidenceNotAvailable`` when ``ensure_assessment`` stored
-    nothing because the evidence stage did not answer now. ``None`` (a text that is not assessed at all,
-    such as a failed one) passes: it is never built."""
+    """Before the build of a staged text: raise when ``ensure_assessment`` stored nothing because the
+    evidence stage did not answer now. ``None`` (a text that is not assessed at all, such as a failed one)
+    passes: it is never built."""
     if row is not None and row.id is None:
-        raise EvidenceNotAvailable("evidence_not_available")
+        if row.missing == "busy":
+            raise EvidenceBusy("evidence_busy")
+        raise EvidenceUnavailable("evidence_unavailable")
 
 
 _ASSESSED_RENDITION = """
@@ -940,7 +951,9 @@ async def _store_assessment(
     return (str(stored[0]) if stored is not None else None), row["outcome"], stored is not None
 
 
-async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -> AssessmentRow | None:
+async def ensure_assessment(
+    deps: StageDeps, ctx: StageCtx, rendition_id: str, *, final: bool = False
+) -> AssessmentRow | None:
     """The assessment of one rendition in the newest quality version (3.9). None when the rendition has no
     files to assess or the document is gone.
 
@@ -953,8 +966,10 @@ async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -
 
     Evidence that is not available gives the outcome ``uncertain`` (``incomplete_checks``): a converter
     without the stage or an answer that is refused is stored as such; a busy or unreachable stage stores
-    nothing (the text stays ``not assessed``; ``require_assessment`` then keeps it from being built, so a
-    job re-queues and an enhancement run waits, review finding F11). Publication follows the policy.
+    nothing (the text stays ``not assessed``; ``require_assessment`` then keeps it from being built, review
+    finding F11): busy re-queues the job without an attempt, unavailable uses one, and with ``final`` (the
+    job's last attempt) an unavailable stage is stored as ``uncertain`` with ``evidence_unavailable`` so the
+    job ends. Publication follows the policy.
     The facts of the answer are stored in the transaction of the assessment
     row; evidence that is not available (busy, unreachable, refused, or about other hashes) stores no fact.
     """
@@ -1027,9 +1042,16 @@ async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -
             measured, reason = None, "evidence_hash_mismatch"  # it speaks about other text: not used
         else:
             measured = answer
-    except (StageBusy, StageUnavailable) as exc:
-        log.warning("rendition %s: no evidence now, it stays not assessed: %s", rendition_id, exc)
-        return kept or AssessmentRow(None, "uncertain", version, compared_id, False)
+    except StageBusy as exc:
+        log.warning("rendition %s: the evidence stage is busy, it stays not assessed: %s", rendition_id, exc)
+        return kept or AssessmentRow(None, "uncertain", version, compared_id, False, "busy")
+    except StageUnavailable as exc:
+        if not final or kept is not None:
+            log.warning("rendition %s: no evidence now, it stays not assessed: %s", rendition_id, exc)
+            return kept or AssessmentRow(None, "uncertain", version, compared_id, False, "unavailable")
+        # the job's last attempt: store the evidence as not available, as a converter without it is
+        log.warning("rendition %s: no evidence on the last attempt, stored as unavailable: %s", rendition_id,
+                    exc)
     except StageRejected as exc:
         log.warning("rendition %s: the evidence stage refused: %s", rendition_id, exc.code)
         reason = "evidence_rejected"

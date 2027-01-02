@@ -302,8 +302,8 @@ class EnhancementLane:
         if now.configuration_hash is not None:
             run.identity = (now.configuration_hash, self.clock())
             return now
-        if run.subject is None or run.identity is None:
-            return now
+        if run.subject is None or run.identity is None or now.available:
+            return now  # a converter that answers ready without a hash changed its identity: no bridge
         digest, seen = run.identity
         if self.clock() - seen > IDENTITY_GRACE_SECONDS:
             return now

@@ -39,7 +39,7 @@ from knowledge_hub.processing.stage_client import StageClient, StageLimits
 
 TOKEN = "s" * 40
 CONFIGURATION_HASH = "c" * 64
-OUTCOMES = ("success", "partial", "other", "busy", "gone", "wrong_hash", "oversize")
+OUTCOMES = ("success", "partial", "other", "busy", "down", "gone", "wrong_hash", "oversize")
 _BIG = 1 << 28
 FACT_NAMES = ("source_text_layer", "no_form_controls")
 
@@ -151,6 +151,8 @@ class FakeStages:
         outcome = self._next(route)
         if outcome == "busy":
             return JSONResponse({"code": "stage_unavailable"}, status_code=429), outcome
+        if outcome == "down":  # a 5xx: the stage did not answer
+            return JSONResponse({"code": "stage_unavailable"}, status_code=503), outcome
         if outcome == "gone":
             return JSONResponse({"code": "job_gone"}, status_code=410), outcome
         if outcome == "oversize":

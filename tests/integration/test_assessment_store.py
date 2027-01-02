@@ -227,6 +227,28 @@ async def test_a_busy_evidence_stage_stores_nothing_and_the_job_waits_for_it(
     assert {k: stages.counts[k] for k in ("recognize", "derive")} == counts
 
 
+async def test_an_evidence_stage_that_never_answers_ends_with_uncertain_on_the_last_attempt(
+    admin, fresh_db, policies, blobs, stages, indexer_pool, tmp_path
+):
+    """F11 stays bounded: a 5xx uses an attempt, and the last attempt stores ``evidence_unavailable`` so the
+    job ends and publication follows the policy, as for a converter without the stage."""
+    from knowledge_hub.indexer.worker import MAX_ATTEMPTS
+
+    stages.script("evidence", *["down"] * MAX_ATTEMPTS)
+    got = await run(admin, fresh_db, blobs, indexer_pool, stages, tmp_path)
+    assert assessments(admin, got["document_id"]) == [] and job_row(admin)[0] == "failed"
+    lane = stage_lane(indexer_pool, blobs, stages, tmp_path)
+    for _ in range(MAX_ATTEMPTS):
+        admin.execute("UPDATE kh.index_jobs SET run_after = now() WHERE state = 'failed'")
+        await drain(lane)
+    (row,) = admin.execute(
+        "SELECT a.outcome, a.checks::text FROM kh.assessments a JOIN kh.renditions r ON r.id = a.rendition_id"
+        " WHERE r.document_id = %s", (got["document_id"],)).fetchall()
+    assert row[0] == "uncertain" and "evidence_unavailable" in row[1]
+    assert job_row(admin)[0] == "done" and revision_state(admin, got["revision_id"]) == "published"
+    assert stages.counts["recognize"] == 1
+
+
 # --- a new version of the checks ------------------------------------------------------------------
 
 

@@ -378,7 +378,8 @@ async def _process_staged(
         if stored is None:
             log.warning("document %s has no stored text to assess again", document_id)
             return
-        staged.require_assessment(await staged.ensure_assessment(deps, ctx, stored.id))
+        final = await _last_attempt(pool, job_id)
+        staged.require_assessment(await staged.ensure_assessment(deps, ctx, stored.id, final=final))
         # the open candidates too, by the rules of a full run (eligibility, grants, local-only, held ones)
         await staged.assess_open_candidates(deps, ctx)
         await _index_and_ready(pool, blobs, embedder, document_id, stored.id)
@@ -402,7 +403,8 @@ async def _process_staged(
     # step 3 of 3.7: assess the stored text; evidence that is not available gives ``uncertain``
     # (incomplete_checks) and the publication follows the policy as before
     # a text without an assessment is never built (F11): a busy evidence stage re-queues the job
-    staged.require_assessment(await staged.ensure_assessment(deps, ctx, rendition.id))
+    final = await _last_attempt(pool, job_id)
+    staged.require_assessment(await staged.ensure_assessment(deps, ctx, rendition.id, final=final))
     await staged.assess_open_candidates(deps, ctx)
     await _index_and_ready(pool, blobs, embedder, document_id, rendition.id)
     if request is not None:

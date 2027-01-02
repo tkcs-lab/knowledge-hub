@@ -51,7 +51,7 @@ from urllib.parse import urlsplit
 
 from knowledge_hub.docvlm_gate.settings import SAME_HOST_NAMES
 from knowledge_hub.processing.config import RouteConditions, RouteError
-from knowledge_hub.processing.stage_client import StageUnavailable
+from knowledge_hub.processing.stage_client import StageBusy, StageUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +119,7 @@ class RouteSettings:
     current_hash: str | None  # what the enhancement converter's /v2/ready reports now
     now: dt.datetime
     route_failed: bool = False  # /v2/ready reports a failed security condition of the route now
+    available: bool = False  # /v2/ready said ready (with or without a hash); False: away or no answer
 
 
 @dataclass(frozen=True)
@@ -242,7 +243,9 @@ def route_allowed(document: RouteDocument, settings: RouteSettings, *, check_pro
     if not _probe_valid(probe, route, settings.now):
         return Decision(PROBE_INVALID)
     if settings.current_hash is None:
-        return Decision(RUNTIME_UNAVAILABLE)
+        # only a runtime that is away (or an answer that did not come) waits; a converter that answers
+        # ready without an identity (no gate route, no hash) has no valid probe
+        return Decision(PROBE_INVALID if settings.available else RUNTIME_UNAVAILABLE)
     if probe["configuration_hash"] != settings.current_hash:  # type: ignore[index]
         return Decision(PROBE_INVALID)
     if routed and not _second_hop_checked(settings.probe, route):
@@ -290,7 +293,13 @@ async def current_route(client: Any) -> RouteNow:
     try:
         ready = await client.ready()
     except StageUnavailable as exc:
+        if exc.code == "unauthorized":  # the hub's own token is missing: a configuration error, not away
+            log.warning("enhancement converter readiness refused: unauthorized")
+            return RouteNow(available=False, route_failed=True, configuration_hash=None)
         log.warning("enhancement converter readiness unknown: %s", exc)
+        return UNANSWERED
+    except StageBusy:
+        log.warning("enhancement converter readiness unknown: busy")
         return UNANSWERED
     except Exception as exc:
         log.warning("enhancement converter readiness refused: %s", type(exc).__name__)
@@ -346,5 +355,5 @@ async def decide(
     return route_allowed(
         document,
         replace(settings, current_hash=None if current.route_failed else current.configuration_hash,
-                route_failed=current.route_failed),
+                route_failed=current.route_failed, available=current.available),
     )

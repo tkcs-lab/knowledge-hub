@@ -167,7 +167,11 @@ async def test_an_unanswered_readiness_gives_no_identity_and_a_refused_one_a_fai
         async def ready(self):
             raise self.exc
 
+    from knowledge_hub.processing.stage_client import StageBusy
+
     assert await r.current_route(Down(StageUnavailable("timeout_total"))) == r.UNANSWERED
+    assert await r.current_route(Down(StageBusy("busy"))) == r.UNANSWERED
+    assert (await r.current_route(Down(StageUnavailable("unauthorized")))).route_failed
     assert (await r.current_route(Down(StageRejected("bad_answer")))).route_failed
     assert (await r.current_route(Down(OSError("other")))).route_failed
 
@@ -346,7 +350,8 @@ async def test_decide_takes_the_database_mark_when_kh_yaml_does_not_mark_the_gro
 
 async def test_decide_refuses_a_changed_an_unreported_or_an_unknown_gate_hash():
     assert await decide(CountingConverter("d" * 64)) == "probe_invalid"
-    assert await decide(CountingConverter(None)) == "runtime_unavailable"
+    assert await decide(CountingConverter(None)) == "probe_invalid"  # ready without an identity
+    assert await decide(CountingConverter(None, ready=False, reason="unreachable")) == "runtime_unavailable"
     assert await decide(CountingConverter(fail=True)) == "runtime_unavailable"
     assert await decide(CountingConverter(), probe_row=(None,)) == "probe_invalid"
 
@@ -433,3 +438,25 @@ def test_deps_read_a_missing_route_file_as_no_route(tmp_path):
 
     context = make_enhancement_context(_settings(tmp_path, enhancement_route_file=tmp_path / "gone.json"))
     assert context.client is not None and context.route is None
+
+
+# --- the bridge of a run in flight (enhancement/worker.py) ---
+
+
+def test_a_run_bridges_only_a_missing_answer_of_a_runtime_that_is_away_and_only_within_the_grace():
+    import uuid
+
+    from knowledge_hub.enhancement import queue
+    from knowledge_hub.enhancement import worker as w
+
+    clock = [0.0]
+    lane = w.EnhancementLane(None, None, None, None, r.RouteContext(), clock=lambda: clock[0])
+    run = w.Run(queue.Claimed(uuid.uuid4(), uuid.uuid4(), "a" * 64, "fp", 0, uuid.uuid4()))
+    assert lane._identity(run, r.RouteNow(True, False, GATE_HASH)).configuration_hash == GATE_HASH
+    assert lane._identity(run, r.UNANSWERED).configuration_hash is None  # the first check: no bridge
+    run.subject = w.Subject("p", "prof", "key", "application/pdf")
+    assert lane._identity(run, r.UNANSWERED).configuration_hash == GATE_HASH
+    # ready without a hash is a changed identity, not a missed answer
+    assert lane._identity(run, r.RouteNow(True, False, None)).configuration_hash is None
+    clock[0] = w.IDENTITY_GRACE_SECONDS + 1
+    assert lane._identity(run, r.UNANSWERED).configuration_hash is None
