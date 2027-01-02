@@ -133,3 +133,19 @@ def test_the_review_answer_carries_the_candidate_and_the_decisions_the_ids_they_
     with pytest.raises(ValidationError):
         req.model_validate({"decision": "verify", "digest": "d", "accepted_findings": [{}] * 201})
     assert models.CandidateFinding.model_fields.keys() == {"check", "reason", "page", "box"}
+
+
+def test_every_error_code_the_rest_api_answers_is_in_the_contract():
+    """Review finding F9: the codes of web/reviews.py and the guard, and the reason fields of a held text."""
+    codes = set(models.ErrorCode.__args__)
+    for name in ("guard.py", "reviews.py", "content.py", "routes.py"):
+        text = (ROOT / "src" / "knowledge_hub" / "web" / name).read_text(encoding="utf-8")
+        for found in re.findall(r'error_response\(\d+, "([a-z_]+)"', text):
+            assert found in codes, (name, found)
+    assert {"publication_held", "index_not_ready", "override_refused"} <= codes
+    held = models.ErrorAnswer.model_validate({"error": "publication_held", "message": "m",
+                                              "reason": "awaiting_enhancement",
+                                              "reasons": ["awaiting_enhancement"]})
+    assert held.reason == "awaiting_enhancement"
+    errors = (ROOT / "web" / "src" / "shared" / "api" / "errors.ts").read_text(encoding="utf-8")
+    assert all(f'"{c}"' in errors for c in codes)

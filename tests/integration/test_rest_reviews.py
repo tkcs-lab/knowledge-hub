@@ -684,7 +684,8 @@ async def test_roll_back_with_the_ids_the_answer_lists(rig):
     [target] = d["rollback_targets"]
     assert {k: target[k] for k in ("rendition", "build", "assessment", "origin")} == {
         "rendition": native["rendition"], "build": native["build"], "assessment": None, "origin": "native"}
-    assert set(target) == {"rendition", "build", "assessment", "origin", "first_active_at"}
+    assert set(target) == {"rendition", "build", "assessment", "origin", "first_active_at", "hold_reasons"}
+    assert target["hold_reasons"] == []
     body = {"decision": "rollback", "digest": cw.digest, "rendition": target["rendition"],
             "build": target["build"], "assessment": target["assessment"], "note": "back"}
     stale = await decide(client, cw.rev, {**body, "build": str(uuid.uuid4())})
@@ -696,6 +697,27 @@ async def test_roll_back_with_the_ids_the_answer_lists(rig):
     # the promoted text is now the earlier one
     assert [t["rendition"] for t in (await detail(client, cw.rev))["rollback_targets"]] == [
         cw.enh["rendition"]]
+
+
+async def test_a_held_earlier_text_is_rolled_back_to_by_an_override_only(rig):
+    """Review finding F35: the detail lists the held text with its rules; an ordinary rollback is not offered
+    for it, an override with those rules by a permitted person rolls back to it."""
+    cw = await candidate_world(rig, override_approvers="hr")
+    client = rig.client()
+    assert (await decide(client, cw.rev, cw.ids())).status_code == 200  # the enhanced text is promoted
+    with rig.admin() as conn:
+        conn.execute("UPDATE kh.policies SET verification = 'required' WHERE name = 'enh-hr'")
+    d = await detail(client, cw.rev)
+    native = cw.w["native"]
+    [target] = d["rollback_targets"]
+    assert target["rendition"] == native["rendition"] and target["hold_reasons"] == ["verification_required"]
+    assert "rollback" not in d["decisions"]
+    body = {"decision": "override", "digest": cw.digest, "rendition": target["rendition"],
+            "build": target["build"], "assessment": target["assessment"], "unmet": target["hold_reasons"],
+            "note": "the enhanced text lost a column"}
+    done = await decide(client, cw.rev, body)
+    assert done.status_code == 200, done.text
+    assert cw.active() == native["rendition"] and cw.promotions()[-1:] == ["override"]
 
 
 def targets_as(rig, rev: str, *, role: str = "kh_review", sub: str = f"u:{PERSON}", zone: str = "public",
@@ -752,6 +774,7 @@ async def test_a_text_without_a_fitting_build_is_no_rollback_target(rig):
 
 
 async def test_rollback_targets_leave_out_what_a_rollback_would_refuse(rig):
+    """A held text is listed with its hold_reasons (only an override rolls back to it); the rest is not."""
     cw = await candidate_world(rig)
     assert (await decide(rig.client(), cw.rev, cw.ids())).status_code == 200
     native = cw.w["native"]
@@ -764,10 +787,12 @@ async def test_rollback_targets_leave_out_what_a_rollback_would_refuse(rig):
         conn.execute("UPDATE kh.renditions SET quality = jsonb_set(quality, '{metrics,text_integrity}',"
                      " '{\"gate\": 1}') WHERE id = %s", (native["rendition"],))
         assert len(targets_as(rig, cw.rev)) == 1
-        # a text held by a strict rule
+        # a text held by a strict rule is listed with the rules an override must name (review finding F35)
         conn.execute("UPDATE kh.policies SET verification = 'required' WHERE name = 'enh-hr'")
-        assert targets_as(rig, cw.rev) == []
+        [held] = targets_as(rig, cw.rev)
+        assert held["rendition"] == native["rendition"] and held["hold_reasons"] == ["verification_required"]
         conn.execute("UPDATE kh.policies SET verification = 'none' WHERE name = 'enh-hr'")
+        assert targets_as(rig, cw.rev)[0]["hold_reasons"] == []
         assert len(targets_as(rig, cw.rev)) == 1
         # a rejected text
         conn.execute("INSERT INTO kh.promotions (document_id, action, to_rendition, sha256, person)"
@@ -790,6 +815,10 @@ async def test_a_held_text_answers_409_with_the_reason_and_verify_opens_it(rig):
     held = await decide(client, cw.rev, cw.ids())
     assert held.status_code == 409 and held.json()["error"] == "publication_held", held.text
     assert held.json()["reason"] == "verification_required" and "compare" in held.json()["message"]
+    # review finding F9: the answer is one of the contract's error answers, reason fields included
+    from knowledge_hub.api.models import ErrorAnswer
+
+    assert ErrorAnswer.model_validate(held.json()).reasons == ["verification_required"]
     assert cw.active() == cw.w["native"]["rendition"]
     verify = cw.ids(decision="verify", derivation=cw.enh["derivation"], accepted_findings=[],
                     note="compared with the original")

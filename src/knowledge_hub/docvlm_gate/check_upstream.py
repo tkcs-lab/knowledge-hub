@@ -15,6 +15,7 @@ import argparse
 import socket
 import ssl
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -56,16 +57,27 @@ def _request(path: str, host_header: str) -> bytes:
     return ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
 
 
-def check(endpoint: str, ca_file: str, resolver: upstream.Resolver = upstream.resolve) -> str:
-    """Run the three checks; answers ``ok`` or the code of the first that failed."""
+def check(
+    endpoint: str, ca_file: str, resolver: upstream.Resolver = upstream.resolve, seconds: float = SECONDS
+) -> str:
+    """Run the three checks; answers ``ok`` or the code of the first that failed. ``seconds`` bounds all of
+    them together (each socket operation gets what is left, at most ``SECONDS``): the gate runs this check
+    inside its readiness answer and before every page, so it must end before the caller's own limit."""
     try:
-        _check(endpoint, ca_file, resolver)
+        _check(endpoint, ca_file, resolver, time.monotonic() + seconds)
     except CheckFailed as exc:
         return exc.code
     return "ok"
 
 
-def _check(endpoint: str, ca_file: str, resolver: upstream.Resolver) -> None:
+def _left(deadline: float) -> float:
+    left = min(SECONDS, deadline - time.monotonic())
+    if left <= 0:
+        raise CheckFailed("unreachable")  # the budget is spent: nothing was verified
+    return left
+
+
+def _check(endpoint: str, ca_file: str, resolver: upstream.Resolver, deadline: float) -> None:
     parts = urlsplit(endpoint)
     if parts.scheme == "http":
         raise CheckFailed("plaintext_route")
@@ -102,11 +114,12 @@ def _check(endpoint: str, ca_file: str, resolver: upstream.Resolver) -> None:
 
     # 1. plain text at the address: any HTTP answer but 400 (a TLS server's answer to plain text) is served
     try:
-        sock = socket.create_connection((address, port), timeout=SECONDS)
+        sock = socket.create_connection((address, port), timeout=_left(deadline))
     except OSError as exc:
         raise CheckFailed("unreachable") from exc
     with sock:
         try:
+            sock.settimeout(_left(deadline))
             plain = _exchange(sock, request)
         except OSError:  # reset, closed or silent: plain text is not served
             plain = b""
@@ -117,16 +130,18 @@ def _check(endpoint: str, ca_file: str, resolver: upstream.Resolver) -> None:
     # 2. the certificate verifies against the named authority, for the endpoint's name
     # 3. a request without a key is refused
     try:
-        raw = socket.create_connection((address, port), timeout=SECONDS)
+        raw = socket.create_connection((address, port), timeout=_left(deadline))
     except OSError as exc:
         raise CheckFailed("unreachable") from exc
     with raw:
         try:
+            raw.settimeout(_left(deadline))
             tls = context.wrap_socket(raw, server_hostname=host)
         except (ssl.SSLError, ssl.CertificateError, OSError, ValueError) as exc:
             raise CheckFailed("tls_unverified") from exc
         with tls:
             try:
+                tls.settimeout(_left(deadline))
                 answer = _exchange(tls, request)
             except OSError as exc:
                 raise CheckFailed("unreachable") from exc

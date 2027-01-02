@@ -280,7 +280,9 @@ async def _request_enhancement(
         decision = await enhancement_route.decide(
             pool, enhancement, document_id, local_groups=local_groups, policies=policies
         )
-        if not decision.ok:
+        # a runtime that is away (offline for days, or busy) is no refusal: the request waits in the durable
+        # queue, and every page still needs the whole decision, with the identity confirmed, at its run
+        if not decision.ok and decision.code != enhancement_route.RUNTIME_UNAVAILABLE:
             log.info("document %s: no enhancement requested: %s", document_id, decision.code)
             return
         async with pool.connection() as conn:
@@ -298,15 +300,30 @@ async def _request_enhancement(
         log.exception("document %s: the enhancement request failed; the job goes on", document_id)
 
 
-def _may_request(payload: dict[str, Any]) -> bool:
-    """Only the ingestion of a new revision, and its retries, may ask for an enhancement (plan 163, 3.8).
+_INGESTION_MARK = "SELECT ingest_revision_id FROM kh.index_jobs WHERE id = %s AND kind = 'process_revision'"
 
-    A job that repeats a stage (``start``), runs one profile (``profile``) or processes an already published
-    text again (``reprocess``: ``kh reprocess``, its retries and new attempts) never does, whatever the
-    policy says now. The submit functions queue the ingestion job with a ``revision_id`` alone, and a retry of
-    a job keeps its payload, so a job that crashed after publishing and before requesting still requests."""
-    return not (payload.get("start") is not None or payload.get("profile") is not None
-                or payload.get("reprocess") is True)
+
+async def _may_request(pool: Any, job_id: int | None, revision_id: str, payload: dict[str, Any]) -> bool:
+    """Only the ingestion of a new revision, and the retries of that job, may ask for an enhancement (plan
+    163, 3.8; review finding F26).
+
+    The decision is positive and durable: the job row must carry ``ingest_revision_id`` equal to the revision
+    it processes. Only migrator definers write that column (migration 0046): ``kh.submit_revision`` when it
+    queues a processed revision, and ``kh.queue_ingestion_retry`` for a pending revision whose first run ended
+    without a text. A retry or a reclaimed lease keeps the row, so a job that crashed after publishing and
+    before asking still asks. A job without the mark never asks: one queued before 0046 (0.13.1 and earlier),
+    one the worker role queued (``kh reprocess``, the stage commands, a test), a job without an id, and any
+    unknown producer. A payload that repeats a stage or names a profile never asks either, mark or not."""
+    if job_id is None:
+        return False
+    if payload.get("start") is not None or payload.get("profile") is not None:
+        return False
+    if payload.get("reprocess") is True:
+        return False
+    async with pool.connection() as conn:
+        cur = await conn.execute(_INGESTION_MARK, (job_id,))
+        row = await cur.fetchone()
+    return row is not None and row[0] is not None and str(row[0]) == revision_id
 
 
 async def _process_staged(
@@ -361,7 +378,8 @@ async def _process_staged(
         if stored is None:
             log.warning("document %s has no stored text to assess again", document_id)
             return
-        await staged.ensure_assessment(deps, ctx, stored.id)
+        final = await _last_attempt(pool, job_id)
+        staged.require_assessment(await staged.ensure_assessment(deps, ctx, stored.id, final=final))
         # the open candidates too, by the rules of a full run (eligibility, grants, local-only, held ones)
         await staged.assess_open_candidates(deps, ctx)
         await _index_and_ready(pool, blobs, embedder, document_id, stored.id)
@@ -384,7 +402,9 @@ async def _process_staged(
         return
     # step 3 of 3.7: assess the stored text; evidence that is not available gives ``uncertain``
     # (incomplete_checks) and the publication follows the policy as before
-    await staged.ensure_assessment(deps, ctx, rendition.id)
+    # a text without an assessment is never built (F11): a busy evidence stage re-queues the job
+    final = await _last_attempt(pool, job_id)
+    staged.require_assessment(await staged.ensure_assessment(deps, ctx, rendition.id, final=final))
     await staged.assess_open_candidates(deps, ctx)
     await _index_and_ready(pool, blobs, embedder, document_id, rendition.id)
     if request is not None:
@@ -473,7 +493,7 @@ async def process_revision(
         await _process_staged(
             pool, blobs, stages, profiles, profile, payload, document_id=str(doc_id), blob_key=blob_key,
             sha256=sha256, content_type=content_type, job_id=job_id, embedder=embedder,
-            request=request if _may_request(payload) else None,
+            request=request if await _may_request(pool, job_id, rev_id, payload) else None,
         )
         return
 

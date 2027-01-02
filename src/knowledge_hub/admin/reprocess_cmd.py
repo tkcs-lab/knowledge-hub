@@ -83,6 +83,22 @@ def _repeat_mark(is_published: bool, renditions: list[dict[str, Any]]) -> dict[s
     return {"reprocess": True} if is_published or done else {}
 
 
+async def _queue(conn: Any, rev_id: Any, payload: dict[str, Any]) -> None:
+    """Queue one job. A repeat is an ordinary insert and never carries the ingestion mark; a job that may be
+    the ingestion again goes through ``kh.queue_ingestion_retry`` (migration 0046), which decides from the
+    database alone whether it carries the mark (pending, not withdrawn, no usable rendition of its original)
+    and marks it as a repeat otherwise. The worker role cannot write the mark itself."""
+    if payload.get("reprocess") is True:
+        await conn.execute(
+            "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
+            (json.dumps(payload),),
+        )
+        return
+    await conn.execute(
+        "SELECT kh.queue_ingestion_retry(%s::uuid, %s::jsonb)", (str(rev_id), json.dumps(payload))
+    )
+
+
 _DELETE_FAILED = (
     "DELETE FROM kh.renditions"
     " WHERE document_id = %s AND sha256 = %s AND state = 'failed'"
@@ -184,10 +200,7 @@ async def reprocess(
                 await conn.execute(_DELETE_FAILED, (doc_id, sha, h, h))
             payload = {"revision_id": str(rev_id), **({"attempt": attempt} if retry_incomplete else {}),
                        **_repeat_mark(is_published, renditions)}
-            await conn.execute(
-                "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
-                (json.dumps(payload),),
-            )
+            await _queue(conn, rev_id, payload)
         return len(targets)
 
 
@@ -239,10 +252,7 @@ async def _queue_new_attempt(settings: Settings, doc: uuid.UUID, *, limit: int, 
         for rev_id, is_published, renditions in targets:
             payload = {"revision_id": str(rev_id), "new_attempt": True,
                        **_repeat_mark(is_published, renditions)}
-            await conn.execute(
-                "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
-                (json.dumps(payload),),
-            )
+            await _queue(conn, rev_id, payload)
         return len(targets)
 
 

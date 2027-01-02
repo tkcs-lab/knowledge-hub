@@ -296,8 +296,9 @@ def _tls_env(tmp_path: Path, ca: Path, **over: str) -> dict[str, str]:
 
 
 class Running:
-    def __init__(self, settings: Settings, resolver: upstream.Resolver) -> None:
-        self.gate = server.Gate(("127.0.0.1", 0), settings, resolver)
+    def __init__(self, settings: Settings, resolver: upstream.Resolver,
+                 environ: dict[str, str] | None = None) -> None:
+        self.gate = server.Gate(("127.0.0.1", 0), settings, resolver, environ if environ is not None else {})
         self.url = f"http://127.0.0.1:{self.gate.server_address[1]}"
         threading.Thread(target=lambda: self.gate.serve_forever(0.02), daemon=True).start()
 
@@ -311,7 +312,7 @@ def start():
     running: list[Running] = []
 
     def _start(env: dict[str, str], resolver: upstream.Resolver | None = None) -> str:
-        r = Running(from_env(env), resolver or (lambda h, p: ["127.0.0.1"]))
+        r = Running(from_env(env), resolver or (lambda h, p: ["127.0.0.1"]), env)
         running.append(r)
         return r.url
 
@@ -780,8 +781,83 @@ def test_one_upstream_request_even_on_failure(gate: str, fake: Fake) -> None:
 
 
 @pytest.fixture
-def bifrost(tmp_path: Path, fake: Fake, start) -> str:
-    return start(_plain_env(tmp_path, fake, KHD_ROUTER="bifrost", KHD_ROUTER_PROVIDER="local-vllm"))
+def hop(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The answers of the second-hop check, in order; the last one repeats. Every call is counted."""
+    class Answers(list):
+        calls: list[str]
+
+    answers = Answers(["ok"])
+    calls: list[str] = []
+
+    def check(hop: dict[str, str], resolver: Any = None, seconds: float = 0.0) -> str:
+        calls.append(hop["endpoint"])
+        assert 0 < seconds <= upstream.HOP_SECONDS
+        return answers[min(len(calls), len(answers)) - 1]
+
+    monkeypatch.setattr(upstream, "check_second_hop", check)
+    answers.calls = calls
+    return answers
+
+
+@pytest.fixture
+def bifrost(tmp_path: Path, fake: Fake, start, hop: list[str]) -> str:
+    return start(_plain_env(tmp_path, fake, KHD_ROUTER="bifrost", KHD_ROUTER_PROVIDER="local-vllm",
+                            KHD_UPSTREAM_ENDPOINT=UPSTREAM))
+
+
+def test_every_page_checks_the_second_hop_before_it_leaves(bifrost: str, fake: Fake, hop: list[str]) -> None:
+    """fix-6 IR03: a passed readiness or probe earlier lets no page through a second hop that fails now."""
+    fake.reply = Fake.routed()
+    assert _ready(bifrost)[0] == 200
+    assert _post(bifrost)[0] == 200
+    sent = len([r for r in fake.requests if r["path"].endswith("/chat/completions")])
+    assert sent == 1
+    hop[:] = ["key_not_required"]
+    assert _post(bifrost) == (503, {"error": "upstream_key_not_required"})
+    assert _post(bifrost) == (503, {"error": "upstream_key_not_required"})
+    # the failed condition stopped transmission: the endpoint got no further page
+    assert len([r for r in fake.requests if r["path"].endswith("/chat/completions")]) == sent
+    assert len(hop.calls) == 4  # type: ignore[attr-defined]  # readiness, then one per page
+    status, body = _ready(bifrost)
+    assert (status, body["ready"], body["reason"]) == (503, False, "upstream_key_not_required")
+    assert len(body["configuration_hash"]) == 64  # the identity stays known; the route is not valid
+
+
+def test_a_router_without_a_named_second_hop_sends_no_page(tmp_path: Path, fake: Fake, start) -> None:
+    url = start(_plain_env(tmp_path, fake, KHD_ROUTER="bifrost", KHD_ROUTER_PROVIDER="local-vllm"))
+    fake.reply = Fake.routed()
+    assert _post(url) == (503, {"error": "upstream_not_named"})
+    assert fake.requests == []
+
+
+def test_the_readiness_answer_ends_within_its_budget_even_with_a_silent_second_hop(
+    tmp_path: Path, fake: Fake, start, monkeypatch: pytest.MonkeyPatch, pki: dict[str, Path]
+) -> None:
+    """The converter relays readiness with a 5 s limit: the gate must answer before, with its own code and
+    the configuration hash, or the hub would see ``gate_unreachable`` and no identity."""
+    silent = socket.socket()
+    silent.bind(("127.0.0.1", 0))
+    silent.listen(8)  # accepts the connection, never answers
+    port = silent.getsockname()[1]
+    try:
+        url = start(_plain_env(tmp_path, fake, KHD_ROUTER="bifrost", KHD_ROUTER_PROVIDER="local-vllm",
+                               KHD_UPSTREAM_ENDPOINT=f"https://{NAME}:{port}/v1",
+                               KHD_UPSTREAM_CA_FILE=str(pki["ca"])))
+        monkeypatch.setattr(upstream, "resolve", lambda h, p: ["127.0.0.1"])
+        from knowledge_hub.docvlm_gate import check_upstream
+
+        real = check_upstream.check
+        monkeypatch.setattr(check_upstream, "address_allowed", lambda a, same: True)
+        loopback = lambda h, p: ["127.0.0.1"]  # noqa: E731
+        monkeypatch.setattr(check_upstream, "check",
+                            lambda e, c, r, s=check_upstream.SECONDS: real(e, c, loopback, s))
+        started = time.monotonic()
+        status, body = _ready(url)
+        assert time.monotonic() - started < upstream.READY_SECONDS + 0.5
+        assert time.monotonic() - started > upstream.HOP_SECONDS - 0.5  # it did wait for the silent hop
+        assert (status, body["reason"]) == (503, "upstream_unreachable") and body["configuration_hash"]
+    finally:
+        silent.close()
 
 
 def test_bifrost_gets_the_passthrough_header_and_no_fallbacks(bifrost: str, fake: Fake) -> None:

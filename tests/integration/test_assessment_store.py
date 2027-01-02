@@ -207,14 +207,46 @@ async def test_evidence_that_is_refused_is_uncertain_with_incomplete_checks(
     assert admin.execute("SELECT count(*) FROM kh.index_builds").fetchone()[0] == 1
 
 
-async def test_a_busy_evidence_stage_stores_nothing_and_does_not_hold_the_text(
+async def test_a_busy_evidence_stage_stores_nothing_and_the_job_waits_for_it(
     admin, fresh_db, policies, blobs, stages, indexer_pool, tmp_path
 ):
+    """Review finding F11: a staged text is built only with its assessment. A busy evidence stage stores no
+    row; the job goes back to the queue without using an attempt, and its next run assesses and publishes
+    without recognizing or deriving again."""
     stages.script("evidence", "busy")
     got = await run(admin, fresh_db, blobs, indexer_pool, stages, tmp_path)
     assert assessments(admin, got["document_id"]) == []  # not assessed; that word is never stored
-    assert revision_state(admin, got["revision_id"]) == "published"
-    assert job_row(admin)[0] == "done"
+    assert revision_state(admin, got["revision_id"]) == "pending"
+    assert job_row(admin)[0] == "queued"
+    assert admin.execute("SELECT count(*) FROM kh.index_builds").fetchone()[0] == 0
+    counts = {k: stages.counts[k] for k in ("recognize", "derive")}
+    admin.execute("UPDATE kh.index_jobs SET run_after = now()")
+    await drain(stage_lane(indexer_pool, blobs, stages, tmp_path))
+    assert len(assessments(admin, got["document_id"])) == 1
+    assert revision_state(admin, got["revision_id"]) == "published" and job_row(admin)[0] == "done"
+    assert {k: stages.counts[k] for k in ("recognize", "derive")} == counts
+
+
+async def test_an_evidence_stage_that_never_answers_ends_with_uncertain_on_the_last_attempt(
+    admin, fresh_db, policies, blobs, stages, indexer_pool, tmp_path
+):
+    """F11 stays bounded: a 5xx uses an attempt, and the last attempt stores ``evidence_unavailable`` so the
+    job ends and publication follows the policy, as for a converter without the stage."""
+    from knowledge_hub.indexer.worker import MAX_ATTEMPTS
+
+    stages.script("evidence", *["down"] * MAX_ATTEMPTS)
+    got = await run(admin, fresh_db, blobs, indexer_pool, stages, tmp_path)
+    assert assessments(admin, got["document_id"]) == [] and job_row(admin)[0] == "failed"
+    lane = stage_lane(indexer_pool, blobs, stages, tmp_path)
+    for _ in range(MAX_ATTEMPTS):
+        admin.execute("UPDATE kh.index_jobs SET run_after = now() WHERE state = 'failed'")
+        await drain(lane)
+    (row,) = admin.execute(
+        "SELECT a.outcome, a.checks::text FROM kh.assessments a JOIN kh.renditions r ON r.id = a.rendition_id"
+        " WHERE r.document_id = %s", (got["document_id"],)).fetchall()
+    assert row[0] == "uncertain" and "evidence_unavailable" in row[1]
+    assert job_row(admin)[0] == "done" and revision_state(admin, got["revision_id"]) == "published"
+    assert stages.counts["recognize"] == 1
 
 
 # --- a new version of the checks ------------------------------------------------------------------
@@ -506,7 +538,8 @@ def test_an_assessment_of_version_1_is_stale_after_0043_and_still_read(before_00
         assert read[0] == "clear"
 
         assert migrate(dsn) == [
-            "0043_format_assessment.sql", "0044_expired_grants.sql", "0045_rollback_targets.sql"
+            "0043_format_assessment.sql", "0044_expired_grants.sql", "0045_rollback_targets.sql",
+            "0046_ingest_provenance.sql", "0047_publication_fixes.sql"
         ]
         assert codes(db, c["rendition"]) == ["evidence_stale"]
         assert db.execute("SELECT * FROM kh.assessments ORDER BY id").fetchall() == stored

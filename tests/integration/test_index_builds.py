@@ -233,6 +233,43 @@ async def test_a_chunk_file_with_another_hash_than_the_assessed_one_is_index_mis
     assert admin.execute("SELECT count(*) FROM kh.staged_chunks").fetchone()[0] == 0
 
 
+async def test_a_staged_text_without_an_assessment_never_becomes_ready(admin, indexer_pool):
+    """Review finding F11: only a legacy result (no derivation) may build without an assessment."""
+    blobs = MemoryBlobStore()
+    doc, rendition, _ = await make_doc(admin, indexer_pool, blobs)
+    admin.execute("UPDATE kh.renditions SET derivation_id = 'derivation-x' WHERE id = %s", (rendition,))
+    with pytest.raises(builds.IndexMismatch, match="without an assessment"):
+        await builds.build(indexer_pool, blobs, Recording(), document_id=doc, rendition_id=rendition)
+    assert admin.execute("SELECT state FROM kh.index_builds").fetchone()[0] == "failed"
+    assert admin.execute("SELECT count(*) FROM kh.staged_chunks").fetchone()[0] == 0
+
+
+async def test_a_legacy_result_without_an_assessment_still_builds(admin, indexer_pool):
+    blobs = MemoryBlobStore()
+    doc, rendition, _ = await make_doc(admin, indexer_pool, blobs)
+    row = admin.execute("SELECT derivation_id FROM kh.renditions WHERE id = %s", (rendition,)).fetchone()
+    assert row[0] is None
+    got = await builds.build(indexer_pool, blobs, Recording(), document_id=doc, rendition_id=rendition)
+    assert got is not None and got.state == "ready"
+
+
+async def test_an_assessment_of_another_derivation_is_index_mismatch(admin, indexer_pool):
+    blobs = MemoryBlobStore()
+    doc, rendition, ref = await make_doc(admin, indexer_pool, blobs)
+    admin.execute("UPDATE kh.renditions SET derivation_id = 'derivation-x' WHERE id = %s", (rendition,))
+    admin.execute("ALTER TABLE kh.assessments DISABLE TRIGGER USER")
+    admin.execute("ALTER TABLE kh.assessments ALTER COLUMN recognition_id DROP NOT NULL")
+    admin.execute(
+        "INSERT INTO kh.assessments (id, rendition_id, recognition_id, result_id, derivation_id,"
+        " chunks_sha256, quality_version, applicable, outcome)"
+        " VALUES (gen_random_uuid(), %s, NULL, 'r', 'derivation-y', %s, 1, ARRAY['derived'], 'clear')",
+        (rendition, ref["sha256"]),
+    )
+    with pytest.raises(builds.IndexMismatch, match="another derivation"):
+        await builds.build(indexer_pool, blobs, Recording(), document_id=doc, rendition_id=rendition)
+    assert admin.execute("SELECT state FROM kh.index_builds").fetchone()[0] == "failed"
+
+
 async def test_a_failure_leaves_failed_without_rows_and_a_retry_starts_again(admin, indexer_pool):
     blobs = MemoryBlobStore()
     doc, rendition, ref = await make_doc(admin, indexer_pool, blobs)

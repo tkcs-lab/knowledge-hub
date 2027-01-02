@@ -166,17 +166,38 @@ async def _begin(
         return replace(build, state="building"), ref, config_hash, dimension
 
 
+_ASSESSED = """
+SELECT rn.derivation_id, a.id, a.chunks_sha256, a.derivation_id
+  FROM kh.renditions rn
+  LEFT JOIN LATERAL (SELECT x.id, x.chunks_sha256, x.derivation_id FROM kh.assessments x
+                      WHERE x.rendition_id = rn.id
+                      ORDER BY x.quality_version DESC, x.created_at DESC LIMIT 1) a ON true
+ WHERE rn.id = %s
+"""
+
+
 async def _check_artifact(pool: Any, rendition_id: str, file_hash: str) -> None:
-    """The chunk file must be the one that was assessed (newest assessment of the rendition, if any)."""
+    """The chunk file must be the one that was assessed, by the newest assessment of the rendition, and that
+    assessment must name the rendition's derivation (review finding F11).
+
+    Only one case may build without an assessment, the supported legacy behaviour: a rendition that no
+    derivation stage made (``derivation_id`` null), which is a ``legacy-v1`` result or one written by 0.13.1
+    and earlier. Every staged text, native or enhanced, is assessed before its build, so a staged rendition
+    without an assessment, or with one of another derivation, never becomes ready."""
     async with pool.connection() as conn:
-        cur = await conn.execute(
-            "SELECT chunks_sha256 FROM kh.assessments WHERE rendition_id = %s"
-            " ORDER BY quality_version DESC, created_at DESC LIMIT 1",
-            (rendition_id,),
-        )
+        cur = await conn.execute(_ASSESSED, (rendition_id,))
         row = await cur.fetchone()
-    if row is not None and row[0] != file_hash:
+    if row is None:
+        raise IndexMismatch("the rendition is gone")
+    derivation, assessment, assessed_file, assessed_derivation = row
+    if assessment is None:
+        if derivation is not None:
+            raise IndexMismatch("a staged text without an assessment")
+        return
+    if assessed_file != file_hash:
         raise IndexMismatch("the chunk file is not the one that was assessed")
+    if assessed_derivation is not None and assessed_derivation != derivation:
+        raise IndexMismatch("the assessment names another derivation")
 
 
 async def _store(

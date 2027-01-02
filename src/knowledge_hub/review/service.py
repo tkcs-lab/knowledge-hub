@@ -641,7 +641,10 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
             state, checked=not unchecked, held=hold_of(view), may_override=may_override
         )
     elif processed and view.get("state") == "published":
-        decisions = ("rollback",) if targets else ()
+        # a held earlier text (migration 0047) is listed with its hold_reasons: no ordinary rollback reaches
+        # it, only an override that names them (the database checks the right and answers override_refused)
+        ordinary = any(isinstance(t, dict) and not t.get("hold_reasons") for t in targets)
+        decisions = ("rollback",) if ordinary else ()
         if may_override and view.get("provisional") is True:
             decisions += ("accept_native",)
     else:

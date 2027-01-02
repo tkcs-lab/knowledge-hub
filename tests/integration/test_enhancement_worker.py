@@ -69,6 +69,8 @@ class ModelStages(EnhanceStages):
     the model still works on one. ``die_on_page_2`` answers page 2 with a model error and takes the runtime
     away. ``full_evidence`` measures every check of the vlm pipeline as passed, for the exact text sent.
     ``cancel_unreachable`` answers the cancel route with 503; ``broken_answer`` a recognition.
+    ``ready_reason`` is the gate's reason of a not-ready answer (the runtime is away: ``unreachable``);
+    ``ready_down`` answers ``/v2/ready`` with 503, a readiness answer that did not come.
     """
 
     def __init__(self, **kw: Any) -> None:
@@ -83,6 +85,8 @@ class ModelStages(EnhanceStages):
         self.full_evidence = False
         self.cancel_unreachable = False
         self.broken_answer = False
+        self.ready_reason = "unreachable"
+        self.ready_down = False
 
     def hold_next(self, n: int = 1) -> None:
         self.hold.clear()
@@ -97,7 +101,11 @@ class ModelStages(EnhanceStages):
             self.computing -= 1
 
     def _ready(self, outcome: str):  # noqa: ANN202
-        return JSONResponse({"ready": self.ready_flag, "configuration_hash": self.configuration_hash})
+        if self.ready_down:
+            return JSONResponse({"code": "stage_unavailable"}, status_code=503)
+        reason = "ok" if self.ready_flag else self.ready_reason
+        return JSONResponse({"ready": self.ready_flag, "reason": reason,
+                             "configuration_hash": self.configuration_hash})
 
     async def _recognize(self, request, outcome):  # noqa: ANN001, ANN202
         if self.held > 0:
@@ -627,6 +635,95 @@ async def test_the_route_is_checked_before_the_first_page(
     row = w.row()
     assert (row["state"], row["reason"], row["upstream"]) == (
         "queued", "route_not_confidential", "not_contacted")
+    assert model.counts["recognize"] == 0
+    nothing_stored(w)
+
+
+# ------------------------------------------- Availability is not authorization (fix-6, IR03)
+
+
+async def test_a_failed_second_hop_during_a_run_stops_further_pages(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """The conformance probe passed and the gate still reports its hash, but the security check of the route
+    fails now: the next heartbeat stops the run, the converter ends the child (no further page), nothing is
+    stored, and no later claim sends a page while the condition fails."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    model.hold_next()
+    lane = w.lane(indexer_pool, blobs)
+    task = await started(lane, model)
+    model.ready_flag, model.ready_reason = False, "upstream_key_not_required"
+    await wait_done(task)
+    row = w.row()
+    assert (row["state"], row["reason"], row["converter_child"]) == (
+        "queued", "upstream_unprotected", "terminated")
+    assert model.counts["cancel"] == 1
+    nothing_stored(w)
+    model.hold.set()
+    w.due()
+    lane.breaker.record(True)
+    assert await lane.run_once() is False  # not ready: nothing is claimed
+    assert model.counts["recognize"] == 1
+    nothing_stored(w)
+
+
+@pytest.mark.parametrize("how", ["missed", "busy"])
+async def test_a_missed_or_busy_readiness_answer_does_not_stop_a_run_in_flight(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path, how
+):
+    """The single-threaded runtime may not answer readiness while it infers a page (``busy``: the gate says
+    ``timeout`` with its hash), or the answer may not come at all (``missed``): the run goes on."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    model.hold_next()
+    lane = w.lane(indexer_pool, blobs)
+    task = await started(lane, model)
+    if how == "missed":
+        model.ready_down = True
+    else:
+        model.ready_flag, model.ready_reason = False, "timeout"
+    await asyncio.sleep(BEAT * 6)
+    assert not task.done() and model.counts["cancel"] == 0 and w.row()["state"] == "running"
+    model.ready_down, model.ready_flag = False, True
+    model.hold.set()
+    await wait_done(task)
+    assert w.row()["state"] == "succeeded" and len(w.candidates()) == 1
+
+
+async def test_a_readiness_that_stays_missing_past_the_grace_stops_the_run_and_waits_without_an_attempt(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path, monkeypatch
+):
+    from knowledge_hub.enhancement import worker as lane_module
+
+    monkeypatch.setattr(lane_module, "IDENTITY_GRACE_SECONDS", BEAT * 2)
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    model.hold_next()
+    lane = w.lane(indexer_pool, blobs)
+    task = await started(lane, model)
+    model.ready_down = True
+    await wait_done(task)
+    row = w.row()
+    assert (row["state"], row["attempts"], row["reason"], row["converter_child"]) == (
+        "waiting_runtime", 0, "runtime_not_ready", "terminated")
+    nothing_stored(w)
+    model.hold.set()
+
+
+async def test_the_first_check_needs_the_identity_now(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path, monkeypatch
+):
+    """Readiness said ready at the claim, then no answer at the first check: no page leaves without a
+    confirmed hash; the row waits for the runtime and uses no attempt."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    lane = w.lane(indexer_pool, blobs)
+
+    async def ready_at_the_claim() -> bool:
+        return True
+
+    monkeypatch.setattr(lane, "runtime_ready", ready_at_the_claim)
+    model.ready_down = True
+    assert await lane.run_once() is True
+    row = w.row()
+    assert (row["state"], row["attempts"], row["upstream"]) == ("waiting_runtime", 0, "not_contacted")
     assert model.counts["recognize"] == 0
     nothing_stored(w)
 

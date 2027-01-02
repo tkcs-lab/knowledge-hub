@@ -15,11 +15,23 @@ sends nothing. The checks, in order:
    ``route_not_confidential`` when the route is not confidential, the endpoint is not listed by exact address
    in ``confidential_endpoints``, or a router has no ``router_local_only`` attestation; ``group_not_enabled``
    when the group is not in ``converter.enhancement.groups``.
-5. ``probe_invalid``: no stored probe, a probe that did not pass, whose configuration hash differs from the
-   one ``/v2/ready`` reports now (or none is reported), whose route hash differs from the hash of the loaded
-   route file, or that is older than 30 days (or dated in the future).
-6. ``upstream_unprotected`` (with a router): the stored probe holds no passed check of the second hop for the
+5. ``upstream_unprotected``: the readiness answer reports a failed security condition of the route now
+   (``route_failed``: a second hop that fails its check, a changed or forbidden address, an unverified
+   certificate, or an answer that is not understood). An earlier passed probe never outweighs it.
+6. ``probe_invalid``: no stored probe, a probe that did not pass, whose route hash differs from the hash of
+   the loaded route file, that is older than 30 days (or dated in the future), or whose configuration hash
+   differs from the one ``/v2/ready`` reports now.
+   ``runtime_unavailable``: the stored probe is valid but no configuration hash is known now, because the
+   readiness answer did not come or came without one while reporting only that the runtime is away.
+7. ``upstream_unprotected`` (with a router): the stored probe holds no passed check of the second hop for the
    very address the route file names.
+
+Four things are kept apart (fix-6, IR03): **operational availability** (``ready``: the runtime answers now;
+it decides when a run is claimed and whether a failed page waits, never an authorization), a **valid
+protected route** (the route file, the stored probe and no failed security condition now), the
+**configuration identity** (the gate's configuration hash, which the gate computes before it contacts the
+runtime, so a busy or offline runtime still reports it) and the **document authorization** (zone, group,
+policy; steps 1 to 4). ``classify`` turns one readiness answer into the first three.
 
 The stored probe (``kh.enhancement_control.probe``, written by ``kh.enhancement_probe_put``) has the shape
 ``{"passed": true, "code": "ok", "configuration_hash": <hex>, "route_hash": <hex>, "checked_at": <ISO time>,
@@ -31,7 +43,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -39,6 +51,7 @@ from urllib.parse import urlsplit
 
 from knowledge_hub.docvlm_gate.settings import SAME_HOST_NAMES
 from knowledge_hub.processing.config import RouteConditions, RouteError
+from knowledge_hub.processing.stage_client import StageBusy, StageUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -49,10 +62,21 @@ GROUP_NOT_ENABLED = "group_not_enabled"
 PROBE_INVALID = "probe_invalid"
 UPSTREAM_UNPROTECTED = "upstream_unprotected"
 LOCAL_INSTANCE = "local_instance"
+RUNTIME_UNAVAILABLE = "runtime_unavailable"
 CODES = (
     OK, ENHANCEMENT_DISABLED, ROUTE_NOT_CONFIDENTIAL, GROUP_NOT_ENABLED, PROBE_INVALID, UPSTREAM_UNPROTECTED,
-    LOCAL_INSTANCE,
+    LOCAL_INSTANCE, RUNTIME_UNAVAILABLE,
 )
+
+# Readiness reasons (the gate's, relayed by the converter) that say only that the runtime does not answer
+# now: the route is not reported broken. Every other reason of a not-ready answer, known or not, is a failed
+# security condition of the route (fail closed): ``upstream_<code>`` of the second hop but ``unreachable``,
+# ``tls``, ``forbidden_destination``, ``address_changed``, ``address_ambiguous``, ``model_mismatch``,
+# ``gate_token``, ``gate_status``, ``gate_answer`` and anything new.
+AVAILABILITY_REASONS = frozenset({
+    "unreachable", "timeout", "upstream_status", "model_missing", "bad_response", "cut",
+    "upstream_unreachable", "gate_unreachable",
+})
 
 PROBE_MAX_AGE = dt.timedelta(days=30)
 # a probe dated later than this is no valid probe (clock skew between the host of khctl and the hub)
@@ -94,6 +118,33 @@ class RouteSettings:
     probe: Mapping[str, Any] | None  # the stored probe result; None: none stored
     current_hash: str | None  # what the enhancement converter's /v2/ready reports now
     now: dt.datetime
+    route_failed: bool = False  # /v2/ready reports a failed security condition of the route now
+    available: bool = False  # /v2/ready said ready (with or without a hash); False: away or no answer
+
+
+@dataclass(frozen=True)
+class RouteNow:
+    """One readiness answer, taken apart (see the module's text)."""
+
+    available: bool  # the runtime answers now
+    route_failed: bool  # a security condition failed now, or the answer is not understood
+    configuration_hash: str | None  # the identity; never taken from an answer whose route failed
+
+
+UNANSWERED = RouteNow(available=False, route_failed=False, configuration_hash=None)
+
+
+def classify(ready: Any) -> RouteNow:
+    """Take a ``ReadyV2`` (``ready``, ``reason``, ``configuration_hash``) apart. ``ready: true`` is available
+    with its hash; a reason of ``AVAILABILITY_REASONS`` is away, with the hash if one came; anything else is a
+    failed route without a hash."""
+    digest = getattr(ready, "configuration_hash", None)
+    digest = digest if isinstance(digest, str) and digest else None
+    if getattr(ready, "ready", None) is True:
+        return RouteNow(available=True, route_failed=False, configuration_hash=digest)
+    if getattr(ready, "reason", None) in AVAILABILITY_REASONS:
+        return RouteNow(available=False, route_failed=False, configuration_hash=digest)
+    return RouteNow(available=False, route_failed=True, configuration_hash=None)
 
 
 def _endpoint_protected(route: RouteConditions) -> bool:
@@ -133,12 +184,12 @@ def _probe_time(value: Any) -> dt.datetime | None:
     return when
 
 
-def _probe_valid(probe: Mapping[str, Any] | None, route: RouteConditions, current: str | None,
-                 now: dt.datetime) -> bool:
+def _probe_valid(probe: Mapping[str, Any] | None, route: RouteConditions, now: dt.datetime) -> bool:
+    """The stored probe on its own: passed, for this route file, not too old; its hash is compared apart."""
     if not isinstance(probe, Mapping) or probe.get("passed") is not True or probe.get("code") != OK:
         return False
     stored = probe.get("configuration_hash")
-    if not isinstance(stored, str) or not stored or not isinstance(current, str) or stored != current:
+    if not isinstance(stored, str) or not stored:
         return False
     if probe.get("route_hash") != route.route_hash:
         return False
@@ -186,7 +237,16 @@ def route_allowed(document: RouteDocument, settings: RouteSettings, *, check_pro
             return Decision(GROUP_NOT_ENABLED)
     if not check_probe:
         return Decision(OK)
-    if not _probe_valid(settings.probe, route, settings.current_hash, settings.now):
+    if settings.route_failed:
+        return Decision(UPSTREAM_UNPROTECTED)
+    probe = settings.probe
+    if not _probe_valid(probe, route, settings.now):
+        return Decision(PROBE_INVALID)
+    if settings.current_hash is None:
+        # only a runtime that is away (or an answer that did not come) waits; a converter that answers
+        # ready without an identity (no gate route, no hash) has no valid probe
+        return Decision(PROBE_INVALID if settings.available else RUNTIME_UNAVAILABLE)
+    if probe["configuration_hash"] != settings.current_hash:  # type: ignore[index]
         return Decision(PROBE_INVALID)
     if routed and not _second_hop_checked(settings.probe, route):
         return Decision(UPSTREAM_UNPROTECTED)
@@ -226,14 +286,25 @@ SELECT d.audience, d.policy, coalesce(g.local_only, false), p.enhancement
 """
 
 
-async def _current_hash(client: Any) -> str | None:
+async def current_route(client: Any) -> RouteNow:
+    """Ask ``/v2/ready`` once and ``classify`` the answer. No answer (a connection error, a timeout, a 5xx:
+    ``StageUnavailable``) is ``UNANSWERED``: no hash, nothing reported broken. Any other failure (a refusal, a
+    wrong answer) is not understood and counts as a failed route."""
     try:
         ready = await client.ready()
-    except Exception as exc:  # unreachable, refused or a wrong answer: no hash, so no valid probe
-        log.warning("enhancement converter readiness unknown: %s", type(exc).__name__)
-        return None
-    value = getattr(ready, "configuration_hash", None)
-    return value if isinstance(value, str) and value else None
+    except StageUnavailable as exc:
+        if exc.code == "unauthorized":  # the hub's own token is missing: a configuration error, not away
+            log.warning("enhancement converter readiness refused: unauthorized")
+            return RouteNow(available=False, route_failed=True, configuration_hash=None)
+        log.warning("enhancement converter readiness unknown: %s", exc)
+        return UNANSWERED
+    except StageBusy:
+        log.warning("enhancement converter readiness unknown: busy")
+        return UNANSWERED
+    except Exception as exc:
+        log.warning("enhancement converter readiness refused: %s", type(exc).__name__)
+        return RouteNow(available=False, route_failed=True, configuration_hash=None)
+    return classify(ready)
 
 
 async def decide(
@@ -244,10 +315,12 @@ async def decide(
     local_groups: frozenset[str] = frozenset(),
     policies: Mapping[str, Any] | None = None,
     now: dt.datetime | None = None,
+    adjust: Callable[[RouteNow], RouteNow] | None = None,
 ) -> Decision:
     """Read the document and the stored probe, and decide. ``/v2/ready`` is asked only when every condition
     before the probe holds, so a refused route makes no request at all. A database error propagates: the
-    caller sends nothing."""
+    caller sends nothing. ``adjust`` lets a run in flight keep the identity it confirmed when one readiness
+    answer is missed (``EnhancementLane``); it never turns a failed route into a valid one."""
     async with pool.connection() as conn:
         cur = await conn.execute(_DOCUMENT, (document_id,))
         row = await cur.fetchone()
@@ -276,4 +349,11 @@ async def decide(
     first = route_allowed(document, settings, check_probe=False)
     if not first.ok:
         return first
-    return route_allowed(document, replace(settings, current_hash=await _current_hash(context.client)))
+    current = await current_route(context.client)
+    if adjust is not None and not current.route_failed:
+        current = adjust(current)
+    return route_allowed(
+        document,
+        replace(settings, current_hash=None if current.route_failed else current.configuration_hash,
+                route_failed=current.route_failed, available=current.available),
+    )
