@@ -252,6 +252,41 @@ async def test_nothing_is_queued_except_the_builds_of_pending_revisions(upgraded
     assert {j[0] for j in jobs[1:]} == {"build_index"}
 
 
+def test_the_upgrade_marks_no_queued_job_as_an_ingestion_and_requests_nothing(old: Old):
+    """Review finding F26: a ``process_revision`` job that 0.13.1 queued (its payload as that release wrote
+    it, ``{"revision_id": ...}``) for a pending revision without a text is never read as the ingestion of a
+    new revision. The migration adds the mark without a value, queues nothing and requests nothing."""
+    rev = old.seeded.revisions["failed"]
+    with admin(old.cluster) as conn:
+        (job,) = conn.execute(
+            "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb) RETURNING id",
+            (json.dumps({"revision_id": rev}),),
+        ).fetchone()
+        before = conn.execute("SELECT id, kind, payload, state FROM kh.index_jobs ORDER BY id").fetchall()
+    migrate(old.dsn)
+    with admin(old.cluster) as conn:
+        after = conn.execute("SELECT id, kind, payload, state FROM kh.index_jobs ORDER BY id").fetchall()
+        assert after == before
+        assert conn.execute("SELECT count(*) FROM kh.index_jobs WHERE ingest_revision_id IS NOT NULL"
+                            ).fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM kh.enhancements").fetchone()[0] == 0
+    assert job in {j[0] for j in before}
+
+
+async def test_a_job_queued_by_0131_may_not_request_an_enhancement(upgraded: Old, pool):
+    from knowledge_hub.indexer import process_revision as pr
+
+    rev = upgraded.seeded.revisions["failed"]
+    with admin(upgraded.cluster) as conn:
+        # the same row as 0.13.1 wrote it; a retry keeps the row, so it stays without a mark
+        (job,) = conn.execute(
+            "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb) RETURNING id",
+            (json.dumps({"revision_id": rev}),),
+        ).fetchone()
+    assert await pr._may_request(pool, job, rev, {"revision_id": rev}) is False
+    assert await pr._may_request(pool, None, rev, {"revision_id": rev}) is False
+
+
 async def test_approving_the_pending_revision_works_after_the_upgrade(upgraded: Old, pool):
     s = upgraded.seeded
     worker = Worker(pool, None, FakeEmbedder(1024), KH_CONFIG, upgraded.blobs, embed_provider="fake")

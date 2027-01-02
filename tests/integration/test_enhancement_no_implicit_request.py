@@ -249,8 +249,69 @@ async def test_a_rerun_of_a_failed_pending_ingestion_requests_exactly_once(
     assert queued == 1
     (payload,) = queued_payloads(admin)
     assert "reprocess" not in payload
+    assert admin.execute("SELECT ingest_revision_id::text FROM kh.index_jobs WHERE state = 'queued'"
+                         ).fetchone()[0] == got["revision_id"]  # the database marked it, not the command
     await drain(worker)
     assert len(enhancement_rows(admin)) == 1
+
+
+async def failed_ingestion(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path):
+    """Under automatic, a first revision whose native run failed: pending, no text, the jobs cleared."""
+    admin.execute("UPDATE kh.policies SET enhancement = 'automatic', enhancement_profile = %s,"
+                  " provisional = 'hold' WHERE name = 'auto'", ("granite-full",))
+    mark_local(admin)
+    put_probe(admin)
+    worker = await ready_lane(admin, indexer_pool, blobs, native, enhance, tmp_path)
+    native.script("recognize", "wrong_hash")
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 unmarked producer")
+    await drain(worker)
+    admin.execute("DELETE FROM kh.enhancements")
+    admin.execute("DELETE FROM kh.index_jobs WHERE state <> 'done'")
+    return worker, got
+
+
+@pytest.mark.parametrize("payload", [{}, {"attempt": 0}, {"new_attempt": True}])
+async def test_a_job_without_the_ingestion_mark_requests_nothing_even_for_an_eligible_revision(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, payload
+):
+    """Review finding F26: a payload that lacks every repeat key is no authorization. A job queued as 0.13.1
+    wrote it, or by any producer other than the migrator definers, has no ``ingest_revision_id``."""
+    worker, got = await failed_ingestion(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path)
+    queue_job(admin, got["revision_id"], **payload)
+    await drain(worker)
+    assert admin.execute("SELECT count(*) FROM kh.renditions WHERE state = 'passed'").fetchone()[0] == 1
+    assert enhancement_rows(admin) == []
+
+
+async def test_a_mark_for_another_revision_requests_nothing(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path
+):
+    worker, got = await failed_ingestion(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path)
+    admin.execute(
+        "INSERT INTO kh.index_jobs (kind, payload, ingest_revision_id) VALUES ('process_revision', %s::jsonb,"
+        " gen_random_uuid())", (f'{{"revision_id": "{got["revision_id"]}"}}',))
+    await drain(worker)
+    assert enhancement_rows(admin) == []
+
+
+def test_the_worker_role_cannot_write_the_ingestion_mark(fresh_db, admin):
+    import psycopg
+    from psycopg import errors
+
+    from tests.support.pg import FRESH_DB
+
+    with psycopg.connect(fresh_db.dsn("kh_indexer", FRESH_DB), autocommit=True) as conn:
+        (job,) = conn.execute(
+            "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', '{}'::jsonb) RETURNING id"
+        ).fetchone()
+        with pytest.raises(errors.InsufficientPrivilege):
+            conn.execute("INSERT INTO kh.index_jobs (kind, payload, ingest_revision_id)"
+                         " VALUES ('process_revision', '{}'::jsonb, gen_random_uuid())")
+        with pytest.raises(errors.InsufficientPrivilege):
+            conn.execute("UPDATE kh.index_jobs SET ingest_revision_id = gen_random_uuid() WHERE id = %s",
+                         (job,))
+        # the other columns stay writable
+        conn.execute("UPDATE kh.index_jobs SET state = 'done' WHERE id = %s", (job,))
 
 
 # --- what still requests: exactly one row -----------------------------------------------------------------
@@ -277,9 +338,13 @@ async def test_a_new_document_and_a_new_revision_of_a_published_one_request_once
     assert len(enhancement_rows(admin)) == 3 and other["document_id"] != first["document_id"]
 
 
+@pytest.mark.parametrize("how", ["retry", "lease"])
 async def test_an_ingestion_job_that_crashed_after_publishing_requests_once_when_retried(
-    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, monkeypatch
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, monkeypatch, how
 ):
+    """A crash after the native publication and before the enhancement admission: the job is retried (a
+    failure) or claimed again when its lease ends (the worker died). Either way it is the same row, with the
+    mark ``kh.submit_revision`` wrote, so exactly one request follows."""
     automatic(admin)
     mark_local(admin)
     put_probe(admin)
@@ -300,7 +365,11 @@ async def test_an_ingestion_job_that_crashed_after_publishing_requests_once_when
     (published_revision,) = admin.execute(
         "SELECT published_revision FROM kh.documents WHERE id = %s", (got["document_id"],)).fetchone()
     assert str(published_revision) == got["revision_id"]  # published before the crash
-    retry_now(admin)
+    if how == "lease":  # the process died: the row stays running until its lease ends
+        admin.execute("UPDATE kh.index_jobs SET state = 'running', lease_until = now() - interval '1 second'"
+                      " WHERE state = 'failed'")
+    else:
+        retry_now(admin)
     await drain(worker)
     assert [str(d) for d, *_ in enhancement_rows(admin)] == [got["document_id"]]
     retry_now(admin)
