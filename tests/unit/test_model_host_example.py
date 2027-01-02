@@ -104,7 +104,7 @@ def test_a_request_without_the_key_is_refused_and_the_key_is_read_from_a_file() 
     lines = _directives()
     expr = _expression()
     assert 'ph(req, "file.{$MODEL_HOST_KEY_FILE}")' in expr  # read from its file at each request
-    assert "header Authorization" not in CADDYFILE.read_text(encoding="utf-8")  # no any-value matcher (fix-9 A)
+    assert "header Authorization" not in CADDYFILE.read_text(encoding="utf-8")  # fix-9 A
     assert "header_regexp" not in CADDYFILE.read_text(encoding="utf-8")
     forward = lines.index("handle @with_key {")
     assert lines[forward + 1].startswith("reverse_proxy")

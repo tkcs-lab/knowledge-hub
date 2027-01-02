@@ -569,3 +569,23 @@ async def test_the_activation_of_5000_chunks_takes_less_than_30_seconds(
                          (doc,)).fetchone() == (CHUNKS,)
     assert active_build(admin, doc) == build
     assert seconds < LIMIT_SECONDS
+
+
+async def test_a_staged_text_without_assessment_gets_no_build_job_at_the_start(
+    admin, fresh_db, policies, blobs, fake, indexer_pool
+):
+    """fix-9 L: a rendition with a derivation and no assessment would fail its build for ever: no job."""
+    review = tp.submit_pdf(admin, fresh_db, b"%PDF-1.7 unassessed", policy="manual", ref="drive:specs/u")
+    down = Worker(indexer_pool, None, DownEmbedder(1024), KH_CONFIG, blobs, chunker_version=1,
+                  kinds=("process_revision",), converter=fake.client(), processing_config=tp.CFG)
+    assert await tp.drain(down) >= 1
+    (rendition,) = [str(r) for (r,) in admin.execute(
+        "SELECT id FROM kh.renditions WHERE document_id = %s", (review["document_id"],)).fetchall()]
+    admin.execute("DELETE FROM kh.index_builds WHERE rendition_id = %s", (rendition,))
+    admin.execute("DELETE FROM kh.index_jobs WHERE kind = 'build_index'")
+    admin.execute("DELETE FROM kh.assessments WHERE rendition_id = %s", (rendition,))
+    admin.execute("UPDATE kh.renditions SET derivation_id = 'derivation-u' WHERE id = %s", (rendition,))
+    worker = Worker(indexer_pool, None, FakeEmbedder(1024), KH_CONFIG, blobs, chunker_version=1,
+                    kinds=("build_index",))
+    assert await worker.queue_pending_builds() == 0
+    assert build_jobs(admin, rendition) == []
