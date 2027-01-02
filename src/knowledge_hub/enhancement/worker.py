@@ -149,6 +149,7 @@ class Run:
     attempts: set[str] = field(default_factory=set)  # recognition attempts this run started
     renditions: set[str] = field(default_factory=set)  # renditions this run derived
     revoked: str | None = None
+    kept_unconfirmed: bool = False  # an earlier run's open unconfirmed mark was there at this run's contact
 
 
 @dataclass(frozen=True)
@@ -299,7 +300,9 @@ class EnhancementLane:
 
     async def mark_upstream(self, run: Run) -> bool:
         async with self.pool.connection() as conn:
-            return await queue.mark_upstream_contact(conn, run.row.id, run.row.lease_token)
+            marked = await queue.mark_upstream_contact(conn, run.row.id, run.row.lease_token)
+        run.kept_unconfirmed = run.kept_unconfirmed or marked == "kept"
+        return marked is not None
 
     async def runtime_ready(self) -> bool:
         client = self.context.client
@@ -448,6 +451,7 @@ class EnhancementLane:
         return await queue.finish(
             conn, run.row.id, run.row.lease_token, outcome, requests=run.requests, answers=run.answers,
             reason=reason, child=child, max_attempts=self.max_attempts,
+            kept_unconfirmed=run.kept_unconfirmed,
         )
 
     async def _work(self, run: Run) -> _Result:

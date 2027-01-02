@@ -157,25 +157,44 @@ async def heartbeat(
         return await cur.fetchone() is not None
 
 
-async def mark_upstream_contact(conn: Connection, row_id: uuid.UUID, token: uuid.UUID) -> bool:
-    """Before the run may contact the model server: ``upstream`` becomes ``unconfirmed``."""
+async def mark_upstream_contact(conn: Connection, row_id: uuid.UUID, token: uuid.UUID) -> str | None:
+    """Before the run may contact the model server: ``upstream`` becomes ``unconfirmed``.
+
+    Answers ``"fresh"`` when this run made the mark, ``"kept"`` when an earlier run's unconfirmed mark that
+    no administrator noted is still open (it stays as it is: a later run never erases it, plan 3.8) and
+    ``None`` when the run lost its lease.
+    """
     async with conn.transaction():
         cur = await conn.execute(
-            "UPDATE kh.enhancements SET upstream = 'unconfirmed', upstream_at = now(), updated_at = now()"
-            " WHERE id = %s AND lease_token = %s AND state = 'running' RETURNING id",
+            "SELECT e.upstream = 'unconfirmed' AND (c.acknowledged_at IS NULL"
+            " OR e.upstream_at > c.acknowledged_at) FROM kh.enhancements e, kh.enhancement_control c"
+            " WHERE e.id = %s AND e.lease_token = %s AND e.state = 'running' FOR UPDATE OF e",
             (row_id, token),
         )
-        return await cur.fetchone() is not None
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        if row[0]:
+            return "kept"
+        await conn.execute(
+            "UPDATE kh.enhancements SET upstream = 'unconfirmed', upstream_at = now(), updated_at = now()"
+            " WHERE id = %s",
+            (row_id,),
+        )
+        return "fresh"
 
 
 async def finish(
     conn: Connection, row_id: uuid.UUID, token: uuid.UUID, outcome: str, *, requests: int = 0,
     answers: int = 0, reason: str | None = None, child: str | None = None, max_attempts: int = 3,
+    kept_unconfirmed: bool = False,
 ) -> bool:
     """End a run. True when the run was alive and its result may be stored, False otherwise.
 
     ``succeeded`` sets ``upstream`` to ``completed`` only when ``answers`` counts every one of ``requests``;
-    any other outcome leaves an unconfirmed upstream unconfirmed. A failure uses an attempt: back to
+    any other outcome leaves an unconfirmed upstream unconfirmed. ``kept_unconfirmed`` is true for a run
+    whose contact found an earlier run's open unconfirmed mark: it never sets ``completed``. A failure
+    uses an attempt: back to
     ``queued`` after a backoff, ``failed`` at ``max_attempts``. A run that was cancelled meanwhile only
     loses its lease (the end of that lease goes through here) and stores nothing. A wrong token changes
     nothing.
@@ -202,7 +221,7 @@ async def finish(
             )
             return False
         if outcome == "succeeded":
-            done = upstream == "unconfirmed" and requests > 0 and answers >= requests
+            done = upstream == "unconfirmed" and not kept_unconfirmed and requests > 0 and answers >= requests
             await conn.execute(
                 "UPDATE kh.enhancements SET state = 'succeeded', reason = NULL, lease_until = NULL,"
                 " lease_token = NULL, converter_child = coalesce(%s, converter_child),"

@@ -313,6 +313,23 @@ async def test_only_a_full_answer_count_sets_completed(admin, indexer):
     assert row(admin, untouched.id)[2] == "not_contacted"
 
 
+async def test_a_later_success_never_erases_an_earlier_unconfirmed_run(admin, indexer, migrator):
+    first = await running(indexer, admin, doc(admin))
+    assert await queue.mark_upstream_contact(indexer, first.id, first.lease_token) == "fresh"
+    expire(admin, first.id, 130)  # the worker is gone: reaped
+    again = await queue.claim(indexer)
+    assert again is not None and again.id == first.id
+    assert await queue.mark_upstream_contact(indexer, again.id, again.lease_token) == "kept"
+    assert await queue.finish(
+        indexer, again.id, again.lease_token, "succeeded", requests=2, answers=2, kept_unconfirmed=True
+    )
+    assert row(admin, first.id)[2] == "unconfirmed"
+    st = await queue.status(migrator)
+    assert st["unconfirmed"]["runs"] == 1
+    await control(migrator, "acknowledge_upstream")
+    assert (await queue.status(migrator))["unconfirmed"]["runs"] == 0
+
+
 async def test_acknowledge_upstream_is_audited_and_a_statement_only(admin, indexer, migrator):
     claimed = await running(indexer, admin, doc(admin))
     await queue.mark_upstream_contact(indexer, claimed.id, claimed.lease_token)

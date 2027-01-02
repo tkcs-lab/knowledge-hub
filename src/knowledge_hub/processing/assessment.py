@@ -250,8 +250,12 @@ def assess(
     measurements: Iterable[Any],
     *,
     recoveries: Iterable[Any] = (),
+    legacy: bool = False,
 ) -> Assessment:
     """The verdict for the measurements of one evidence answer.
+
+    ``legacy`` is a result derived from a registered ``legacy`` recognition: that release kept no record of
+    the pages it read by OCR, so the text is never clear (``text_recovery`` unavailable).
 
     ``measurements`` are ``Measurement`` objects or their dicts. Every applicable check appears in the result,
     run or not; a measurement of a check that does not apply is kept only when it found something."""
@@ -268,6 +272,8 @@ def assess(
         if name not in CHECK_VERSIONS or worst.outcome in (FAILED, UNCERTAIN, UNAVAILABLE):
             results.append(worst)  # it applies to nothing here, but a doubt or an unknown is never dropped
     results += recovery_results(recoveries)
+    if legacy:
+        results.append(CheckResult("text_recovery", 1, UNAVAILABLE, "legacy_recognition"))
     return _verdict(tuple(applicable), results)
 
 
