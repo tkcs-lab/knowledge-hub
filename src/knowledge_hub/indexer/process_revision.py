@@ -358,6 +358,9 @@ async def _process_staged(
     if start == "derive":
         # from the stored recognition: the recognizer is never called
         recognition = await staged.existing_recognition(deps, ctx)
+        if recognition is None and not ctx.new_attempt:
+            # an earlier release's stored native document (kh processing backfill): read, never recognized
+            recognition = await staged.legacy_recognition(deps, ctx)
         if recognition is None:
             log.warning("document %s has no stored recognition to derive from", document_id)
             return

@@ -75,6 +75,6 @@ The system SHALL let an administrator register the stored native documents of ea
 - **WHEN** the registration runs, is interrupted, runs again and is reverted
 - **THEN** published texts, chunks and approvals are unchanged and no registered row remains
 
-#### Scenario: Registered results are not derived yet
-- **WHEN** a result was registered as a legacy recognition
-- **THEN** it can be indexed again, but no command derives it again, because re-derivation and re-assessment skip documents of the profile `legacy-v1`
+#### Scenario: Registered results are derived again without recognition
+- **WHEN** a result was registered as a legacy recognition and the document's profile is another than `legacy-v1`
+- **THEN** re-derivation reads the registered native document and never recognizes again, the new text is never clear and is no baseline of a comparison, and re-derivation and re-assessment still skip documents whose own profile is `legacy-v1`

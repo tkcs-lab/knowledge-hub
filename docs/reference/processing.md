@@ -56,7 +56,7 @@ Every command takes `--config PATH` (default `KH_CONFIG_FILE`); read commands ta
 | `kh processing effective NAME --type T` | fingerprints, `sends_pages`, applicable and not applicable checks, the resolved options |
 | `kh processing validate [FILE]` | `processing` and the policies against the converter; exit 1 on errors only |
 | `kh processing rederive \| reassess \| reindex` with `--all`, `--document doc:<uuid>` or `--group G`, `--dry-run`, `--limit N`, `--confirm DIGEST` | queue the stage without converting: serializer, chunker and tokenizer; the quality version; the embedding. Give exactly one of the three selections. `--all` needs a dry run first and its digest. `reassess` also assesses open candidates. `rederive` and `reassess` skip documents whose profile is `legacy-v1` (reason `legacy_v1` in the numbers). |
-| `kh processing backfill --dry-run \| --apply [--limit N] \| --revert` | register stored native documents of old renditions as `legacy` recognitions |
+| `kh processing backfill --dry-run \| --apply [--limit N] \| --revert` | register stored native documents of old renditions as `legacy` recognitions; `rederive` under another profile then reads them without OCR, and the result is never `clear` |
 | `kh profile set NAME 'JSON' --by EMAIL [--dry-run] [--confirm DIGEST]` | write `processing.profiles.<name>` after the converter validated it in a job of `kh serve` |
 | `kh reprocess --profile NAME`, `--new-attempt` | one run of a selection with another profile (native result only, every target queued); a new recognition attempt for `--doc`. `--retry-failed` still uses the version 1 configuration hash. |
 | `kh enhancement request --document doc:<uuid> --by EMAIL` | ask for an enhancement |

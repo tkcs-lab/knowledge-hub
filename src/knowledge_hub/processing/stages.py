@@ -518,6 +518,25 @@ async def existing_recognition(deps: StageDeps, ctx: StageCtx) -> Recognition | 
     return await _finished(deps.pool, ctx)
 
 
+_LEGACY = (
+    f"SELECT {_RECOGNITION_COLS} FROM kh.recognitions"
+    " WHERE document_id = %s AND sha256 = %s AND kind = 'legacy' AND state = 'succeeded'"
+    " AND artifacts <> '{}'::jsonb AND native_sha256 IS NOT NULL"
+    " ORDER BY finished_at DESC NULLS LAST, created_at DESC, id LIMIT 1"
+)
+
+
+async def legacy_recognition(deps: StageDeps, ctx: StageCtx) -> Recognition | None:
+    """The registered ``legacy`` recognition of this original (plan 163, 3.12, ``kh processing backfill``):
+    the native document an earlier release stored. A derivation may read it instead of recognizing again.
+    Never calls the converter. Its result is never clear (``ensure_assessment``) and never a baseline of
+    a comparison: only ``native`` recognitions are."""
+    async with deps.pool.connection() as conn:
+        cur = await conn.execute(_LEGACY, (ctx.document_id, ctx.sha256))
+        row = await cur.fetchone()
+    return None if row is None else _recognition(row)
+
+
 _USABLE_RENDITION = (
     "SELECT id, state, config_hash, quality FROM kh.renditions"
     " WHERE document_id = %s AND sha256 = %s AND state IN ('passed', 'degraded')"
@@ -938,7 +957,7 @@ async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -
         return None
     # the facts speak about the original that is sent, read by this recognition; stored rows bind them
     bound = None
-    if result_id is not None and rendition_sha == rec_sha == ctx.sha256:
+    if kind != "legacy" and result_id is not None and rendition_sha == rec_sha == ctx.sha256:
         bound = FactBinding(ctx.document_id, str(rec_id), result_id, rec_sha)
     compared: tuple[str, str, dict[str, Any]] | None = None
     if kind == "enhanced":
@@ -1008,7 +1027,9 @@ async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -
         result = verdicts.unavailable(applicable, reason)
     else:
         recoveries = (diag or {}).get("recoveries") or []
-        result = verdicts.assess(applicable, measured.measurements, recoveries=recoveries)
+        result = verdicts.assess(
+            applicable, measured.measurements, recoveries=recoveries, legacy=kind == "legacy"
+        )
     stored = {**binding, "outcome": result.outcome, "checks": result.rows()}
     new_id, outcome, created = await _store_assessment(
         pool, ctx, rendition_id, stored, binding, bound, facts

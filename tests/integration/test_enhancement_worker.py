@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ import psycopg
 import pytest
 from starlette.responses import JSONResponse
 
+from knowledge_hub.admin import reprocess_cmd
 from knowledge_hub.embed.base import FakeEmbedder
 from knowledge_hub.embed.ollama import EmbeddingUnavailable
 from knowledge_hub.enhancement import queue
@@ -28,6 +30,7 @@ from knowledge_hub.processing import assessment as verdicts
 from knowledge_hub.processing import fingerprints
 from knowledge_hub.processing.frames import FrameLimits, decode, gunzip
 from knowledge_hub.processing.profiles import ProfilesConfig
+from knowledge_hub.settings import load_settings
 from tests.integration.test_enhancement_route_jobs import (
     ENHANCED,
     NATIVE,
@@ -604,3 +607,58 @@ async def test_the_route_is_checked_before_the_first_page(
         "queued", "route_not_confidential", "not_contacted")
     assert model.counts["recognize"] == 0
     nothing_stored(w)
+
+
+# ------------------------------------------------------------- Model behind the enhancement route changes
+
+
+@pytest.fixture
+def env(fresh_db, monkeypatch, tmp_path):
+    config = tmp_path / "kh.yaml"
+    config.write_text("admins: []\n")
+    monkeypatch.setenv("KH_CONFIG_FILE", str(config))
+    monkeypatch.setenv("KH_DB_HOST", str(fresh_db.sock))
+    monkeypatch.setenv("KH_DB_PORT", "5432")
+    monkeypatch.setenv("KH_DB_NAME", FRESH_DB)
+
+
+async def test_a_new_model_behind_the_route_keeps_the_fingerprint_and_outdates_nothing(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path, env
+):
+    """Scenario "Model behind the enhancement route changes" (processing-profiles): the fingerprint stays,
+    the earlier enhanced result is not outdated, and ``kh reprocess --new-attempt`` queues a new attempt."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    fingerprint = w.row()["fingerprint"]
+    assert await w.lane(indexer_pool, blobs).run_once() is True
+    (enhanced,) = w.recognitions("enhanced")
+    ((candidate, candidate_state, _),) = w.candidates()
+    assert enhanced["fingerprint"] == fingerprint and candidate_state == "passed"
+
+    changed = PLAIN.model_copy(update={"model": "granite-next"})
+    assert changed.route_hash != PLAIN.route_hash
+    put_probe(admin, changed)  # the administrator probes the new route
+    context = r.RouteContext(client=client(model, tmp_path, "enhance"), route=changed)
+    await ready_lane(admin, indexer_pool, blobs, native, model, tmp_path, context=context, kh_config=KH)
+    assert profile_row(admin, ENHANCED)[2] == fingerprint  # the fingerprint of the profile stays the same
+
+    # nothing earlier is marked outdated: same recognition, same candidate, same state, same active text
+    assert w.recognitions("enhanced") == [enhanced]
+    assert w.candidates() == [(candidate, "passed", "enhanced")]
+    assert w.active()[1] == "native"
+    assert admin.execute("SELECT count(*) FROM kh.renditions WHERE document_id = %s AND state = 'superseded'",
+                         (w.doc,)).fetchone()[0] == 0
+    async with indexer_pool.connection() as conn:
+        again = await queue.request(conn, w.doc, w.sha, fingerprint, origin="manual",
+                                    requested_by="admin:boss@example.org", max_queued=10)
+    assert again["result"] == "exists"  # no second result for the same fingerprint by itself
+
+    # an administrator asks for a new attempt
+    doc = uuid.UUID(w.doc)
+    settings = load_settings()
+    assert await reprocess_cmd.reprocess(settings, None, doc=doc, new_attempt=True, dry_run=True) == 1
+    assert await reprocess_cmd.reprocess(settings, None, doc=doc, new_attempt=True) == 1
+    (revision,) = admin.execute(
+        "SELECT published_revision FROM kh.documents WHERE id = %s", (w.doc,)).fetchone()
+    payloads = [p for (p,) in admin.execute(
+        "SELECT payload FROM kh.index_jobs WHERE kind = 'process_revision' AND state = 'queued'").fetchall()]
+    assert {"revision_id": str(revision), "new_attempt": True} in payloads

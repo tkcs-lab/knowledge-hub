@@ -130,6 +130,39 @@ async def test_rederive_calls_recognize_zero_times(
     assert job_row(admin)[0] == "done"
 
 
+async def test_rederive_reads_a_registered_legacy_native_document_and_never_calls_recognize(
+    admin, fresh_db, policies, blobs, stages, indexer_pool, tmp_path, kh_yaml, capsys
+):
+    """Plan 3.12: a backfilled ``legacy`` recognition is rechunked without OCR; its text is never clear."""
+    got = await published(admin, fresh_db, blobs, indexer_pool, stages, tmp_path)
+    doc = got["document_id"]
+    # the profile now reads the original differently: the native recognition no longer matches its fingerprint
+    stages.recognition_input["pipeline"] = "other"
+    admin.execute(
+        "INSERT INTO kh.recognitions (id, document_id, sha256, fingerprint, attempt, kind, profile,"
+        " effective, versions, state, pages, diagnostics, artifacts, native_sha256, result_id)"
+        " SELECT gen_random_uuid(), document_id, sha256, 'legacy-fp', 0, 'legacy', 'legacy-v1', '{}'::jsonb,"
+        " versions, 'succeeded', '[]'::jsonb, '{\"backfill\": \"0.13.1\"}'::jsonb, artifacts, native_sha256,"
+        " 'legacy-result' FROM kh.recognitions WHERE document_id = %s", (doc,)
+    )
+    code, out = await kh(capsys, "processing", "rederive", "--document", doc_ref(got))
+    assert code == 0 and out.rstrip().endswith("queued 1")
+    await drain(stage_lane(indexer_pool, blobs, stages, tmp_path))
+    assert stages.counts["recognize"] == 1 and stages.counts["derive"] == 2  # zero recognize calls more
+    assert job_row(admin)[0] == "done"
+    rows = admin.execute(
+        "SELECT c.kind, r.state, a.outcome FROM kh.renditions r"
+        " JOIN kh.recognitions c ON c.id = r.recognition_id"
+        " LEFT JOIN kh.assessments a ON a.rendition_id = r.id WHERE r.document_id = %s ORDER BY r.created_at",
+        (doc,),
+    ).fetchall()
+    assert [r[0] for r in rows] == ["native", "legacy"]
+    assert rows[1][2] == "uncertain"  # evidence it does not have: never clear
+    assert admin.execute(
+        "SELECT count(*) FROM kh.source_facts f JOIN kh.recognitions c ON c.id = f.recognition_id"
+        " WHERE c.kind = 'legacy'").fetchone()[0] == 0
+
+
 async def test_a_derive_job_without_a_stored_recognition_converts_nothing(
     admin, fresh_db, policies, blobs, stages, indexer_pool, tmp_path
 ):
