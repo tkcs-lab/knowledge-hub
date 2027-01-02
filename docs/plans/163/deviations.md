@@ -383,6 +383,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - final: No test or acceptance item for a changed model behind the enhancement route.
 - final: The changed part defs Converter and DocumentProcessing are named by no test.
 - final: Six deviations missing from this file; added.
+- final: Legacy rechunk: rederive now reads a registered legacy native document; its assessment is never clear. Documents whose own profile is legacy-v1 are still skipped.
+- final: The spec scenario of document-stages that said no command derives a legacy recognition again was corrected.
 
 ## Finishing
 
