@@ -422,4 +422,4 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - final: Fix round skipped beyond the final review's fix workers: the owner asked to keep the last round narrow, so the non-blocking findings are listed in the pull request as deferred.
 - scope: Out-of-scope paths recorded at the phase merges are accepted while they are in the final diff.
-- final: CI on the pull request: khctl gives Compose a placeholder converter image when it removes the switched-off enhancement services; the 0.13.1 upgrade job builds the next patch number and upgrades with the installed khctl.
+- final: CI on the pull request: khctl removes the switched-off enhancement services by their labels, because Compose rejects their profile then; the 0.13.1 upgrade job builds the next patch number and upgrades with the installed khctl.
