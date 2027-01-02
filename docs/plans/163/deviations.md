@@ -73,6 +73,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - worker: RecognitionV2 got optional models, recoveries (null figures with no_reference) and effective; output part is native; request counts are model_requests_sent/answered and sent counts every page that entered the vlm pipeline; the inventory is read from artifacts_path/models.json when present, else empty.
 - gate: Open: the hub sends recognize only the profile name, so profiles of kh.yaml cannot be resolved by the converter (only built-in presets), and the image has no models.json, so a preset needing a model fails with recognition_failed. Added to p14: put models.json in artifacts_path and send the profiles map from the hub.
 - scope: Edited src/knowledge_hub/processing/contract_v2.py outside touches.
+- final: Extra model manifests are verified but do not reach resolve, catalog or info.
 
 ## p11-derive
 
@@ -101,6 +102,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - worker: Scope extended by the orchestrator: the image keeps models.json and verifies it at start; /v2/info, /v2/catalog and /v2/resolve are served by a new control.py stage in the watched child; the hub sends the kh.yaml profile map; new settings KHC_TESSERACT_CMD, KHC_OCR_LANG, KHC_TESSDATA_PATH; ci.yml self-test step runs --stages.
 - gate: The image self-test (real models, real OCR, registered engines) was not run: it is unproven until the convert-image CI job. EXPECTED_DOUBT starts empty. release.md, document-processing.md and the configuration reference do not list --stages, the v2 routes or the new settings (p39).
 - scope: Edited files outside touches for the added scope: control.py, server.py, settings.py, stages.py, recognize.py, derive.py, the hub's stage_client.py and stages.py, test_hub_converter_app.py.
+- final: The tessdata_best files are verified and hashed into the fingerprint but OCR ran on the Debian data. Fixed after the final review.
 
 ## p14b-stages-checkpoint
 
@@ -215,6 +217,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - worker: publish/promote/rollback bodies moved into internal *_as functions with an unmet list; new code P0K20 for a person who may not override; override and accept_native count again for the same derivation until a later rollback; rows use clock_timestamp().
 - review: Worker's security review: 1 blocking (rollback ordering) fixed. Open, predates this phase: kh_indexer can update active_rendition and derivation_id directly, so the rules do not hold against a compromised indexer (check in the final review).
 - scope: The review REST API does not map PublicationHeld and OverrideRefused (a held decision answers 500, nothing is published): p33b/p35b must map them.
+- final: The copied definers treat an unknown processed type as processed (coalesce of kh.is_processed_type to true).
 
 ## p28c-candidate-grants
 
@@ -223,6 +226,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - scope: tests/integration/test_build_tables.py edited (outside touches): kh_app now has SELECT on kh.staged_chunks, filtered by the row policy.
 - review: Worker's security review: 1 blocking (old original and rejected text stayed readable) and 3 non-blocking fixed, confirmed by a second pass; 1 non-blocking left.
 - gate: The permission classifier denied the worker's 'tld guard allow-plan'; the worker did not retry it, no plan gate stopped any later action.
+- final: candidate_grant_put locks rows FOR SHARE without taking the advisory lock first.
 
 ## p29-retrieval-fields
 
@@ -246,6 +250,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 - worker: Extra key converter.enhancement.router_provider (required with a router); hub additions rendered as compose.enhancement.yaml added by khctl only when present; KH_DOCVLM_UPSTREAM_CA_FILE is mounted for p32; enhancement groups need not be local_only in kh.yaml.
 - scope: Edited tests/unit/test_khctl.py outside touches (generated secret count 15 to 17).
+- final: The gate has the settings KHD_PORT, KHD_UPSTREAM_ENDPOINT and KHD_UPSTREAM_CA_FILE, which plan 3.14 does not name.
 
 ## p32-enhancement-check
 
@@ -271,6 +276,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - retry: First report blocked: kh_review could not read rollback targets. Allowed migration 0045, a definer kh.rollback_targets with the rollback's own conditions, returning ids, origin and one timestamp.
 - scope: migrations/0045_rollback_targets.sql, the migration-list tests, web DecisionForm.tsx and mocks/hub/reviews.ts, CHANGELOG.md.
 - conflict: The migration-list tests conflicted with 0044 from p37; the orchestrator kept both entries and wrapped one long line.
+- final: kh.rollback_targets leaves out targets a strict rule holds, so an override rollback cannot be made through the review API.
 
 ## p33-panel-reads
 
@@ -368,7 +374,15 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Final review
 
-- pending
+- final: web/package-lock.json changed for the yaml 2.9.1 package (p34); the owner was asked to accept or remove it.
+- final: Best Tesseract data not used by recognize.
+- final: DOCX and PPTX no_form_controls could be confirmed with a picture outside the main part.
+- final: A later successful run erased an unconfirmed upstream mark.
+- final: No way to rechunk a registered legacy recognition without OCR, although the guide says there is.
+- final: No test for headers, footers, comments and notes being left out of the comparison.
+- final: No test or acceptance item for a changed model behind the enhancement route.
+- final: The changed part defs Converter and DocumentProcessing are named by no test.
+- final: Six deviations missing from this file; added.
 
 ## Finishing
 
