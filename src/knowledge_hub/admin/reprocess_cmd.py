@@ -48,13 +48,14 @@ SELECT d.id, r.id, r.sha256, d.audience, r.content_type,
                    'attempt', coalesce((n.config ->> 'attempt')::int, 0),
                    'enrichment', n.quality #>> '{metrics,enrichment,status}'))
                    FROM kh.renditions n WHERE n.document_id = d.id AND n.sha256 = r.sha256),
-                '[]'::jsonb)
+                '[]'::jsonb),
+       r.is_published
   FROM kh.documents d
   JOIN LATERAL (
-        (SELECT p.id, p.sha256, p.content_type, p.created_at FROM kh.document_revisions p
-          WHERE p.id = d.published_revision)
+        (SELECT p.id, p.sha256, p.content_type, p.created_at, true AS is_published
+           FROM kh.document_revisions p WHERE p.id = d.published_revision)
         UNION ALL
-        (SELECT x.id, x.sha256, x.content_type, x.created_at FROM (
+        (SELECT x.id, x.sha256, x.content_type, x.created_at, false FROM (
             SELECT DISTINCT ON (q.sha256) q.id, q.sha256, q.content_type, q.created_at
               FROM kh.document_revisions q
              WHERE q.document_id = d.id AND q.state = 'pending'
@@ -72,6 +73,13 @@ SELECT d.id, r.id, r.sha256, d.audience, r.content_type,
            AND j.payload ->> 'revision_id' = r.id::text)
  ORDER BY d.id, r.created_at, r.id
 """
+
+def _repeat_mark(is_published: bool) -> dict[str, bool]:
+    """The payload mark of a job that repeats the processing of an already published text. Such a job never
+    asks for an enhancement (plan 163, 3.8): only the ingestion of a new revision does, and a revision that is
+    still pending here is that ingestion again (its first run failed)."""
+    return {"reprocess": True} if is_published else {}
+
 
 _DELETE_FAILED = (
     "DELETE FROM kh.renditions"
@@ -152,8 +160,9 @@ async def reprocess(
     params = {"doc": None if doc is None else str(doc), "ctype": content_type}
     async with await psycopg.AsyncConnection.connect(settings.dsn("indexer")) as conn, conn.transaction():
         cur = await conn.execute(_TARGETS, params)
-        targets: list[tuple[Any, Any, str, str, int]] = []
-        for doc_id, rev_id, sha, audience, ctype, applied_local, renditions in await cur.fetchall():
+        targets: list[tuple[Any, Any, str, str, int, bool]] = []
+        for row in await cur.fetchall():
+            doc_id, rev_id, sha, audience, ctype, applied_local, renditions, is_published = row
             key = (audience, ctype, bool(applied_local) or audience in marked)
             if key not in hashes:
                 eff, _ = effective_info(
@@ -163,15 +172,16 @@ async def reprocess(
             h = hashes[key]
             attempt = _wanted(renditions, h, retry_failed=retry_failed, retry_incomplete=retry_incomplete)
             if attempt is not None:
-                targets.append((doc_id, rev_id, sha, h, attempt))
+                targets.append((doc_id, rev_id, sha, h, attempt, bool(is_published)))
             if len(targets) >= limit:
                 break
         if dry_run:
             return len(targets)
-        for doc_id, rev_id, sha, h, attempt in targets:
+        for doc_id, rev_id, sha, h, attempt, is_published in targets:
             if retry_failed:
                 await conn.execute(_DELETE_FAILED, (doc_id, sha, h, h))
-            payload = {"revision_id": str(rev_id), **({"attempt": attempt} if retry_incomplete else {})}
+            payload = {"revision_id": str(rev_id), **({"attempt": attempt} if retry_incomplete else {}),
+                       **_repeat_mark(is_published)}
             await conn.execute(
                 "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
                 (json.dumps(payload),),
@@ -221,11 +231,11 @@ async def _queue_new_attempt(settings: Settings, doc: uuid.UUID, *, limit: int, 
     params = {"doc": str(doc), "ctype": None}
     async with await psycopg.AsyncConnection.connect(settings.dsn("indexer")) as conn, conn.transaction():
         cur = await conn.execute(_TARGETS, params)
-        targets = [row[1] for row in await cur.fetchall()][:limit]
+        targets = [(row[1], bool(row[7])) for row in await cur.fetchall()][:limit]
         if dry_run:
             return len(targets)
-        for rev_id in targets:
-            payload = {"revision_id": str(rev_id), "new_attempt": True}
+        for rev_id, is_published in targets:
+            payload = {"revision_id": str(rev_id), "new_attempt": True, **_repeat_mark(is_published)}
             await conn.execute(
                 "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
                 (json.dumps(payload),),

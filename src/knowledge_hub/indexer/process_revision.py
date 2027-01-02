@@ -298,6 +298,17 @@ async def _request_enhancement(
         log.exception("document %s: the enhancement request failed; the job goes on", document_id)
 
 
+def _may_request(payload: dict[str, Any]) -> bool:
+    """Only the ingestion of a new revision, and its retries, may ask for an enhancement (plan 163, 3.8).
+
+    A job that repeats a stage (``start``), runs one profile (``profile``) or processes an already published
+    text again (``reprocess``: ``kh reprocess``, its retries and new attempts) never does, whatever the
+    policy says now. The submit functions queue the ingestion job with a ``revision_id`` alone, and a retry of
+    a job keeps its payload, so a job that crashed after publishing and before requesting still requests."""
+    return not (payload.get("start") is not None or payload.get("profile") is not None
+                or payload.get("reprocess") is True)
+
+
 async def _process_staged(
     pool: Any,
     blobs: Any,
@@ -462,7 +473,7 @@ async def process_revision(
         await _process_staged(
             pool, blobs, stages, profiles, profile, payload, document_id=str(doc_id), blob_key=blob_key,
             sha256=sha256, content_type=content_type, job_id=job_id, embedder=embedder,
-            request=request if chosen is None else None,  # kh reprocess --profile: never an enhancement
+            request=request if _may_request(payload) else None,
         )
         return
 

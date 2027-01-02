@@ -36,7 +36,7 @@ The ceilings of a profile (default, all admit both reference profiles): `documen
 | `policies.<name>.processing` | the profile of a policy; it cannot send pages |
 | `policies.<name>.verification` | `none` (default) or `required` |
 | `policies.<name>.override_approvers` | an active group that may publish against a hold, or `null` |
-| `policies.<name>.enhancement.mode` | `off` (default), `on_request`, `automatic` |
+| `policies.<name>.enhancement.mode` | `off` (default), `on_request`, `automatic`. `automatic` requests an enhancement only for the ingestion of a new revision (and the retries of that job), never when a stage, `kh reprocess` or the backfill repeats the processing of a published text. |
 | `policies.<name>.enhancement.profile` | a profile that sends pages |
 | `policies.<name>.enhancement.provisional` | `hold` (default) or `allow` |
 | `policies.<name>.enhancement.promotion` | `review` (default) or `auto` |
@@ -55,10 +55,10 @@ Every command takes `--config PATH` (default `KH_CONFIG_FILE`); read commands ta
 | `kh processing show NAME` | a profile as written |
 | `kh processing effective NAME --type T` | fingerprints, `sends_pages`, applicable and not applicable checks, the resolved options |
 | `kh processing validate [FILE]` | `processing` and the policies against the converter; exit 1 on errors only |
-| `kh processing rederive \| reassess \| reindex` with `--all`, `--document doc:<uuid>` or `--group G`, `--dry-run`, `--limit N`, `--confirm DIGEST` | queue the stage without converting: serializer, chunker and tokenizer; the quality version; the embedding. Give exactly one of the three selections. `--all` needs a dry run first and its digest. `reassess` also assesses open candidates. `rederive` and `reassess` skip documents whose profile is `legacy-v1` (reason `legacy_v1` in the numbers). |
-| `kh processing backfill --dry-run \| --apply [--limit N] \| --revert` | register stored native documents of old renditions as `legacy` recognitions; `rederive` under another profile then reads them without OCR, and the result is never `clear` |
+| `kh processing rederive \| reassess \| reindex` with `--all`, `--document doc:<uuid>` or `--group G`, `--dry-run`, `--limit N`, `--confirm DIGEST` | queue the stage without converting: serializer, chunker and tokenizer; the quality version; the embedding. Give exactly one of the three selections. `--all` needs a dry run first and its digest. `reassess` also assesses open candidates. `rederive` and `reassess` skip documents whose profile is `legacy-v1` (reason `legacy_v1` in the numbers). None of the three requests an enhancement or calls a recognizer, whatever the policy says. |
+| `kh processing backfill --dry-run \| --apply [--limit N] \| --revert` | register stored native documents of old renditions as `legacy` recognitions; `rederive` under another profile then reads them without OCR, and the result is never `clear`. It requests nothing from any converter. |
 | `kh profile set NAME 'JSON' --by EMAIL [--dry-run] [--confirm DIGEST]` | write `processing.profiles.<name>` after the converter validated it in a job of `kh serve` |
-| `kh reprocess --profile NAME`, `--new-attempt` | one run of a selection with another profile (native result only, every target queued); a new recognition attempt for `--doc`. `--retry-failed` still uses the version 1 configuration hash. |
+| `kh reprocess --profile NAME`, `--new-attempt` | one run of a selection with another profile (native result only, every target queued); a new recognition attempt for `--doc`. `--retry-failed` still uses the version 1 configuration hash. A job of a published text carries `reprocess` in its payload and never requests an enhancement; a revision that is still pending is ingested again and may. |
 | `kh enhancement request --document doc:<uuid> --by EMAIL` | ask for an enhancement |
 | `kh enhancement status [--json]` | admission, paused, draining, drained, converter child, unconfirmed upstream runs, counts |
 | `kh enhancement check --by EMAIL [--state] [--upstream-code CODE]` | the conformance probe (`khctl enhancement check --by EMAIL` runs it with the second hop); `--state` prints `ready`, `waiting`, `probe needed` or `off` and runs nothing |

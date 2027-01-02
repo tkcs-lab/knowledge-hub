@@ -258,6 +258,15 @@ def test_an_unavailable_recovery_figure_never_gives_clear():
     assert a.assess(APPLICABLE, answer(APPLICABLE), recoveries=[half]).outcome == "uncertain"
 
 
+def test_a_legacy_result_has_an_unavailable_text_recovery_row_and_is_never_clear():
+    """Every check passes, yet a registered legacy recognition kept no record of its OCR: the row says so."""
+    result = a.assess(APPLICABLE, answer(APPLICABLE), legacy=True)
+    figure = only(result, "text_recovery")
+    assert (figure.outcome, figure.reason) == ("unavailable", "legacy_recognition")
+    assert result.outcome == "uncertain"
+    assert a.assess(APPLICABLE, answer(APPLICABLE)).outcome == "clear"  # the same answer, not legacy
+
+
 def test_a_known_recovery_figure_adds_no_doubt():
     known = {"page": 3, "before": 400, "after": 380, "reason": None}
     assert a.assess(APPLICABLE, answer(APPLICABLE), recoveries=[known]).outcome == "clear"

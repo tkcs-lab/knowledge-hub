@@ -158,6 +158,12 @@ async def test_rederive_reads_a_registered_legacy_native_document_and_never_call
     ).fetchall()
     assert [r[0] for r in rows] == ["native", "legacy"]
     assert rows[1][2] == "uncertain"  # evidence it does not have: never clear
+    (checks,) = admin.execute(
+        "SELECT a.checks FROM kh.assessments a JOIN kh.renditions r ON r.id = a.rendition_id"
+        " JOIN kh.recognitions c ON c.id = r.recognition_id WHERE r.document_id = %s AND c.kind = 'legacy'",
+        (doc,)).fetchone()
+    (recovery,) = [c for c in checks if c["check"] == "text_recovery"]
+    assert (recovery["outcome"], recovery["reason"]) == ("unavailable", "legacy_recognition")
     assert admin.execute(
         "SELECT count(*) FROM kh.source_facts f JOIN kh.recognitions c ON c.id = f.recognition_id"
         " WHERE c.kind = 'legacy'").fetchone()[0] == 0

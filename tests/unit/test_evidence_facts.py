@@ -615,6 +615,10 @@ def test_an_xlsx_picture_is_counted_from_its_media_part() -> None:
     "fragment",
     [
         b"<p hidden><img src='a.png'></p>",
+        b"<body background='a.gif'><p>text</p></body>",
+        b"<table background='a.gif'><tr><td>a</td></tr></table>",
+        b"<div lowsrc='a.gif'>text</div>",
+        b"<div dynsrc='a.avi'>text</div>",
         b"<picture><source srcset='a.webp'></picture>",
         b"<p style='background-image: url(a.png)'>text</p>",
         b"<style>p { background: url(a.png) }</style><p>text</p>",
@@ -628,6 +632,63 @@ def test_an_html_picture_anywhere_is_a_picture(fragment: bytes) -> None:
     assert form.reason in {"pictures_present", "form_field"}, form
     if form.reason == "pictures_present":
         assert form.state == "unknown"
+
+
+VML_NS = ('xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"'
+          ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
+
+
+@pytest.mark.parametrize("attribute", ['r:id="rId9"', 'o:relid="rId9"'])
+def test_a_vml_fill_with_a_picture_part_is_a_picture(attribute: str) -> None:
+    def fill(old: bytes) -> bytes:
+        return old.replace(b"</w:body>", f"<w:p><v:fill {VML_NS} {attribute}/></w:p></w:body>".encode())
+
+    assert facts_of(patched("docx_table", {}), DOCX_TYPE).state == "confirmed"
+    _is_unknown_for_pictures(facts_of(patched("docx_table", {"word/document.xml": fill}), DOCX_TYPE))
+
+
+def _declared(old: bytes) -> bytes:
+    return old.replace(b"</Types>", b'<Override PartName="/word/blobs/p1.dat" ContentType="image/png"/></Types>')
+
+
+def test_a_part_with_an_image_content_type_is_a_picture_whatever_its_name() -> None:
+    form = facts_of(patched("docx_table", {"[Content_Types].xml": _declared, "word/blobs/p1.dat": b"x"}), DOCX_TYPE)
+    _is_unknown_for_pictures(form)
+    by_default = patched("docx_table", {
+        "[Content_Types].xml": lambda old: old.replace(b"</Types>", b'<Default Extension="pic" ContentType="image/x-pic"/></Types>'),
+        "word/art/p2.pic": b"x"})
+    _is_unknown_for_pictures(facts_of(by_default, DOCX_TYPE))
+
+
+def test_the_target_of_an_image_relationship_is_a_picture_whatever_its_name() -> None:
+    image = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+
+    def related(old: bytes) -> bytes:
+        return old.replace(b"</Relationships>", f'<Relationship Id="rId99" Type="{image}" Target="blobs/p3.bin"/></Relationships>'.encode())
+
+    typed = lambda old: old.replace(  # noqa: E731
+        b"</Types>", b'<Override PartName="/word/blobs/p3.bin" ContentType="application/octet-stream"/></Types>')
+    parts = {"word/_rels/document.xml.rels": related, "[Content_Types].xml": typed, "word/blobs/p3.bin": _png()}
+    original = patched("docx_table", parts)
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(original)) as zf:  # the reader may count it too; the scan names it itself
+        assert "word/blobs/p3.bin" in facts._image_parts(zf)  # noqa: SLF001
+    _is_unknown_for_pictures(facts_of(original, DOCX_TYPE))
+
+
+def test_the_package_thumbnail_is_not_a_shown_picture() -> None:
+    """``docProps/thumbnail.jpeg`` is declared an image by its content type and is no picture of the text."""
+    parts = {
+        "[Content_Types].xml": lambda old: old.replace(b"</Types>", b'<Default Extension="jpeg" ContentType="image/jpeg"/></Types>') if b'Extension="jpeg"' not in old else old,
+        "docProps/thumbnail.jpeg": b"x",
+    }
+    original = patched("docx_table", parts)
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(original)) as zf:
+        assert "docprops/thumbnail.jpeg" in facts._image_parts(zf)  # noqa: SLF001 - declared, yet not counted
+    assert facts_of(original, DOCX_TYPE).state == "confirmed"
 
 
 def test_a_box_glyph_of_the_text_disproves_a_file_without_control_elements() -> None:

@@ -1,0 +1,227 @@
+"""Repeating a downstream stage never starts an enhancement (plan 163, 3.8, the owner's decision).
+
+Under ``enhancement.mode: automatic`` only the ingestion of a new revision and the retries of that job ask
+for an enhancement. Rederive (stored and legacy recognition), reassess, reindex, ``kh reprocess`` of a
+published text (full run, retry-failed, new attempt) and a policy switched on later leave ``kh.enhancements``
+empty; the stage commands also call ``recognize`` zero times. An explicit request still queues one row.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+
+from knowledge_hub.admin import enhancement_cmd, reprocess_cmd
+from knowledge_hub.indexer import process_revision as pr
+from tests.integration.test_enhancement_route_jobs import (
+    admin as _admin,
+)
+from tests.integration.test_enhancement_route_jobs import (
+    automatic,
+    enhancement_rows,
+    mark_local,
+    put_probe,
+    ready_lane,
+)
+from tests.integration.test_enhancement_route_jobs import blobs as _blobs
+from tests.integration.test_enhancement_route_jobs import enhance as _enhance
+from tests.integration.test_enhancement_route_jobs import native as _native
+from tests.integration.test_enhancement_route_jobs import policies as _policies
+from tests.integration.test_process_revision import drain, submit_pdf
+from tests.integration.test_processing_stages import queue_job, retry_now
+from tests.support.fake_converter import FakeConverter
+
+pytestmark = pytest.mark.integration
+admin = _admin
+policies = _policies
+blobs = _blobs
+native = _native
+enhance = _enhance
+
+
+async def published(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path, data=b"%PDF-1.7 once"):
+    """A lane with an approved route under ``automatic``, and one document ingested: exactly one row."""
+    automatic(admin)
+    mark_local(admin)
+    put_probe(admin)
+    worker = await ready_lane(admin, indexer_pool, blobs, native, enhance, tmp_path)
+    got = submit_pdf(admin, fresh_db, data)
+    await drain(worker)
+    assert len(enhancement_rows(admin)) == 1
+    admin.execute("DELETE FROM kh.enhancements")  # what follows must create none
+    native.counts.clear()
+    enhance.counts.clear()
+    return worker, got
+
+
+def nothing_requested(admin, enhance) -> None:
+    assert enhancement_rows(admin) == []
+    assert enhance.counts["recognize"] == 0 and set(enhance.counts) <= {"ready"}
+
+
+@pytest.mark.parametrize("start", ["derive", "assess", "index"])
+async def test_a_repeated_stage_requests_no_enhancement_under_automatic(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, start
+):
+    worker, got = await published(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path)
+    queue_job(admin, got["revision_id"], start=start)
+    await drain(worker)
+    nothing_requested(admin, enhance)
+    assert native.counts["recognize"] == 0
+
+
+async def test_a_rederive_from_a_legacy_recognition_requests_no_enhancement(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path
+):
+    worker, got = await published(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path)
+    doc = got["document_id"]
+    # the stored native reading becomes a registered legacy recognition: the fingerprint no longer matches
+    native.recognition_input["pipeline"] = "other"
+    admin.execute(
+        "INSERT INTO kh.recognitions (id, document_id, sha256, fingerprint, attempt, kind, profile,"
+        " effective, versions, state, pages, diagnostics, artifacts, native_sha256, result_id)"
+        " SELECT gen_random_uuid(), document_id, sha256, 'legacy-fp', 0, 'legacy', 'legacy-v1', '{}'::jsonb,"
+        " versions, 'succeeded', '[]'::jsonb, '{\"backfill\": \"0.13.1\"}'::jsonb, artifacts, native_sha256,"
+        " 'legacy-result' FROM kh.recognitions WHERE document_id = %s", (doc,)
+    )
+    queue_job(admin, got["revision_id"], start="derive")
+    await drain(worker)
+    nothing_requested(admin, enhance)
+    assert native.counts["recognize"] == 0
+
+
+async def test_backfill_registers_recognitions_and_asks_for_nothing(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path
+):
+    """The registration is the database and the blob store alone: it takes no converter client."""
+    from knowledge_hub.processing import backfill
+
+    worker, _ = await published(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path)
+    await backfill.apply(indexer_pool, blobs, limit=None)
+    assert enhancement_rows(admin) == [] and native.counts["recognize"] == 0
+
+
+@pytest.mark.parametrize("how", ["full", "retry_failed", "new_attempt"])
+async def test_kh_reprocess_of_a_published_text_requests_no_enhancement(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, db_settings, how
+):
+    worker, got = await published(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path)
+    doc = uuid.UUID(got["document_id"])
+    flags: dict[str, Any] = {"full": {}, "retry_failed": {"retry_failed": True},
+                             "new_attempt": {"new_attempt": True}}[how]
+    legacy = FakeConverter().client()
+    queued = await reprocess_cmd.reprocess(db_settings, legacy, doc=doc, **flags)
+    assert queued == 1
+    (payload,) = [p for (p,) in admin.execute(
+        "SELECT payload FROM kh.index_jobs WHERE kind = 'process_revision' AND state = 'queued'")]
+    assert payload["reprocess"] is True
+    await drain(worker)
+    assert enhancement_rows(admin) == []
+    assert enhance.counts["recognize"] == 0
+
+
+async def test_a_retry_of_a_reprocess_job_of_a_published_text_requests_nothing(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, monkeypatch
+):
+    worker, got = await published(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path)
+    queue_job(admin, got["revision_id"], reprocess=True)
+    calls: list[int] = []
+    original = pr._index_and_ready
+
+    async def crash_once(*a, **kw):  # noqa: ANN002, ANN003
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("crash")
+        return await original(*a, **kw)
+
+    monkeypatch.setattr(pr, "_index_and_ready", crash_once)
+    await drain(worker)
+    retry_now(admin)
+    await drain(worker)
+    assert len(calls) >= 2
+    nothing_requested(admin, enhance)
+
+
+async def test_a_policy_switched_on_later_requests_nothing_for_published_texts(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, db_settings
+):
+    mark_local(admin)
+    put_probe(admin)
+    worker = await ready_lane(admin, indexer_pool, blobs, native, enhance, tmp_path)
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 switched later")
+    await drain(worker)  # the policy is off: the text is published, no row
+    assert enhancement_rows(admin) == []
+    automatic(admin)
+    await reprocess_cmd.reprocess(db_settings, FakeConverter().client(), doc=uuid.UUID(got["document_id"]))
+    queue_job(admin, got["revision_id"], start="derive")
+    queue_job(admin, got["revision_id"], start="assess")
+    await drain(worker)
+    nothing_requested(admin, enhance)
+
+
+# --- what still requests: exactly one row -----------------------------------------------------------------
+
+
+async def test_a_new_document_and_a_new_revision_of_a_published_one_request_once_each(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path
+):
+    automatic(admin)
+    mark_local(admin)
+    put_probe(admin)
+    worker = await ready_lane(admin, indexer_pool, blobs, native, enhance, tmp_path)
+    first = submit_pdf(admin, fresh_db, b"%PDF-1.7 ingest one")
+    await drain(worker)
+    assert [str(d) for d, *_ in enhancement_rows(admin)] == [first["document_id"]]
+    second = submit_pdf(admin, fresh_db, b"%PDF-1.7 ingest two")  # the same reference: a new revision
+    assert second["document_id"] == first["document_id"] and second["revision_id"] != first["revision_id"]
+    await drain(worker)
+    assert len(enhancement_rows(admin)) == 2
+    assert len({fp for _d, _s, fp, _b in enhancement_rows(admin)}) == 1  # one row per original
+    assert len(admin.execute("SELECT DISTINCT sha256 FROM kh.enhancements").fetchall()) == 2
+    other = submit_pdf(admin, fresh_db, b"%PDF-1.7 ingest three", ref="drive:specs/other")
+    await drain(worker)
+    assert len(enhancement_rows(admin)) == 3 and other["document_id"] != first["document_id"]
+
+
+async def test_an_ingestion_job_that_crashed_after_publishing_requests_once_when_retried(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, monkeypatch
+):
+    automatic(admin)
+    mark_local(admin)
+    put_probe(admin)
+    worker = await ready_lane(admin, indexer_pool, blobs, native, enhance, tmp_path)
+    real = pr._request_enhancement
+    calls: list[int] = []
+
+    async def crash_before_asking(*a, **kw):  # noqa: ANN002, ANN003
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("the worker died after publishing")
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(pr, "_request_enhancement", crash_before_asking)
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 crash retry")
+    await drain(worker)
+    assert enhancement_rows(admin) == []
+    (published_revision,) = admin.execute(
+        "SELECT published_revision FROM kh.documents WHERE id = %s", (got["document_id"],)).fetchone()
+    assert str(published_revision) == got["revision_id"]  # published before the crash
+    retry_now(admin)
+    await drain(worker)
+    assert [str(d) for d, *_ in enhancement_rows(admin)] == [got["document_id"]]
+    retry_now(admin)
+    await drain(worker)
+    assert len(enhancement_rows(admin)) == 1
+
+
+async def test_an_explicit_request_still_queues_one_row(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, db_settings
+):
+    worker, got = await published(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path)
+    queue_job(admin, got["revision_id"], start="derive")
+    await drain(worker)
+    assert enhancement_rows(admin) == []
+    answer = await enhancement_cmd.do_request(db_settings, "boss@example.org", uuid.UUID(got["document_id"]))
+    assert answer["result"] == "queued" and len(enhancement_rows(admin)) == 1

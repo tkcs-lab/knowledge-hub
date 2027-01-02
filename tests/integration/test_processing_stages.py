@@ -474,7 +474,7 @@ async def test_reprocess_new_attempt_queues_for_the_named_document_only(
     assert await reprocess_cmd.reprocess(settings, None, doc=doc, new_attempt=True) == 1
     payloads = [p for (p,) in admin.execute(
         "SELECT payload FROM kh.index_jobs WHERE kind = 'process_revision' AND state = 'queued'").fetchall()]
-    assert payloads == [{"revision_id": got["revision_id"], "new_attempt": True}]
+    assert payloads == [{"revision_id": got["revision_id"], "new_attempt": True, "reprocess": True}]
     stages.script("recognize", "other")
     await drain(stage_lane(indexer_pool, blobs, stages, tmp_path))
     rec = recognitions(admin, got["document_id"])
