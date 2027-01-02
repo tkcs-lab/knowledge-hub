@@ -20,6 +20,9 @@ khctl_as() { # khctl_as <image> <khctl> <args>
   shift 2
   sudo env PATH="$SHIM:$PATH" KHCTL_HOME="$H" KHCTL_IMAGE="$image" "$script" "$@"
 }
+khctl_new() { # the installed khctl after the upgrade, as an operator runs it: no KHCTL_IMAGE
+  sudo env PATH="$SHIM:$PATH" KHCTL_HOME="$H" "$H/khctl" "$@"
+}
 dcompose() {
   sudo docker compose --project-directory "$H" -f "$H/current/compose.yaml" --env-file "$H/generated/compose.env" "$@"
 }
@@ -122,7 +125,7 @@ grep -q "Distribution upgrade note" "$TMP/search.before"
 
 echo "== upgrade to $V with the installed khctl"
 [ "$(sudo readlink "$H/current")" = "releases/$SRC" ]
-sudo env PATH="$SHIM:$PATH" KHCTL_HOME="$H" "$H/khctl" upgrade "$V"
+khctl_new upgrade "$V"
 [ "$(sudo readlink "$H/current")" = "releases/$V" ]
 [ "$(sudo sed -n 1p "$H/.previous")" = "$SRC" ]
 ARCHIVE="$(sudo sed -n 2p "$H/.previous")"
@@ -132,13 +135,13 @@ m = json.load(sys.stdin)
 # a 0.13 release writes its pre-upgrade backup itself, unlike the older releases that the new image writes it for
 assert (m["product_version"], m["written_by"]) == (sys.argv[1], sys.argv[1]), (m["product_version"], m["written_by"])
 assert m["components"]["hub_image"].endswith(":" + sys.argv[1]) and "source-versions.json" not in m["members"]' "$SRC"
-khctl_as "$NEW_IMAGE" "$H/khctl" status --json
+khctl_new status --json
 snapshot | diff -u "$TMP/before" -
 search_all
 dump | diff -u "$TMP/search.before" -
 # the staged processing command is installed and reads the upgraded database (a dry run writes nothing)
 dcompose exec -T knowledge-hub kh processing backfill --dry-run </dev/null
-OUT="$(khctl_as "$NEW_IMAGE" "$H/khctl" backup)"
+OUT="$(khctl_new backup)"
 objects "$ARCHIVE" >"$TMP/objects.before"
 objects "$H/$(printf '%s\n' "$OUT" | sed -n 's/^backup: //p' | tail -n 1)" >"$TMP/objects.after"
 test -s "$TMP/objects.before"
