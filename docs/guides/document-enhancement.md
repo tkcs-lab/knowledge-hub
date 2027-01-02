@@ -100,7 +100,7 @@ Afterwards check that the guard is on: `SELECT tgname, tgenabled FROM pg_trigger
 
 - The converter of the enhancement shares no network with the native converter; neither has internet, database or blob access. The gate accepts one request shape (one PNG and one prompt whose hash is on its list), rebuilds it, pins the resolved address (private ranges only), follows no redirect, uses no proxy, requires the key, checks the model name of the answer, limits size, time and concurrency (one request at a time), replaces every upstream error text with a category and logs status, category and time only.
 - A model server that answers in plain text over the network is good enough for an experiment and **never for this product**: the gate refuses `http` to another machine (`plaintext_route`), tunnels included. `same_host: true` is not taken on trust: with `http` only `host.docker.internal`, `127.0.0.1` and `::1` are accepted.
-- The local instance never runs the lane and gets no address or token. A group that is `local_only` in `kh.yaml` or in the database needs the [confidential conditions](local-confidential.md); if one is missing the job is refused with a code (`route_not_confidential`, `group_not_enabled`, `upstream_unprotected`, `probe_invalid`, `local_instance`, `enhancement_disabled`) and no byte is sent. `picture_description` stays refused for local-only groups.
+- The local instance never runs the lane and gets no address or token. A group that is `local_only` in `kh.yaml` or in the database needs the [confidential conditions](local-confidential.md); if one is missing the job is refused with a code (`route_not_confidential`, `group_not_enabled`, `upstream_unprotected`, `probe_invalid`, `runtime_unavailable`, `local_instance`, `enhancement_disabled`) and no byte is sent. `picture_description` stays refused for local-only groups.
 - What the hub cannot prove: it sees one endpoint. A model name in an answer is a statement of that server. With a router, `router_local_only: true` is **your** recorded statement, and it is trust.
 
 ## Two machines
@@ -169,13 +169,31 @@ converter:
 
 **Verify on the router and the model server** (steps you do yourself; the hub cannot): the virtual key lists exactly one provider and one model, with no fallback; content logging of the router is off; the model server logs no request body; the model server has no route on a public address; nothing else listens on the proxy's port.
 
+## Availability is not authorization
+
+The hub keeps four things apart. **Availability** (the gate's `ready`) only decides when a run is claimed and whether a failed page waits; it never authorizes. A **valid protected route** needs the route file, a passed probe and no failed security condition now. The **configuration identity** is the gate's hash; the gate computes it before it contacts the runtime, so a busy or offline runtime still reports it. The **document authorization** is zone, group and policy.
+
+- A not-ready answer whose reason says only that the runtime is away (`unreachable`, `timeout`, `upstream_status`, `model_missing`, `bad_response`, `cut`, `upstream_unreachable`, `gate_unreachable`) keeps the route and the identity. Any other reason, known or new (a second hop that fails its check, `tls`, a changed or forbidden address, `gate_token`, an answer that is not understood), is a failed security condition: the check answers `upstream_unprotected` although the hash matches the probe, and the heartbeat ends the converter job, so no further page leaves.
+- The gate checks the router's second hop **before every page**, not only on readiness: while it fails, every page is refused with 503 `upstream_<code>` before any byte of it leaves, whatever an earlier probe or readiness answer said.
+- The single-threaded runtime may not answer its model list while it infers a page: the gate then says `timeout` with its hash, and the run goes on. If the readiness answer does not come at all, a run in flight keeps the hash its first check confirmed for 180 s (`IDENTITY_GRACE_SECONDS`); after that it stops with `runtime_unavailable`, the converter job is ended, nothing is stored and the row waits for the runtime without using an attempt. The first check before any page always needs the hash now.
+- A runtime that is away when a text is ingested (offline for days in coding mode) does not stop the automatic request: it is queued and waits, and no page is sent before a run confirms the identity. An offline runtime claims nothing and uses no attempt (the breaker waits 1, 2, 4 up to 15 minutes).
+- Time limits from the inside out: the gate's readiness answer ends within 4 s (the second-hop check gets at most 2.5 s), below the converter's 5 s for relaying it. A page gets 2.5 s for the second-hop check, then `converter.enhancement.timeout_seconds` (180) for the one request. Set the profile's request timeout (`vlm_options.model_spec.api_overrides.api.timeout`, default 180) **above** the gate's `timeout_seconds` plus 2.5 s, so the gate answers a slow page with its own `timeout` before Docling gives up on it; keep the request concurrency at 1 for a single-threaded runtime (the gate answers a second page with `busy`).
+
 ## The conformance probe
 
 `khctl enhancement check` sends a synthetic page and verifies the model name, the opening and closing DocLang tags, the special tokens between them, and that nothing was cut. Codes when it fails: `model_mismatch`, `open_tag_missing`, `close_tag_missing`, `special_tokens_missing`, `cut`, `bad_answer`, `gate_not_ready`, `configuration_changed`, `gate_unreachable`, or the gate's own `gate_…`. Only the result is stored, never page content. The pass covers a hash of address, resolved address, SHA-256 of the key, model, router and gate settings, plus a hash of your route file; it expires after 30 days and any change invalidates it.
 
-## What only real hardware shows
+## What only real hardware shows (deferred acceptance)
 
-The tests use a synthetic model server. Not verified here: whether your real model emits the DocLang special tokens and closing tag (the probe tells you for your model), what Bifrost answers on the fields that the gate reads (`is_fallback`, routing provider), the time per page, the memory and load on the model server, and whether a page that the model cut is rare. Run the probe and a few real documents before you rely on it, and read the candidates.
+The tests use a synthetic model server. For the target runtime (`ibm-granite/granite-docling-v2-2b` at revision `1188de9c73d1944d15bbd03ea8691fffe9d1ac09`, MLX 0.33.0, MLX-VLM 0.8.6, Transformers 5.27.1, Python 3.15.3 on arm64, `tkcs-inferencectl` 18.2g with manual mode switching) these stay to be accepted on the machine itself:
+
+1. The answer contract the gate enforces: one choice, `finish_reason` `stop` or `length`, `usage.prompt_tokens` and `usage.completion_tokens`, and the `model` field equal to the configured name. A server that omits `usage` or names the model by its path fails every page with `bad_response` or `model_mismatch`.
+2. The DocLang request parameters Docling sends and the gate forwards: `temperature` 0, `max_tokens` 16384, the stop strings, `skip_special_tokens: false` and `include_stop_str_in_output: true`. Whether MLX-VLM honours the last two, so that the special tokens and the closing tag survive (the probe's `special_tokens_missing` and `close_tag_missing`).
+3. That the model list (`/v1/models`) answers, or times out within the gate's 4 s, while a page is inferred, and never blocks longer; that it lists the configured name only in the DocLang mode, so a switch to coding mode reads `model_missing` (away), not a security failure.
+4. The time per page against the timeout layers above, the memory and load, and how often a page is cut.
+5. With a router: what Bifrost answers on `is_fallback` and the routing provider, and that its proxy refuses a request without a key while the runtime is off.
+
+Run the probe and a few real documents in each mode before you rely on it, and read the candidates.
 
 ## The contract with a runtime manager
 
