@@ -236,7 +236,7 @@ def test_stage_failure_keeps_only_fixed_codes():
     assert child.CODES == {
         "recognition_failed", "document_password", "document_invalid", "page_inference_error",
         "page_truncated", "page_repetition", "timeout", "memory", "stage_unavailable", "profile_invalid",
-        "token_budget", "internal",
+        "token_budget", "configuration_changed", "internal",
     }
 
 

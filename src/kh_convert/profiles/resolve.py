@@ -225,6 +225,10 @@ def resolve(
     }
     if used.ocr is not None:
         recognition["ocr"] = {**used.ocr, "version": ocr_version}
+    route_model = _route_model(effective_options, policy, inventory) if sends else None
+    if route_model is not None:
+        # only a profile that sends pages has it, so no native fingerprint changes (IR05)
+        recognition["route_model"] = route_model
     derived_chunker = derivation.chunker.model_dump()
     budget = derived_chunker.pop("max_tokens")
     derived = {
@@ -244,6 +248,8 @@ def resolve(
         "derivation": derivation.model_dump(),
         "sends_pages": sends,
     }
+    if route_model is not None:
+        effective["route_model"] = route_model
     return Resolved(
         profile=name,
         content_type=content_type,
@@ -564,6 +570,30 @@ def _route_by_identity(options: dict[str, Any], inventory: Inventory) -> dict[st
             "model": {"repo_id": repo, "revision": entry.revision if entry else None},
         }
     return out
+
+
+def _route_model(options: dict[str, Any], policy: SecurityPolicy, inventory: Inventory) -> dict[str, Any]:
+    """The identity of the model that the pages of the enhancement route go to, in three distinct parts.
+
+    - ``configured``: the model of the profile's Docling preset, with the revision the inventory pins;
+    - ``approved``: the name, revision and runtime release of the security policy (the administrator's
+      declaration, ``SecurityPolicy.approved_model``), or null;
+    - ``selected``: which of the two the route's requests name. Every page names ``approved.name`` when the
+      policy has one (``recognize._route_params``), else the preset's name.
+
+    Nothing here is observed from the model and nothing attests its weights (``attestation: none``). The
+    address and the token of the route are not part of it: a changed key or a rotated token changes no
+    fingerprint, a changed model name, revision or runtime does."""
+    vlm = options.get("vlm_options")
+    repo = _spec_repo(vlm)
+    entry = inventory.find(repo) if repo else None
+    approved = policy.approved_model()
+    return {
+        "configured": {"repo_id": repo, "revision": entry.revision if entry else None},
+        "approved": approved,
+        "selected": "approved" if approved is not None else "configured",
+        "attestation": "none",
+    }
 
 
 def _redact(node: Any, path: str, operational: dict[str, Any]) -> Any:

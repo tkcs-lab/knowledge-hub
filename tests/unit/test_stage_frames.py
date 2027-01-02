@@ -80,6 +80,20 @@ def test_duplicate_key_and_nan() -> None:
         assert code_of(len(raw).to_bytes(8, "big") + raw) == "frame_manifest"
 
 
+@pytest.mark.parametrize("number", [b"1e999", b"-1e999", b"1.5e400"])
+def test_a_number_that_parses_to_a_non_finite_float_is_refused(number: bytes) -> None:
+    raw = b'{"parts":[],"k":' + number + b"}"
+    assert code_of(len(raw).to_bytes(8, "big") + raw) == "frame_manifest"
+    nested = b'{"parts":[],"k":{"m":[' + number + b"]}}"
+    assert code_of(len(nested).to_bytes(8, "big") + nested) == "frame_manifest"
+
+
+def test_a_large_finite_number_is_kept() -> None:
+    raw = b'{"parts":[],"k":1e308}'
+    manifest, _ = decode(len(raw).to_bytes(8, "big") + raw, LIM, NAMES)
+    assert manifest == {"k": 1e308}
+
+
 def test_manifest_limit_and_body_limit() -> None:
     assert code_of(raw_frame({"parts": [], "pad": "x" * 2000}, b"")) == "frame_length"
     assert code_of(b"\0" * 10_001) == "frame_size"

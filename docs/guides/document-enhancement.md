@@ -7,7 +7,7 @@ Profiles are in [processing profiles](processing-profiles.md), stages and the as
 
 1. Decide the arrangement below (direct, or through a router) and make the model machine ready.
 2. Put the key in the file `secrets/kh_docvlm_api_key` (one line of printable ASCII, no other text). `khctl` lists it in `required-secrets.txt`; it never goes into a variable or a file of the repository. `khctl` generates the two tokens between the hub, the second converter and the gate.
-3. In `deployment.yaml`, with the converter on, write the block `converter.enhancement` (examples below). The model name has no default: it is the name the model server knows, and every page carries it. A changed name invalidates the check of the route; results made under the old name are **not** marked outdated.
+3. In `deployment.yaml`, with the converter on, write the block `converter.enhancement` (examples below). The model name has no default: it is the name the model server knows, and every page carries it. Declare what you approved behind that name with `model_revision` (the revision of the weights) and `model_runtime` (the runtime release that serves them), both optional. A changed name invalidates the check of the route. Name, revision and runtime are the [approved identity](#the-models-identity) of the model and part of the recognition fingerprint of every enhanced result: a change of any of them marks results made under the old identity outdated and reuses none of them. A new key or token changes no fingerprint.
 4. `sudo khctl setup` (or `up`). This starts `kh-convert-enhance`, a second instance of the converter image with its own token on its own networks, and `kh-docvlm-gate`, the only service that holds the key and reaches the endpoint. The hub reaches the gate through the converter only. `khctl status` shows `enhancement`: `ready`, `waiting` (the converter or the model does not answer now), `probe needed` or `off`; only `ready` and `off` are ok.
 5. `sudo khctl enhancement check --by ADMIN_EMAIL` runs the conformance probe (below) and stores its result. Repeat it after every change of the route and at least every 30 days.
 6. In `kh.yaml`, give a policy an `enhancement` block. `kh processing validate` prints what is wrong or held.
@@ -80,11 +80,11 @@ Approvers decide on the review page next to the original and every finding: **Pr
 
 | Format | `source_text_layer` | `no_form_controls` |
 |---|---|---|
-| PDF | every page has words in its text layer, none unreadable, and independent OCR read one of its lines without doubt; else `no_text_layer`, `unreadable_characters` (disproven) or `ocr_unavailable`, `page_not_compared`, `text_layer_doubted`, `page_truncated` (unknown) | no form field, widget, check box glyph, drawn box or recognized control; a page without a text layer is `unknown` (`page_without_text_layer`), found ones are `form_field`, `widget`, `box_glyph`, `drawn_box`, `recognized_control` |
+| PDF | every page has words in its text layer, none unreadable, and independent OCR read one of its lines without doubt; else `no_text_layer`, `unreadable_characters` (disproven) or `ocr_unavailable`, `page_not_compared`, `text_layer_doubted`, `page_truncated` (unknown) | no form field, widget, check box glyph, drawn box or recognized control, and a form that was read in full and cannot hide a field; a page without a text layer is `unknown` (`page_without_text_layer`), found ones are `form_field`, `widget`, `box_glyph`, `drawn_box`, `recognized_control`; unknown also: `xfa_form` (an XFA form keeps its fields where the converter does not read them), `form_without_widgets` (the file has a form but no widget, so a field may exist that no page shows, an empty form included) and `form_unreadable` (the form could not be read in full) |
 | picture | never confirmed: `raster_source` | a drawn box or recognized control disproves it; otherwise `raster_source` (a picture cannot prove that none is drawn) |
 | DOCX, PPTX, XLSX, HTML | `not_applicable` (`no_pages`) | no control element or glyph in the raw parts of the file and no picture in any part (body, header, footer, footnote, master, fill, or a picture in a hidden HTML element or a style); unknown: `pictures_present`, `drawn_shapes`, `embedded_objects`, `unreadable_characters`, `source_unreadable`, and for **HTML with a script** (also a frame, object, canvas, SVG or math element) `unread_content`, because a script can make controls that the file does not list |
 
-The text of the reading is never evidence for a text layer, and the absence of controls in the reading is never evidence on its own. A result made **before the upgrade meets neither condition until `kh processing reassess` has run**, as does a new attempt, a new original or a new fact version. A database that ran an unreleased build of this branch must delete its `kh.source_facts` rows before `kh processing reassess`; the table refuses a plain `DELETE` while the recognition exists (`source_facts_guard`), so the database owner does it in one transaction, so that a failed `DELETE` rolls back the `DISABLE` and cannot leave the guard off:
+The text of the reading is never evidence for a text layer, and the absence of controls in the reading is never evidence on its own. `no_form_controls` is in version 2 (migration 0048): version 1 could confirm an XFA form or a form without widgets, so its facts no longer count, and a result meets the condition again after `kh processing reassess`. A result made **before the upgrade meets neither condition until `kh processing reassess` has run**, as does a new attempt, a new original or a new fact version. A database that ran an unreleased build of this branch must delete its `kh.source_facts` rows before `kh processing reassess`; the table refuses a plain `DELETE` while the recognition exists (`source_facts_guard`), so the database owner does it in one transaction, so that a failed `DELETE` rolls back the `DISABLE` and cannot leave the guard off:
 
 ```sql
 BEGIN;
@@ -102,6 +102,30 @@ Afterwards check that the guard is on: `SELECT tgname, tgenabled FROM pg_trigger
 - A model server that answers in plain text over the network is good enough for an experiment and **never for this product**: the gate refuses `http` to another machine (`plaintext_route`), tunnels included. `same_host: true` is not taken on trust: with `http` only `host.docker.internal`, `127.0.0.1` and `::1` are accepted.
 - The local instance never runs the lane and gets no address or token. A group that is `local_only` in `kh.yaml` or in the database needs the [confidential conditions](local-confidential.md); if one is missing the job is refused with a code (`route_not_confidential`, `group_not_enabled`, `upstream_unprotected`, `probe_invalid`, `runtime_unavailable`, `local_instance`, `enhancement_disabled`) and no byte is sent. `picture_description` stays refused for local-only groups.
 - What the hub cannot prove: it sees one endpoint. A model name in an answer is a statement of that server. With a router, `router_local_only: true` is **your** recorded statement, and it is trust.
+
+## The model's identity
+
+Three identities of the model behind the route are kept apart; none of them is a proof of the weights.
+
+| Identity | What it is | Where it is |
+|---|---|---|
+| configured | the model of the profile's Docling preset (for `granite-full` `ibm-granite/granite-docling-v2-2b`), with the revision the converter image pins | the effective options of the profile |
+| approved | `converter.enhancement.model`, `model_revision` and `model_runtime`: what you approved, as you declare it; every page names `model` | the enhancement converter's security policy (`gate_model`, `gate_model_revision`, `gate_model_runtime`) |
+| observed | what the model server says about itself in an answer | checked by the gate against `model` and by `khctl enhancement check`; never stored as the identity |
+
+The recognition fingerprint of a profile that sends pages holds `route_model`: the configured and the approved identity, which one the requests name (`selected`: the approved name when `model` is set) and `attestation: none`. The address and the key of the route are not in it, so moving the route or rotating a credential recognizes nothing again, while a changed name, revision or runtime does: the lane refuses a queued request of the old identity (`profile_changed`), no recognition of the old identity is reused, and each enhanced recognition stores the identity its pages were sent under (`diagnostics.route_model`). If the identity changes between the hub's resolve and the recognition, the converter refuses with `configuration_changed` before any page is sent and the job runs again with the new identity.
+
+The hub cannot see the weights: a declared revision is your statement that the server runs them, and nothing here checks a hash of the weights.
+
+### Acceptance on the model machine
+
+The reference deployment is `ibm-granite/granite-docling-v2-2b` at revision `1188de9c73d1944d15bbd03ea8691fffe9d1ac09`, served by Python 3.15.3 on arm64 with MLX 0.33.0, MLX-VLM 0.8.6 and Transformers 5.27.1, one request at a time; it is often away for days. CI runs against a fake model server only, so accept a real machine by hand, and again after any change of the weights or the runtime:
+
+1. Write `model`, `model_revision` and `model_runtime` as the machine runs them (`model_runtime: "Python 3.15.3 arm64; MLX 0.33.0; MLX-VLM 0.8.6; Transformers 5.27.1"`), run `sudo khctl setup`, then `sudo khctl enhancement check --by ADMIN_EMAIL`: it must pass, and the generated `docvlm-security.json` must hold the three values as written.
+2. On the model machine, confirm the revision of the weights the server loaded (for example the snapshot folder of the revision in the model cache) and the runtime versions (`python -c` with each package's `__version__`); the hub cannot do this for you.
+3. Enhance one synthetic PDF: the candidate's recognition names the approved identity in `diagnostics.route_model`, `model_requests_sent` equals `model_requests_answered`, and its assessment has both source facts.
+4. While the server is away, `khctl status` shows `enhancement: waiting`, a request waits as `waiting_runtime` without using an attempt, and after the server is back it runs without a new request.
+5. Change `model_runtime` (or `model_revision`), run `sudo khctl setup` and the check again: a request queued before the change ends with `profile_changed`, and a new request recognizes again instead of reusing the earlier result.
 
 ## Two machines
 

@@ -83,8 +83,16 @@ The system SHALL identify the configuration of recognition, derivation, assessme
 - **THEN** `DERIVE_VERSION` rises in the same commit, the derivation fingerprint changes and no stored rendition is reused for the new output
 
 #### Scenario: Model behind the enhancement route changes
-- **WHEN** only the model name of the approved route changes
-- **THEN** the recognition fingerprint stays the same and earlier enhanced results are not marked outdated; an administrator asks for a new attempt (`kh reprocess --new-attempt`)
+- **WHEN** the model name, the declared revision or the declared runtime of the approved route changes
+- **THEN** the recognition fingerprint of every profile that sends pages changes, no earlier enhanced result is reused for it, and no native fingerprint changes
+
+#### Scenario: Route credential or address changes
+- **WHEN** only the key, the token or the address of the approved route changes
+- **THEN** no fingerprint changes
+
+#### Scenario: Route model changes during a recognition request
+- **WHEN** the approved identity differs from the one in the recognition input the hub resolved
+- **THEN** the converter sends no page and refuses with `configuration_changed`, and the job resolves again
 
 #### Scenario: Unused model changes
 - **WHEN** a provisioned model that a profile does not use changes

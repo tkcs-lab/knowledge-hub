@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from . import classes, walk
 from .model import Problem, ProfileError
@@ -105,9 +105,32 @@ class SecurityPolicy(BaseModel):
     # it, whatever name the profile's Docling preset has, so a page and the conformance probe name the same
     # model and the gate's exact match decides both (p32b); only with ``gate_route``
     gate_model: str | None = Field(None, min_length=1, max_length=256)
+    # what the administrator declares about the model behind that name (converter.enhancement.model_revision
+    # and .model_runtime): the revision of its weights and the release of the runtime that serves it. Both are
+    # declarations of the approval, not observations and no attestation of the weights; with ``gate_model``
+    # they are the approved identity that the recognition fingerprint of a profile that sends pages names
+    gate_model_revision: str | None = Field(None, min_length=1, max_length=200, pattern=r"^[\x21-\x7e]+$")
+    gate_model_runtime: str | None = Field(None, min_length=1, max_length=300, pattern=r"^[\x20-\x7e]+$")
     model_paths: tuple[str, ...] = ()
     extra_manifest_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
     ceilings: Ceilings = Ceilings()
+
+    @model_validator(mode="after")
+    def _declared_with_a_model(self) -> SecurityPolicy:
+        if self.gate_model is None and (self.gate_model_revision or self.gate_model_runtime):
+            raise ValueError("gate_model_revision and gate_model_runtime need gate_model")
+        return self
+
+    def approved_model(self) -> dict[str, Any] | None:
+        """The approved identity of the route's model: the name every page names, with the revision and the
+        runtime release the administrator declared (null where none is declared). None without a name."""
+        if self.gate_model is None:
+            return None
+        return {
+            "name": self.gate_model,
+            "revision": self.gate_model_revision,
+            "runtime": self.gate_model_runtime,
+        }
 
     @classmethod
     def from_json(cls, text: str | bytes) -> SecurityPolicy:

@@ -1045,3 +1045,23 @@ def test_disabled_enhancement_renders_what_origin_main_rendered():
     # the comparison can fail: the same case with the enhancement on differs from main's render
     on = _enh(ENH_BASE)
     assert on != golden["converter"] and set(on) > set(golden["converter"])
+
+
+def test_the_declared_revision_and_runtime_of_the_route_model_reach_the_security_policy():
+    """IR05: the operator's declaration of the model behind the route goes to the enhancement converter's
+    security policy, whose approved identity is a recognition input; a block without it renders as before."""
+    from kh_convert.profiles.security import SecurityPolicy
+
+    declared = ENH_BASE + (
+        "    model_revision: 1188de9c73d1944d15bbd03ea8691fffe9d1ac09\n"
+        "    model_runtime: 'Python 3.15.3 arm64; MLX 0.33.0; MLX-VLM 0.8.6; Transformers 5.27.1'\n"
+    )
+    policy = SecurityPolicy.from_json(_enh(declared)["docvlm-security.json"])
+    assert policy.approved_model() == {
+        "name": "placeholder-model",
+        "revision": "1188de9c73d1944d15bbd03ea8691fffe9d1ac09",
+        "runtime": "Python 3.15.3 arm64; MLX 0.33.0; MLX-VLM 0.8.6; Transformers 5.27.1",
+    }
+    assert "gate_model_revision" not in _enh(ENH_BASE)["docvlm-security.json"]
+    with pytest.raises(DeploymentError, match=r"converter.enhancement.model_runtime: characters"):
+        _enh(ENH_BASE + "    model_runtime: 'a$b'\n")

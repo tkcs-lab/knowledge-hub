@@ -27,7 +27,7 @@ from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
 from docling.pipeline.vlm_pipeline import VlmPipeline
 from PIL import Image
 
-from kh_convert import child, frames, recognize
+from kh_convert import child, control, frames, recognize
 from kh_convert.stages import StageSettings
 from tests.support import native_docs
 
@@ -490,7 +490,14 @@ def test_no_upstream_text_reaches_the_manifest(
 # --- refused routes, tokens and profiles --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("policy", [{}, {"vlm_available": True}, {"gate_route": GATE}])
+@pytest.mark.parametrize(
+    ("policy", "code"),
+    [
+        ({}, "profile_invalid"),  # no vlm pipeline: the profile does not resolve
+        ({"vlm_available": True}, "profile_invalid"),  # an API engine needs an approved route
+        ({"gate_route": GATE}, "profile_invalid"),
+    ],
+)
 def test_a_refused_route_never_opens_a_socket(
     tmp_path: Path,
     artifacts: Path,
@@ -498,12 +505,13 @@ def test_a_refused_route_never_opens_a_socket(
     fake_converter: type[FakeConverter],
     no_socket: list[str],
     policy: dict[str, Any],
+    code: str,
 ) -> None:
     settings = StageSettings(str(artifacts), write_policy(tmp_path, **policy), token_file)
     fake_converter.result = conversion(native_docs.right(4))
     with pytest.raises(child.StageFailure) as caught:
         recognize.run(manifest("reference-kh16-granite"), {"original": ORIGINAL}, settings)
-    assert caught.value.code == "recognition_failed"
+    assert caught.value.code == code
     assert fake_converter.built == []
     assert no_socket == []
 
@@ -553,10 +561,13 @@ def test_the_route_does_not_show_its_token() -> None:
 def test_an_unknown_profile_and_an_unknown_content_type_fail_with_fixed_codes(
     native_settings: StageSettings, fake_converter: type[FakeConverter]
 ) -> None:
-    for bad in (manifest("no-such-profile"), manifest("reference-kh16-native", "application/zip")):
+    for bad, code in (
+        (manifest("no-such-profile"), "profile_invalid"),
+        (manifest("reference-kh16-native", "application/zip"), "recognition_failed"),
+    ):
         with pytest.raises(child.StageFailure) as caught:
             recognize.run(bad, {"original": ORIGINAL}, native_settings)
-        assert caught.value.code == "recognition_failed"
+        assert caught.value.code == code
     assert fake_converter.built == []
 
 
@@ -848,3 +859,133 @@ def test_docling_converter_is_built_without_torch() -> None:
 
     RealConverter(allowed_formats=[InputFormat.DOCX])
     assert "torch" not in sys.modules
+
+
+# --- the configuration the hub resolved (IR05, F7) ------------------------------------------------------
+
+
+def _fake_tesseract(tmp_path: Path, version: str) -> str:
+    command = tmp_path / f"tesseract-{version}"
+    command.write_text(f"#!/bin/sh\necho 'tesseract {version}'\n", encoding="utf-8")
+    command.chmod(0o755)
+    return str(command)
+
+
+def test_recognize_resolves_with_the_ocr_version_as_v2_resolve_does(
+    tmp_path: Path, artifacts: Path, fake_converter: type[FakeConverter]
+) -> None:
+    """F7: the recognition input of /v2/resolve (which the hub hashes) and of recognize are one input; before,
+    recognize resolved without the OCR version, so the two differed for every profile with OCR."""
+    settings = StageSettings(
+        artifacts_path=str(artifacts),
+        security_file=write_policy(tmp_path),
+        tesseract_cmd=_fake_tesseract(tmp_path, "5.5.1"),
+    )
+    answer = control.resolve({"profile": "reference-kh16-native", "content_type": PDF}, settings)
+    assert answer["recognition_input"]["ocr"]["version"] == "5.5.1"
+    expected = recognize.recognition_input_sha256(answer["recognition_input"])
+    fake_converter.result = conversion(native_docs.right(4))
+    out, _ = recognize.run(
+        manifest("reference-kh16-native", recognition_input_sha256=expected), {"original": ORIGINAL}, settings
+    )
+    assert out["state"] == "succeeded"
+
+
+def test_an_ocr_engine_that_changed_since_the_resolve_is_refused_before_a_converter_is_built(
+    tmp_path: Path, artifacts: Path, fake_converter: type[FakeConverter]
+) -> None:
+    before = StageSettings(
+        str(artifacts), write_policy(tmp_path), tesseract_cmd=_fake_tesseract(tmp_path, "5.5.1")
+    )
+    resolved = control.resolve({"profile": "reference-kh16-native", "content_type": PDF}, before)
+    expected = recognize.recognition_input_sha256(resolved["recognition_input"])
+    after = StageSettings(
+        str(artifacts), write_policy(tmp_path), tesseract_cmd=_fake_tesseract(tmp_path, "5.6.0")
+    )
+    asked = manifest("reference-kh16-native", recognition_input_sha256=expected)
+    with pytest.raises(child.StageFailure) as caught:
+        recognize.run(asked, {"original": ORIGINAL}, after)
+    assert caught.value.code == "configuration_changed"
+    assert fake_converter.built == []
+
+
+def _vlm(tmp_path: Path, artifacts: Path, token_file: str, **policy: Any) -> StageSettings:
+    security = tmp_path / f"security-{len(list(tmp_path.glob('security-*')))}.json"
+    security.write_text(
+        json.dumps({"vlm_available": True, "gate_route": GATE, **policy}), encoding="utf-8"
+    )
+    return StageSettings(str(artifacts), str(security), token_file)
+
+
+def test_a_route_model_that_changed_since_the_resolve_sends_no_page(
+    tmp_path: Path,
+    artifacts: Path,
+    token_file: str,
+    fake_converter: type[FakeConverter],
+    no_socket: list[str],
+) -> None:
+    """IR05: the model the route would name must be the one of the fingerprint; a change of the approved
+    name, revision or runtime between the hub's resolve and the recognition sends nothing."""
+    resolved = control.resolve(
+        {"profile": "granite-full", "content_type": PDF},
+        _vlm(tmp_path, artifacts, token_file, gate_model="model-a"),
+    )
+    expected = recognize.recognition_input_sha256(resolved["recognition_input"])
+    for changed in (
+        {"gate_model": "model-b"},
+        {"gate_model": "model-a", "gate_model_revision": "1188de9c73d1944d15bbd03ea8691fffe9d1ac09"},
+        {"gate_model": "model-a", "gate_model_runtime": "MLX-VLM 0.8.6"},
+    ):
+        with pytest.raises(child.StageFailure) as caught:
+            recognize.run(
+                manifest("granite-full", recognition_input_sha256=expected),
+                {"original": ORIGINAL},
+                _vlm(tmp_path, artifacts, token_file, **changed),
+            )
+        assert caught.value.code == "configuration_changed"
+    assert fake_converter.built == [] and no_socket == []
+
+
+def test_a_rotated_token_keeps_the_resolved_configuration(
+    tmp_path: Path, artifacts: Path, token_file: str, fake_converter: type[FakeConverter]
+) -> None:
+    """A purely operational change (the gate token) is no change of the recognition input."""
+    settings = _vlm(tmp_path, artifacts, token_file, gate_model="model-a")
+    resolved = control.resolve({"profile": "granite-full", "content_type": PDF}, settings)
+    expected = recognize.recognition_input_sha256(resolved["recognition_input"])
+    Path(token_file).write_text("a-rotated-token\n", encoding="utf-8")
+    fake_converter.result = conversion(native_docs.right(4), pages=[page(1, VlmStopReason.END_OF_SEQUENCE)])
+    out, _ = recognize.run(
+        manifest("granite-full", recognition_input_sha256=expected), {"original": ORIGINAL}, settings
+    )
+    assert out["route_model"] == resolved["recognition_input"]["route_model"]
+    assert out["route_model"]["approved"]["name"] == "model-a"
+    options = fake_converter.built[-1].format_options[InputFormat.PDF].pipeline_options
+    engine = options.vlm_options.engine_options
+    assert engine.params["model"] == out["route_model"]["approved"]["name"]
+
+
+def test_a_native_answer_names_no_route_model(
+    native_settings: StageSettings, fake_converter: type[FakeConverter]
+) -> None:
+    fake_converter.result = conversion(native_docs.right(4))
+    out, _ = recognize.run(manifest("reference-kh16-native"), {"original": ORIGINAL}, native_settings)
+    assert "route_model" not in out
+
+
+@pytest.mark.parametrize("bad", ["", "0" * 63, "X" * 64, 7])
+def test_a_malformed_configuration_hash_is_refused(
+    native_settings: StageSettings, fake_converter: type[FakeConverter], bad: Any
+) -> None:
+    asked = manifest("reference-kh16-native", recognition_input_sha256=bad)
+    with pytest.raises(child.StageFailure) as caught:
+        recognize.run(asked, {"original": ORIGINAL}, native_settings)
+    assert caught.value.code == "recognition_failed"
+    assert fake_converter.built == []
+
+
+def test_the_converter_hash_of_the_recognition_input_is_the_hubs() -> None:
+    from knowledge_hub.processing import fingerprints
+
+    value = {"b": [1, 2.5, None, True], "a": {"é": "ü"}, "c": "x"}
+    assert recognize.recognition_input_sha256(value) == fingerprints.sha256_hex(fingerprints.canonical(value))

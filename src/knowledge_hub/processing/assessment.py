@@ -30,7 +30,7 @@ QUALITY_VERSION = 2
 # the source facts of the further conditions (3.17) and their current versions; equal to ``kh.fact_versions``
 # (migration 0042, compared by tests/integration/test_source_facts.py). They are no checks: they add nothing
 # to a verdict. Only ``confirmed`` meets a condition.
-FACT_VERSIONS: Mapping[str, int] = {"source_text_layer": 1, "no_form_controls": 1}
+FACT_VERSIONS: Mapping[str, int] = {"source_text_layer": 1, "no_form_controls": 2}
 FACT_STATES = ("confirmed", "disproven", "unknown", "not_applicable")
 
 # the versions of the converter's checks that this hub knows; another version counts as not run

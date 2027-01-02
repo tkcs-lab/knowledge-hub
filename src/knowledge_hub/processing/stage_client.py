@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import gzip
 import json
+import math
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -150,7 +151,14 @@ def _json_value(raw: bytes) -> Any:
     def refuse(name: str) -> Any:
         raise ValueError(name)
 
-    return json.loads(raw.decode("utf-8"), parse_constant=refuse)
+    def finite(text: str) -> float:
+        # a literal such as 1e999 parses to infinity without passing parse_constant
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError("number not finite")
+        return value
+
+    return json.loads(raw.decode("utf-8"), parse_constant=refuse, parse_float=finite)
 
 
 def _model[M: BaseModel](cls: type[M], value: Any) -> M:
@@ -227,9 +235,16 @@ class StageClient:
         *,
         job_id: str | None = None,
         profiles: dict[str, Any] | None = None,
+        recognition_input_sha256: str | None = None,
+        route_model: dict[str, Any] | None = None,
     ) -> Recognized:
         """``profiles`` is the administrator's profile map of ``kh.yaml``; it is sent only for a profile that
-        is defined there, so the converter can resolve it (a built-in preset needs no map)."""
+        is defined there, so the converter can resolve it (a built-in preset needs no map).
+
+        ``recognition_input_sha256`` is the hash of the recognition input this hub resolved: the converter
+        refuses with ``configuration_changed`` (a retry) before anything is built when its own differs.
+        ``route_model`` is the identity of the route's model in that input; an answer that names another one
+        is refused with ``configuration_changed``."""
         job_id = _job(job_id)
         lim = self._limits
         if len(original) > lim.original_bytes:
@@ -237,6 +252,8 @@ class StageClient:
         manifest: dict[str, Any] = {"job_id": job_id, "profile": profile, "content_type": content_type}
         if profiles:
             manifest["profiles"] = profiles
+        if recognition_input_sha256 is not None:
+            manifest["recognition_input_sha256"] = recognition_input_sha256
         body = self._frame(manifest, [Part("original", original)])
         cap = lim.manifest_bytes + lim.native_gz_bytes + 64
         reply = await self._call("POST", "/v2/recognize", content=body, job_id=job_id, cap=cap)
@@ -245,6 +262,9 @@ class StageClient:
         answer = _model(RecognitionV2, manifest_out)
         if (answer.state == "failed") != ("native" not in parts):
             raise StageRejected("bad_answer")
+        if answer.route_model is not None and answer.route_model != route_model:
+            # the pages went to a model other than the one the fingerprint names: never a result of it
+            raise StageRejected("configuration_changed")
         if answer.state == "failed":
             return Recognized(job_id, answer, None, None)
         raw = self._gunzip(parts["native"], lim.native_bytes)
@@ -407,7 +427,8 @@ class StageClient:
         cap: int,
         headers: dict[str, str] | None = None,
     ) -> _Reply:
-        send = {"Authorization": f"Bearer {self._token()}", **(headers or {})}
+        # identity only: a compressed answer would be inflated by httpx before any cap could apply
+        send = {"Authorization": f"Bearer {self._token()}", **(headers or {}), "Accept-Encoding": "identity"}
         if job_id:
             send["X-KH-Job"] = job_id
         if content is not None:
@@ -439,12 +460,24 @@ class StageClient:
 
     @staticmethod
     async def _read(resp: httpx.Response, cap: int) -> bytes:
-        """The body, never more than ``cap`` bytes: a declared length above it is refused unread."""
+        """The body, never more than ``cap`` bytes: a declared length above it is refused unread.
+
+        The raw bytes are read, never decoded: an answer with any content encoding other than identity is
+        refused before a byte of it is inflated, so a small compressed body cannot allocate past the cap.
+        """
+        encoding = resp.headers.get("content-encoding", "").strip().lower()
+        if encoding not in ("", "identity"):
+            raise StageRejected("bad_answer")
         declared = resp.headers.get("content-length")
         if declared is not None and declared.isdigit() and int(declared) > cap:
             raise StageRejected("too_large")
+        if resp.is_stream_consumed:
+            # an in-memory answer (a test transport): already whole, and identity, so no inflation is possible
+            if len(resp.content) > cap:
+                raise StageRejected("too_large")
+            return resp.content
         buf = bytearray()
-        async for chunk in resp.aiter_bytes():
+        async for chunk in resp.aiter_raw():
             buf.extend(chunk)
             if len(buf) > cap:
                 raise StageRejected("too_large")

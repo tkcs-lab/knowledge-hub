@@ -250,7 +250,14 @@ def _enhancement(
         }
     }
     route_text = _json(route)
-    security_text = _json({"vlm_available": True, "gate_route": DOCVLM_ROUTE, "gate_model": model})
+    security: dict[str, object] = {"vlm_available": True, "gate_route": DOCVLM_ROUTE, "gate_model": model}
+    # the declared identity of the route's model (IR05): part of the recognition fingerprint of enhanced
+    # results; written only when declared, so a block without them renders as before
+    if cfg.model_revision is not None:
+        security["gate_model_revision"] = _safe(f"{p}.model_revision", cfg.model_revision)
+    if cfg.model_runtime is not None:
+        security["gate_model_runtime"] = _safe(f"{p}.model_runtime", cfg.model_runtime)
+    security_text = _json(security)
     # khctl swaps generated/ as a whole, and a container keeps the file it mounted at its start: the hashes
     # of the two mounted files are part of the environment, so a changed file recreates the container that
     # reads it (p32b; without this the hub kept the route file of the direct route after a change)

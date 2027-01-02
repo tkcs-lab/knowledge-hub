@@ -48,6 +48,7 @@ CODES = frozenset(
         "stage_unavailable",
         "profile_invalid",
         "token_budget",
+        "configuration_changed",
         "internal",
     }
 )

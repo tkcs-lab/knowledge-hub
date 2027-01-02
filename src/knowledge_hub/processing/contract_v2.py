@@ -79,6 +79,7 @@ ERROR_CODES = frozenset(
         "page_repetition",
         "timeout",
         "memory",
+        "configuration_changed",
     }
 )
 
@@ -184,6 +185,9 @@ class RecognitionV2(_Strict):
     models: list[ModelEntry] = Field(default=[], max_length=MAX_MAP)
     recoveries: list[RecoveryV2] = Field(default=[], max_length=MAX_PAGES)
     effective: dict[str, Any] = Field(default={}, max_length=MAX_MAP)
+    # a profile that sends pages: the identity of the route's model that its requests named (configured,
+    # approved, selected; IR05), the one of its recognition input; null for every other profile
+    route_model: dict[str, Any] | None = Field(default=None, max_length=MAX_MAP)
 
     @model_validator(mode="after")
     def _consistent(self) -> RecognitionV2:

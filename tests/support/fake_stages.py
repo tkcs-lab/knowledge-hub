@@ -67,9 +67,12 @@ def native_document(original: bytes, variant: str = "a") -> dict[str, Any]:
 
 
 def fact(
-    name: str, state: str = "confirmed", *, version: int = 1, reason: str | None = None
+    name: str, state: str = "confirmed", *, version: int | None = None, reason: str | None = None
 ) -> dict[str, Any]:
-    """One source fact of an evidence answer (contract_v2.SourceFact): codes and counts only."""
+    """One source fact of an evidence answer (contract_v2.SourceFact): codes and counts only; in the
+    current version of ``FACT_VERSIONS`` unless ``version`` names another."""
+    if version is None:
+        version = verdicts.FACT_VERSIONS.get(name, 1)
     return {"fact": name, "version": version, "state": state, "reason": reason,
             "pages": [{"page": 1, "state": state, "reason": reason}], "numbers": [1.0]}
 
@@ -101,6 +104,9 @@ class FakeStages:
         # change that fingerprint only (a new serializer leaves ``recognition_input`` alone)
         self.recognition_input: dict[str, Any] = {"contract": 2, "pipeline": "standard"}
         self.derived_input: dict[str, Any] = {"serializer": "markdown", "token_budget": 512}
+        # the route model a recognition answer names; None: the one of ``recognition_input`` (a test sets
+        # another to play a converter whose route named a model other than its input)
+        self.answered_route_model: dict[str, Any] | None = None
         self.oversize_bytes = 2 * 1024 * 1024
         # the source facts the evidence route answers with; a test replaces them
         self.facts: list[dict[str, Any]] = confirmed_facts()
@@ -220,7 +226,12 @@ class FakeStages:
         return Response(encode(manifest, parts), media_type="application/octet-stream")
 
     async def _recognize(self, request: Request, outcome: str) -> Response:
-        _, parts = await self._framed(request, "recognize", {"original"})
+        manifest_in, parts = await self._framed(request, "recognize", {"original"})
+        # the converter resolves again and refuses an input other than the one the hub resolved (IR05)
+        current = {**self.recognition_input, "profile": manifest_in.get("profile")}
+        expected = manifest_in.get("recognition_input_sha256")
+        if expected is not None and expected != _sha(fingerprints.canonical(current)):
+            return JSONResponse({"code": "configuration_changed"}, status_code=503)
         original = parts["original"]
         document = native_document(original, "b" if outcome == "other" else "a")
         raw = fingerprints.canonical(document)
@@ -240,6 +251,9 @@ class FakeStages:
             "model_requests_answered": 2 if state == "succeeded" else 1,
             "native_sha256": digest,
         }
+        route_model = self.answered_route_model or current.get("route_model")
+        if route_model is not None:
+            manifest["route_model"] = route_model
         return self._reply(manifest, [Part("native", gzip.compress(raw))])
 
     async def _derive(self, request: Request, outcome: str) -> Response:

@@ -279,6 +279,94 @@ async def test_the_declared_length_is_checked_before_reading(tmp_path: Path) -> 
     assert not _Unread.read
 
 
+class _Inflated(httpx.AsyncByteStream):
+    """A gzip body whose inflated size is far above every cap; records how much was handed out."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+
+    async def __aiter__(self):
+        yield self.data
+
+
+def _bomb(size: int = 64 * 1024 * 1024) -> bytes:
+    return gzip.compress(b"\0" * size, compresslevel=9)
+
+
+async def test_an_oversized_compressed_answer_is_refused_before_it_is_inflated(tmp_path: Path) -> None:
+    import tracemalloc
+
+    bomb = _bomb()
+    assert len(bomb) < 1024 * 1024
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Inflated(bomb))
+
+    client = _client(tmp_path, handler, limits=StageLimits(json_bytes=1024))
+    tracemalloc.start()
+    try:
+        with pytest.raises(StageRejected) as exc:
+            await client.info()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert exc.value.code == "bad_answer"
+    assert peak < 16 * 1024 * 1024
+    assert sent[0].headers["accept-encoding"] == "identity"
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "br", "deflate", "zstd", "x-unknown", "gzip, identity"])
+async def test_an_answer_with_an_unsupported_encoding_is_refused(tmp_path: Path, encoding: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-encoding": encoding}, stream=_Inflated(b"{}"))
+
+    with pytest.raises(StageRejected) as exc:
+        await _client(tmp_path, handler).info()
+    assert exc.value.code == "bad_answer"
+
+
+async def test_a_framed_answer_with_a_compressed_encoding_is_refused(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = gzip.compress(_derive_body())
+        return httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Inflated(body))
+
+    with pytest.raises(StageRejected) as exc:
+        await _client(tmp_path, handler).derive(b"{}", "default", 512)
+    assert exc.value.code == "bad_answer"
+
+
+async def test_an_identity_encoding_is_read(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-encoding": "identity"}, content=_derive_body())
+
+    derived = await _client(tmp_path, handler).derive(b"{}", "default", 512)
+    assert derived is not None
+
+
+@pytest.mark.parametrize("number", ["1e999", "-1e999"])
+async def test_a_json_answer_with_a_number_that_parses_to_infinity_is_refused(
+    tmp_path: Path, number: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=('{"ready": true, "x": ' + number + "}").encode())
+
+    with pytest.raises(StageRejected) as exc:
+        await _client(tmp_path, handler).ready()
+    assert exc.value.code == "bad_answer"
+
+
+async def test_a_framed_answer_with_a_number_that_parses_to_infinity_is_refused(tmp_path: Path) -> None:
+    body = _derive_body()
+    mlen = int.from_bytes(body[:8], "big")
+    manifest = body[8 : 8 + mlen].replace(b'"token_budget":512', b'"token_budget":512,"x":1e999')
+    forged = len(manifest).to_bytes(8, "big") + manifest + body[8 + mlen :]
+    with pytest.raises(StageRejected) as exc:
+        await _derive(tmp_path, forged)
+    assert exc.value.code == "frame_manifest"
+
+
 async def test_no_redirect_is_followed_and_errors_never_carry_text(tmp_path: Path) -> None:
     seen: list[str] = []
 
@@ -440,3 +528,55 @@ async def test_the_evidence_manifest_names_the_content_type_and_the_reading_only
     given, plain = [r["manifest"] for r in fake.requests if r["route"] == "evidence"]
     assert given["content_type"] == "application/pdf" and given["reading"] == reading
     assert "content_type" not in plain and "reading" not in plain
+
+
+# -- the resolved configuration of a recognition (IR05) -------------------------------------------------
+
+ROUTE_MODEL = {
+    "configured": {"repo_id": "ibm-granite/granite-docling-258M", "revision": None},
+    "approved": {"name": "model-a", "revision": "1188de9c73d1944d15bbd03ea8691fffe9d1ac09", "runtime": None},
+    "selected": "approved",
+    "attestation": "none",
+}
+
+
+async def test_the_resolved_input_hash_is_sent_and_a_changed_configuration_is_a_retry(
+    tmp_path: Path,
+) -> None:
+    from knowledge_hub.processing import stages as staged
+
+    fake = FakeStages()
+    fake.recognition_input = {**fake.recognition_input, "route_model": ROUTE_MODEL}
+    client = fake.client(tmp_path)
+    res = await staged.resolve(client, "default", "application/pdf", None, for_enhancement=True)
+    assert res.route_model == ROUTE_MODEL
+    got = await client.recognize(
+        ORIGINAL, "application/pdf", "default",
+        recognition_input_sha256=res.recognition_input_sha256, route_model=res.route_model,
+    )
+    assert got.answer.route_model == ROUTE_MODEL
+    sent = [r["manifest"] for r in fake.requests if r["route"] == "recognize"]
+    assert sent[-1]["recognition_input_sha256"] == res.recognition_input_sha256
+    # the route's model changed after the resolve: the converter refuses before any page, and it is a retry
+    renamed = {**ROUTE_MODEL, "approved": {**ROUTE_MODEL["approved"], "name": "model-b"}}
+    fake.recognition_input = {**fake.recognition_input, "route_model": renamed}
+    with pytest.raises(StageUnavailable) as exc:
+        await client.recognize(
+            ORIGINAL, "application/pdf", "default",
+            recognition_input_sha256=res.recognition_input_sha256, route_model=res.route_model,
+        )
+    assert exc.value.code == "configuration_changed"
+    again = await staged.resolve(client, "default", "application/pdf", None, for_enhancement=True)
+    assert again.recognition_fingerprint != res.recognition_fingerprint
+
+
+async def test_an_answer_that_names_another_route_model_is_refused(tmp_path: Path) -> None:
+    fake = FakeStages()
+    fake.answered_route_model = {**ROUTE_MODEL, "selected": "configured"}
+    client = fake.client(tmp_path)
+    with pytest.raises(StageRejected) as exc:
+        await client.recognize(ORIGINAL, "application/pdf", "default", route_model=ROUTE_MODEL)
+    assert exc.value.code == "configuration_changed"
+    with pytest.raises(StageRejected):
+        await client.recognize(ORIGINAL, "application/pdf", "default")  # none was expected, one came
+

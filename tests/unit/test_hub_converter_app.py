@@ -131,7 +131,7 @@ async def test_the_hub_sends_a_built_in_profile_without_the_map(hub: StageClient
 async def test_without_the_map_the_converter_does_not_know_the_profile(hub: StageClient):
     with pytest.raises(StageRejected) as exc:
         await hub.recognize(ORIGINAL, PDF, CUSTOM, job_id="job-recognize-2")
-    assert exc.value.code == "recognition_failed"
+    assert exc.value.code == "profile_invalid"  # the profile's code, as /v2/resolve and derive answer it
     got = await hub.recognize(ORIGINAL, PDF, CUSTOM, job_id="job-recognize-3", profiles=PROFILES)
     with pytest.raises(StageRejected) as exc:
         await hub.derive(got.native, CUSTOM, 256, job_id="job-derive-0003")

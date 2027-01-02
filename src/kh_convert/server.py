@@ -195,6 +195,8 @@ CODE_STATUS: Mapping[str, int] = {
     "stage_unavailable": 501,
     "profile_invalid": 422,
     "token_budget": 422,
+    # the configuration changed since the hub's resolve: 503, so the hub retries and resolves again
+    "configuration_changed": 503,
 }
 # why the parent stopped a child, and what the request then answers
 STOPPED: Mapping[str, tuple[int, str]] = {

@@ -15,6 +15,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import re
 import stat
 from collections.abc import Iterator
 from pathlib import Path
@@ -97,7 +98,7 @@ def layout(layout_pdf: bytes) -> Iterator[Source]:
 
 def by_name(found: list[facts.Fact]) -> dict[str, facts.Fact]:
     assert [f.fact for f in found] == ["source_text_layer", "no_form_controls"]
-    assert {f.version for f in found} == {1}
+    assert {f.fact: f.version for f in found} == {"source_text_layer": 1, "no_form_controls": 2}
     return {f.fact: f for f in found}
 
 
@@ -835,3 +836,104 @@ def test_an_unreadable_form_is_said(layout: Source, monkeypatch: pytest.MonkeyPa
     assert facts.controls.form_inventory(layout) == facts.controls.FormInventory(0, 0, 0, False)
     form = by_name(facts.facts(layout, layout_reading()))["no_form_controls"]
     assert (form.state, form.reason) == ("unknown", "form_unreadable")
+
+
+# --- a form that may hide fields, and one read in part (IR06: no_form_controls version 2) ---
+
+
+def with_acroform(pdf: bytes, acroform: str, objects: tuple[bytes, ...] = ()) -> bytes:
+    """``pdf`` with an incremental update that gives its catalog (object 1, as pdfium writes the layout corpus)
+    the AcroForm ``acroform``; ``objects`` are numbered from the trailer's size on (``{n}`` in ``acroform``
+    names the first, ``{n1}`` the second)."""
+    size = int(re.findall(rb"/Size (\d+)", pdf)[-1])
+    prev = int(re.findall(rb"startxref\s+(\d+)", pdf)[-1])
+    catalog = re.search(rb"1 0 obj\s*<<(.*?)>>\s*endobj", pdf, re.S)
+    assert catalog is not None and b"/Catalog" in catalog.group(1)
+    form = acroform.format(n=size, n1=size + 1).encode()
+    body = bytearray(pdf if pdf.endswith(b"\n") else pdf + b"\n")
+    offsets: dict[int, int] = {1: len(body)}
+    body += b"1 0 obj\n<<" + catalog.group(1) + b" /AcroForm " + form + b">>\nendobj\n"
+    for i, obj in enumerate(objects):
+        offsets[size + i] = len(body)
+        body += f"{size + i} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(body)
+    body += b"xref\n"
+    for number, offset in sorted(offsets.items()):
+        body += f"{number} 1\n{offset:010d} 00000 n \n".encode()
+    total = size + len(objects)
+    body += f"trailer\n<< /Size {total} /Root 1 0 R /Prev {prev} >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(body)
+
+
+XFA_STREAM = b"<< /Length 19 >>\nstream\n<xdp:xdp></xdp:xdp>\nendstream"
+
+
+def form_fact(pdf: bytes) -> tuple[facts.Fact, facts.controls.FormInventory]:
+    source = Source(pdf)
+    source.cache["swap"] = False
+    try:
+        inventory = facts.controls.form_inventory(source)
+        return by_name(facts.facts(source, layout_reading()))["no_form_controls"], inventory
+    finally:
+        source.close()
+
+
+def test_an_xfa_form_is_never_a_confirmed_absence(layout_pdf: bytes) -> None:
+    """An XFA form keeps its fields in XFA packets that this pdfium does not read: no widget shows them."""
+    for acroform in (
+        "<< /Fields [] /XFA {n} 0 R >>",
+        "<< /Fields [] /XFA [(template) {n} 0 R] /NeedsRendering true >>",
+    ):
+        form, inventory = form_fact(with_acroform(layout_pdf, acroform, (XFA_STREAM,)))
+        assert inventory.readable and inventory.doubt == "xfa_form"
+        assert (form.state, form.reason) == ("unknown", "xfa_form"), states(form)
+        assert {p.state for p in form.pages} == {"unknown"}
+
+
+def test_a_field_without_a_widget_is_never_a_confirmed_absence(layout_pdf: bytes) -> None:
+    """A field of the AcroForm that no page shows as a widget (a value the reading never sees)."""
+    field = b"<< /FT /Tx /T (hidden_total) /V (42) >>"
+    form, inventory = form_fact(with_acroform(layout_pdf, "<< /Fields [{n} 0 R] >>", (field,)))
+    assert (inventory.widgets, inventory.doubt) == (0, "form_without_widgets")
+    assert (form.state, form.reason) == ("unknown", "form_without_widgets"), states(form)
+    # an empty AcroForm says no more: no widget is no proof, so it is not confirmed either
+    empty, _ = form_fact(with_acroform(layout_pdf, "<< /Fields [] >>"))
+    assert (empty.state, empty.reason) == ("unknown", "form_without_widgets")
+
+
+def test_the_same_pdf_without_a_form_is_still_confirmed(layout_pdf: bytes) -> None:
+    form, inventory = form_fact(layout_pdf)
+    assert inventory == facts.controls.FormInventory(0, 0, 0, True, None)
+    assert (form.state, form.reason) == ("confirmed", None)
+
+
+def test_a_form_environment_that_cannot_be_made_is_unreadable(
+    layout_pdf: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pypdfium2 as pdfium
+
+    monkeypatch.setattr(pdfium.PdfDocument, "init_forms", lambda self, config=None: False)
+    form, inventory = form_fact(with_acroform(layout_pdf, "<< /Fields [] >>"))
+    assert not inventory.readable
+    assert (form.state, form.reason) == ("unknown", "form_unreadable")
+
+
+@pytest.mark.parametrize("broken", ["annotation_count", "page_count"])
+def test_an_inspection_that_is_not_complete_is_unreadable(
+    layout_pdf: bytes, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+
+    source = Source(layout_pdf)
+    source.cache["swap"] = False
+    if broken == "annotation_count":
+        monkeypatch.setattr(raw, "FPDFPage_GetAnnotCount", lambda page: -1)
+    else:  # the form's document has a page fewer than the source: its last page would go unread
+        real = pdfium.PdfDocument.__len__
+        monkeypatch.setattr(pdfium.PdfDocument, "__len__", lambda self: real(self) - 1)
+    try:
+        assert facts.controls.form_pages(source) is None
+        assert facts.controls.form_inventory(source) == facts.controls.FormInventory(0, 0, 0, False)
+    finally:
+        source.close()

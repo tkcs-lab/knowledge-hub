@@ -54,6 +54,7 @@ EXPIRED_GRANTS = "0044_expired_grants.sql"
 ROLLBACK_TARGETS = "0045_rollback_targets.sql"
 INGEST_PROVENANCE = "0046_ingest_provenance.sql"
 PUBLICATION_FIXES = "0047_publication_fixes.sql"
+FORM_FACTS_V2 = "0048_form_facts_v2.sql"
 
 
 def _empty_db(cluster, name: str) -> str:
@@ -75,7 +76,7 @@ def test_eight_migrations_are_shipped():
             STAGE_BUILDS, ACTIVATION_FUNCTIONS, BUILD_ACTIVATION, STAGE_LIFECYCLE,
             ENHANCEMENT_QUEUE, PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION, PUBLICATION_POLICY,
             CANDIDATE_GRANTS, SOURCE_FACTS, FORMAT_ASSESSMENT, EXPIRED_GRANTS, ROLLBACK_TARGETS,
-            INGEST_PROVENANCE, PUBLICATION_FIXES]
+            INGEST_PROVENANCE, PUBLICATION_FIXES, FORM_FACTS_V2]
 
 
 def test_apply_twice_is_noop(fresh_db):
@@ -97,7 +98,7 @@ def test_schema_migrations_lists_all_migrations(fresh_db):
                  BUILD_ACTIVATION, STAGE_LIFECYCLE, ENHANCEMENT_QUEUE,
                  PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION, PUBLICATION_POLICY,
                  CANDIDATE_GRANTS, SOURCE_FACTS, FORMAT_ASSESSMENT, EXPIRED_GRANTS, ROLLBACK_TARGETS,
-                 INGEST_PROVENANCE, PUBLICATION_FIXES):
+                 INGEST_PROVENANCE, PUBLICATION_FIXES, FORM_FACTS_V2):
         text = resources.files("knowledge_hub").joinpath(f"migrations/{name}").read_text()
         want.append((name, hashlib.sha256(text.encode()).hexdigest()))
     assert rows == want
@@ -121,7 +122,7 @@ def test_missing_schema_migrations_means_nothing_applied(migrated_db):
             STAGE_BUILDS, ACTIVATION_FUNCTIONS, BUILD_ACTIVATION, STAGE_LIFECYCLE,
             ENHANCEMENT_QUEUE, PROMOTION_ELIGIBILITY, CANDIDATE_PROMOTION, PUBLICATION_POLICY,
             CANDIDATE_GRANTS, SOURCE_FACTS, FORMAT_ASSESSMENT, EXPIRED_GRANTS, ROLLBACK_TARGETS,
-            INGEST_PROVENANCE, PUBLICATION_FIXES]
+            INGEST_PROVENANCE, PUBLICATION_FIXES, FORM_FACTS_V2]
 
 
 def test_foreign_schema_migrations_name_is_refused(fresh_db):

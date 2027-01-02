@@ -539,7 +539,8 @@ def test_an_assessment_of_version_1_is_stale_after_0043_and_still_read(before_00
 
         assert migrate(dsn) == [
             "0043_format_assessment.sql", "0044_expired_grants.sql", "0045_rollback_targets.sql",
-            "0046_ingest_provenance.sql", "0047_publication_fixes.sql"
+            "0046_ingest_provenance.sql", "0047_publication_fixes.sql",
+            "0048_form_facts_v2.sql",
         ]
         assert codes(db, c["rendition"]) == ["evidence_stale"]
         assert db.execute("SELECT * FROM kh.assessments ORDER BY id").fetchall() == stored

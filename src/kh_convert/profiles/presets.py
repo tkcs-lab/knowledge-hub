@@ -74,6 +74,9 @@ _QUALITY_OPTIONS: dict[str, Any] = {
 
 _GRANITE_OPTIONS: dict[str, Any] = {
     "images_scale": 2.0,
+    # as the Granite reference (F3): the pipeline renders each page for the request either way; false keeps
+    # the page images out of the native document, so the two differ in operational values only
+    "generate_page_images": False,
     "vlm_options": {
         "preset": "granite_docling_v2_2b",
         "engine_options": {"engine_type": "api"},
