@@ -159,11 +159,13 @@ def test_a_fact_of_an_unfinished_recognition_or_an_unknown_fact_or_version_is_re
     assert refused(db, add_fact, failed, "source_text_layer") == "23514"
     assert refused(db, add_fact, partial, "source_text_layer") is None
     assert refused(db, add_fact, b["native"], "no_such_fact", version=1) == "23514"
-    assert refused(db, add_fact, b["native"], "no_form_controls", version=2) == "23514"
-    # an old version: the current one moved on (a migration would do it)
-    db.execute("UPDATE kh.fact_versions SET version = 2 WHERE fact = 'no_form_controls'")
+    assert refused(db, add_fact, b["native"], "no_form_controls", version=3) == "23514"
+    # version 1 is no longer current since 0046 (IR06)
     assert refused(db, add_fact, b["native"], "no_form_controls", version=1) == "23514"
-    assert refused(db, add_fact, b["native"], "no_form_controls", version=2) is None
+    # an old version: the current one moved on (a migration would do it)
+    db.execute("UPDATE kh.fact_versions SET version = 3 WHERE fact = 'no_form_controls'")
+    assert refused(db, add_fact, b["native"], "no_form_controls", version=2) == "23514"
+    assert refused(db, add_fact, b["native"], "no_form_controls", version=3) is None
 
 
 def test_a_fact_goes_with_its_recognition(db):
@@ -336,7 +338,7 @@ def _another_document(db, c, name):
 
 def _old_version(db, c, name):
     confirmed(db, c["rec"])
-    db.execute("UPDATE kh.fact_versions SET version = 2 WHERE fact = %s", (name,))
+    db.execute("UPDATE kh.fact_versions SET version = version + 1 WHERE fact = %s", (name,))
 
 
 CASES = {
@@ -427,7 +429,7 @@ async def test_the_facts_are_stored_with_the_assessment_bound_to_the_result(
     ).fetchone()[0]
     # only the names and versions of FACT_VERSIONS, bound to the rendition's recognition, result and original
     assert rows == [
-        ("no_form_controls", 1, "unknown", result, sha),
+        ("no_form_controls", 2, "unknown", result, sha),
         ("source_text_layer", 1, "confirmed", result, sha),
     ]
     assert str(rec_id) == str(rendition_rows(admin, doc)[0][2])

@@ -1,5 +1,5 @@
 """Source facts of the further conditions of a policy (plan 163, 3.17): ``source_text_layer`` and
-``no_form_controls``, each version 1.
+``no_form_controls``: ``source_text_layer`` version 1, ``no_form_controls`` version 2.
 
 A fact is a statement about the original, measured from the original (and the reading it was made on), with
 one of four states: ``confirmed`` (the original itself shows that the condition holds), ``disproven`` (the
@@ -25,6 +25,11 @@ the original that the reading does not have), ``page_count_differs`` (every page
 has another number of pages), ``pages_truncated`` (more than ``MAX_PAGES`` pages), ``unreadable_characters``
 as a reason of an ``unknown`` ``no_form_controls`` page (a character whose glyph cannot be known may be a
 check box), ``page_unreadable`` and ``check_error``.
+
+Version 2 of ``no_form_controls`` confirms less: a form that was not read in full (the form environment cannot
+be made, an annotation cannot be opened or counted, the page counts differ) is ``form_unreadable``, an XFA
+form is ``xfa_form`` and an AcroForm without any widget is ``form_without_widgets`` (a field may exist that no
+widget shows), each ``unknown`` on every page that nothing disproves.
 """
 
 from __future__ import annotations
@@ -37,7 +42,8 @@ from kh_convert.evidence import controls, text
 from kh_convert.symbol_fonts import FIRST_CODE, FONTS
 from kh_convert.text_repair import symbol, symbol_font
 
-VERSIONS: dict[str, int] = {"source_text_layer": 1, "no_form_controls": 1}
+# no_form_controls 2: an XFA form, an AcroForm without widgets and a form read in part are unknown (IR06)
+VERSIONS: dict[str, int] = {"source_text_layer": 1, "no_form_controls": 2}
 MAX_FACT_AREAS = 200  # OCR areas per document, beyond those of text_agreement
 MAX_PAGES = 2000  # pages a fact names; a longer document is unknown unless a page is disproven
 BOX_GLYPHS = frozenset("\u2610\u2611\u2612\u25a1" + "".join(chr(c) for c in range(0x2713, 0x2719)))
@@ -204,6 +210,7 @@ def _pdf(source: Any, document: Any) -> list[Fact]:
     )
 
     form = controls.form_pages(source)
+    doubt = controls.form_doubt(source)
     recognized = _recognized(document, reading)
     pages: list[FactPage] = []
     fields = widgets = glyphs = boxes = 0
@@ -232,6 +239,9 @@ def _pdf(source: Any, document: Any) -> list[Fact]:
             pages.append(FactPage(n, "unknown", "page_truncated"))
         elif form is None:
             pages.append(FactPage(n, "unknown", "form_unreadable"))
+        elif doubt is not None:
+            # an XFA form or an AcroForm without widgets: a field may exist that no widget shows (IR06)
+            pages.append(FactPage(n, "unknown", doubt))
         elif unresolved:
             pages.append(FactPage(n, "unknown", "unreadable_characters"))
         else:

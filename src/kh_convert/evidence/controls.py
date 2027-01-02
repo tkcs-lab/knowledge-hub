@@ -269,18 +269,30 @@ def drawn_boxes(source: Any, number: int) -> int:
 @dataclass(frozen=True)
 class FormInventory:
     """The form of a PDF as pdfium reads it: form fields, widget annotations and the hidden ones among
-    them; ``readable`` is False when the form could not be read, and then the counts prove nothing."""
+    them; ``readable`` is False when the form could not be read, and then the counts prove nothing.
+    ``doubt`` names a form whose fields the counts may miss (``FORM_DOUBTS``); None when there is none."""
 
     fields: int
     widgets: int
     hidden: int
     readable: bool
+    doubt: str | None = None
+
+
+# the reasons why the widgets of a readable form prove no absence of fields (IR06)
+XFA_FORM = "xfa_form"  # an XFA form: its fields are in the XFA packets, which this pdfium does not read
+FORM_WITHOUT_WIDGETS = "form_without_widgets"  # an AcroForm and no widget: a field may have no widget
+FORM_DOUBTS = (XFA_FORM, FORM_WITHOUT_WIDGETS)
 
 
 def form_pages(source: Source) -> dict[int, tuple[int, int, int]] | None:
     """``(fields, widgets, hidden)`` of every page, from the same pypdfium2 reading as ``evidence``; None
-    when the form cannot be read. A widget is an annotation of the widget subtype; a field is a widget
-    that pdfium gives a form field type (which needs the form environment)."""
+    when the form cannot be read or was not read in full. A widget is an annotation of the widget subtype; a
+    field is a widget that pdfium gives a form field type (which needs the form environment).
+
+    Not read in full, so None: an exception of pdfium, an annotation that cannot be opened or counted, a
+    document whose page count is not the source's, and a document with a form whose form environment cannot
+    be made (its field types are unknown). A form that is read but can hide fields is ``form_doubt``."""
     key = "form_pages"
     if key in source.cache:
         return source.cache[key]  # type: ignore[no-any-return]
@@ -288,16 +300,25 @@ def form_pages(source: Source) -> dict[int, tuple[int, int, int]] | None:
     import pypdfium2.raw as raw
 
     found: dict[int, tuple[int, int, int]] | None = {}
+    doubt: str | None = None
     try:
         document = pdfium.PdfDocument(source.data)
         try:
+            formtype = document.get_formtype()
             document.init_forms()
             env = document.formenv.raw if document.formenv else None
+            if formtype != raw.FORMTYPE_NONE and env is None:
+                raise ValueError("form environment")
+            if len(document) != source.pages:
+                raise ValueError("page count")
             for number in range(1, source.pages + 1):
                 sized = document[number - 1]
                 try:
                     fields = widgets = hidden = 0
-                    for index in range(raw.FPDFPage_GetAnnotCount(sized.raw)):
+                    count = raw.FPDFPage_GetAnnotCount(sized.raw)
+                    if count < 0:
+                        raise ValueError("annotation count")
+                    for index in range(count):
                         annot = raw.FPDFPage_GetAnnot(sized.raw, index)
                         if not annot:
                             raise ValueError("annotation")
@@ -316,12 +337,25 @@ def form_pages(source: Source) -> dict[int, tuple[int, int, int]] | None:
                     found[number] = (fields, widgets, hidden)
                 finally:
                     sized.close()
+            if formtype in (raw.FORMTYPE_XFA_FULL, raw.FORMTYPE_XFA_FOREGROUND):
+                doubt = XFA_FORM
+            elif formtype == raw.FORMTYPE_ACRO_FORM and not any(p[1] for p in (found or {}).values()):
+                doubt = FORM_WITHOUT_WIDGETS
         finally:
             document.close()
     except Exception:  # noqa: BLE001 - pdfium raises its own types; an unreadable form is said, not named
-        found = None
+        found, doubt = None, None
     source.cache[key] = found
+    source.cache["form_doubt"] = doubt
     return found
+
+
+def form_doubt(source: Source) -> str | None:
+    """Why the form that ``form_pages`` read may hold fields that no widget shows (``FORM_DOUBTS``): an XFA
+    form, or an AcroForm without any widget. None for a form without doubt and for an unread one (which
+    ``form_pages`` gives as None)."""
+    form_pages(source)
+    return source.cache.get("form_doubt")  # type: ignore[no-any-return]
 
 
 def form_inventory(source: Source) -> FormInventory:
@@ -333,6 +367,7 @@ def form_inventory(source: Source) -> FormInventory:
         sum(p[1] for p in pages.values()),
         sum(p[2] for p in pages.values()),
         True,
+        form_doubt(source),
     )
 
 
