@@ -4,6 +4,10 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Changed
+
+- The unchanged-output test of a disabled enhancement compares with a golden render taken from `origin/main`, not with a render of this tree with `enabled: false`; a test renders every khctl compose call for the converter and the enhancement off, with the converter on, and with both on, and checks each with `docker compose config` (skipped where the docker CLI is absent) (plan 163, fix-8).
+
 ### Added
 
 #### Stages, profiles and the converter

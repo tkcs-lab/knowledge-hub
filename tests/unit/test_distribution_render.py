@@ -351,7 +351,9 @@ def test_converter_cpus_above_host_refused_only_with_converter(monkeypatch):
 def test_oauth_redirect_uris_extend_the_defaults():
     uri = "https://chat.example.com/oauth/clients/mcp:kh/callback"
     default = "https://claude.ai/api/mcp/auth_callback,http://localhost,http://127.0.0.1"
-    on = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_redirect_uris: ['{uri}', 'https://claude.ai/api/mcp/auth_callback']}}\n")
+    on = dep(
+        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_redirect_uris: ['{uri}', 'https://claude.ai/api/mcp/auth_callback']}}\n"
+    )
     hub = env(render(on, kh()), "hub.env")
     assert hub["KH_OAUTH_REDIRECT_ALLOWLIST"] == f"{default},{uri}"
     off = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n")
@@ -1024,7 +1026,7 @@ def test_enhancement_needs_a_converter():
 
 
 def test_disabled_enhancement_renders_what_origin_main_rendered():
-    """F13: the golden render was taken from origin/main (tests/unit/golden/take_render.py), not from this tree."""
+    """F13: the golden render was taken from origin/main (golden/take_render.py), not from this tree."""
     import sys
     from pathlib import Path
 

@@ -31,8 +31,7 @@ CASES: dict[str, str] = {
     "converter": "converter: {image: 'kh-convert:1.0.0'}\n",
     "external_embedding": "embedding: {mode: external, url: 'http://mac.lan:11434/', model: 'bge-m3'}\n",
     "panel": f"panel: {{enabled: true, public_url: 'https://p.example.com', oidc: {OIDC}}}\n",
-    "local_hub": HUB
-    + "local_hub: {enabled: true, public_url: 'https://kb-local.example.internal',\n"
+    "local_hub": HUB + "local_hub: {enabled: true, public_url: 'https://kb-local.example.internal',\n"
     "  allowed_hosts: [kb2.internal:8082]}\n",
     "picture_description": "converter: {image: 'kh-convert:1.0.0', picture_description: {enabled: true, "
     "url: 'https://gw.lan/v1/chat/completions', model: m, groups: [eng, ops]}}\n",

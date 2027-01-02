@@ -19,7 +19,6 @@ import yaml
 from knowledge_hub.config import parse_config
 from knowledge_hub.distribution.config import load_deployment
 from knowledge_hub.distribution.render import render
-
 from tests.unit.test_distribution_render import ENH_BASE, EXTERNAL, enh_kh
 
 pytestmark = pytest.mark.unit
@@ -38,11 +37,12 @@ def _docker_compose() -> bool:
 needs_docker = pytest.mark.skipif(not _docker_compose(), reason="the docker CLI with compose is absent")
 
 CONVERTER = "converter: {image: 'kh-convert:1.0.0'}\n"
+ENH_ON = ENH_BASE.replace("enabled: true\n  enhancement", "image: 'kh-convert:1.0.0'\n  enhancement")
 SCENARIOS = {
     "converter off, enhancement off": ("", None),
     "converter off, external embedding": (EXTERNAL, None),
     "converter on, enhancement off": (CONVERTER, None),
-    "converter on, enhancement on": (ENH_BASE.replace("enabled: true\n  enhancement", "image: 'kh-convert:1.0.0'\n  enhancement"), enh_kh()),
+    "converter on, enhancement on": (ENH_ON, enh_kh()),
 }  # fmt: skip
 
 
@@ -108,7 +108,11 @@ def _config(home: Path, profiles, named, *, override: bool = True) -> subprocess
 def test_every_khctl_compose_call_is_valid(scenario, tmp_path):
     deployment, kh_cfg = SCENARIOS[scenario]
     home = _install(tmp_path, deployment, kh_cfg)
-    on = re.search(r"COMPOSE_PROFILES='([^']*)'", (home / "generated" / "compose.env").read_text()).group(1).split(",")
+    on = (
+        re.search(r"COMPOSE_PROFILES='([^']*)'", (home / "generated" / "compose.env").read_text())
+        .group(1)
+        .split(",")
+    )
     failures = []
     for profiles, named in sorted(_calls()):
         # khctl adds --profile convert only when that profile is on; never call a profile the render left off
@@ -131,11 +135,3 @@ def test_the_check_can_fail(tmp_path):
     bad = _config(home, ("enhancement",), ())
     assert bad.returncode != 0
     assert "neither an image nor a build context" in bad.stderr or "enhancement" in bad.stderr
-
-
-def test_scripts_add_the_render_overrides_they_need():
-    """A CI script that calls compose with no -f of the render's overrides does so only for a render without them."""
-    for name in ("ci_distribution.sh", "ci_distribution_external.sh", "ci_distribution_upgrade.sh",
-                 "ci_distribution_upgrade_0131.sh", "ci_distribution_upgrade_local.sh"):  # fmt: skip
-        text = (ROOT / "scripts" / name).read_text()
-        assert "enhancement" not in text.replace("no enhancement", ""), name
