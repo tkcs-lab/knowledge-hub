@@ -266,8 +266,9 @@ class StageClient:
         answer = _model(RecognitionV2, manifest_out)
         if (answer.state == "failed") != ("native" not in parts):
             raise StageRejected("bad_answer")
-        if answer.route_model is not None and answer.route_model != route_model:
-            # the pages went to a model other than the one the fingerprint names: never a result of it
+        if answer.route_model != route_model and (answer.route_model is not None or answer.state != "failed"):
+            # the pages went to a model other than the one the fingerprint names, or a result does not say
+            # which model made it although one was resolved (fix-9 I): never a result of it
             raise StageRejected("configuration_changed")
         if answer.state == "failed":
             return Recognized(job_id, answer, None, None)

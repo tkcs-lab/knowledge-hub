@@ -98,7 +98,8 @@ class ConverterClient:
         content: bytes | None = None,
         content_type: str | None = None,
     ) -> bytes:
-        headers = {"Authorization": f"Bearer {self._token}"}
+        # identity only: a compressed answer would be inflated by httpx before the cap could apply (fix-9 I)
+        headers = {"Authorization": f"Bearer {self._token}", "Accept-Encoding": "identity"}
         if content_type:
             headers["Content-Type"] = content_type
         try:
@@ -114,11 +115,18 @@ class ConverterClient:
                         raise ConverterUnavailable(f"HTTP {status}")
                     if status != 200:
                         raise ConverterRejected(f"HTTP {status}")
+                    encoding = resp.headers.get("content-encoding", "").strip().lower()
+                    if encoding not in ("", "identity"):
+                        raise ConverterRejected("compressed answer")  # refused before a byte is inflated
                     declared = resp.headers.get("content-length")
                     if declared is not None and declared.isdigit() and int(declared) > self._max:
                         raise ConverterRejected("response too large")
+                    if resp.is_stream_consumed:  # an in-memory answer (a test transport): whole and identity
+                        if len(resp.content) > self._max:
+                            raise ConverterRejected("response too large")
+                        return resp.content
                     buf = bytearray()
-                    async for chunk in resp.aiter_bytes():
+                    async for chunk in resp.aiter_raw():
                         buf.extend(chunk)
                         if len(buf) > self._max:
                             raise ConverterRejected("response too large")
