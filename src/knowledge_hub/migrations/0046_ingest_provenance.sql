@@ -16,12 +16,17 @@
 -- * kh.queue_ingestion_retry(revision, payload) (kh_indexer): queues a process_revision job for the revision
 --   and marks it as its ingestion only while the revision is pending, its document is not withdrawn, its
 --   type is processed and its original has no passed, degraded or superseded rendition (its first run ended
---   without a text). Otherwise the job is queued without the mark. kh reprocess calls it for a revision it
---   does not mark as a repeat. Returns the job id and whether it carries the mark.
+--   without a text), and only when that revision's ingestion was submitted after this migration: an earlier
+--   job of it carries the mark (fix-9 E). A pending revision whose run failed under 0.13.1 has no such job,
+--   so neither a historical job nor the upgrade nor a later retry submits its original to the model.
+--   Otherwise the job is queued without the mark. kh reprocess calls it for a revision it does not mark as
+--   a repeat. Returns the job id and whether it carries the mark.
 --
 -- A column added to kh.index_jobs later must be granted to kh_indexer explicitly (column privileges).
 
 ALTER TABLE kh.index_jobs ADD COLUMN ingest_revision_id uuid NULL;
+CREATE INDEX index_jobs_ingest_revision_idx ON kh.index_jobs (ingest_revision_id)
+    WHERE ingest_revision_id IS NOT NULL;
 
 REVOKE INSERT, UPDATE ON kh.index_jobs FROM kh_indexer;
 GRANT INSERT (kind, payload, state, attempts, last_error, created_at, run_after, claimed_at, lease_until)
@@ -46,6 +51,8 @@ BEGIN
           JOIN kh.documents d ON d.id = r.document_id
          WHERE r.id = p_rev AND r.state = 'pending' AND d.state <> 'withdrawn'
            AND kh.is_processed_type(r.content_type)
+           -- proof of a submission after 0046: only the migrator definers write the mark
+           AND EXISTS (SELECT 1 FROM kh.index_jobs j WHERE j.ingest_revision_id = p_rev)
            AND NOT EXISTS (SELECT 1 FROM kh.renditions rn
                             WHERE rn.document_id = r.document_id AND rn.sha256 = r.sha256
                               AND rn.state IN ('passed', 'degraded', 'superseded')))

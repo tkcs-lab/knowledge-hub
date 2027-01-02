@@ -273,6 +273,21 @@ def test_the_upgrade_marks_no_queued_job_as_an_ingestion_and_requests_nothing(ol
     assert job in {j[0] for j in before}
 
 
+def test_a_retry_of_a_revision_that_failed_under_0131_carries_no_ingestion_mark(upgraded: Old):
+    """fix-9 E: the revision is pending, processed and without a text, as a post-0046 failed ingestion is;
+    it has no marked job, so kh.queue_ingestion_retry never marks its retry as the ingestion."""
+    rev = upgraded.seeded.revisions["failed"]
+    with admin(upgraded.cluster) as conn:
+        (state,) = conn.execute("SELECT state FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone()
+        assert state == "pending"
+        (answer,) = conn.execute("SELECT kh.queue_ingestion_retry(%s, '{}'::jsonb)", (rev,)).fetchone()
+        assert answer["ingestion"] is False
+        mark, payload = conn.execute(
+            "SELECT ingest_revision_id, payload FROM kh.index_jobs WHERE id = %s", (answer["job"],)
+        ).fetchone()
+        assert mark is None and payload["reprocess"] is True
+
+
 async def test_a_job_queued_by_0131_may_not_request_an_enhancement(upgraded: Old, pool):
     from knowledge_hub.indexer import process_revision as pr
 
