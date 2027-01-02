@@ -74,11 +74,13 @@ SELECT d.id, r.id, r.sha256, d.audience, r.content_type,
  ORDER BY d.id, r.created_at, r.id
 """
 
-def _repeat_mark(is_published: bool) -> dict[str, bool]:
-    """The payload mark of a job that repeats the processing of an already published text. Such a job never
-    asks for an enhancement (plan 163, 3.8): only the ingestion of a new revision does, and a revision that is
-    still pending here is that ingestion again (its first run failed)."""
-    return {"reprocess": True} if is_published else {}
+def _repeat_mark(is_published: bool, renditions: list[dict[str, Any]]) -> dict[str, bool]:
+    """The payload mark of a job that repeats processing. Such a job never asks for an enhancement (plan 163,
+    3.8): only the ingestion of a new revision does. A revision is that ingestion again only while it is
+    pending and its content has no passed, degraded or superseded rendition, so its first run failed; a held
+    pending revision whose native run succeeded is a repeat, like a published one."""
+    done = any(x["state"] in ("passed", "degraded", "superseded") for x in renditions)
+    return {"reprocess": True} if is_published or done else {}
 
 
 _DELETE_FAILED = (
@@ -160,7 +162,7 @@ async def reprocess(
     params = {"doc": None if doc is None else str(doc), "ctype": content_type}
     async with await psycopg.AsyncConnection.connect(settings.dsn("indexer")) as conn, conn.transaction():
         cur = await conn.execute(_TARGETS, params)
-        targets: list[tuple[Any, Any, str, str, int, bool]] = []
+        targets: list[tuple[Any, Any, str, str, int, bool, list[dict[str, Any]]]] = []
         for row in await cur.fetchall():
             doc_id, rev_id, sha, audience, ctype, applied_local, renditions, is_published = row
             key = (audience, ctype, bool(applied_local) or audience in marked)
@@ -172,16 +174,16 @@ async def reprocess(
             h = hashes[key]
             attempt = _wanted(renditions, h, retry_failed=retry_failed, retry_incomplete=retry_incomplete)
             if attempt is not None:
-                targets.append((doc_id, rev_id, sha, h, attempt, bool(is_published)))
+                targets.append((doc_id, rev_id, sha, h, attempt, bool(is_published), renditions))
             if len(targets) >= limit:
                 break
         if dry_run:
             return len(targets)
-        for doc_id, rev_id, sha, h, attempt, is_published in targets:
+        for doc_id, rev_id, sha, h, attempt, is_published, renditions in targets:
             if retry_failed:
                 await conn.execute(_DELETE_FAILED, (doc_id, sha, h, h))
             payload = {"revision_id": str(rev_id), **({"attempt": attempt} if retry_incomplete else {}),
-                       **_repeat_mark(is_published)}
+                       **_repeat_mark(is_published, renditions)}
             await conn.execute(
                 "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
                 (json.dumps(payload),),
@@ -231,11 +233,12 @@ async def _queue_new_attempt(settings: Settings, doc: uuid.UUID, *, limit: int, 
     params = {"doc": str(doc), "ctype": None}
     async with await psycopg.AsyncConnection.connect(settings.dsn("indexer")) as conn, conn.transaction():
         cur = await conn.execute(_TARGETS, params)
-        targets = [(row[1], bool(row[7])) for row in await cur.fetchall()][:limit]
+        targets = [(row[1], bool(row[7]), row[6]) for row in await cur.fetchall()][:limit]
         if dry_run:
             return len(targets)
-        for rev_id, is_published in targets:
-            payload = {"revision_id": str(rev_id), "new_attempt": True, **_repeat_mark(is_published)}
+        for rev_id, is_published, renditions in targets:
+            payload = {"revision_id": str(rev_id), "new_attempt": True,
+                       **_repeat_mark(is_published, renditions)}
             await conn.execute(
                 "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",
                 (json.dumps(payload),),
