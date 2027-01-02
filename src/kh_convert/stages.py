@@ -49,9 +49,12 @@ class StageSettings:
     # the OCR command and languages of evidence/text.py (KHC_TESSERACT_CMD, KHC_OCR_LANG)
     tesseract_cmd: str = "tesseract"
     ocr_lang: str = "eng+hun"
-    # the folder of the Tesseract best data (KHC_TESSDATA_PATH) that the recognition fingerprint names: OCR of
-    # the native presets reads it through ``ocr_options.path``; None leaves Tesseract's own default data
+    # the folder of the Tesseract best data (KHC_TESSDATA_PATH): the evidence OCR reads it
     tessdata_path: str | None = None
+    # the folder of the system data (KHC_OCR_DATA_PATH) that the recognition fingerprint names
+    # (kh_convert.profiles.ocr_data): recognition reads it through ``ocr_options.path``; None leaves
+    # Tesseract's own default data
+    ocr_data_path: str | None = None
 
 
 @dataclass(frozen=True)

@@ -332,3 +332,75 @@ def test_a_table_after_a_heading_continues_nothing(pdf: Source) -> None:
     document = native_docs.build([14, 15], truth={14: truth[14], 15: truth[15]})
     found = items_of(pdf, document).get("table_header", [])
     assert "continued_header_differs" not in {i.reason for i in found}
+
+
+# --- a cell that holds a control whose state control_state doubts (plan 163, fix-5) ---
+
+
+@pytest.mark.parametrize(("d_class", "page"), [("D8", 11), ("D9", 12)])
+def test_a_cell_that_holds_a_doubted_control_is_marked_by_table_text_coverage(
+    pdf: Source, d_class: str, page: int
+) -> None:
+    from kh_convert.evidence import controls
+
+    document = native_docs.wrong(d_class)
+    found = items_of(pdf, document)["table_text_coverage"]
+    assert [(i.reason, i.page) for i in found] == [("control_doubted_in_cell", page)]
+    doubted = controls.doubted_controls(pdf, document)[page]
+    cell = found[0].box
+    assert cell is not None
+    centres = [((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) for b in doubted]
+    assert any(cell[0] <= x <= cell[2] and cell[1] <= y <= cell[3] for x, y in centres)
+    right = native_docs.right(page)
+    assert controls.doubted_controls(pdf, right) == {}
+    assert "table_text_coverage" not in items_of(pdf, right)
+
+
+def test_a_doubted_control_outside_every_table_marks_no_cell(
+    pdf: Source, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kh_convert.evidence import controls
+
+    page = next(n for n in TABLE_PAGES if n not in (11, 12))
+    outside = (1.0, 1.0, 9.0, 9.0)  # the top left corner of the page, above every table
+    monkeypatch.setattr(controls, "doubted_controls", lambda source, document: {page: [outside]})
+    assert items_of(pdf, native_docs.right(page)) == {}
+
+
+def test_a_failing_control_reading_leaves_the_table_checks_as_they_were(
+    pdf: Source, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kh_convert.evidence import controls
+
+    def broken(source: Source, document: DoclingDocument) -> dict[int, list[tuple[float, ...]]]:
+        raise RuntimeError("control reading failed")
+
+    monkeypatch.setattr(controls, "doubted_controls", broken)
+    measurements = measure(pdf, native_docs.wrong("D8"))
+    assert {m.status for m in measurements.values()} == {"pass"}
+
+
+def test_only_findings_that_place_a_shown_control_count_as_doubted(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kh_convert.evidence import Item, controls, finish
+
+    items = (
+        Item("control_state_differs", 2, (1.0, 1.0, 2.0, 2.0)),
+        Item("control_without_mark", 2, (5.0, 5.0, 9.0, 9.0)),  # the box of a label, not of a control
+        Item("field_value_differs", 2, (3.0, 3.0, 4.0, 4.0)),
+        Item("control_without_result", 3, None),
+        Item("mark_unreadable", 4, (6.0, 6.0, 7.0, 7.0)),
+    )
+    calls: list[object] = []
+
+    def measured(source: object, document: object) -> evidence.Measurement:
+        calls.append(document)
+        return finish("control_state", 1, items)
+
+    monkeypatch.setattr(controls, "_measure_control_state", measured)
+    source, document = type("S", (), {"cache": {}})(), object()
+    expected = {2: [(1.0, 1.0, 2.0, 2.0)], 4: [(6.0, 6.0, 7.0, 7.0)]}
+    assert controls.doubted_controls(source, document) == expected
+    controls.control_state(source, document)
+    assert calls == [document]  # measured once per document; the check and the table cells share it
+    controls.control_state(source, object())
+    assert len(calls) == 2

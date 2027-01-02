@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from . import catalog, classes, walk
+from . import catalog, classes, ocr_data, walk
 from .inventory import Inventory, ModelEntry
 from .model import Problem, ProfileError, Resolved
 from .presets import LEGACY, PRESETS
@@ -37,8 +37,6 @@ RESERVED_NAME = "reserved_name"
 
 TOKENIZERS: Mapping[str, str] = {"bge-m3": "BAAI/bge-m3"}
 
-TESSDATA = "github.com/tesseract-ocr/tessdata_best"
-TESSERACT_CONFIG = "github.com/tesseract-ocr/tesseract"
 TESSERACT_KINDS = frozenset({"tesseract", "tesserocr"})
 TABLE_MODELS: Mapping[str, str] = {
     "docling_tableformer": "docling-project/docling-models",
@@ -485,7 +483,7 @@ def _used_models(
         if options.get("extract_form_fields") and options.get("form_field_keying") == "classifier":
             wanted.append((FORM_MODEL, f"{path}.form_field_keying"))
         if options.get("do_ocr"):
-            ocr = _ocr(options.get("ocr_options") or {}, inventory, f"{path}.ocr_options", problems)
+            ocr = _ocr(options.get("ocr_options") or {}, f"{path}.ocr_options", problems)
         for switch, block in ENRICHMENTS.items():
             repo = _spec_repo(options.get(block))
             if options.get(switch) and repo:
@@ -500,9 +498,7 @@ def _used_models(
     return _Used(tuple(entries), ocr)
 
 
-def _ocr(
-    options: dict[str, Any], inventory: Inventory, path: str, problems: list[Problem]
-) -> dict[str, Any] | None:
+def _ocr(options: dict[str, Any], path: str, problems: list[Problem]) -> dict[str, Any] | None:
     kind = options.get("kind")
     if kind not in TESSERACT_KINDS:
         problems.append(
@@ -510,23 +506,12 @@ def _ocr(
         )
         return None
     languages = [str(lang) for lang in options.get("lang") or []]
-    data = inventory.find(TESSDATA)
-    config = inventory.find(TESSERACT_CONFIG)
-    for repo, entry in ((TESSDATA, data), (TESSERACT_CONFIG, config)):
-        if entry is None:
-            problems += inventory.check(repo, None, f"{path}.kind")
-    if data is None or config is None:
-        return None
-    hashes = {f.path: f.sha256 for f in data.files if f.path.split(".")[0] in languages}
-    for lang in languages:
-        if f"{lang}.traineddata" not in hashes:
-            problems.append(Problem(f"{path}.lang", MODEL_UNAVAILABLE, f"no language data for {lang!r}"))
-    hashes.update({f.path: f.sha256 for f in config.files})
-    return {
-        "engine": kind,
-        "revisions": {TESSDATA: data.revision, TESSERACT_CONFIG: config.revision},
-        "data": dict(sorted(hashes.items())),
-    }
+    data, missing = ocr_data.hashes(languages)
+    for lang in missing:
+        problems.append(Problem(f"{path}.lang", MODEL_UNAVAILABLE, f"no language data for {lang!r}"))
+    # recognition reads the pinned system data (ocr_data), not the tessdata_best of the inventory, which
+    # only the evidence OCR reads: the fingerprint names what is read
+    return {"engine": kind, "source": ocr_data.SOURCE, "data": data}
 
 
 def _tokenizer_entries(derivation: DerivationOptions, inventory: Inventory) -> tuple[ModelEntry, ...]:

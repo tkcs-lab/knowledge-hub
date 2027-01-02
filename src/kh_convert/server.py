@@ -426,11 +426,15 @@ def verify_models(cfg: Settings) -> None:
     """Verify every model file against the manifest in the artifacts folder, at start (3.6, "Models"). A
     folder without a manifest (a test, a development run) has no inventory to verify; any difference in an
     image that has one raises ``ProfileError`` and the service does not start."""
+    from kh_convert.profiles import ocr_data
     from kh_convert.profiles.inventory import MANIFEST_NAME, load_inventory
+    from kh_convert.profiles.model import ProfileError
 
     manifest = cfg.artifacts_path / MANIFEST_NAME
     if manifest.is_file():
         load_inventory(manifest, cfg.artifacts_path, cfg.tessdata_path, cfg.security)
+        if problems := ocr_data.verify(cfg.ocr_data_path):  # the data that recognition reads
+            raise ProfileError(problems)
 
 
 def create_app(
@@ -469,6 +473,7 @@ def create_app(
         tesseract_cmd=cfg.tesseract_cmd,
         ocr_lang=cfg.ocr_lang,
         tessdata_path=str(cfg.tessdata_path),
+        ocr_data_path=str(cfg.ocr_data_path),
     )
 
     def authorized(request: Request) -> bool:

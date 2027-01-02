@@ -625,6 +625,7 @@ def stage_settings_echo(manifest: dict, parts: dict, settings) -> tuple[dict, li
         "security_file": settings.security_file,
         "artifacts_path": settings.artifacts_path,
         "tessdata_path": settings.tessdata_path,
+        "ocr_data_path": settings.ocr_data_path,
     }, []
 
 
@@ -640,5 +641,6 @@ async def test_stage_children_get_the_policy_path_and_never_the_token(tmp_path):
         r = await client.post("/v2/derive", content=body, headers={**AUTH, "X-KH-Job": "job-0001"})
     assert r.status_code == 200
     assert str(tmp_path / "security.json").encode() in r.content
-    assert cfg.tessdata_path.as_posix().encode() in r.content  # OCR reads the best data of the image
+    assert cfg.tessdata_path.as_posix().encode() in r.content  # the evidence OCR reads the best data
+    assert cfg.ocr_data_path.as_posix().encode() in r.content  # recognition reads the pinned system data
     assert TOKEN not in r.content

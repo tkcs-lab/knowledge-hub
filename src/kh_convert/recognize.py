@@ -285,18 +285,19 @@ def pipeline_options(
 
 
 def _with_tessdata(options: Any, settings: StageSettings) -> Any:
-    """``options`` with the OCR data folder of the settings as ``ocr_options.path`` (Tesseract engines only).
+    """``options`` with the recognition OCR data folder of the settings as ``ocr_options.path`` (Tesseract).
 
-    The recognition fingerprint names the tessdata_best hashes, so Tesseract must read that folder, not its
-    own default. Docling 2.159.2: ``path`` becomes ``--tessdata-dir`` of the OCR call; its orientation call
-    names no folder and stays on the system's ``osd`` data, which the fingerprint does not cover.
+    The recognition fingerprint names the pinned system data of ``profiles.ocr_data``, so Tesseract reads
+    that folder, not its own default and not the tessdata_best of the evidence OCR. Docling 2.159.2: ``path``
+    becomes ``--tessdata-dir`` of the OCR call; its orientation call names no folder and stays on the
+    system's ``osd`` data, which the fingerprint does not cover.
     """
     ocr = getattr(options, "ocr_options", None)
-    if not settings.tessdata_path or ocr is None or "path" not in type(ocr).model_fields:
+    if not settings.ocr_data_path or ocr is None or "path" not in type(ocr).model_fields:
         return options
     if getattr(ocr, "kind", None) not in TESSERACT_KINDS:
         return options
-    return options.model_copy(update={"ocr_options": ocr.model_copy(update={"path": settings.tessdata_path})})
+    return options.model_copy(update={"ocr_options": ocr.model_copy(update={"path": settings.ocr_data_path})})
 
 
 def _route_params(vlm_options: Any, engine: Any, model: str) -> dict[str, Any]:

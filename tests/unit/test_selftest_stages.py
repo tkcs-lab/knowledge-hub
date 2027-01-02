@@ -9,6 +9,7 @@ unmarked.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import socket
@@ -467,21 +468,36 @@ def test_engines_are_registered_in_the_image(artifacts: Path):
     assert "not registered" not in (problem or "")
 
 
-def test_the_self_test_checks_that_ocr_reads_the_best_data_folder(artifacts: Path, tmp_path: Path):
-    """Finding 2: the folder whose hashes the fingerprint names holds every language of the profiles, and the
-    options of recognize carry it as ``ocr_options.path`` (the image's own run of this check is CI only)."""
+def test_the_self_test_checks_that_ocr_reads_the_pinned_recognition_data(
+    artifacts: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Fix-5: recognition reads the folder of the pinned system data (its files match ``profiles.ocr_data``)
+    as ``ocr_options.path``, the fingerprint names that data, and the best data folder of the evidence OCR
+    holds every language (the image's own run of this check is CI only)."""
+    from kh_convert.profiles import ocr_data
+    from kh_convert.profiles.inventory import ModelFile
     from kh_convert.stages import StageSettings
 
-    folder = tmp_path / "tessdata-best"
-    folder.mkdir()
-    settings = StageSettings(artifacts_path=str(artifacts), tessdata_path=str(folder))
-    assert ".traineddata" in (selftest_stages.tessdata_problem(settings) or "")
+    best, system = tmp_path / "tessdata-best", tmp_path / "system"
+    best.mkdir()
+    (system / "configs").mkdir(parents=True)
+    pinned = {}
+    for key, content in (("eng.traineddata", b"eng"), ("hun.traineddata", b"hun"), (ocr_data.CONFIG, b"tsv")):
+        (system / key.removeprefix("tessdata/")).write_bytes(content)
+        pinned[key] = ModelFile(key, hashlib.sha256(content).hexdigest(), len(content))
+    monkeypatch.setattr(ocr_data, "FILES", pinned)
+    settings = StageSettings(
+        artifacts_path=str(artifacts), tessdata_path=str(best), ocr_data_path=str(system)
+    )
+    assert ".traineddata" in (selftest_stages.tessdata_problem(settings) or "")  # the best data lacks them
     for language in ("eng", "hun"):
-        (folder / f"{language}.traineddata").write_bytes(b"x")
+        (best / f"{language}.traineddata").write_bytes(b"x")
     assert selftest_stages.tessdata_problem(settings) is None
+    (system / "hun.traineddata").write_bytes(b"other")
+    assert "recognition OCR data" in (selftest_stages.tessdata_problem(settings) or "")
     missing = StageSettings(artifacts_path=str(artifacts), tessdata_path=str(tmp_path / "none"))
     assert "not in the image" in (selftest_stages.tessdata_problem(missing) or "")
-    assert selftest_stages.stage_settings(artifacts).tessdata_path
+    assert selftest_stages.stage_settings(artifacts).ocr_data_path == ocr_data.DEFAULT_PATH
 
 
 def test_extra_plain_text_is_no_claim_but_an_extra_heading_is_wrong():

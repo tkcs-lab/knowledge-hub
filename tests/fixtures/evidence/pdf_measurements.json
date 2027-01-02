@@ -5896,8 +5896,24 @@
  "layout/wrong/D8": [
   {
    "check": "table_text_coverage",
-   "items": [],
-   "status": "pass",
+   "items": [
+    {
+     "box": [
+      222.5,
+      169.5,
+      234.5,
+      181.5
+     ],
+     "numbers": [
+      0.0,
+      1.0,
+      1.0
+     ],
+     "page": 11,
+     "reason": "control_doubted_in_cell"
+    }
+   ],
+   "status": "uncertain",
    "version": 1
   },
   {
@@ -6042,8 +6058,24 @@
  "layout/wrong/D9": [
   {
    "check": "table_text_coverage",
-   "items": [],
-   "status": "pass",
+   "items": [
+    {
+     "box": [
+      195.0,
+      171.82,
+      205.56,
+      181.07
+     ],
+     "numbers": [
+      0.0,
+      1.0,
+      1.0
+     ],
+     "page": 12,
+     "reason": "control_doubted_in_cell"
+    }
+   ],
+   "status": "uncertain",
    "version": 1
   },
   {

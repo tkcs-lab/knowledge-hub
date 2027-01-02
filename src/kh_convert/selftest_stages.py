@@ -716,7 +716,7 @@ class Run:
 
 
 def stage_settings(artifacts: Path) -> Any:
-    from kh_convert.settings import DEFAULT_TESSDATA_PATH
+    from kh_convert.settings import DEFAULT_OCR_DATA_PATH, DEFAULT_TESSDATA_PATH
     from kh_convert.stages import StageSettings
 
     return StageSettings(
@@ -724,6 +724,7 @@ def stage_settings(artifacts: Path) -> Any:
         tesseract_cmd=os.environ.get("KHC_TESSERACT_CMD") or "tesseract",
         ocr_lang=os.environ.get("KHC_OCR_LANG") or "eng+hun",
         tessdata_path=os.environ.get("KHC_TESSDATA_PATH") or DEFAULT_TESSDATA_PATH,
+        ocr_data_path=os.environ.get("KHC_OCR_DATA_PATH") or DEFAULT_OCR_DATA_PATH,
     )
 
 
@@ -936,23 +937,31 @@ def engines_problem(settings: Any) -> str | None:
 
 
 def tessdata_problem(settings: Any) -> str | None:
-    """The OCR of a native profile must read the folder whose hashes the recognition fingerprint names: the
-    options that recognize builds carry it as ``ocr_options.path``, and it holds every language they name."""
+    """The OCR of a native profile must read the folder whose data the recognition fingerprint names: the
+    options that recognize builds carry the recognition data folder as ``ocr_options.path``, its files match
+    the pinned hashes of ``profiles.ocr_data``, and the best data folder of the evidence OCR holds every
+    language the profiles name."""
+    from kh_convert.profiles import ocr_data
     from kh_convert.profiles.resolve import resolve
     from kh_convert.recognize import _inventory, _policy, pipeline_options
 
-    folder = getattr(settings, "tessdata_path", None)
-    if not folder or not Path(folder).is_dir():
-        return f"the Tesseract best data folder {folder!r} is not in the image"
+    best = getattr(settings, "tessdata_path", None)
+    if not best or not Path(best).is_dir():
+        return f"the Tesseract best data folder {best!r} is not in the image"
+    folder = getattr(settings, "ocr_data_path", None)
+    if problems := ocr_data.verify(folder):
+        return f"the recognition OCR data {folder!r}: {problems[0].path}: {problems[0].message}"
     for profile in (*PROFILES, REFERENCE):
         resolved = resolve(profile, PDF, None, policy=_policy(settings), inventory=_inventory(settings))
         ocr = getattr(pipeline_options(resolved, _policy(settings), settings, None), "ocr_options", None)
         if getattr(ocr, "kind", None) != "tesseract":
             continue
         if getattr(ocr, "path", None) != str(folder):
-            return f"{profile}: OCR does not read the best data folder (ocr_options.path={ocr.path!r})"
+            return f"{profile}: OCR does not read the recognition data folder (ocr_options.path={ocr.path!r})"
+        if resolved.recognition_input["ocr"]["source"] != ocr_data.SOURCE:
+            return f"{profile}: the recognition fingerprint does not name the recognition OCR data"
         for language in ocr.lang:
-            if not (Path(folder) / f"{language}.traineddata").is_file():
+            if not (Path(best) / f"{language}.traineddata").is_file():
                 return f"{profile}: the best data folder has no {language}.traineddata"
     return None
 
