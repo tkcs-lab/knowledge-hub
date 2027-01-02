@@ -20,6 +20,7 @@ from tests.integration.test_enhancement_route_jobs import (
 )
 from tests.integration.test_enhancement_route_jobs import (
     automatic,
+    config,
     enhancement_rows,
     mark_local,
     put_probe,
@@ -154,11 +155,102 @@ async def test_a_policy_switched_on_later_requests_nothing_for_published_texts(
     await drain(worker)  # the policy is off: the text is published, no row
     assert enhancement_rows(admin) == []
     automatic(admin)
-    await reprocess_cmd.reprocess(db_settings, FakeConverter().client(), doc=uuid.UUID(got["document_id"]))
+    outdate_renditions(admin)  # so that the reprocess has something to convert
+    queued = await reprocess_cmd.reprocess(
+        db_settings, FakeConverter().client(), doc=uuid.UUID(got["document_id"]))
+    assert queued == 1 and len(queued_payloads(admin)) == 1
     queue_job(admin, got["revision_id"], start="derive")
     queue_job(admin, got["revision_id"], start="assess")
     await drain(worker)
     nothing_requested(admin, enhance)
+
+
+def queued_payloads(admin) -> list[dict]:
+    return [p for (p,) in admin.execute(
+        "SELECT payload FROM kh.index_jobs WHERE kind = 'process_revision' AND state = 'queued'")]
+
+
+def outdate_renditions(admin) -> None:
+    """A changed setting or a new converter: no rendition has the current configuration hash."""
+    admin.execute("UPDATE kh.renditions SET config_hash = 'outdated', config = config - 'base_hash'")
+
+
+async def held_pending(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path, data):
+    """A pending revision held by the policy whose native run succeeded, under ``on_request``: no row."""
+    admin.execute("UPDATE kh.policies SET enhancement = 'on_request', enhancement_profile = %s,"
+                  " provisional = 'hold' WHERE name = 'auto'", ("granite-full",))
+    mark_local(admin)
+    put_probe(admin)
+    worker = await ready_lane(admin, indexer_pool, blobs, native, enhance, tmp_path,
+                              kh_config=config(mode="on_request"))
+    got = submit_pdf(admin, fresh_db, data)
+    await drain(worker)
+    assert enhancement_rows(admin) == []
+    (state,) = admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s",
+                             (got["revision_id"],)).fetchone()
+    assert state == "pending"
+    assert admin.execute("SELECT count(*) FROM kh.renditions WHERE state = 'passed'").fetchone()[0] == 1
+    admin.execute("UPDATE kh.policies SET enhancement = 'automatic' WHERE name = 'auto'")  # later
+    native.counts.clear()
+    return worker, got
+
+
+@pytest.mark.parametrize("how", ["full", "retry_failed", "new_attempt", "retry_incomplete"])
+async def test_kh_reprocess_of_a_held_pending_text_requests_nothing_under_a_later_automatic_policy(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, db_settings, how, monkeypatch
+):
+    worker, got = await held_pending(admin, fresh_db, blobs, native, enhance, indexer_pool, tmp_path,
+                                     b"%PDF-1.7 held pending")
+    if how == "retry_incomplete":
+        seen: list[str] = []
+        real = reprocess_cmd._wanted
+        monkeypatch.setattr(reprocess_cmd, "_wanted",
+                            lambda r, h, **kw: (seen.append(h), real(r, h, **kw))[1])
+        await reprocess_cmd.reprocess(  # what configuration hash would the command look for?
+            db_settings, FakeConverter().client(), doc=uuid.UUID(got["document_id"]), dry_run=True)
+        admin.execute("UPDATE kh.renditions SET config_hash = %s, config = config - 'base_hash'", (seen[0],))
+        admin.execute("UPDATE kh.renditions SET quality = coalesce(quality, '{}'::jsonb)"
+                      " || '{\"metrics\": {\"enrichment\": {\"status\": \"failed\"}}}'::jsonb")
+    elif how != "new_attempt":
+        outdate_renditions(admin)
+    flags: dict[str, Any] = {"full": {}, "retry_failed": {"retry_failed": True},
+                             "new_attempt": {"new_attempt": True},
+                             "retry_incomplete": {"retry_incomplete": True}}[how]
+    queued = await reprocess_cmd.reprocess(
+        db_settings, FakeConverter().client(), doc=uuid.UUID(got["document_id"]), **flags)
+    assert queued == 1
+    (payload,) = queued_payloads(admin)
+    assert payload["reprocess"] is True
+    await drain(worker)
+    assert enhancement_rows(admin) == []
+    assert enhance.counts["recognize"] == 0
+
+
+@pytest.mark.parametrize("how", ["full", "retry_failed"])
+async def test_a_rerun_of_a_failed_pending_ingestion_requests_exactly_once(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path, db_settings, how
+):
+    admin.execute("UPDATE kh.policies SET enhancement = 'automatic', enhancement_profile = %s,"
+                  " provisional = 'hold' WHERE name = 'auto'", ("granite-full",))
+    mark_local(admin)
+    put_probe(admin)
+    worker = await ready_lane(admin, indexer_pool, blobs, native, enhance, tmp_path)
+    native.script("recognize", "wrong_hash")  # the ingestion fails: the rendition is failed, the text pending
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 failed ingestion")
+    await drain(worker)
+    assert [x for (x,) in admin.execute("SELECT state FROM kh.renditions").fetchall()] == ["failed"]
+    admin.execute("DELETE FROM kh.enhancements")  # what the rerun asks for is counted on its own
+    admin.execute("DELETE FROM kh.index_jobs WHERE state <> 'done'")
+    if how == "full":
+        outdate_renditions(admin)  # a failed rendition of the current hash is left alone without retry_failed
+    flags: dict[str, Any] = {"full": {}, "retry_failed": {"retry_failed": True}}[how]
+    queued = await reprocess_cmd.reprocess(
+        db_settings, FakeConverter().client(), doc=uuid.UUID(got["document_id"]), **flags)
+    assert queued == 1
+    (payload,) = queued_payloads(admin)
+    assert "reprocess" not in payload
+    await drain(worker)
+    assert len(enhancement_rows(admin)) == 1
 
 
 # --- what still requests: exactly one row -----------------------------------------------------------------

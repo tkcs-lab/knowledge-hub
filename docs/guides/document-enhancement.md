@@ -84,7 +84,17 @@ Approvers decide on the review page next to the original and every finding: **Pr
 | picture | never confirmed: `raster_source` | a drawn box or recognized control disproves it; otherwise `raster_source` (a picture cannot prove that none is drawn) |
 | DOCX, PPTX, XLSX, HTML | `not_applicable` (`no_pages`) | no control element or glyph in the raw parts of the file and no picture in any part (body, header, footer, footnote, master, fill, or a picture in a hidden HTML element or a style); unknown: `pictures_present`, `drawn_shapes`, `embedded_objects`, `unreadable_characters`, `source_unreadable`, and for **HTML with a script** (also a frame, object, canvas, SVG or math element) `unread_content`, because a script can make controls that the file does not list |
 
-The text of the reading is never evidence for a text layer, and the absence of controls in the reading is never evidence on its own. A result made **before the upgrade meets neither condition until `kh processing reassess` has run**, as does a new attempt, a new original or a new fact version. A database that ran an unreleased build of this branch must delete its `kh.source_facts` rows before `kh processing reassess`; the table refuses a plain `DELETE` while the recognition exists (`source_facts_guard`), so the database owner does it in one transaction with `ALTER TABLE kh.source_facts DISABLE TRIGGER source_facts_guard`, `DELETE FROM kh.source_facts`, `ALTER TABLE kh.source_facts ENABLE TRIGGER source_facts_guard`. Automatic promotion also pauses after a new check set (a new quality version) until you reassess.
+The text of the reading is never evidence for a text layer, and the absence of controls in the reading is never evidence on its own. A result made **before the upgrade meets neither condition until `kh processing reassess` has run**, as does a new attempt, a new original or a new fact version. A database that ran an unreleased build of this branch must delete its `kh.source_facts` rows before `kh processing reassess`; the table refuses a plain `DELETE` while the recognition exists (`source_facts_guard`), so the database owner does it in one transaction, so that a failed `DELETE` rolls back the `DISABLE` and cannot leave the guard off:
+
+```sql
+BEGIN;
+ALTER TABLE kh.source_facts DISABLE TRIGGER source_facts_guard;
+DELETE FROM kh.source_facts;
+ALTER TABLE kh.source_facts ENABLE TRIGGER source_facts_guard;
+COMMIT;
+```
+
+Afterwards check that the guard is on: `SELECT tgname, tgenabled FROM pg_trigger WHERE tgrelid = 'kh.source_facts'::regclass AND tgname = 'source_facts_guard';` must show `O` (`D` means disabled). Automatic promotion also pauses after a new check set (a new quality version) until you reassess.
 
 ## Security conditions
 
