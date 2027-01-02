@@ -163,10 +163,12 @@ class Gate(ThreadingHTTPServer):
         address: tuple[str, int],
         settings: Settings,
         resolver: upstream.Resolver = upstream.resolve,
+        environ: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(address, _Handler)
         self.settings = settings
         self.resolver = resolver
+        self.environ = environ  # the second hop's variables; None: the process environment
         self.pin = upstream.Pin()
         self.slots = threading.BoundedSemaphore(settings.concurrency)
 
@@ -205,7 +207,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(401, {"error": "unauthorized"})
                 return
             started = time.monotonic()
-            result = upstream.ready(self.server.settings, self.server.resolver, self.server.pin)
+            result = upstream.ready(self.server.settings, self.server.resolver, self.server.pin,
+                                    self.server.environ)
             status = 200 if result["ready"] else 503
             log.info("ready status=%d category=%s ms=%d", status, result["reason"], _ms(started))
             self._send(status, result)
@@ -281,7 +284,8 @@ class _Handler(BaseHTTPRequestHandler):
             except RequestError as exc:
                 return exc.status, exc.code, {"error": exc.code}
             try:
-                answer = upstream.complete(settings, page, self.server.resolver, self.server.pin)
+                answer = upstream.complete(settings, page, self.server.resolver, self.server.pin,
+                                           self.server.environ)
             except upstream.UpstreamError as exc:
                 return (424 if exc.contacted else 503), exc.category, {"error": exc.category}
             return 200, "ok", answer

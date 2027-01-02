@@ -7,12 +7,19 @@ one deadline. A failure before the endpoint was contacted is ``contacted=False``
 every later one ``contacted=True`` (424).
 Upstream text never leaves this module: every failure is a fixed category.
 
-With a router the gate also checks the router's second hop on every readiness call (p32b): the address and
-authority of ``converter.enhancement.upstream`` reach the gate as ``KHD_UPSTREAM_ENDPOINT`` and
-``KHD_UPSTREAM_CA_FILE``, and ``check_upstream`` must answer ``ok`` (TLS against that authority, a request
-without a key refused, no plain text). Otherwise the gate is not ready with ``upstream_<code>``, so the
-conformance probe and the enhancement lane, which both ask for readiness first, send no page. Both values
-are part of the configuration hash.
+With a router the gate also checks the router's second hop (p32b): the address and authority of
+``converter.enhancement.upstream`` reach the gate as ``KHD_UPSTREAM_ENDPOINT`` and ``KHD_UPSTREAM_CA_FILE``,
+and ``check_upstream`` must answer ``ok`` (TLS against that authority, a request without a key refused, no
+plain text). Both values are part of the configuration hash. The check runs on every readiness call (not
+ready with ``upstream_<code>``) **and before every page** (the page is refused with 503 ``upstream_<code>``
+before any byte of it leaves, fix-6 IR03): an earlier passed readiness or conformance probe never lets a page
+through a second hop that fails now. The check talks to the TLS proxy in front of the runtime, never to the
+runtime, so a busy single-threaded runtime does not slow it.
+
+Time limits, from the inside out: the readiness answer ends within ``READY_SECONDS`` (4 s; the second hop gets
+at most ``HOP_SECONDS`` of it), below the converter's 5 s limit for relaying it, so a slow second hop is
+reported as the gate's own code with the configuration hash instead of the converter's ``gate_unreachable``
+without one. A page gets ``HOP_SECONDS`` for the check, then ``KHD_TIMEOUT_SECONDS`` for the one request.
 """
 
 from __future__ import annotations
@@ -33,7 +40,8 @@ from typing import Any
 from knowledge_hub.docvlm_gate.settings import Settings, address_allowed, literal_address, loopback_ok
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-READY_SECONDS = 5.0
+READY_SECONDS = 4.0  # the whole readiness answer; the converter relays it with a limit of 5 s
+HOP_SECONDS = 2.5  # the check of the router's second hop, in a readiness answer and before a page
 FINISH_REASONS = frozenset({"stop", "length"})
 BIFROST_PASSTHROUGH = "x-bf-passthrough-extra-params"
 ANSWER_ID = "chatcmpl-kh-docvlm-gate"
@@ -329,8 +337,28 @@ def answer(settings: Settings, raw: bytes) -> dict[str, Any]:
     }
 
 
-def complete(settings: Settings, page: dict[str, Any], resolver: Resolver, pin: Pin) -> dict[str, Any]:
-    """One page call; raises ``UpstreamError`` with the category on any failure."""
+def require_second_hop(
+    settings: Settings, resolver: Resolver, environ: Mapping[str, str] | None = None,
+    seconds: float = HOP_SECONDS,
+) -> None:
+    """With a router: raise ``UpstreamError("upstream_<code>", contacted=False)`` unless its second hop passes
+    the check now. Without a router there is no second hop and nothing to check."""
+    hop = second_hop(settings, environ)
+    if hop is None:
+        return
+    code = check_second_hop(hop, resolver, seconds)
+    if code != "ok":
+        raise UpstreamError(f"upstream_{code}"[:64], False)
+
+
+def complete(
+    settings: Settings, page: dict[str, Any], resolver: Resolver, pin: Pin,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """One page call; raises ``UpstreamError`` with the category on any failure. The route's security is
+    checked for this very page first: the endpoint's address (``destination``, inside ``exchange``) and,
+    with a router, its second hop; a failure sends nothing."""
+    require_second_hop(settings, resolver, environ)
     headers = {"Content-Type": "application/json"}
     if settings.router == "bifrost":
         headers[BIFROST_PASSTHROUGH] = "true"
@@ -349,20 +377,22 @@ def complete(settings: Settings, page: dict[str, Any], resolver: Resolver, pin: 
     return answer(settings, raw)
 
 
-def check_second_hop(hop: dict[str, str], resolver: Resolver = resolve) -> str:
+def check_second_hop(hop: dict[str, str], resolver: Resolver = resolve, seconds: float = HOP_SECONDS) -> str:
     """``ok`` or the code of ``check_upstream`` for the router's second hop; ``not_named`` without one."""
     from knowledge_hub.docvlm_gate import check_upstream  # it imports this module
 
     if not hop["endpoint"]:
         return "not_named"
-    return check_upstream.check(hop["endpoint"], hop["ca_file"], resolver)
+    return check_upstream.check(hop["endpoint"], hop["ca_file"], resolver, seconds)
 
 
 def ready(
     settings: Settings, resolver: Resolver, pin: Pin, environ: Mapping[str, str] | None = None
 ) -> dict[str, Any]:
     """Ask the endpoint's model list with a short limit: {ready, reason, configuration_hash}. With a router,
-    its second hop is checked first; a failed check is ``upstream_<code>`` and asks nothing of the router."""
+    its second hop is checked first; a failed check is ``upstream_<code>`` and asks nothing of the router.
+    The whole answer ends within ``READY_SECONDS``."""
+    started = time.monotonic()
     try:
         address = destination(settings, resolver, pin)
     except UpstreamError as exc:
@@ -370,7 +400,7 @@ def ready(
     digest = configuration_hash(settings, address, environ)
     hop = second_hop(settings, environ)
     if hop is not None:
-        code = check_second_hop(hop, resolver)
+        code = check_second_hop(hop, resolver, HOP_SECONDS)
         if code != "ok":
             return {"ready": False, "reason": f"upstream_{code}"[:64], "configuration_hash": digest}
     try:
@@ -380,7 +410,7 @@ def ready(
             settings.models_path,
             None,
             {},
-            min(READY_SECONDS, settings.timeout_seconds),
+            max(0.1, min(READY_SECONDS - (time.monotonic() - started), settings.timeout_seconds)),
             lambda h, p: [address],
             pin,
         )

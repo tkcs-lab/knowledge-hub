@@ -313,7 +313,8 @@ async def test_a_policy_on_request_asks_for_nothing_after_the_native_result(
 async def test_a_refused_request_changes_neither_the_job_nor_the_publication(
     admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path
 ):
-    """The enhancement converter is unreachable: no hash, so the route is refused; the native job is done."""
+    """The enhancement converter answers readiness with a refusal (it has no v2): the answer is not
+    understood, so the route counts as failed and is refused; the native job is done."""
     automatic(admin)
     put_probe(admin)
     worker = await ready_lane(admin, indexer_pool, blobs, native, enhance, tmp_path,
@@ -322,6 +323,24 @@ async def test_a_refused_request_changes_neither_the_job_nor_the_publication(
     got = submit_pdf(admin, fresh_db, b"%PDF-1.7 route unreachable")
     await drain(worker)
     assert enhancement_rows(admin) == [] and enhance.counts["recognize"] == 0
+    assert outcome(admin, got["document_id"]) == ("done", "passed", True)
+
+
+async def test_a_runtime_that_is_away_at_ingestion_still_queues_the_request(
+    admin, fresh_db, policies, blobs, native, enhance, indexer_pool, tmp_path
+):
+    """fix-6 IR03: the runtime may be offline for days. A readiness answer that does not come is no refusal
+    of the route: the request waits in the durable queue and nothing is sent until a run confirms the
+    identity."""
+    automatic(admin)
+    put_probe(admin)
+    worker = await ready_lane(admin, indexer_pool, blobs, native, enhance, tmp_path,
+                              kh_config=config(local_only=False))
+    enhance.ready_down = True
+    got = submit_pdf(admin, fresh_db, b"%PDF-1.7 runtime away")
+    await drain(worker)
+    assert [(str(d), state) for d, state, *_ in enhancement_rows(admin)] == [(got["document_id"], "queued")]
+    assert enhance.counts["recognize"] == 0
     assert outcome(admin, got["document_id"]) == ("done", "passed", True)
 
 

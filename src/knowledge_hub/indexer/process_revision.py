@@ -280,7 +280,9 @@ async def _request_enhancement(
         decision = await enhancement_route.decide(
             pool, enhancement, document_id, local_groups=local_groups, policies=policies
         )
-        if not decision.ok:
+        # a runtime that is away (offline for days, or busy) is no refusal: the request waits in the durable
+        # queue, and every page still needs the whole decision, with the identity confirmed, at its run
+        if not decision.ok and decision.code != enhancement_route.RUNTIME_UNAVAILABLE:
             log.info("document %s: no enhancement requested: %s", document_id, decision.code)
             return
         async with pool.connection() as conn:

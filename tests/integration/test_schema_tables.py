@@ -37,7 +37,7 @@ EXPECTED = {
                "audience", "labels", "stale", "authority", "revision_id", "rendition_id", "page_from",
                "page_to", "locator"],
     "index_jobs": ["id", "kind", "payload", "state", "attempts", "last_error", "created_at",
-                   "run_after", "claimed_at", "lease_until"],
+                   "run_after", "claimed_at", "lease_until", "ingest_revision_id"],
     "datasets": ["name", "title", "description", "audiences", "title_column", "history",
                  "max_outdated_percent", "created_at", "updated_at"],
     "columns": ["dataset", "name", "ordinal", "type", "label", "choices", "ref_dataset", "source_name",

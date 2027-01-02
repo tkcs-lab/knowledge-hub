@@ -38,7 +38,8 @@ GRANTS = {
     },
     "kh_indexer": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": ALL, "records": {"SELECT"},
-        "chunks": ALL, "index_jobs": ALL,
+        # index_jobs: INSERT and UPDATE are column grants without ingest_revision_id (migration 0046)
+        "chunks": ALL, "index_jobs": {"SELECT", "DELETE"},
         "usage_events": {"SELECT", "DELETE"}, "datasets": {"SELECT"}, "columns": {"SELECT"},
         "authority": {"SELECT"}, "policies": {"SELECT"}, "governance_state": {"SELECT"},
         "audit_events": {"SELECT"}, "document_revisions": ALL, "renditions": ALL,

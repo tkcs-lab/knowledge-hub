@@ -97,7 +97,9 @@ REMOVED = {
     "a probe without its code": (LOCAL, probed(code=None), "probe_invalid"),
     "an expired probe": (LOCAL, probed(checked_at=EXPIRED), "probe_invalid"),
     "a changed probe": (LOCAL, replace(GOOD, current_hash="d" * 64), "probe_invalid"),
-    "no hash from /v2/ready": (LOCAL, replace(GOOD, current_hash=None), "probe_invalid"),
+    "no hash from /v2/ready": (LOCAL, replace(GOOD, current_hash=None), "runtime_unavailable"),
+    "a failed security condition with the probe's hash": (
+        LOCAL, replace(GOOD, route_failed=True), "upstream_unprotected"),
     "a changed route file with an unchanged gate": (LOCAL, route(model="another-model"), "probe_invalid"),
     "a router without an attestation": (LOCAL, routed(router_local_only=False), "route_not_confidential"),
     "a router without a second hop": (LOCAL, routed(upstream=None), "upstream_unprotected"),
@@ -118,8 +120,56 @@ def test_pages_of_a_local_only_group_without_an_approved_route_are_refused_with_
     assert not r.route_allowed(document, settings).ok
 
 
-def test_every_code_is_one_of_the_seven():
+def test_every_code_is_one_of_the_eight():
     assert {expected for _d, _s, expected in REMOVED.values()} | {"ok"} == set(r.CODES)
+
+
+# --- availability, route security and identity are kept apart (fix-6, IR03) --------------------------------
+
+
+class Ready:
+    def __init__(self, ready: bool, reason: str | None, digest: str | None = GATE_HASH) -> None:
+        self.ready, self.reason, self.configuration_hash = ready, reason, digest
+
+
+@pytest.mark.parametrize("reason", sorted(r.AVAILABILITY_REASONS))
+def test_a_runtime_that_is_away_keeps_the_identity_and_the_route(reason):
+    now = r.classify(Ready(False, reason))
+    assert now == r.RouteNow(available=False, route_failed=False, configuration_hash=GATE_HASH)
+    settings = replace(GOOD, current_hash=now.configuration_hash, route_failed=now.route_failed)
+    assert code(LOCAL, settings) == "ok"  # authorized: whether a page can be answered is not its concern
+
+
+@pytest.mark.parametrize("reason", [
+    "upstream_key_not_required", "upstream_plaintext_served", "upstream_tls_unverified", "upstream_not_named",
+    "tls", "forbidden_destination", "address_changed", "address_ambiguous", "model_mismatch", "gate_token",
+    "gate_answer", "gate_status", "something_new", None,
+])
+def test_a_failed_security_condition_denies_although_the_hash_matches(reason):
+    now = r.classify(Ready(False, reason))
+    assert now.route_failed and now.configuration_hash is None and not now.available
+    settings = replace(GOOD, current_hash=now.configuration_hash, route_failed=now.route_failed)
+    assert code(LOCAL, settings) == code(ORDINARY, settings) == "upstream_unprotected"
+
+
+def test_ready_is_available_with_its_hash():
+    assert r.classify(Ready(True, "ok")) == r.RouteNow(True, False, GATE_HASH)
+    assert r.classify(Ready(True, "ok", None)).configuration_hash is None
+
+
+async def test_an_unanswered_readiness_gives_no_identity_and_a_refused_one_a_failed_route():
+    from knowledge_hub.processing.stage_client import StageRejected, StageUnavailable
+
+    class Down:
+        def __init__(self, exc: Exception) -> None:
+            self.exc = exc
+
+        async def ready(self):
+            raise self.exc
+
+    assert await r.current_route(Down(StageUnavailable("timeout_total"))) == r.UNANSWERED
+    assert (await r.current_route(Down(StageRejected("bad_answer")))).route_failed
+    assert (await r.current_route(Down(OSError("other")))).route_failed
 
 
 # --- zones and groups -------------------------------------------------------------------------------------
@@ -217,21 +267,25 @@ class _Pool:
 
 
 class _Ready:
-    def __init__(self, configuration_hash: str | None) -> None:
-        self.configuration_hash = configuration_hash
+    def __init__(self, configuration_hash: str | None, ready: bool = True, reason: str = "ok") -> None:
+        self.configuration_hash, self.ready, self.reason = configuration_hash, ready, reason
 
 
 class CountingConverter:
     """The enhancement converter: counts every request; ``ready`` is the only one decide may make."""
 
-    def __init__(self, configuration_hash: str | None = GATE_HASH, fail: bool = False) -> None:
+    def __init__(self, configuration_hash: str | None = GATE_HASH, fail: bool = False, ready: bool = True,
+                 reason: str = "ok") -> None:
         self.hash, self.fail, self.requests = configuration_hash, fail, 0
+        self.is_ready, self.reason = ready, reason
 
     async def ready(self) -> _Ready:
         self.requests += 1
         if self.fail:
-            raise ConnectionError("unreachable")
-        return _Ready(self.hash)
+            from knowledge_hub.processing.stage_client import StageUnavailable
+
+            raise StageUnavailable("unreachable")
+        return _Ready(self.hash, self.is_ready, self.reason)
 
 
 class _Enhancement:
@@ -292,9 +346,37 @@ async def test_decide_takes_the_database_mark_when_kh_yaml_does_not_mark_the_gro
 
 async def test_decide_refuses_a_changed_an_unreported_or_an_unknown_gate_hash():
     assert await decide(CountingConverter("d" * 64)) == "probe_invalid"
-    assert await decide(CountingConverter(None)) == "probe_invalid"
-    assert await decide(CountingConverter(fail=True)) == "probe_invalid"
+    assert await decide(CountingConverter(None)) == "runtime_unavailable"
+    assert await decide(CountingConverter(fail=True)) == "runtime_unavailable"
     assert await decide(CountingConverter(), probe_row=(None,)) == "probe_invalid"
+
+
+async def test_decide_denies_a_failed_second_hop_after_a_passed_probe_with_the_same_hash():
+    """fix-6 IR03: the gate reports the probe's very hash, but its security check fails now."""
+    broken = CountingConverter(ready=False, reason="upstream_key_not_required")
+    assert await decide(broken) == "upstream_unprotected"
+    away = CountingConverter(ready=False, reason="timeout")  # a busy single-threaded runtime
+    assert await decide(away) == "ok"
+
+
+async def test_decide_lets_a_run_bridge_a_missed_answer_but_never_a_failed_route():
+    seen: list[r.RouteNow] = []
+
+    def keep(now: r.RouteNow) -> r.RouteNow:
+        seen.append(now)
+        return r.RouteNow(now.available, False, GATE_HASH)
+
+    pool = _Pool(("secret", "p", True, "automatic"), (probe(),))
+    context = r.RouteContext(client=CountingConverter(fail=True), route=ROUTE)
+    got = await r.decide(pool, context, "doc-1", local_groups=frozenset({"secret"}), policies=POLICIES,
+                         now=NOW, adjust=keep)
+    assert got.code == "ok" and seen == [r.UNANSWERED]
+    pool = _Pool(("secret", "p", True, "automatic"), (probe(),))
+    broken = CountingConverter(ready=False, reason="upstream_tls_unverified")
+    context = r.RouteContext(client=broken, route=ROUTE)
+    got = await r.decide(pool, context, "doc-1", local_groups=frozenset({"secret"}), policies=POLICIES,
+                         now=NOW, adjust=keep)
+    assert got.code == "upstream_unprotected" and len(seen) == 1  # adjust is not even asked
 
 
 async def test_decide_without_an_enhancement_converter_is_disabled():

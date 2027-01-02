@@ -94,6 +94,7 @@ def chunk(text: str, page: int = 1) -> dict[str, Any]:
 class FakeStages:
     def __init__(self, *, v2: bool = True, configuration_hash: str = CONFIGURATION_HASH) -> None:
         self.v2 = v2
+        self.ready_down = False  # /v2/ready answers 503: the converter did not answer in time
         self.configuration_hash = configuration_hash
         self.terminated = True
         # what /v2/resolve reports as the inputs of the two fingerprints; a test changes one of them to
@@ -178,6 +179,8 @@ class FakeStages:
         return JSONResponse(INFO)
 
     def _ready(self, outcome: str) -> Response:
+        if self.ready_down:
+            return JSONResponse({"code": "stage_unavailable"}, status_code=503)
         return JSONResponse({"ready": True, "configuration_hash": self.configuration_hash})
 
     def _catalog(self, outcome: str) -> Response:

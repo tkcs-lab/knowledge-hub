@@ -24,6 +24,14 @@ or profile end the row ``cancelled`` with the reason; a refused route or an unre
 and the next claim decides again before any page; a row a person cancelled only loses its lease. When the
 database cannot be written, the lease runs out and ``kh.enhancement_reap`` takes the row back.
 
+**Availability is not authorization** (fix-6, IR03). A readiness answer that reports a failed security
+condition of the route (``route.classify``) revokes the run at once, whatever an earlier probe said, and the
+gate itself refuses every further page while its second hop fails. A readiness answer that is only missing
+(the converter or the gate did not answer in time) does not stop a run in flight: it keeps the configuration
+hash its first check confirmed for ``IDENTITY_GRACE_SECONDS``; after that the run stops with
+``runtime_unavailable`` and waits like an absent runtime, using no attempt. The first check before any page
+always needs the hash now.
+
 ``upstream`` is set to ``unconfirmed`` before the first request may leave and to ``completed`` only by a
 finished run whose answer counts as many full answers as requests. ``converter_child`` is ``terminated`` only
 when the converter says so. A page with an inference error while ``/v2/ready`` is false moves the row to
@@ -52,6 +60,9 @@ from knowledge_hub.processing.stage_client import StageBusy, StageUnavailable
 log = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 30.0
+# how long a run in flight keeps the configuration identity it confirmed when readiness answers without one
+# (missed, or the gate did not answer in time); a reported security failure is never bridged (fix-6, IR03)
+IDENTITY_GRACE_SECONDS = 180.0
 ADMIT_SECONDS = 15 * 60.0
 POLL_SECONDS = 5.0
 CANCEL_SECONDS = 10.0
@@ -149,6 +160,7 @@ class Run:
     attempts: set[str] = field(default_factory=set)  # recognition attempts this run started
     renditions: set[str] = field(default_factory=set)  # renditions this run derived
     revoked: str | None = None
+    identity: tuple[str, float] | None = None  # the configuration hash this run confirmed, and when
     kept_unconfirmed: bool = False  # an earlier run's open unconfirmed mark was there at this run's contact
 
 
@@ -271,7 +283,7 @@ class EnhancementLane:
             subject = self._subject(row, doc)
             decision = await enhancement_route.decide(
                 self.pool, self.context, str(row.document_id), local_groups=self.local_groups,
-                policies=self.policies,
+                policies=self.policies, adjust=lambda now: self._identity(run, now),
             )
         except Revoked:
             raise
@@ -283,6 +295,21 @@ class EnhancementLane:
         if run.subject is not None and subject != run.subject:
             raise Revoked(POLICY_CHANGED)
         return subject
+
+    def _identity(self, run: Run, now: enhancement_route.RouteNow) -> enhancement_route.RouteNow:
+        """Remember the hash a readiness answer confirmed; bridge a missing one for a run in flight only (it
+        passed its first check) and only within ``IDENTITY_GRACE_SECONDS`` of the last confirmation."""
+        if now.configuration_hash is not None:
+            run.identity = (now.configuration_hash, self.clock())
+            return now
+        if run.subject is None or run.identity is None:
+            return now
+        digest, seen = run.identity
+        if self.clock() - seen > IDENTITY_GRACE_SECONDS:
+            return now
+        return enhancement_route.RouteNow(
+            available=now.available, route_failed=False, configuration_hash=digest
+        )
 
     def _subject(self, row: queue.Claimed, doc: tuple[Any, ...] | None) -> Subject:
         if doc is None:
@@ -530,6 +557,13 @@ class EnhancementLane:
         try:
             await self._discard(run)
             async with self.pool.connection() as conn:
+                if code == enhancement_route.RUNTIME_UNAVAILABLE:
+                    # no identity is known now: no page may leave, but an absent runtime uses no attempt
+                    if child is not None:
+                        await conn.execute(_CHILD, (child, row.id, row.lease_token))
+                    await queue.wait_for_runtime(conn, row.id, row.lease_token, self.breaker)
+                    log.info("enhancement %s stopped and waits for the runtime", row.id)
+                    return
                 done = False
                 if code in FINAL_STOPS:
                     async with conn.transaction():
