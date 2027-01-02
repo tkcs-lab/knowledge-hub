@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI job `distribution-upgrade-0131` (plan 163, p38): install the published 0.13.1 (the last release before the staged
-# document processing), fill a dataset, a record and a document, upgrade with the khctl of this tree, compare the rows
+# document processing), fill a dataset, a record and a document, upgrade with the installed khctl, compare the rows
 # and the search results of the hub (the fields that 0.13.1 has, `ci_distribution_check.py dump`), roll back and
 # compare again. The sibling scripts/ci_distribution_upgrade.sh does the same from 0.11.0 and stays as it is.
 set -euo pipefail
@@ -64,8 +64,15 @@ make_key() { # make_key <name> <policy> <tools> <file>
 }
 
 docker pull "$SRC_IMAGE"
-docker build -t "$NEW_IMAGE" "$ROOT"
+# The tree keeps the number of its last release until the next one is cut, and khctl upgrades only to another number:
+# the image under test is built from a copy of the tree that carries the next patch number.
+TREE="$TMP/tree-0131"
+mkdir -p "$TREE"
+git -C "$ROOT" archive HEAD | tar -x -C "$TREE"
+sed -i "s/^__version__ = \"$SRC\"\$/__version__ = \"${SRC%.*}.$((${SRC##*.} + 1))\"/" "$TREE/src/knowledge_hub/__init__.py"
+docker build -t "$NEW_IMAGE" "$TREE"
 V="$(docker run --rm --network none "$NEW_IMAGE" distribution version | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["product"])')"
+[ "$V" != "$SRC" ] || { echo "the image under test still carries $SRC"; exit 1; }
 
 echo "== install $SRC"
 sudo install -d -m 0755 -o root -g root "$H"
@@ -103,10 +110,9 @@ dump >"$TMP/search.before"
 grep -q "Quagga" "$TMP/search.before"
 grep -q "Distribution upgrade note" "$TMP/search.before"
 
-echo "== upgrade with the khctl of $V"
-docker run --rm --network none "$NEW_IMAGE" distribution export | sudo tar -x --no-overwrite-dir -C "$H"
+echo "== upgrade to $V with the installed khctl"
 [ "$(sudo readlink "$H/current")" = "releases/$SRC" ]
-khctl_as "$NEW_IMAGE" "$H/releases/$V/khctl" upgrade "$V"
+khctl_as "$NEW_IMAGE" "$H/khctl" upgrade "$V"
 [ "$(sudo readlink "$H/current")" = "releases/$V" ]
 [ "$(sudo sed -n 1p "$H/.previous")" = "$SRC" ]
 ARCHIVE="$(sudo sed -n 2p "$H/.previous")"
