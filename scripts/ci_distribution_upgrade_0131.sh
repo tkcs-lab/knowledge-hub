@@ -15,16 +15,13 @@ PY="${PYTHON:-$ROOT/.venv/bin/python}"
 KEYFILE="$TMP/ci-0131.key"
 DOCKEY="$TMP/ci-docs-0131.key"
 
-# `khctl upgrade` pulls its image; the one under test exists only on this machine, so that one pull is answered here.
-SHIM="$TMP/shim-0131"
-mkdir -p "$SHIM"
-printf '#!/bin/sh\n[ "$*" != "pull %s" ] || exit 0\nexec %s "$@"\n' "$NEW_IMAGE" "$(command -v docker)" >"$SHIM/docker"
-chmod 755 "$SHIM/docker"
-
 khctl_as() { # khctl_as <image> <khctl> <args>
   local image="$1" script="$2"
   shift 2
   sudo env PATH="$SHIM:$PATH" KHCTL_HOME="$H" KHCTL_IMAGE="$image" "$script" "$@"
+}
+khctl_new() { # the installed khctl after the upgrade, as an operator runs it: no KHCTL_IMAGE
+  sudo env PATH="$SHIM:$PATH" KHCTL_HOME="$H" "$H/khctl" "$@"
 }
 dcompose() {
   sudo docker compose --project-directory "$H" -f "$H/current/compose.yaml" --env-file "$H/generated/compose.env" "$@"
@@ -74,6 +71,22 @@ docker build -t "$NEW_IMAGE" "$TREE"
 V="$(docker run --rm --network none "$NEW_IMAGE" distribution version | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["product"])')"
 [ "$V" != "$SRC" ] || { echo "the image under test still carries $SRC"; exit 1; }
 
+# The upgrade runs as on a real install, without KHCTL_IMAGE: khctl takes the release image by its published name,
+# which here is the built image under that tag. That name exists only on this machine, so the shim answers its
+# `docker pull` and lets `compose pull` take only what is missing.
+NEW_REF="ghcr.io/tkcs-lab/knowledge-hub:$V"
+docker tag "$NEW_IMAGE" "$NEW_REF"
+SHIM="$TMP/shim-0131"
+mkdir -p "$SHIM"
+REAL="$(command -v docker)"
+cat >"$SHIM/docker" <<SH
+#!/bin/sh
+[ "\$*" != "pull $NEW_REF" ] || exit 0
+case " \$* " in " compose "*" pull "*) exec $REAL "\$@" --policy missing ;; esac
+exec $REAL "\$@"
+SH
+chmod 755 "$SHIM/docker"
+
 echo "== install $SRC"
 sudo install -d -m 0755 -o root -g root "$H"
 docker run --rm "$SRC_IMAGE" distribution export | sudo tar -x --no-overwrite-dir -C "$H"
@@ -112,22 +125,23 @@ grep -q "Distribution upgrade note" "$TMP/search.before"
 
 echo "== upgrade to $V with the installed khctl"
 [ "$(sudo readlink "$H/current")" = "releases/$SRC" ]
-khctl_as "$NEW_IMAGE" "$H/khctl" upgrade "$V"
+khctl_new upgrade "$V"
 [ "$(sudo readlink "$H/current")" = "releases/$V" ]
 [ "$(sudo sed -n 1p "$H/.previous")" = "$SRC" ]
 ARCHIVE="$(sudo sed -n 2p "$H/.previous")"
 manifest "$ARCHIVE" | "$PY" -c '
 import json, sys
 m = json.load(sys.stdin)
-assert (m["product_version"], m["written_by"]) == (sys.argv[1], sys.argv[2]), (m["product_version"], m["written_by"])
-assert m["components"]["hub_image"].endswith(":" + sys.argv[1]) and "source-versions.json" in m["members"]' "$SRC" "$V"
-khctl_as "$NEW_IMAGE" "$H/khctl" status --json
+# a 0.13 release writes its pre-upgrade backup itself, unlike the older releases that the new image writes it for
+assert (m["product_version"], m["written_by"]) == (sys.argv[1], sys.argv[1]), (m["product_version"], m["written_by"])
+assert m["components"]["hub_image"].endswith(":" + sys.argv[1]) and "source-versions.json" not in m["members"]' "$SRC"
+khctl_new status --json
 snapshot | diff -u "$TMP/before" -
 search_all
 dump | diff -u "$TMP/search.before" -
 # the staged processing command is installed and reads the upgraded database (a dry run writes nothing)
 dcompose exec -T knowledge-hub kh processing backfill --dry-run </dev/null
-OUT="$(khctl_as "$NEW_IMAGE" "$H/khctl" backup)"
+OUT="$(khctl_new backup)"
 objects "$ARCHIVE" >"$TMP/objects.before"
 objects "$H/$(printf '%s\n' "$OUT" | sed -n 's/^backup: //p' | tail -n 1)" >"$TMP/objects.after"
 test -s "$TMP/objects.before"

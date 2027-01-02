@@ -7,7 +7,8 @@ they see of a build. The groups and the zone are never arguments. Every statemen
 filters them on ``build_id = ANY(builds)``, because the policy runs its check once per staged row.
 
 Nothing is written to ``kh.usage_events``; a search or a comparison writes the audit event
-``candidate_evaluated`` for each build the person could see. Output holds ids, numbers and reasons, no text.
+``candidate_evaluated`` for each build the person could see. Output holds ids, section headings, character
+counts, numbers and reasons, never the text of a chunk.
 """
 
 from __future__ import annotations
@@ -245,7 +246,8 @@ def _by_section(rows: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
 
 
 def diff_sections(active: dict[str, list[str]], candidate: dict[str, list[str]]) -> list[dict[str, Any]]:
-    """Differences by section, in ids and numbers: the text of a side is never copied out."""
+    """Differences by section: the heading of each section, its status, character counts and the numbers
+    that only one side holds. The text of a chunk is never copied out."""
     out = []
     for name in sorted({*active, *candidate}):
         a, c = active.get(name), candidate.get(name)
@@ -273,8 +275,10 @@ async def compare(
     rendition: uuid.UUID,
     membership: Membership,
 ) -> dict[str, Any]:
-    """The candidate ``rendition`` against the document's active text, as ``email``: differences by section,
-    the findings of both and numbers. Refused (without saying why) when the person sees no build of it."""
+    """The candidate ``rendition`` against the document's active text, as ``email``: differences by section
+    (section headings, statuses, character counts), the findings of both and all numbers of each side (a
+    number is a figure from the text, so it can be a value of the document; no chunk text is returned).
+    Refused (without saying why) when the person sees no build of it."""
     caller = person_caller(config, settings, email, membership)
     async with await _connect(settings) as conn:
         cur = await conn.execute(
