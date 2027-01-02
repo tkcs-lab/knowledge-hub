@@ -36,7 +36,7 @@ MATRIX = {
     "kh_indexer": {
         "index_builds": ALL,
         "staged_chunks": ALL,
-        "enhancements": ALL,
+        "enhancements": {"SELECT", "UPDATE", "DELETE"},  # rows enter through kh.enhancement_request (fix-9 F)
         "profile_state": ALL,
         "index_identity": {"SELECT", "INSERT", "UPDATE"},
         "promotions": {"SELECT"},
