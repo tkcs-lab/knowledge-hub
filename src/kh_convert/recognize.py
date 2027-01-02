@@ -20,6 +20,7 @@ never an error text. Docling is imported inside the functions that run it.
 
 from __future__ import annotations
 
+import dataclasses
 import gzip
 import hashlib
 import io
@@ -65,6 +66,10 @@ OCR_VERSION_SECONDS = 10
 # and its retry resolves again): a changed route model, OCR engine, model inventory or policy meanwhile
 CONFIGURATION_CHANGED = "configuration_changed"
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+# the manifest key of the gate's configuration hash the hub approved, and the page header that carries it to
+# the gate (the gate's upstream.CONFIGURATION_HEADER; fix-9 G)
+APPROVED_HASH_KEY = "approved_configuration_hash"
+CONFIGURATION_HEADER = "X-KH-Configuration-Hash"
 
 # the codes of one page (the closed set of the hub's PageOutcome and the converter's fixed codes)
 PAGE_INFERENCE = "page_inference_error"
@@ -116,6 +121,12 @@ def run(
     resolved = _resolve(name, content_type, manifest.get("profiles"), policy, settings)
     _same_configuration(resolved, manifest.get("recognition_input_sha256"))
     route = _route(resolved, policy, settings)  # a refused route stops here, before anything is built
+    approved = manifest.get(APPROVED_HASH_KEY)
+    if approved is not None:
+        if not isinstance(approved, str) or not _HEX64.match(approved):
+            raise child.StageFailure("recognition_failed")
+        if route is not None:
+            route = dataclasses.replace(route, configuration_hash=approved)
 
     result = _convert(original, resolved, policy, settings, route)
     return _answer(result, resolved, policy)
@@ -214,6 +225,9 @@ class Route:
     url: str
     token: str
     model: str | None = None  # the route's model name (SecurityPolicy.gate_model)
+    # the gate's configuration hash the hub approved for this run: every page names it, and the gate refuses
+    # a page when its own hash differs (fix-9 G), so a run never outlives a real configuration change
+    configuration_hash: str | None = None
 
     def __repr__(self) -> str:
         return "Route(url=<policy>, token=<redacted>)"
@@ -273,7 +287,8 @@ def pipeline_options(
     engine = options.vlm_options.engine_options
     update: dict[str, Any] = {
         "url": route.url,
-        "headers": {"Authorization": f"Bearer {route.token}"},
+        "headers": {"Authorization": f"Bearer {route.token}"}
+        | ({CONFIGURATION_HEADER: route.configuration_hash} if route.configuration_hash else {}),
         "timeout": _request_timeout(resolved, policy),
         "concurrency": int(resolved.operational.get(REQUEST_CONCURRENCY_KEY) or DEFAULT_CONCURRENCY),
     }

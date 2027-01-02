@@ -1184,3 +1184,19 @@ def test_an_unexpected_error_prints_no_traceback(
     for text in (logged, captured.out, captured.err):
         assert CANARY not in text and "Traceback" not in text
     assert fake.connections == 0
+
+
+# --- fix-9 G: a page names the hash the hub approved; the gate refuses it once its own differs -------------
+
+
+def test_a_page_whose_approved_configuration_hash_differs_is_refused_before_contact(
+    tmp_path: Path, fake: Fake, start
+) -> None:
+    env = _plain_env(tmp_path, fake)
+    url = start(env)
+    current = upstream.configuration_hash(from_env(env), "127.0.0.1", env)
+    status, _ = _post(url, headers={upstream.CONFIGURATION_HEADER: current})
+    assert status == 200 and len(fake.requests) == 1
+    status, body = _post(url, headers={upstream.CONFIGURATION_HEADER: "0" * 64})
+    assert (status, body) == (503, {"error": "configuration_changed"})
+    assert len(fake.requests) == 1  # nothing left for the refused page

@@ -217,6 +217,10 @@ class _GuardedStages:
         if job_id is not None:
             run.attempts.add(str(uuid.UUID(job_id)))
         run.job_id = job_id
+        if run.identity is not None:
+            # the gate's hash this run confirmed: the gate refuses each page once its own differs (fix-9 G),
+            # so the bridge of a missing readiness answer carries no page over a real configuration change
+            identity["approved_configuration_hash"] = run.identity[0]
         # identity: the hash of the resolved recognition input and the route's model in it (IR05)
         got = await self._client.recognize(
             original, content_type, profile, job_id=job_id, profiles=profiles, **identity

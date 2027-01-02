@@ -989,3 +989,22 @@ def test_the_converter_hash_of_the_recognition_input_is_the_hubs() -> None:
 
     value = {"b": [1, 2.5, None, True], "a": {"é": "ü"}, "c": "x"}
     assert recognize.recognition_input_sha256(value) == fingerprints.sha256_hex(fingerprints.canonical(value))
+
+
+def test_every_page_names_the_approved_configuration_hash_the_hub_sent(
+    vlm_settings: StageSettings, fake_converter: type[FakeConverter]
+) -> None:
+    """fix-9 G: the gate refuses a page whose named hash differs from its own configuration hash."""
+    fake_converter.result = conversion(native_docs.right(4), pages=[page(1, VlmStopReason.END_OF_SEQUENCE)])
+    approved = "a" * 64
+    recognize.run(manifest("reference-kh16-granite", approved_configuration_hash=approved),
+                  {"original": ORIGINAL}, vlm_settings)
+    options = fake_converter.built[-1].format_options[InputFormat.PDF].pipeline_options
+    engine = options.vlm_options.engine_options
+    assert engine.headers == {"Authorization": f"Bearer {TOKEN}", recognize.CONFIGURATION_HEADER: approved}
+    from knowledge_hub.docvlm_gate import upstream
+
+    assert recognize.CONFIGURATION_HEADER == upstream.CONFIGURATION_HEADER
+    with pytest.raises(child.StageFailure):
+        recognize.run(manifest("reference-kh16-granite", approved_configuration_hash="not-a-hash"),
+                      {"original": ORIGINAL}, vlm_settings)

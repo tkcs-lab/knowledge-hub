@@ -237,6 +237,7 @@ class StageClient:
         profiles: dict[str, Any] | None = None,
         recognition_input_sha256: str | None = None,
         route_model: dict[str, Any] | None = None,
+        approved_configuration_hash: str | None = None,
     ) -> Recognized:
         """``profiles`` is the administrator's profile map of ``kh.yaml``; it is sent only for a profile that
         is defined there, so the converter can resolve it (a built-in preset needs no map).
@@ -254,6 +255,9 @@ class StageClient:
             manifest["profiles"] = profiles
         if recognition_input_sha256 is not None:
             manifest["recognition_input_sha256"] = recognition_input_sha256
+        if approved_configuration_hash is not None:
+            # every page of this run names it; the gate refuses a page when its own hash differs (fix-9 G)
+            manifest["approved_configuration_hash"] = approved_configuration_hash
         body = self._frame(manifest, [Part("original", original)])
         cap = lim.manifest_bytes + lim.native_gz_bytes + 64
         reply = await self._call("POST", "/v2/recognize", content=body, job_id=job_id, cap=cap)

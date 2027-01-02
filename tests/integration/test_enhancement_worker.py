@@ -868,3 +868,14 @@ async def test_a_route_model_that_changes_during_the_recognition_runs_again_unde
     assert await lane.run_once() is True
     row = w.row()
     assert row["state"] == "succeeded" and row["fingerprint"] != old
+
+
+async def test_the_recognition_names_the_configuration_hash_the_run_confirmed(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """fix-9 G: the converter puts it on every page, and the gate refuses a page once its own hash differs,
+    so the bridge of a missing readiness answer never carries a page over a real configuration change."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    assert await w.lane(indexer_pool, blobs).run_once() is True
+    (sent,) = [x["manifest"] for x in model.requests if x["route"] == "recognize"]
+    assert sent["approved_configuration_hash"] == model.configuration_hash
