@@ -469,8 +469,9 @@ class EnhancementLane:
                 if isinstance(failure, RuntimeAway | StageBusy) or (
                     isinstance(failure, StageUnavailable) and not await self.runtime_ready()
                 ):
+                    sent = run.contacted and not isinstance(failure, StageBusy)  # busy: no page was taken
                     await queue.wait_for_runtime(conn, row.id, row.lease_token, self.breaker,
-                                                 contacted=run.contacted, max_attempts=self.max_attempts)
+                                                 contacted=sent, max_attempts=self.max_attempts)
                     log.info("enhancement %s waits for the runtime", row.id)
                     return
                 if isinstance(failure, StageUnavailable):

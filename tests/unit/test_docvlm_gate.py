@@ -1322,3 +1322,17 @@ def test_a_timeout_in_the_tls_handshake_is_unreachable_for_the_check(
     hop = raw_hop(mode="hang", silent_plain=False)
     _redirect_private(monkeypatch, hop.port)
     assert check_upstream.check(UPSTREAM, str(pki["ca"]), lambda h, p: [PRIVATE], 1.5) == "unreachable"
+
+
+def test_a_missing_pinned_authority_is_a_security_failure_not_absence(
+    pki: dict[str, Path], raw_hop: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    hop = raw_hop(mode="hang", silent_plain=False)
+    _redirect_private(monkeypatch, hop.port)
+    ca = tmp_path / "pinned.pem"
+    ca.write_bytes(pki["ca"].read_bytes())
+    settings = from_env(_tls_env(tmp_path, ca))
+    ca.unlink()  # the mount disappears after the start
+    with pytest.raises(upstream.UpstreamError) as caught:
+        upstream.exchange(settings, "GET", "/v1/models", None, {}, 5, lambda h, p: [PRIVATE], upstream.Pin())
+    assert caught.value.category == "tls"

@@ -205,9 +205,15 @@ def exchange(
         raise UpstreamError("unreachable", False) from exc
     conn: _Held | None = None
     try:
+        context = None
+        if scheme == "https":
+            try:
+                context = tls_context(settings.ca_file)
+            except (OSError, ValueError) as exc:  # no pinned authority is a security failure, not absence
+                raise UpstreamError("tls", True) from exc
         try:
-            if scheme == "https":
-                sock = tls_context(settings.ca_file).wrap_socket(sock, server_hostname=host)
+            if context is not None:
+                sock = context.wrap_socket(sock, server_hostname=host)
         except TimeoutError as exc:
             raise UpstreamError("timeout", True) from exc
         except (ssl.SSLError, ssl.CertificateError, ValueError) as exc:

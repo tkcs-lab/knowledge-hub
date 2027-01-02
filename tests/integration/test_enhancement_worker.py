@@ -921,3 +921,18 @@ async def test_evidence_that_never_answers_is_stored_as_unavailable_on_the_last_
                            (candidate,)).fetchall()
     assert [c[0] for c in checks] == ["uncertain"]
     assert "evidence_unavailable" in json.dumps(checks[0][1])
+
+
+async def test_a_busy_converter_uses_no_attempt_however_often(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """A busy refusal took no page, so it does not count towards the limit of dropped runs."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    lane = w.lane(indexer_pool, blobs)
+    model.script("recognize", *["busy"] * queue.AWAY_LIMIT)
+    for _ in range(queue.AWAY_LIMIT):
+        w.due()
+        lane.breaker.record(True)
+        assert await lane.run_once() is True
+        row = w.row()
+        assert (row["state"], row["attempts"]) == ("waiting_runtime", 0)
