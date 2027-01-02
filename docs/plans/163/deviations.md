@@ -315,7 +315,8 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## p40-retire
 
-- pending
+- worker: Archiving pushed openspec/specs/document-indexing over 400 lines, so the worker split it into two new capabilities, document-stages and document-assessment.
+- worker: tests/integration/test_assessment_store.py names the path the change had before it was archived, in a docstring.
 
 ## p22b-raster-source
 
