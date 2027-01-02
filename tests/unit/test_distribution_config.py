@@ -740,3 +740,17 @@ def test_enhancement_needs_a_converter_and_reserves_its_aliases():
     ):
         text = f"version: 1\nhub: {{networks: [{{name: shared, aliases: [{alias}]}}]}}\n"
         assert any(f"{alias} is reserved" in line for line in err(text)), alias
+
+
+def test_enhancement_declared_model_identity_is_checked():
+    """IR05: the declared revision and runtime of the route's model are optional, printable and bounded,
+    and only valid with the block on."""
+    ok = BASE + ", model_revision: 1188de9c73d1944d15bbd03ea8691fffe9d1ac09, model_runtime: 'MLX-VLM 0.8.6'"
+    got = load_deployment(enh(ok)).converter.enhancement
+    assert got.model_revision == "1188de9c73d1944d15bbd03ea8691fffe9d1ac09"
+    assert got.model_runtime == "MLX-VLM 0.8.6"
+    assert err(enh(BASE + ", model_revision: 'has space'"))
+    assert err(enh(BASE + ", model_runtime: '" + "x" * 301 + "'"))
+    lines = err(enh("enabled: false, model_revision: abc"))
+    p = "converter.enhancement"
+    assert f"deployment.yaml: {p}.model_revision is only valid with {p}.enabled" in lines

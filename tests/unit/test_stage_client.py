@@ -528,3 +528,55 @@ async def test_the_evidence_manifest_names_the_content_type_and_the_reading_only
     given, plain = [r["manifest"] for r in fake.requests if r["route"] == "evidence"]
     assert given["content_type"] == "application/pdf" and given["reading"] == reading
     assert "content_type" not in plain and "reading" not in plain
+
+
+# -- the resolved configuration of a recognition (IR05) -------------------------------------------------
+
+ROUTE_MODEL = {
+    "configured": {"repo_id": "ibm-granite/granite-docling-258M", "revision": None},
+    "approved": {"name": "model-a", "revision": "1188de9c73d1944d15bbd03ea8691fffe9d1ac09", "runtime": None},
+    "selected": "approved",
+    "attestation": "none",
+}
+
+
+async def test_the_resolved_input_hash_is_sent_and_a_changed_configuration_is_a_retry(
+    tmp_path: Path,
+) -> None:
+    from knowledge_hub.processing import stages as staged
+
+    fake = FakeStages()
+    fake.recognition_input = {**fake.recognition_input, "route_model": ROUTE_MODEL}
+    client = fake.client(tmp_path)
+    res = await staged.resolve(client, "default", "application/pdf", None, for_enhancement=True)
+    assert res.route_model == ROUTE_MODEL
+    got = await client.recognize(
+        ORIGINAL, "application/pdf", "default",
+        recognition_input_sha256=res.recognition_input_sha256, route_model=res.route_model,
+    )
+    assert got.answer.route_model == ROUTE_MODEL
+    sent = [r["manifest"] for r in fake.requests if r["route"] == "recognize"]
+    assert sent[-1]["recognition_input_sha256"] == res.recognition_input_sha256
+    # the route's model changed after the resolve: the converter refuses before any page, and it is a retry
+    renamed = {**ROUTE_MODEL, "approved": {**ROUTE_MODEL["approved"], "name": "model-b"}}
+    fake.recognition_input = {**fake.recognition_input, "route_model": renamed}
+    with pytest.raises(StageUnavailable) as exc:
+        await client.recognize(
+            ORIGINAL, "application/pdf", "default",
+            recognition_input_sha256=res.recognition_input_sha256, route_model=res.route_model,
+        )
+    assert exc.value.code == "configuration_changed"
+    again = await staged.resolve(client, "default", "application/pdf", None, for_enhancement=True)
+    assert again.recognition_fingerprint != res.recognition_fingerprint
+
+
+async def test_an_answer_that_names_another_route_model_is_refused(tmp_path: Path) -> None:
+    fake = FakeStages()
+    fake.answered_route_model = {**ROUTE_MODEL, "selected": "configured"}
+    client = fake.client(tmp_path)
+    with pytest.raises(StageRejected) as exc:
+        await client.recognize(ORIGINAL, "application/pdf", "default", route_model=ROUTE_MODEL)
+    assert exc.value.code == "configuration_changed"
+    with pytest.raises(StageRejected):
+        await client.recognize(ORIGINAL, "application/pdf", "default")  # none was expected, one came
+

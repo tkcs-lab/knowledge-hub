@@ -350,6 +350,11 @@ class EnhancementConfig(BaseModel):
     enabled: bool = False
     endpoint: str | None = Field(None, min_length=1)
     model: str | None = Field(None, min_length=1)
+    # what the operator declares about the model behind ``model`` (IR05): the revision of its weights and the
+    # release of the runtime that serves it; both go into the recognition fingerprint of enhanced results, so
+    # a changed declaration marks earlier results outdated. Declarations, not observations or attestations
+    model_revision: str | None = Field(None, min_length=1, max_length=200, pattern=r"^[\x21-\x7e]+$")
+    model_runtime: str | None = Field(None, min_length=1, max_length=300, pattern=r"^[\x20-\x7e]+$")
     router: Literal["none", "bifrost"] = "none"
     router_provider: str | None = Field(None, min_length=1)
     router_local_only: bool = False
@@ -370,7 +375,10 @@ class EnhancementConfig(BaseModel):
             # a switched-off block carries no setting that could be mistaken for a working route
             used = [
                 k
-                for k in ("endpoint", "model", "router_provider", "upstream", "ca_file")
+                for k in (
+                    "endpoint", "model", "model_revision", "model_runtime", "router_provider", "upstream",
+                    "ca_file",
+                )
                 if getattr(self, k) is not None
             ]
             used += [k for k in ("confidential", "same_host", "router_local_only") if getattr(self, k)]

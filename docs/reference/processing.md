@@ -19,7 +19,7 @@ Secrets are files: the enhancement key is `secrets/kh_docvlm_api_key` (never a v
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KHC_SECURITY_FILE` | none | The administrator's security policy as JSON, read-only: `vlm_available`, `gate_route`, `gate_model`, `model_paths`, `extra_manifest_sha256`, `ceilings`. Unset: the built-in default, which offers no `vlm` pipeline and no route. `khctl` renders `vlm_available`, `gate_route` and `gate_model` with `converter.enhancement`. |
+| `KHC_SECURITY_FILE` | none | The administrator's security policy as JSON, read-only: `vlm_available`, `gate_route`, `gate_model`, `gate_model_revision`, `gate_model_runtime` (the last two only with `gate_model`), `model_paths`, `extra_manifest_sha256`, `ceilings`. Unset: the built-in default, which offers no `vlm` pipeline and no route. `khctl` renders `vlm_available`, `gate_route` and `gate_model` with `converter.enhancement`, and the two declared values when `model_revision` or `model_runtime` is set. The approved identity (name, revision, runtime) is in the recognition fingerprint of a profile that sends pages; the route's address is not. |
 | `KHC_GATE_TOKEN_FILE` | none | The gate's token (at least 32 bytes); required when the policy has a `gate_route`. |
 | `KHC_TESSERACT_CMD` | `tesseract` | The OCR command of the evidence stage: a command name or a path. |
 | `KHC_OCR_LANG` | `eng+hun` | Languages of that OCR, `^[a-z]{3}(\+[a-z]{3})*$`. |

@@ -235,9 +235,16 @@ class StageClient:
         *,
         job_id: str | None = None,
         profiles: dict[str, Any] | None = None,
+        recognition_input_sha256: str | None = None,
+        route_model: dict[str, Any] | None = None,
     ) -> Recognized:
         """``profiles`` is the administrator's profile map of ``kh.yaml``; it is sent only for a profile that
-        is defined there, so the converter can resolve it (a built-in preset needs no map)."""
+        is defined there, so the converter can resolve it (a built-in preset needs no map).
+
+        ``recognition_input_sha256`` is the hash of the recognition input this hub resolved: the converter
+        refuses with ``configuration_changed`` (a retry) before anything is built when its own differs.
+        ``route_model`` is the identity of the route's model in that input; an answer that names another one
+        is refused with ``configuration_changed``."""
         job_id = _job(job_id)
         lim = self._limits
         if len(original) > lim.original_bytes:
@@ -245,6 +252,8 @@ class StageClient:
         manifest: dict[str, Any] = {"job_id": job_id, "profile": profile, "content_type": content_type}
         if profiles:
             manifest["profiles"] = profiles
+        if recognition_input_sha256 is not None:
+            manifest["recognition_input_sha256"] = recognition_input_sha256
         body = self._frame(manifest, [Part("original", original)])
         cap = lim.manifest_bytes + lim.native_gz_bytes + 64
         reply = await self._call("POST", "/v2/recognize", content=body, job_id=job_id, cap=cap)
@@ -253,6 +262,9 @@ class StageClient:
         answer = _model(RecognitionV2, manifest_out)
         if (answer.state == "failed") != ("native" not in parts):
             raise StageRejected("bad_answer")
+        if answer.route_model is not None and answer.route_model != route_model:
+            # the pages went to a model other than the one the fingerprint names: never a result of it
+            raise StageRejected("configuration_changed")
         if answer.state == "failed":
             return Recognized(job_id, answer, None, None)
         raw = self._gunzip(parts["native"], lim.native_bytes)

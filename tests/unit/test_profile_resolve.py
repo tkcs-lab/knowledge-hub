@@ -121,18 +121,70 @@ def test_granite_full_sends_pages_under_a_gated_policy() -> None:
     assert [m.repo_id for m in resolved.models if m.external] == ["ibm-granite/granite-docling-v2-2b"]
 
 
-def test_the_model_name_behind_the_enhancement_route_is_no_recognition_input() -> None:
-    """Spec processing-profiles, "Model behind the enhancement route changes": two routes that differ only in
-    the model name give one recognition input, so earlier enhanced results are not marked outdated."""
-    def route(model: str) -> SecurityPolicy:
-        return SecurityPolicy(vlm_available=True, gate_route="docvlm", gate_model=model)
+def _route_policy(model: str | None = "model-a", **kw: Any) -> SecurityPolicy:
+    route = kw.pop("gate_route", "docvlm")
+    return SecurityPolicy(vlm_available=True, gate_route=route, gate_model=model, **kw)
 
-    first = resolve("granite-full", PDF, policy=route("model-a"), inventory=INVENTORY)
-    second = resolve("granite-full", PDF, policy=route("model-b"), inventory=INVENTORY)
-    assert first.recognition_input == second.recognition_input
-    assert same_recognition(first, second)
-    assert first.derived_input == second.derived_input
-    assert "model-a" not in json.dumps(first.recognition_input) + json.dumps(first.effective)
+
+def test_the_approved_model_of_the_enhancement_route_is_a_recognition_input() -> None:
+    """Spec processing-profiles, "Model behind the enhancement route changes" (IR05): the name, the declared
+    revision and the declared runtime of the approved route's model are in the recognition input, so a result
+    made under another identity is not reused."""
+    first = resolve("granite-full", PDF, policy=_route_policy("model-a"), inventory=INVENTORY)
+    for other in (
+        _route_policy("model-b"),
+        _route_policy("model-a", gate_model_revision="1188de9c73d1944d15bbd03ea8691fffe9d1ac09"),
+        _route_policy("model-a", gate_model_runtime="MLX-VLM 0.8.6"),
+    ):
+        second = resolve("granite-full", PDF, policy=other, inventory=INVENTORY)
+        assert not same_recognition(first, second)
+        assert first.derived_input == second.derived_input
+    shown = first.recognition_input["route_model"]
+    assert shown["approved"] == {"name": "model-a", "revision": None, "runtime": None}
+    assert shown["selected"] == "approved" and shown["attestation"] == "none"
+    assert first.effective["route_model"] == shown
+
+
+def test_configured_and_approved_identities_stay_distinct() -> None:
+    """The preset's model (configured) and the policy's (approved) are two entries; without an approved name
+    the requests name the preset's, and the input says so."""
+    declared = _route_policy(
+        "ibm-granite/granite-docling-v2-2b",
+        gate_model_revision="1188de9c73d1944d15bbd03ea8691fffe9d1ac09",
+        gate_model_runtime="Python 3.15.3 arm64; MLX 0.33.0; MLX-VLM 0.8.6; Transformers 5.27.1",
+    )
+    got = resolve("granite-full", PDF, policy=declared, inventory=INVENTORY).recognition_input["route_model"]
+    assert got["approved"] == {
+        "name": "ibm-granite/granite-docling-v2-2b",
+        "revision": "1188de9c73d1944d15bbd03ea8691fffe9d1ac09",
+        "runtime": "Python 3.15.3 arm64; MLX 0.33.0; MLX-VLM 0.8.6; Transformers 5.27.1",
+    }
+    assert set(got["configured"]) == {"repo_id", "revision"} and got["configured"]["repo_id"]
+    unnamed = resolve("granite-full", PDF, policy=_route_policy(None), inventory=INVENTORY)
+    assert unnamed.recognition_input["route_model"]["approved"] is None
+    assert unnamed.recognition_input["route_model"]["selected"] == "configured"
+    assert not same_recognition(unnamed, resolve("granite-full", PDF, policy=declared, inventory=INVENTORY))
+
+
+def test_an_operational_change_of_the_route_changes_no_fingerprint() -> None:
+    """The address of the route is operational (and the token is never in the policy): a new address or a
+    rotated key with the same approved model keeps the recognition input, and native profiles have no
+    route model at all."""
+    first = resolve("granite-full", PDF, policy=_route_policy("model-a"), inventory=INVENTORY)
+    elsewhere = _route_policy("model-a", gate_route="https://other.test/v1")
+    moved = resolve("granite-full", PDF, policy=elsewhere, inventory=INVENTORY)
+    assert first.recognition_input == moved.recognition_input
+    assert "docvlm" not in json.dumps(first.recognition_input) + json.dumps(first.effective)
+    native = resolve("native-quality", PDF, policy=_route_policy("model-a"), inventory=INVENTORY)
+    assert "route_model" not in native.recognition_input and "route_model" not in native.effective
+    assert native.recognition_input == resolve("native-quality", PDF, inventory=INVENTORY).recognition_input
+
+
+def test_a_declared_revision_or_runtime_needs_a_model_name() -> None:
+    with pytest.raises(ValueError, match="need gate_model"):
+        SecurityPolicy(vlm_available=True, gate_route="docvlm", gate_model_revision="abc")
+    with pytest.raises(ValueError):
+        SecurityPolicy(gate_model="m", gate_model_revision="has space")
 
 
 # ---------------------------------------------------------------------------------------------

@@ -19,8 +19,6 @@ the installed engine.
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 from collections.abc import Mapping
 from typing import Any
 
@@ -29,29 +27,12 @@ from kh_convert.frames import Part
 from kh_convert.profiles import catalog as profile_catalog
 from kh_convert.profiles import resolve as profile_resolve
 from kh_convert.profiles.model import Problem, ProfileError
-from kh_convert.recognize import EXTENSIONS, _inventory, _policy
+from kh_convert.recognize import EXTENSIONS, _inventory, _policy, ocr_version
 from kh_convert.stages import StageSettings
 
 CONTRACT = 2
 MAX_PROBLEMS = 200  # the hub's bound on the errors of one answer
 MAX_TEXT = 300
-OCR_VERSION_SECONDS = 10
-
-
-def ocr_version(settings: StageSettings) -> str | None:
-    """The version of the OCR engine as the converter reads it (an input of the recognition fingerprint)."""
-    command = settings.tesseract_cmd or "tesseract"
-    if shutil.which(command) is None:
-        return None
-    try:
-        done = subprocess.run(  # noqa: S603 - the command is the administrator's setting
-            [command, "--version"], capture_output=True, text=True, timeout=OCR_VERSION_SECONDS, check=False
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    lines = (done.stdout or done.stderr).splitlines()  # older releases print --version to stderr
-    words = lines[0].split() if lines else []
-    return words[1] if len(words) >= 2 else None
 
 
 def _problem(problem: Problem) -> dict[str, str]:

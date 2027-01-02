@@ -172,7 +172,7 @@ class _GuardedStages:
         self._client = lane.context.client
 
     async def recognize(self, original: bytes, content_type: str, profile: str, *, job_id: str | None = None,
-                        profiles: dict[str, Any] | None = None) -> Any:
+                        profiles: dict[str, Any] | None = None, **identity: Any) -> Any:
         run = self._run
         await self._lane.check(run)
         if not await self._lane.mark_upstream(run):
@@ -180,7 +180,10 @@ class _GuardedStages:
         if job_id is not None:
             run.attempts.add(str(uuid.UUID(job_id)))
         run.job_id = job_id
-        got = await self._client.recognize(original, content_type, profile, job_id=job_id, profiles=profiles)
+        # identity: the hash of the resolved recognition input and the route's model in it (IR05)
+        got = await self._client.recognize(
+            original, content_type, profile, job_id=job_id, profiles=profiles, **identity
+        )
         run.job_id = None  # the converter answered: no job of it is left to cancel
         answer = got.answer
         run.requests += answer.model_requests_sent

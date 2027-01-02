@@ -103,6 +103,10 @@ class Resolution:
     profiles: dict[str, Any] | None = None
     # the resolver says the profile would send pages to a model (3.6): only an enhancement may use it
     sends_pages: bool = False
+    # SHA-256 of the canonical recognition input: recognize runs under exactly this input or refuses (IR05)
+    recognition_input_sha256: str | None = None
+    # the identity of the route's model in that input (configured, approved, selected), null without one
+    route_model: dict[str, Any] | None = None
 
 
 @dataclass
@@ -217,6 +221,8 @@ async def resolve(
         effective=answer.effective,
         profiles=dict(profiles.profiles) if profiles is not None and profile in profiles.profiles else None,
         sends_pages=answer.sends_pages,
+        recognition_input_sha256=fingerprints.sha256_hex(fingerprints.canonical(answer.recognition_input)),
+        route_model=answer.recognition_input.get("route_model"),
     )
 
 
@@ -444,7 +450,13 @@ async def ensure_recognition(deps: StageDeps, ctx: StageCtx) -> Recognition | No
     original = await read_verified(deps.blobs, ctx.blob_key, ctx.sha256)
     try:
         got = await deps.stages.recognize(
-            original, ctx.content_type, res.profile, job_id=uuid.UUID(attempt_id).hex, profiles=res.profiles
+            original,
+            ctx.content_type,
+            res.profile,
+            job_id=uuid.UUID(attempt_id).hex,
+            profiles=res.profiles,
+            recognition_input_sha256=res.recognition_input_sha256,
+            route_model=res.route_model,
         )
     except StageRejected as exc:
         code = exc.code
@@ -496,6 +508,9 @@ async def ensure_recognition(deps: StageDeps, ctx: StageCtx) -> Recognition | No
     }
     if failure:
         diagnostics["failure_code"] = failure
+    if answer.route_model is not None:
+        # provenance: the configured, approved and selected identity of the model the pages went to
+        diagnostics["route_model"] = answer.route_model
     versions = dict(answer.versions)
     done = await _finish_recognition(
         pool, ctx, attempt_id, state=answer.state, pages=_page_rows(answer.pages), diagnostics=diagnostics,

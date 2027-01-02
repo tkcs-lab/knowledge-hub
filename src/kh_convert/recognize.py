@@ -24,6 +24,9 @@ import gzip
 import hashlib
 import io
 import json
+import re
+import shutil
+import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +36,7 @@ from kh_convert import __version__, child
 from kh_convert.frames import Part
 from kh_convert.profiles.inventory import Inventory, load_manifest
 from kh_convert.profiles.model import ProfileError, Resolved
-from kh_convert.profiles.resolve import resolve
+from kh_convert.profiles.resolve import TESSERACT_KINDS, resolve
 from kh_convert.profiles.security import SecurityPolicy, load_policy
 from kh_convert.stages import StageSettings
 
@@ -52,11 +55,16 @@ EXTENSIONS: Mapping[str, str] = {
 }
 IMAGES = frozenset({"image/png", "image/jpeg", "image/tiff"})
 
-TESSERACT_KINDS = frozenset({"tesseract", "tesserocr"})
 REQUEST_TIMEOUT_KEY = "vlm_options.model_spec.api_overrides.api.timeout"
 REQUEST_CONCURRENCY_KEY = "vlm_options.model_spec.api_overrides.api.concurrency"
 DEFAULT_REQUEST_TIMEOUT = 180.0  # the preset's value when neither the profile nor deployment.yaml set one
 DEFAULT_CONCURRENCY = 1
+
+OCR_VERSION_SECONDS = 10
+# the fixed code of a recognition whose configuration is not the one the hub resolved (the hub retries,
+# and its retry resolves again): a changed route model, OCR engine, model inventory or policy meanwhile
+CONFIGURATION_CHANGED = "configuration_changed"
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 # the codes of one page (the closed set of the hub's PageOutcome and the converter's fixed codes)
 PAGE_INFERENCE = "page_inference_error"
@@ -106,6 +114,7 @@ def run(
 
     policy = _policy(settings)
     resolved = _resolve(name, content_type, manifest.get("profiles"), policy, settings)
+    _same_configuration(resolved, manifest.get("recognition_input_sha256"))
     route = _route(resolved, policy, settings)  # a refused route stops here, before anything is built
 
     result = _convert(original, resolved, policy, settings, route)
@@ -118,6 +127,47 @@ def _verify_original(original: bytes, expected: Any) -> None:
         return
     if not isinstance(expected, str) or hashlib.sha256(original).hexdigest() != expected:
         raise child.StageFailure("document_invalid")
+
+
+def recognition_input_sha256(recognition_input: Mapping[str, Any]) -> str:
+    """SHA-256 of the canonical JSON of a recognition input: sorted keys, no spaces, UTF-8 (the hub's
+    ``fingerprints.canonical`` of the ``recognition_input`` that ``/v2/resolve`` answered with)."""
+    text = json.dumps(
+        recognition_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _same_configuration(resolved: Resolved, expected: Any) -> None:
+    """A hub that names the hash of the recognition input it resolved gets a recognition of exactly that
+    input or none: the route's model, the OCR version or the policy may have changed since its resolve, and
+    a page must not go to another model than the one its fingerprint names. Checked before anything is
+    built."""
+    if expected is None:
+        return
+    if not isinstance(expected, str) or not _HEX64.match(expected):
+        raise child.StageFailure("recognition_failed")
+    if recognition_input_sha256(resolved.recognition_input) != expected:
+        raise child.StageFailure(CONFIGURATION_CHANGED)
+
+
+def ocr_version(settings: StageSettings) -> str | None:
+    """The version of the OCR engine as the converter reads it (an input of the recognition fingerprint).
+
+    ``/v2/resolve`` and ``recognize`` both read it here, so the input that the hub hashes and the one a
+    recognition runs under are the same."""
+    command = settings.tesseract_cmd or "tesseract"
+    if shutil.which(command) is None:
+        return None
+    try:
+        done = subprocess.run(  # noqa: S603 - the command is the administrator's setting
+            [command, "--version"], capture_output=True, text=True, timeout=OCR_VERSION_SECONDS, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = (done.stdout or done.stderr).splitlines()  # older releases print --version to stderr
+    words = lines[0].split() if lines else []
+    return words[1] if len(words) >= 2 else None
 
 
 def _policy(settings: StageSettings) -> SecurityPolicy:
@@ -144,9 +194,17 @@ def _resolve(
 ) -> Resolved:
     book = profiles if isinstance(profiles, dict) else None
     try:
-        return resolve(name, content_type, book, policy=policy, inventory=_inventory(settings))
+        return resolve(
+            name,
+            content_type,
+            book,
+            policy=policy,
+            inventory=_inventory(settings),
+            ocr_version=ocr_version(settings),
+        )
     except ProfileError:
-        raise child.StageFailure("recognition_failed") from None
+        # the profile's own code, as /v2/resolve answers it; recognition_failed is for the conversion
+        raise child.StageFailure("profile_invalid") from None
 
 
 @dataclass(frozen=True)
@@ -493,4 +551,7 @@ def _answer(result: Any, resolved: Resolved, policy: SecurityPolicy) -> tuple[di
         "recoveries": _recoveries(result),
         "effective": resolved.effective,
     }
+    if "route_model" in resolved.recognition_input:
+        # the identity the requests of this run named, from the same policy the route was built from
+        out["route_model"] = resolved.recognition_input["route_model"]
     return out, [Part("native", gzip.compress(data, compresslevel=6, mtime=0))]
