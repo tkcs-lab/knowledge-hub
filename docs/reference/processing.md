@@ -43,7 +43,8 @@ Secrets are files: the enhancement key is `secrets/kh_docvlm_api_key` (never a v
 | `KHC_GATE_TOKEN_FILE` | none | The gate's token (at least 32 bytes); required when the policy has a `gate_route`. |
 | `KHC_TESSERACT_CMD` | `tesseract` | The OCR command of the evidence stage: a command name or a path. |
 | `KHC_OCR_LANG` | `eng+hun` | Languages of that OCR, `^[a-z]{3}(\+[a-z]{3})*$`. |
-| `KHC_TESSDATA_PATH` | `/opt/kh/tessdata-best` | The folder of the Tesseract language data that the model inventory verifies. |
+| `KHC_TESSDATA_PATH` | `/opt/kh/tessdata-best` | The folder of the Tesseract best data that the model inventory verifies; the OCR of the evidence checks reads it. |
+| `KHC_OCR_DATA_PATH` | `/usr/share/tesseract-ocr/5/tessdata` | The folder of the Tesseract data that recognition of the native presets reads (`ocr_options.path`): the Debian `tesseract-ocr-eng` and `tesseract-ocr-hun` 1:4.1.0-2 data of the image. The recognition fingerprint names these files by SHA-256 (`kh_convert/profiles/ocr_data.py`), and a different file stops the start with `model_unavailable`. |
 
 The ceilings of a profile (default, all admit both reference profiles): `document_timeout` 7200, `threads` 16, `parser_threads` 16, `images_scale` 4.0, OCR `scale` 4.0, `batch_size` 64, `queue_size` 1000, `concurrency` 8, `max_image_pixels` 178956970, `max_new_tokens` 16384, `pages` 5000, `archive_bytes` 1 GiB, `archive_members` 100000.
 

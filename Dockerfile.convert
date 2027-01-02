@@ -5,11 +5,14 @@
 #   docker run --rm --network none --entrypoint python kh-convert:test -m kh_convert.selftest --stages
 # (it also builds the Word, PowerPoint, Excel, HTML and picture fixtures in the image, with the libraries above)
 # Nothing is downloaded at run time. The token is a file named by KHC_TOKEN_FILE; none is baked in.
+# Recognition OCR reads the Debian language data installed below (pinned versions; their hashes are pinned in
+# kh_convert/profiles/ocr_data.py and checked at start); the OCR of the evidence checks reads the best data.
 # base image pinned by digest (plan 118)
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-hun \
+    && apt-get install -y --no-install-recommends tesseract-ocr \
+        tesseract-ocr-eng=1:4.1.0-2 tesseract-ocr-hun=1:4.1.0-2 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin khc
@@ -30,7 +33,8 @@ RUN PIP_CONFIG_FILE=/dev/null python -m pip install --isolated --no-cache-dir --
 # lists them (repository, commit, file, size, SHA-256); any difference or extra file fails the build.
 # /opt/kh-convert/models: Docling's folders (<owner>--<name>), which is also where docling-core looks for the
 # tokenizer (get_tokenizer_folder) and where kh_convert.chunks loads it from; /opt/kh/tessdata-best: eng and hun
-# best data and the TSV configuration (the Debian data above stays for legacy-v1).
+# best data and the TSV configuration, read by the OCR of the evidence checks (recognition reads the Debian
+# data above).
 # The manifest itself stays at /opt/kh-convert/models/models.json: the converter reads its model list there
 # (kh_convert.recognize._inventory, GET /v2/info, /v2/catalog and /v2/resolve) and verifies every file against it
 # at start (kh_convert.server.verify_models); inventory.json, written by the fetch, records its hash.

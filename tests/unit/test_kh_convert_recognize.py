@@ -184,14 +184,18 @@ def test_native_reference_builds_the_upstream_classes(
 
 
 @pytest.mark.parametrize("profile", ["native-standard", "native-quality", "reference-kh16-native"])
-def test_ocr_of_a_native_profile_reads_the_best_data_folder_of_the_settings(
+def test_ocr_of_a_native_profile_reads_the_recognition_data_folder_of_the_settings(
     tmp_path: Path, artifacts: Path, fake_converter: type[FakeConverter], profile: str
 ) -> None:
-    """The recognition fingerprint names the tessdata_best hashes, so Docling's OCR call gets that folder
-    (``ocr_options.path`` becomes ``--tessdata-dir``) and not Tesseract's own default data."""
-    folder = tmp_path / "tessdata-best"
+    """Fix-5: the recognition fingerprint names the pinned system data (``profiles.ocr_data``), so Docling's
+    OCR call gets that folder (``ocr_options.path`` becomes ``--tessdata-dir``), not Tesseract's own default
+    data and not the tessdata_best folder, which only the evidence OCR reads."""
+    folder = tmp_path / "system-tessdata"
     settings = StageSettings(
-        artifacts_path=str(artifacts), security_file=write_policy(tmp_path), tessdata_path=str(folder)
+        artifacts_path=str(artifacts),
+        security_file=write_policy(tmp_path),
+        tessdata_path=str(tmp_path / "tessdata-best"),
+        ocr_data_path=str(folder),
     )
     fake_converter.result = conversion(native_docs.right(4))
     recognize.run(manifest(profile), {"original": ORIGINAL}, settings)
@@ -201,7 +205,7 @@ def test_ocr_of_a_native_profile_reads_the_best_data_folder_of_the_settings(
     assert ocr.lang == ["hun", "eng"]
 
 
-def test_without_a_best_data_folder_the_ocr_keeps_the_default_data(
+def test_without_a_recognition_data_folder_the_ocr_keeps_the_default_data(
     native_settings: StageSettings, fake_converter: type[FakeConverter]
 ) -> None:
     fake_converter.result = conversion(native_docs.right(4))

@@ -34,7 +34,7 @@ A profile holds `extends`, `recognition` (per content type: `pipeline`, `options
 |---|---|
 | `legacy-v1` | today's converter path with its table and repair code; the default; accepts no options; the only profile that supports [picture descriptions](picture-descriptions.md) |
 | `native-standard` | upstream only: default layout model, TableFormer, Tesseract (`hun`, `eng`), form extraction, Markdown tables |
-| `native-quality` | layout Egret large, TableFormer V2, Tesseract best data at OCR scale 3.0, `images_scale` 2.0, geometric form keying, heading hierarchy, `enforce_same_font` |
+| `native-quality` | layout Egret large, TableFormer V2, Tesseract at OCR scale 3.0, `images_scale` 2.0, geometric form keying, heading hierarchy, `enforce_same_font` |
 | `granite-full` | the vlm pipeline with Granite Docling V2 2B through the gate; it sends pages, so it can only be an `enhancement.profile` |
 | `reference-kh16-native`, `reference-kh16-granite` | the two experiments below; "reference, not a recommendation", no default anywhere |
 
@@ -123,7 +123,7 @@ Options are open per field, by type: numbers at once (those that cost memory or 
 
 ## Add a provisioned model
 
-The image pins its models in `convert/models.json`: repository, 40-character commit and the SHA-256 and size of each file. Nothing is downloaded at run time; a preset whose model is missing is listed `available: false` and fails with `model_unavailable`. The converter can read more models from a **read-only directory** that holds a `models.json` of the same format; the security policy names the directory (`model_paths`) and the SHA-256 of that manifest (`extra_manifest_sha256`), and the service checks every file at start. It accepts safetensors, ONNX, JSON, tokenizer files, the form classifier's `.npz` (no pickle) and Tesseract language data; a `.py`, `.bin`, `.pt`, a link, an extra file or a changed hash stops the start, and a model cannot replace a pinned one. The product does not render these two policy keys: `khctl` writes only `vlm_available`, `gate_route` and `gate_model`. Adding a model therefore means a converter image or security file of your own; it is a change of the image, and a model used by a profile is part of the recognition fingerprint.
+The image pins its models in `convert/models.json`: repository, 40-character commit and the SHA-256 and size of each file. Nothing is downloaded at run time; a preset whose model is missing is listed `available: false` and fails with `model_unavailable`. The converter can read more models from a **read-only directory** that holds a `models.json` of the same format; the security policy names the directory (`model_paths`) and the SHA-256 of that manifest (`extra_manifest_sha256`), and the service checks every file at start. It accepts safetensors, ONNX, JSON, tokenizer files, the form classifier's `.npz` (no pickle) and Tesseract language data (the pinned tessdata_best is read by the OCR of the evidence checks; recognition reads the image's Debian language data, whose hashes `kh_convert/profiles/ocr_data.py` pins and the recognition fingerprint names); a `.py`, `.bin`, `.pt`, a link, an extra file or a changed hash stops the start, and a model cannot replace a pinned one. The product does not render these two policy keys: `khctl` writes only `vlm_available`, `gate_route` and `gate_model`. Adding a model therefore means a converter image or security file of your own; it is a change of the image, and a model used by a profile is part of the recognition fingerprint.
 
 ## A new Docling version
 

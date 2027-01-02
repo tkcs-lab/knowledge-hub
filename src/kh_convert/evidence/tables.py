@@ -12,6 +12,11 @@ The words that remain, and that lie in the table's rows, are the ink that no cel
 does hold a different text is a disagreement of the text layer and the reading, which ``text_agreement`` owns,
 and is not reported here.
 
+A table cell that holds a control that the page shows and whose state ``control_state`` doubts (its
+findings in ``controls.DOUBTED_CONTROL``) is ``control_doubted_in_cell`` of ``table_text_coverage``: the
+cell's text does not carry what the page shows there. The item only adds doubt to a cell that
+``control_state`` already doubts.
+
 The checks are heuristics: they find doubt, they do not prove an error. A page without a text layer is not
 guessed: with no page of the tables readable the check answers ``not_run`` with ``no_text_layer``.
 """
@@ -21,6 +26,7 @@ from __future__ import annotations
 import re
 import statistics
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -401,7 +407,10 @@ def _free_words(analysis: Analysis, view: View) -> list[int]:
 
 def _locate(view: View, word: Word) -> tuple[int | None, int | None]:
     """The row and the column of the recognized grid at which ``word`` stands."""
-    cx, cy = word.centre
+    return _locate_point(view, *word.centre)
+
+
+def _locate_point(view: View, cx: float, cy: float) -> tuple[int | None, int | None]:
     row = None
     if view.row_y:
         r, y = min(view.row_y.items(), key=lambda kv: abs(kv[1] - cy))
@@ -416,7 +425,7 @@ def _locate(view: View, word: Word) -> tuple[int | None, int | None]:
     return row, col if best <= 4 * TOLERANCE else None
 
 
-def _coverage(analysis: Analysis, view: View) -> list[Item]:
+def _coverage(analysis: Analysis, view: View, doubted: Sequence[Box] = ()) -> list[Item]:
     items: list[Item] = []
     for i in _free_words(analysis, view):
         word = view.source.words[i]
@@ -428,7 +437,31 @@ def _coverage(analysis: Analysis, view: View) -> list[Item]:
             # a cell with another text: a difference of the text layer, for text_agreement
         elif row is None:
             items.append(Item("word_in_no_cell", view.page, word.box, (view.index,)))
+    marked: set[tuple[int, int]] = set()
+    for box in doubted:
+        cell = _cell_at(view, box)
+        if cell is not None and (cell.row, cell.col) not in marked:
+            marked.add((cell.row, cell.col))
+            where = cell.doc_box or cell.box or box
+            items.append(Item("control_doubted_in_cell", view.page, where, (view.index, cell.row, cell.col)))
     return items
+
+
+def _cell_at(view: View, box: Box) -> Cell | None:
+    """The cell of ``view`` that holds the centre of ``box``: by the recognized cell boxes, the smallest that
+    holds it, else by the rows and columns that the words located; None outside the table."""
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    holding = [
+        c
+        for c in view.cells.values()
+        if c.doc_box is not None and c.doc_box[0] <= cx <= c.doc_box[2] and c.doc_box[1] <= cy <= c.doc_box[3]
+    ]
+    if holding:
+        return min(holding, key=lambda c: (c.doc_box[2] - c.doc_box[0]) * (c.doc_box[3] - c.doc_box[1]))
+    if view.region is None or not (view.region[1] - 1 <= cy <= view.region[3] + 1):
+        return None
+    row, col = _locate_point(view, cx, cy)
+    return view.cells.get((row, col)) if row is not None and col is not None else None
 
 
 def _numeric(text: str) -> bool:
@@ -705,8 +738,25 @@ def _alignment(analysis: Analysis, view: View) -> list[Item]:
 
 
 def table_text_coverage(source: Source, document: Any) -> Measurement:
-    """Words of the page inside a table that are in no cell; ink in a cell recorded as empty (D1, D4)."""
-    return _run(source, document, "table_text_coverage", _coverage)
+    """Words of the page inside a table that are in no cell; ink in a cell recorded as empty (D1, D4); a cell
+    that holds a control whose state ``control_state`` doubts: its text does not carry what the page shows."""
+    doubted = _doubted_controls(source, document)
+    return _run(
+        source, document, "table_text_coverage", lambda a, v: _coverage(a, v, doubted.get(v.page, ()))
+    )
+
+
+def _doubted_controls(source: Source, document: Any) -> dict[int, list[Box]]:
+    from kh_convert.evidence import controls
+
+    if not source.pages:
+        return {}
+    try:
+        return controls.doubted_controls(source, document)
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - control_state reports its own failure; no cell is marked for it
+        return {}
 
 
 def table_header(source: Source, document: Any) -> Measurement:

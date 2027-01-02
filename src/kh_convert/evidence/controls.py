@@ -41,6 +41,18 @@ SIGNS = {"☐": "unselected", "☑": "selected", "☒": "selected", "✓": "sele
 NUMERIC = re.compile(r"^[-+(]?\d[\d\s.,]*\)?\s*%?$")
 UNRESOLVED = frozenset({"unresolved", "unknown", ""})
 HIDDEN_FLAGS = 2 | 32  # hidden, no view
+# The findings of ``control_state`` whose box is a control that the page itself shows and whose state the
+# reading does not give: ``table_text_coverage`` marks the table cell that holds such a control (fix-5)
+DOUBTED_CONTROL = frozenset(
+    {
+        "control_without_result",
+        "control_state_differs",
+        "control_evidence_inconsistent",
+        "control_conflict_not_in_evidence",
+        "control_not_recognized",
+        "mark_unreadable",
+    }
+)
 MIN_HIDDEN_VALUE = 3
 
 
@@ -475,6 +487,25 @@ def _raster_control_state(source: Any, document: Any) -> Measurement:
 
 
 def control_state(source: Source, document: Any) -> Measurement:
+    """The check, kept on the source: ``table_text_coverage`` reads its findings (``doubted_controls``)."""
+    cached = source.cache.get("control_state")
+    if cached is not None and cached[0] is document:
+        return cached[1]
+    result = _measure_control_state(source, document)
+    source.cache["control_state"] = (document, result)
+    return result
+
+
+def doubted_controls(source: Source, document: Any) -> dict[int, list[Box]]:
+    """Per page, the boxes of the controls that the page shows and whose state ``control_state`` doubts."""
+    found: dict[int, list[Box]] = {}
+    for item in control_state(source, document).items:
+        if item.reason in DOUBTED_CONTROL and item.page is not None and item.box is not None:
+            found.setdefault(item.page, []).append(item.box)
+    return found
+
+
+def _measure_control_state(source: Source, document: Any) -> Measurement:
     check = "control_state"
     if getattr(source, "kind", "pdf") == "raster":
         return _raster_control_state(source, document)
