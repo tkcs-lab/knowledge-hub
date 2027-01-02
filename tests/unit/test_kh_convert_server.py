@@ -621,7 +621,11 @@ def test_a_gate_route_needs_an_http_url_and_a_gate_token_file(tmp_path):
 
 
 def stage_settings_echo(manifest: dict, parts: dict, settings) -> tuple[dict, list]:
-    return {"security_file": settings.security_file, "artifacts_path": settings.artifacts_path}, []
+    return {
+        "security_file": settings.security_file,
+        "artifacts_path": settings.artifacts_path,
+        "tessdata_path": settings.tessdata_path,
+    }, []
 
 
 async def test_stage_children_get_the_policy_path_and_never_the_token(tmp_path):
@@ -636,4 +640,5 @@ async def test_stage_children_get_the_policy_path_and_never_the_token(tmp_path):
         r = await client.post("/v2/derive", content=body, headers={**AUTH, "X-KH-Job": "job-0001"})
     assert r.status_code == 200
     assert str(tmp_path / "security.json").encode() in r.content
+    assert cfg.tessdata_path.as_posix().encode() in r.content  # OCR reads the best data of the image
     assert TOKEN not in r.content

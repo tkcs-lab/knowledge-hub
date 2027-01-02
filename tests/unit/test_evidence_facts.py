@@ -542,6 +542,94 @@ def test_an_embedded_picture_may_show_a_form() -> None:
     assert form.numbers[3] == 1.0
 
 
+def _png() -> bytes:
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(out, format="PNG")
+    return out.getvalue()
+
+
+def _saved(document: Any) -> bytes:
+    out = io.BytesIO()
+    document.save(out)
+    return out.getvalue()
+
+
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _is_unknown_for_pictures(form: facts.Fact) -> None:
+    assert (form.state, form.reason) == ("unknown", "pictures_present")
+    assert form.numbers[3] >= 1.0
+
+
+def test_a_docx_whose_only_picture_is_in_a_header_is_not_confirmed() -> None:
+    """Finding 3: the pictures of the main part are counted by the reader; a header, footer or footnote is not."""
+    from docx import Document
+
+    document = Document()
+    document.add_paragraph("Plain body text.")
+    assert facts_of(_saved(document), DOCX_TYPE).state == "confirmed"  # the same file without the picture
+    document.sections[0].header.paragraphs[0].add_run().add_picture(io.BytesIO(_png()))
+    _is_unknown_for_pictures(facts_of(_saved(document), DOCX_TYPE))
+
+
+def test_a_pptx_whose_only_picture_is_on_the_master_is_not_confirmed() -> None:
+    from pptx import Presentation
+    from pptx.oxml.shapes.picture import CT_Picture
+
+    deck = Presentation()
+    deck.slides.add_slide(deck.slide_layouts[5]).shapes.title.text = "Plain title"
+    assert facts_of(_saved(deck), PPTX_TYPE).state == "confirmed"
+    master = deck.slide_master
+    _, rid = master.part.get_or_add_image_part(io.BytesIO(_png()))
+    master.shapes._spTree.append(CT_Picture.new_pic(99, "logo", "", rid, 0, 0, 100, 100))  # noqa: SLF001
+    _is_unknown_for_pictures(facts_of(_saved(deck), PPTX_TYPE))
+
+
+def test_an_image_fill_without_a_picture_shape_is_a_picture() -> None:
+    """A blip with no ``pic`` element and no media folder name: the element itself counts."""
+    def blip(old: bytes) -> bytes:
+        return old.replace(b"</w:body>", b'<w:p><a:blip xmlns:a="urn:x"/></w:p></w:body>')
+
+    form = facts_of(patched("docx_table", {"word/document.xml": blip}), DOCX_TYPE)
+    _is_unknown_for_pictures(form)
+
+
+def test_an_xlsx_picture_is_counted_from_its_media_part() -> None:
+    """Found for XLSX: the reader counts ``xl/media/`` of the whole zip, so no gap; this keeps it so."""
+    from openpyxl import Workbook
+    from openpyxl.drawing.image import Image as SheetImage
+
+    book = Workbook()
+    book.active["A1"] = "Plain"
+    assert facts_of(_saved(book), XLSX_TYPE).state == "confirmed"
+    book.active.add_image(SheetImage(io.BytesIO(_png())))
+    _is_unknown_for_pictures(facts_of(_saved(book), XLSX_TYPE))
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        b"<p hidden><img src='a.png'></p>",
+        b"<picture><source srcset='a.webp'></picture>",
+        b"<p style='background-image: url(a.png)'>text</p>",
+        b"<style>p { background: url(a.png) }</style><p>text</p>",
+        b"<input type='image' src='a.png'>",
+    ],
+)
+def test_an_html_picture_anywhere_is_a_picture(fragment: bytes) -> None:
+    """Found for HTML: the reader skips hidden and inert elements and styles, the scan of the raw file does not."""
+    original = b"<!DOCTYPE html><html><body>" + fragment + b"</body></html>"
+    form = facts_of(original, "text/html")
+    assert form.reason in {"pictures_present", "form_field"}, form
+    if form.reason == "pictures_present":
+        assert form.state == "unknown"
+
+
 def test_a_box_glyph_of_the_text_disproves_a_file_without_control_elements() -> None:
     source = markup.MarkupSource(docs.original("html_table"), docs.content_type("html_table"))
     try:

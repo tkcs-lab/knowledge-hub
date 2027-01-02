@@ -281,9 +281,17 @@ CONTROL_TAGS = frozenset({"checkBox", "checkbox", "ffData", "control", "ctrlProp
 SDT_CONTROLS = frozenset({"checkbox", "dropDownList", "comboBox", "text", "date"})
 FIELD_CODES = ("FORMCHECKBOX", "FORMTEXT", "FORMDROPDOWN")
 VML_SHAPES = frozenset({"rect", "roundrect", "oval", "shape", "line", "polyline", "curve", "group", "arc"})
+HTML_PICTURES = frozenset({"img", "picture", "image"})
 ROLES = frozenset({"checkbox", "radio", "textbox", "combobox", "switch", "searchbox", "listbox", "slider"})
 SKIPPED_PARTS = ("[content_types]", "/theme/", "styles", "numbering", "settings", "fonttable", "websettings")
 EMU_PER_POINT = 12700
+# a picture anywhere in a file may show a control the reading cannot prove absent: a media part, or an element
+# that refers to one (a blip of a drawing or fill, VML image data, a picture shape), in any part
+PICTURE_ELEMENTS = frozenset({"blip", "imagedata", "pic"})
+PICTURE_SUFFIXES = (
+    ".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".tif", ".tiff",
+    ".emf", ".wmf", ".svg", ".webp", ".wdp", ".jxr",
+)
 
 
 def _local(tag: Any) -> str:
@@ -328,6 +336,8 @@ def _xml_part(root: Any, found: dict[str, Any]) -> None:
     for el in root.iter():
         name = _local(el.tag)
         ns = el.tag.rsplit("}", 1)[0] if "}" in el.tag else ""
+        if name in PICTURE_ELEMENTS:
+            found["picture_" + name] += 1
         if name in CONTROL_TAGS and "smartTag" not in ns:
             found["controls"] += 1
         elif name == "sdt":
@@ -404,6 +414,10 @@ def _scan_zip(data: bytes, found: dict[str, Any]) -> None:
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         for info in zf.infolist():
             name = info.filename.lower()
+            shown = not name.startswith("docprops/")  # the package thumbnail is a preview, not shown
+            if shown and not info.is_dir() and ("/media/" in name or name.endswith(PICTURE_SUFFIXES)):
+                found["picture_media"] += 1  # before the skipped parts: "styles.png" is a picture
+                continue
             if info.is_dir() or name.endswith(".rels") or any(k in name for k in SKIPPED_PARTS):
                 continue
             if "/activex/" in name or "ctrlprops/" in name:
@@ -438,6 +452,13 @@ def _scan_html(data: bytes, found: dict[str, Any]) -> None:
             found["unsure"] = "unreadable_characters"
     for el in soup.find_all(True):
         name = str(el.name).lower()
+        if name in HTML_PICTURES or (name == "input" and str(el.get("type") or "").lower() == "image"):
+            found["pictures"] += 1  # a hidden, inert or nested picture too: this scan sees every element
+        elif name == "video" and el.has_attr("poster"):
+            found["pictures"] += 1
+        styled = str(el.get("style") or "") + (el.get_text() if name == "style" else "")
+        if re.search(r"url\(|image-set\(", styled, re.IGNORECASE):
+            found["pictures"] += 1  # a picture from a style
         if str(el.get("role") or "").lower() in ROLES or el.has_attr("contenteditable"):
             found["controls"] += str(el.get("contenteditable", "true")).lower() != "false"
         style = str(el.get("style") or "") + " " + str(el.get("face") or "")
@@ -461,12 +482,17 @@ def _scan_html(data: bytes, found: dict[str, Any]) -> None:
 def _scan(source: Any) -> dict[str, Any]:
     """What the original itself holds of controls, box glyphs and what the reader did not inspect: the raw
     parts of the file are read here, not only what ``MarkupSource`` keeps."""
-    found: dict[str, Any] = {"controls": 0, "boxes": 0, "unsure": None}
+    found: dict[str, Any] = {"controls": 0, "boxes": 0, "pictures": 0, "unsure": None}
+    for key in ("media", *PICTURE_ELEMENTS):
+        found["picture_" + key] = 0
     try:
         if source.format == "html":
             _scan_html(source.data, found)
         else:
             _scan_zip(source.data, found)
+            # one picture is a media part, a ``pic`` shape and a ``blip``: the largest count, not the sum
+            fills = found["picture_blip"] + found["picture_imagedata"]
+            found["pictures"] = max(found["picture_media"], found["picture_pic"], fills)
     except Exception:  # noqa: BLE001 - what cannot be read was not inspected
         found["unsure"] = found["unsure"] or "source_unreadable"
     return found
@@ -480,7 +506,7 @@ def _markup(source: Any, document: Any) -> list[Fact]:
     elements = max(len(source.controls), scanned["controls"])
     glyphs = sum(1 for unit in source.units for ch in unit.text if ch in SYMBOL_BOX_GLYPHS) + scanned["boxes"]
     recognized = len(markup_checks._read(document).boxes)  # noqa: SLF001 - the reading of the markup checks
-    pictures = int(source.pictures)
+    pictures = max(int(source.pictures), scanned["pictures"])  # the reading's count or what the raw parts
     counts = (elements, glyphs, recognized, pictures)
     if elements:
         state, reason = "disproven", "form_field"

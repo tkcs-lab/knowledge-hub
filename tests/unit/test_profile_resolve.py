@@ -121,6 +121,20 @@ def test_granite_full_sends_pages_under_a_gated_policy() -> None:
     assert [m.repo_id for m in resolved.models if m.external] == ["ibm-granite/granite-docling-v2-2b"]
 
 
+def test_the_model_name_behind_the_enhancement_route_is_no_recognition_input() -> None:
+    """Spec processing-profiles, "Model behind the enhancement route changes": two routes that differ only in
+    the model name give one recognition input, so earlier enhanced results are not marked outdated."""
+    def route(model: str) -> SecurityPolicy:
+        return SecurityPolicy(vlm_available=True, gate_route="docvlm", gate_model=model)
+
+    first = resolve("granite-full", PDF, policy=route("model-a"), inventory=INVENTORY)
+    second = resolve("granite-full", PDF, policy=route("model-b"), inventory=INVENTORY)
+    assert first.recognition_input == second.recognition_input
+    assert same_recognition(first, second)
+    assert first.derived_input == second.derived_input
+    assert "model-a" not in json.dumps(first.recognition_input) + json.dumps(first.effective)
+
+
 # ---------------------------------------------------------------------------------------------
 # engine and models change by configuration: one test per option family
 # ---------------------------------------------------------------------------------------------

@@ -52,6 +52,7 @@ EXTENSIONS: Mapping[str, str] = {
 }
 IMAGES = frozenset({"image/png", "image/jpeg", "image/tiff"})
 
+TESSERACT_KINDS = frozenset({"tesseract", "tesserocr"})
 REQUEST_TIMEOUT_KEY = "vlm_options.model_spec.api_overrides.api.timeout"
 REQUEST_CONCURRENCY_KEY = "vlm_options.model_spec.api_overrides.api.concurrency"
 DEFAULT_REQUEST_TIMEOUT = 180.0  # the preset's value when neither the profile nor deployment.yaml set one
@@ -208,6 +209,7 @@ def pipeline_options(
         artifacts_path=settings.artifacts_path,
         document_timeout=_document_timeout(resolved, policy),
     )
+    options = _with_tessdata(options, settings)
     if route is None:
         return options
     engine = options.vlm_options.engine_options
@@ -222,6 +224,21 @@ def pipeline_options(
     engine = engine.model_copy(update=update)
     vlm = options.vlm_options.model_copy(update={"engine_options": engine})
     return options.model_copy(update={"vlm_options": vlm, "enable_remote_services": True})
+
+
+def _with_tessdata(options: Any, settings: StageSettings) -> Any:
+    """``options`` with the OCR data folder of the settings as ``ocr_options.path`` (Tesseract engines only).
+
+    The recognition fingerprint names the tessdata_best hashes, so Tesseract must read that folder, not its
+    own default. Docling 2.159.2: ``path`` becomes ``--tessdata-dir`` of the OCR call; its orientation call
+    names no folder and stays on the system's ``osd`` data, which the fingerprint does not cover.
+    """
+    ocr = getattr(options, "ocr_options", None)
+    if not settings.tessdata_path or ocr is None or "path" not in type(ocr).model_fields:
+        return options
+    if getattr(ocr, "kind", None) not in TESSERACT_KINDS:
+        return options
+    return options.model_copy(update={"ocr_options": ocr.model_copy(update={"path": settings.tessdata_path})})
 
 
 def _route_params(vlm_options: Any, engine: Any, model: str) -> dict[str, Any]:
