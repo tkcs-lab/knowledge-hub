@@ -509,7 +509,7 @@ def test_plain_text_to_another_machine_is_refused_by_the_configuration_check(sam
 
 
 def _caddy_header_matches(expected: str, actual: str) -> bool:
-    """A model of Caddy's `header` matcher as documented (leading/trailing `*`); unproven against a real Caddy."""
+    """A model of Caddy's `header` matcher as documented (leading/trailing `*`); unproven in a real Caddy."""
     if expected.startswith("*") and expected.endswith("*") and len(expected) > 1:
         return expected[1:-1] in actual
     if expected.startswith("*"):
