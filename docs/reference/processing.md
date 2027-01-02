@@ -29,7 +29,7 @@ Secrets are files: the enhancement key is `secrets/kh_docvlm_api_key` (never a v
 | `KHD_TOKEN_FILE` | none | The token of `kh-convert-enhance`, at least 32 bytes. |
 | `KHD_PROMPT_HASHES_FILE` | none | SHA-256 hex lines of the prompts the gate accepts; at least one. |
 | `KHD_ROUTER` | `none` | `none` or `bifrost`; with `bifrost`, `KHD_ROUTER_PROVIDER` is required, and without a router it must be unset. |
-| `KHD_UPSTREAM_ENDPOINT`, `KHD_UPSTREAM_CA_FILE` | none | A router's second hop, checked on each readiness call (`https` with the pinned authority). |
+| `KHD_UPSTREAM_ENDPOINT`, `KHD_UPSTREAM_CA_FILE` | none | A router's second hop, checked on each readiness call and before every page (`https` with the pinned authority). |
 | `KHD_TIMEOUT_SECONDS` | `180` | 1 to 1800. |
 | `KHD_MAX_IMAGE_BYTES` | `16777216` | 1024 to 67108864: the largest page image. |
 | `KHD_CONCURRENCY` | `1` | 1 to 16 parallel page requests. |
