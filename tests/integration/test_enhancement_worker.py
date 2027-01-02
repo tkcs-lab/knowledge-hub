@@ -879,3 +879,25 @@ async def test_the_recognition_names_the_configuration_hash_the_run_confirmed(
     assert await w.lane(indexer_pool, blobs).run_once() is True
     (sent,) = [x["manifest"] for x in model.requests if x["route"] == "recognize"]
     assert sent["approved_configuration_hash"] == model.configuration_hash
+
+
+async def test_a_runtime_that_drops_the_run_after_pages_three_times_uses_an_attempt(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """fix-9 J: each end after the upstream contact is counted; the third in a row uses an attempt, so the
+    same pages are not sent for ever. An offline runtime before any page uses none (see above)."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    lane = w.lane(indexer_pool, blobs)
+    seen = []
+    for _ in range(queue.AWAY_LIMIT):
+        model.die_on_page_2, model.ready_flag = True, True
+        w.due()
+        lane.breaker.record(True)
+        assert await lane.run_once() is True
+        row = w.row()
+        seen.append((row["state"], row["attempts"], row["reason"]))
+    assert seen == [("waiting_runtime", 0, "runtime_not_ready")] * (queue.AWAY_LIMIT - 1) + [
+        ("queued", 1, "runtime_unavailable")]
+    assert admin.execute("SELECT away_after_contact FROM kh.enhancements WHERE document_id = %s",
+                         (w.doc,)).fetchone()[0] == 0
+    nothing_stored(w)

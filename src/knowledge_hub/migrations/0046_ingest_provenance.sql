@@ -28,6 +28,10 @@
 --   answer is refused_not_ingestion and no row is written. kh_indexer loses INSERT on kh.enhancements:
 --   every row enters through the definer (the worker updates rows, never adds one).
 --
+-- * kh.enhancements.away_after_contact (fix-9 J): the consecutive ends of runs with upstream contact because
+--   the runtime went away; the worker uses an attempt at the third, so a run never resends the same pages
+--   for ever. An end before any contact is not counted.
+--
 -- A column added to kh.index_jobs later must be granted to kh_indexer explicitly (column privileges).
 
 ALTER TABLE kh.index_jobs ADD COLUMN ingest_revision_id uuid NULL;
@@ -398,3 +402,6 @@ REVOKE EXECUTE ON FUNCTION kh.enhancement_request(uuid, text, text, text, text, 
 GRANT EXECUTE ON FUNCTION kh.enhancement_request(uuid, text, text, text, text, int) TO kh_indexer, kh_migrator;
 
 REVOKE INSERT ON kh.enhancements FROM kh_indexer;
+
+ALTER TABLE kh.enhancements ADD COLUMN away_after_contact int NOT NULL DEFAULT 0
+    CHECK (away_after_contact >= 0);

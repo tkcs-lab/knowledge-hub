@@ -187,6 +187,7 @@ class Run:
     revoked: str | None = None
     identity: tuple[str, float] | None = None  # the configuration hash this run confirmed, and when
     kept_unconfirmed: bool = False  # an earlier run's open unconfirmed mark was there at this run's contact
+    contacted: bool = False  # this run marked its upstream contact: pages may have left (fix-9 J)
 
 
 @dataclass(frozen=True)
@@ -361,6 +362,7 @@ class EnhancementLane:
         async with self.pool.connection() as conn:
             marked = await queue.mark_upstream_contact(conn, run.row.id, run.row.lease_token)
         run.kept_unconfirmed = run.kept_unconfirmed or marked == "kept"
+        run.contacted = run.contacted or marked is not None
         return marked is not None
 
     async def runtime_ready(self) -> bool:
@@ -467,7 +469,8 @@ class EnhancementLane:
                 if isinstance(failure, RuntimeAway | StageBusy) or (
                     isinstance(failure, StageUnavailable) and not await self.runtime_ready()
                 ):
-                    await queue.wait_for_runtime(conn, row.id, row.lease_token, self.breaker)
+                    await queue.wait_for_runtime(conn, row.id, row.lease_token, self.breaker,
+                                                 contacted=run.contacted, max_attempts=self.max_attempts)
                     log.info("enhancement %s waits for the runtime", row.id)
                     return
                 if isinstance(failure, StageUnavailable):
@@ -627,7 +630,8 @@ class EnhancementLane:
                     # no identity is known now: no page may leave, but an absent runtime uses no attempt
                     if child is not None:
                         await conn.execute(_CHILD, (child, row.id, row.lease_token))
-                    await queue.wait_for_runtime(conn, row.id, row.lease_token, self.breaker)
+                    await queue.wait_for_runtime(conn, row.id, row.lease_token, self.breaker,
+                                                 contacted=run.contacted, max_attempts=self.max_attempts)
                     log.info("enhancement %s stopped and waits for the runtime", row.id)
                     return
                 done = False
