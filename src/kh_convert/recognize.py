@@ -233,10 +233,6 @@ def _with_tessdata(options: Any, settings: StageSettings) -> Any:
     own default. Docling 2.159.2: ``path`` becomes ``--tessdata-dir`` of the OCR call; its orientation call
     names no folder and stays on the system's ``osd`` data, which the fingerprint does not cover.
     """
-    import os  # FIX5-DIAG (temporary): recognize on Tesseract's own data, as before 6221bf1
-
-    if os.environ.get("KH_DIAG_RECOGNIZE_SYSTEM_DATA"):
-        return options
     ocr = getattr(options, "ocr_options", None)
     if not settings.tessdata_path or ocr is None or "path" not in type(ocr).model_fields:
         return options

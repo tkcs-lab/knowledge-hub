@@ -941,8 +941,6 @@ def tessdata_problem(settings: Any) -> str | None:
     from kh_convert.profiles.resolve import resolve
     from kh_convert.recognize import _inventory, _policy, pipeline_options
 
-    if os.environ.get("KH_DIAG_RECOGNIZE_SYSTEM_DATA"):  # FIX5-DIAG (temporary)
-        return None
     folder = getattr(settings, "tessdata_path", None)
     if not folder or not Path(folder).is_dir():
         return f"the Tesseract best data folder {folder!r} is not in the image"
