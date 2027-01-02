@@ -901,3 +901,23 @@ async def test_a_runtime_that_drops_the_run_after_pages_three_times_uses_an_atte
     assert admin.execute("SELECT away_after_contact FROM kh.enhancements WHERE document_id = %s",
                          (w.doc,)).fetchone()[0] == 0
     nothing_stored(w)
+
+
+async def test_evidence_that_never_answers_is_stored_as_unavailable_on_the_last_attempt(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """fix-9 K: without final the enhanced text would end without an assessment, never to be reviewed."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    lane = w.lane(indexer_pool, blobs, max_attempts=2)
+    model.script("evidence", "down", "down")
+    assert await lane.run_once() is True
+    row = w.row()
+    assert (row["state"], row["attempts"]) == ("queued", 1)  # not the last attempt: nothing is stored
+    w.due()
+    assert await lane.run_once() is True
+    assert w.row()["state"] == "succeeded"
+    ((candidate, _, _),) = w.candidates()
+    checks = admin.execute("SELECT outcome, checks FROM kh.assessments WHERE rendition_id = %s",
+                           (candidate,)).fetchall()
+    assert [c[0] for c in checks] == ["uncertain"]
+    assert "evidence_unavailable" in json.dumps(checks[0][1])

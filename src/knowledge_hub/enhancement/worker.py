@@ -539,7 +539,10 @@ class EnhancementLane:
         rendition = await staged.ensure_rendition(deps, ctx, recognition)
         if rendition is None:
             raise Revoked(OWNED_ELSEWHERE)
-        staged.require_assessment(await staged.ensure_assessment(deps, ctx, rendition.id))
+        # on the row's last attempt evidence that stays unavailable is stored as such (fix-9 K): the candidate
+        # then ends with an assessment a person can review, instead of none for ever
+        final = row.attempts + 1 >= self.max_attempts
+        staged.require_assessment(await staged.ensure_assessment(deps, ctx, rendition.id, final=final))
         await self.check(run)
         build = None
         if rendition.state in ("passed", "degraded"):
