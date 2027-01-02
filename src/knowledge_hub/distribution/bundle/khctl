@@ -246,8 +246,8 @@ profile_on() {
 
 embedding_managed() { profile_on managed-ollama; }
 
-# a service whose profile is off is not stopped by --remove-orphans or down; it would keep serving with its old environment
-remove_off_services() { profile_on vlm || compose --profile vlm rm -sf kh-vlm-gate; profile_on enhancement || compose --profile enhancement rm -sf kh-convert-enhance kh-docvlm-gate; profile_on local || compose --profile local rm -sf knowledge-hub-local; }
+# a service whose profile is off is not stopped by --remove-orphans or down, it keeps serving. Compose rejects a named profile with a service without image: hence the placeholder.
+remove_off_services() { profile_on vlm || compose --profile vlm rm -sf kh-vlm-gate; profile_on enhancement || (grep -qx "KH_CONVERTER_IMAGE=''" "$H/generated/compose.env" && export KH_CONVERTER_IMAGE=kh-converter-not-configured; compose --profile enhancement rm -sf kh-convert-enhance kh-docvlm-gate); profile_on local || compose --profile local rm -sf knowledge-hub-local; }
 
 embed_check() { compose run --rm -T kh-embed-check distribution embed-check "$@" </dev/null; }
 
