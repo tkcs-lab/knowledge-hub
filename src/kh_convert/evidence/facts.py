@@ -338,6 +338,9 @@ def _xml_part(root: Any, found: dict[str, Any]) -> None:
         ns = el.tag.rsplit("}", 1)[0] if "}" in el.tag else ""
         if name in PICTURE_ELEMENTS:
             found["picture_" + name] += 1
+        elif name == "fill" and any(_local(k) in ("id", "relid") and ("relationships" in k or "office" in k)
+                                    for k in el.attrib):
+            found["picture_imagedata"] += 1  # a VML fill with a picture part: the same as image data
         if name in CONTROL_TAGS and "smartTag" not in ns:
             found["controls"] += 1
         elif name == "sdt":
@@ -405,6 +408,40 @@ def _xml_part(root: Any, found: dict[str, Any]) -> None:
                 found["unsure"] = found["unsure"] or "drawn_shapes"
 
 
+def _image_parts(zf: Any) -> set[str]:
+    """The parts (lower case, no leading slash) that the package declares as pictures: by an image content
+    type in ``[Content_Types].xml`` (a default by suffix or an override by name) or as the target of an image
+    relationship, wherever they are stored and whatever their suffix."""
+    import posixpath
+
+    from defusedxml import ElementTree
+
+    names = {i.filename.lower(): i.filename for i in zf.infolist() if not i.is_dir()}
+    found: set[str] = set()
+    if "[content_types].xml" in names:
+        defaults: set[str] = set()
+        for el in ElementTree.fromstring(zf.read(names["[content_types].xml"])):
+            kind = str(el.get("ContentType") or "").lower()
+            if not kind.startswith("image/"):
+                continue
+            if _local(el.tag) == "Default" and el.get("Extension"):
+                defaults.add("." + str(el.get("Extension")).lower())
+            elif _local(el.tag) == "Override" and el.get("PartName"):
+                found.add(str(el.get("PartName")).lower().lstrip("/"))
+        found |= {n for n in names if n.endswith(tuple(defaults))} if defaults else set()
+    for name, original in names.items():
+        if not name.endswith(".rels"):
+            continue
+        base = posixpath.dirname(posixpath.dirname(name))  # the folder of the part the rels file belongs to
+        for el in ElementTree.fromstring(zf.read(original)):
+            if not str(el.get("Type") or "").lower().endswith("/image") or el.get("TargetMode") == "External":
+                continue
+            target = str(el.get("Target") or "").lower()
+            found.add(target.lstrip("/") if target.startswith("/") else posixpath.normpath(
+                posixpath.join(base, target)))
+    return found
+
+
 def _scan_zip(data: bytes, found: dict[str, Any]) -> None:
     import io
     import zipfile
@@ -412,10 +449,13 @@ def _scan_zip(data: bytes, found: dict[str, Any]) -> None:
     from defusedxml import ElementTree
 
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        images = _image_parts(zf)
         for info in zf.infolist():
             name = info.filename.lower()
             shown = not name.startswith("docprops/")  # the package thumbnail is a preview, not shown
-            if shown and not info.is_dir() and ("/media/" in name or name.endswith(PICTURE_SUFFIXES)):
+            if shown and not info.is_dir() and (
+                "/media/" in name or name.endswith(PICTURE_SUFFIXES) or name in images
+            ):
                 found["picture_media"] += 1  # before the skipped parts: "styles.png" is a picture
                 continue
             if info.is_dir() or name.endswith(".rels") or any(k in name for k in SKIPPED_PARTS):
@@ -456,6 +496,8 @@ def _scan_html(data: bytes, found: dict[str, Any]) -> None:
             found["pictures"] += 1  # a hidden, inert or nested picture too: this scan sees every element
         elif name == "video" and el.has_attr("poster"):
             found["pictures"] += 1
+        if el.has_attr("background") or el.has_attr("lowsrc") or el.has_attr("dynsrc"):
+            found["pictures"] += 1  # old picture attributes: a background, a preview
         styled = str(el.get("style") or "") + (el.get_text() if name == "style" else "")
         if re.search(r"url\(|image-set\(", styled, re.IGNORECASE):
             found["pictures"] += 1  # a picture from a style

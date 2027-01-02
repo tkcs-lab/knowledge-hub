@@ -161,7 +161,8 @@ async def mark_upstream_contact(conn: Connection, row_id: uuid.UUID, token: uuid
     """Before the run may contact the model server: ``upstream`` becomes ``unconfirmed``.
 
     Answers ``"fresh"`` when this run made the mark, ``"kept"`` when an earlier run's unconfirmed mark that
-    no administrator noted is still open (it stays as it is: a later run never erases it, plan 3.8) and
+    no administrator noted is still open (it stays unconfirmed, its time moves to this contact: a later run
+    never erases it, plan 3.8) and
     ``None`` when the run lost its lease.
     """
     async with conn.transaction():
@@ -175,6 +176,11 @@ async def mark_upstream_contact(conn: Connection, row_id: uuid.UUID, token: uuid
         if row is None:
             return None
         if row[0]:
+            # the mark stays unconfirmed; this contact is the latest one, and a later acknowledgement
+            # (acknowledged_at > upstream_at) still covers it, an earlier one never does
+            await conn.execute(
+                "UPDATE kh.enhancements SET upstream_at = now(), updated_at = now() WHERE id = %s", (row_id,)
+            )
             return "kept"
         await conn.execute(
             "UPDATE kh.enhancements SET upstream = 'unconfirmed', upstream_at = now(), updated_at = now()"

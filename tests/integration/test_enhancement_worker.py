@@ -450,6 +450,28 @@ async def test_worker_dies(admin, fresh_db, policies, blobs, native, model, inde
     assert model.counts["recognize"] == 2
 
 
+async def test_a_reaped_run_followed_by_a_successful_retry_stays_unconfirmed_upstream(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """The lane passes ``kept_unconfirmed`` to ``finish``: the retry succeeds, yet the first run's unconfirmed
+    upstream request is never erased, and its time is the retry's contact."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    model.hold_next()
+    dead = w.lane(indexer_pool, blobs, heartbeat_seconds=3600)
+    first = await started(dead, model)
+    admin.execute("UPDATE kh.enhancements SET upstream_at = now() - interval '1 hour' WHERE document_id = %s",
+                  (w.doc,))
+    (earlier,) = admin.execute("SELECT upstream_at FROM kh.enhancements").fetchone()
+    w.expire()
+    assert await w.lane(indexer_pool, blobs).run_once() is True  # reaped, claimed again, succeeded
+    model.hold.set()
+    await wait_done(first)
+    row = w.row()
+    assert (row["state"], row["upstream"]) == ("succeeded", "unconfirmed")
+    (later,) = admin.execute("SELECT upstream_at FROM kh.enhancements").fetchone()
+    assert later > earlier
+
+
 # --------------------------------------------------------------------------- the input changes
 
 
@@ -661,4 +683,4 @@ async def test_a_new_model_behind_the_route_keeps_the_fingerprint_and_outdates_n
         "SELECT published_revision FROM kh.documents WHERE id = %s", (w.doc,)).fetchone()
     payloads = [p for (p,) in admin.execute(
         "SELECT payload FROM kh.index_jobs WHERE kind = 'process_revision' AND state = 'queued'").fetchall()]
-    assert {"revision_id": str(revision), "new_attempt": True} in payloads
+    assert {"revision_id": str(revision), "new_attempt": True, "reprocess": True} in payloads

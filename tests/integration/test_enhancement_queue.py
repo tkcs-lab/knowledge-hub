@@ -330,6 +330,37 @@ async def test_a_later_success_never_erases_an_earlier_unconfirmed_run(admin, in
     assert (await queue.status(migrator))["unconfirmed"]["runs"] == 0
 
 
+async def test_a_kept_contact_moves_the_last_contact_time_and_an_acknowledgement_still_counts(
+    admin, indexer, migrator
+):
+    def at(row_id):
+        return admin.execute("SELECT upstream_at FROM kh.enhancements WHERE id = %s", (row_id,)).fetchone()[0]
+
+    first = await running(indexer, admin, doc(admin))
+    assert await queue.mark_upstream_contact(indexer, first.id, first.lease_token) == "fresh"
+    admin.execute(
+        "UPDATE kh.enhancements SET upstream_at = now() - interval '1 hour' WHERE id = %s", (first.id,))
+    earlier = at(first.id)
+    expire(admin, first.id, 130)
+    again = await queue.claim(indexer)
+    assert await queue.mark_upstream_contact(indexer, again.id, again.lease_token) == "kept"
+    assert row(admin, first.id)[2] == "unconfirmed"
+    assert at(first.id) > earlier  # the retry is the last contact
+    st = await queue.status(migrator)
+    assert st["unconfirmed"]["runs"] == 1 and st["unconfirmed"]["last"] == at(first.id).isoformat()
+    await queue.finish(indexer, again.id, again.lease_token, "crashed", kept_unconfirmed=True)
+    await control(migrator, "acknowledge_upstream")
+    assert (await queue.status(migrator))["unconfirmed"]["runs"] == 0
+    # a contact after the acknowledgement counts again, and nothing before it does
+    expire(admin, first.id, 130)
+    admin.execute(
+        "UPDATE kh.enhancements SET state = 'queued', not_before = now() WHERE id = %s", (first.id,))
+    third = await queue.claim(indexer)
+    assert third is not None
+    assert await queue.mark_upstream_contact(indexer, third.id, third.lease_token) == "fresh"
+    assert (await queue.status(migrator))["unconfirmed"]["runs"] == 1
+
+
 async def test_acknowledge_upstream_is_audited_and_a_statement_only(admin, indexer, migrator):
     claimed = await running(indexer, admin, doc(admin))
     await queue.mark_upstream_contact(indexer, claimed.id, claimed.lease_token)

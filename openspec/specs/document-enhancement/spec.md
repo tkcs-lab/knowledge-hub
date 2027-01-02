@@ -28,6 +28,10 @@ The system SHALL enhance a document only when the deployment enables a runtime a
 - **WHEN** a policy asks for enhancement and does not mention provisional text
 - **THEN** the native text is held and not published
 
+#### Scenario: Repeating a stage requests nothing
+- **WHEN** a policy enhances automatically and rederive, reassess, reindex, backfill, `kh reprocess` of a published text or a policy switched on later repeats or follows the processing of a published text
+- **THEN** no enhancement is requested and no recognition is started, while the ingestion of a new revision, including the retry of its job, and an explicit request still create exactly one
+
 #### Scenario: Required enhancement fails
 - **WHEN** a policy holds the native text and the enhancement fails
 - **THEN** the revision stays held with that reason and the earlier published revision stays searchable

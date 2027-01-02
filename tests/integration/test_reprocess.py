@@ -272,7 +272,7 @@ async def test_retry_after_an_outage_activates_the_described_rendition(
     assert capsys.readouterr().out == "queued 1\n"
     payload = admin.execute("SELECT payload FROM kh.index_jobs WHERE kind = 'process_revision'"
                             " AND state = 'queued'").fetchone()[0]
-    assert payload == {"revision_id": got["revision_id"], "attempt": 1}
+    assert payload == {"revision_id": got["revision_id"], "attempt": 1, "reprocess": True}
 
     await run(admin, blobs, indexer_pool, describing)
     assert states(admin, doc) == [("superseded", 0, "failed"), ("passed", 1, "complete")]
