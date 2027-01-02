@@ -210,8 +210,10 @@ def exchange(
                 sock = tls_context(settings.ca_file).wrap_socket(sock, server_hostname=host)
         except TimeoutError as exc:
             raise UpstreamError("timeout", True) from exc
-        except (ssl.SSLError, ssl.CertificateError, OSError, ValueError) as exc:
-            raise UpstreamError("tls", True) from exc
+        except (ssl.SSLError, ssl.CertificateError, ValueError) as exc:
+            raise UpstreamError("tls", True) from exc  # only a TLS or certificate failure is a security one
+        except OSError as exc:
+            raise UpstreamError("unreachable", True) from exc  # a reset in the handshake: the runtime is away
         try:
             conn = _Held(host, port, timeout=deadline.left())
             conn.sock = sock

@@ -7,6 +7,7 @@ makes it stand for a private address of the name ``model.internal``.
 from __future__ import annotations
 
 import base64
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -1200,3 +1201,124 @@ def test_a_page_whose_approved_configuration_hash_differs_is_refused_before_cont
     status, body = _post(url, headers={upstream.CONFIGURATION_HEADER: "0" * 64})
     assert (status, body) == (503, {"error": "configuration_changed"})
     assert len(fake.requests) == 1  # nothing left for the refused page
+
+
+# --- fix-9 H: the time bound of check_upstream and what counts as a security failure ----------------------
+
+
+class RawHop:
+    """A second hop on loopback that decides per connection: plain text (its first byte is not a TLS
+    handshake) is answered with silence when ``silent_plain``, else closed; a TLS connection gets no answer to
+    its handshake (``hang``), is reset in the handshake (``reset``), is answered a byte at a time without an
+    end of line (``drip``) or is refused with 401."""
+
+    def __init__(self, cert: Path, mode: str = "refuse", silent_plain: bool = True) -> None:
+        self.mode = mode
+        self.silent_plain = silent_plain
+        self.stop = threading.Event()
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(cert)
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        while not self.stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+
+    def _serve(self, conn: socket.socket) -> None:
+        with contextlib.suppress(OSError, ssl.SSLError):
+            conn.settimeout(10)
+            first = conn.recv(1, socket.MSG_PEEK)
+            if first != b"\x16":
+                if self.silent_plain:
+                    self.stop.wait(10)
+                conn.close()
+                return
+            if self.mode == "hang":
+                self.stop.wait(10)  # never answers the handshake
+                conn.close()
+                return
+            if self.mode == "reset":
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                conn.close()  # a reset in the middle of the handshake
+                return
+            tls = self.context.wrap_socket(conn, server_side=True)
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = tls.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            if self.mode == "drip":
+                while not self.stop.is_set():
+                    tls.sendall(b"H")
+                    self.stop.wait(0.2)
+            else:
+                tls.sendall(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            tls.close()
+
+    def close(self) -> None:
+        self.stop.set()
+        self.sock.close()
+
+
+@pytest.fixture
+def raw_hop(pki: dict[str, Path]):
+    hops: list[RawHop] = []
+
+    def make(**kw: Any) -> RawHop:
+        hop = RawHop(pki["good"], **kw)
+        hops.append(hop)
+        return hop
+
+    yield make
+    for hop in hops:
+        hop.close()
+
+
+def test_a_hop_silent_to_plain_text_leaves_the_budget_to_the_tls_steps(
+    pki: dict[str, Path], raw_hop: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hop = raw_hop()
+    _redirect_private(monkeypatch, hop.port)
+    started = time.monotonic()
+    code = check_upstream.check(UPSTREAM, str(pki["ca"]), lambda h, p: [PRIVATE], upstream.HOP_SECONDS)
+    assert code == "ok"
+    assert time.monotonic() - started < upstream.HOP_SECONDS
+
+
+def test_the_check_holds_its_time_bound_against_an_answer_a_byte_at_a_time(
+    pki: dict[str, Path], raw_hop: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hop = raw_hop(mode="drip", silent_plain=False)
+    _redirect_private(monkeypatch, hop.port)
+    started = time.monotonic()
+    assert check_upstream.check(UPSTREAM, str(pki["ca"]), lambda h, p: [PRIVATE], 1.5) == "unreachable"
+    assert time.monotonic() - started < 2.5
+
+
+def test_a_reset_in_the_tls_handshake_is_unreachable_not_a_security_failure(
+    pki: dict[str, Path], raw_hop: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    hop = raw_hop(mode="reset", silent_plain=False)
+    attempts = _redirect_private(monkeypatch, hop.port)
+    assert check_upstream.check(UPSTREAM, str(pki["ca"]), lambda h, p: [PRIVATE]) == "unreachable"
+    settings = from_env(_tls_env(tmp_path, pki["ca"]))
+    with pytest.raises(upstream.UpstreamError) as caught:
+        upstream.exchange(settings, "GET", "/v1/models", None, {}, 5, lambda h, p: [PRIVATE], upstream.Pin())
+    assert caught.value.category == "unreachable" and attempts
+
+
+def test_a_timeout_in_the_tls_handshake_is_unreachable_for_the_check(
+    pki: dict[str, Path], raw_hop: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hop = raw_hop(mode="hang", silent_plain=False)
+    _redirect_private(monkeypatch, hop.port)
+    assert check_upstream.check(UPSTREAM, str(pki["ca"]), lambda h, p: [PRIVATE], 1.5) == "unreachable"

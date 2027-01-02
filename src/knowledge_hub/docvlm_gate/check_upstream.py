@@ -24,6 +24,8 @@ from knowledge_hub.docvlm_gate import upstream
 from knowledge_hub.docvlm_gate.settings import CHAT_SUFFIX, address_allowed
 
 SECONDS = 5.0
+# the plain text step: a TLS server that stays silent to plain text must leave the budget to the TLS steps
+PLAIN_SECONDS = 0.5
 READ_BYTES = 4096
 
 
@@ -41,10 +43,14 @@ def _status(data: bytes) -> int | None:
     return int(line[1])
 
 
-def _exchange(sock: socket.socket, request: bytes) -> bytes:
+def _exchange(sock: socket.socket, request: bytes, deadline: float) -> bytes:
+    """Send the request and read the first line; every socket operation gets only what is left of the
+    deadline, so a peer that sends a byte at a time cannot stretch the check (fix-9 H)."""
+    sock.settimeout(_left(deadline))
     sock.sendall(request)
     data = b""
     while b"\r\n" not in data and len(data) < READ_BYTES:
+        sock.settimeout(_left(deadline))
         chunk = sock.recv(READ_BYTES)
         if not chunk:
             break
@@ -119,9 +125,8 @@ def _check(endpoint: str, ca_file: str, resolver: upstream.Resolver, deadline: f
         raise CheckFailed("unreachable") from exc
     with sock:
         try:
-            sock.settimeout(_left(deadline))
-            plain = _exchange(sock, request)
-        except OSError:  # reset, closed or silent: plain text is not served
+            plain = _exchange(sock, request, min(deadline, time.monotonic() + PLAIN_SECONDS))
+        except (OSError, CheckFailed):  # reset, closed or silent within its share: plain text is not served
             plain = b""
     status = _status(plain)
     if status is not None and status != 400:
@@ -137,12 +142,13 @@ def _check(endpoint: str, ca_file: str, resolver: upstream.Resolver, deadline: f
         try:
             raw.settimeout(_left(deadline))
             tls = context.wrap_socket(raw, server_hostname=host)
-        except (ssl.SSLError, ssl.CertificateError, OSError, ValueError) as exc:
-            raise CheckFailed("tls_unverified") from exc
+        except (ssl.SSLError, ssl.CertificateError, ValueError) as exc:
+            raise CheckFailed("tls_unverified") from exc  # only a TLS or certificate failure is one
+        except OSError as exc:
+            raise CheckFailed("unreachable") from exc  # a timeout or a reset in the handshake proves nothing
         with tls:
             try:
-                tls.settimeout(_left(deadline))
-                answer = _exchange(tls, request)
+                answer = _exchange(tls, request, deadline)
             except OSError as exc:
                 raise CheckFailed("unreachable") from exc
     if _status(answer) not in (401, 403):
