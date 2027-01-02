@@ -392,6 +392,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - final: Fix 3: only the ingestion of a new revision, its retries and an explicit request ask for an enhancement; kh reprocess of a published text no longer does. A job says so by start, profile or reprocess in its payload.
 - final: A database that ran an unreleased build of this branch must delete kh.source_facts by disabling its guard trigger before reassess.
 - final: An unmarked kh reprocess job queued by an earlier release and still open at the upgrade would be treated as ingestion.
+- final: Third review: kh reprocess of a held pending revision that already had a text could ask for an enhancement; fixed in fix 4.
 
 ## Finishing
 
