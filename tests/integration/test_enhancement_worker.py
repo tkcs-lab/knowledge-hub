@@ -781,3 +781,143 @@ async def test_a_new_model_behind_the_route_keeps_the_fingerprint_and_outdates_n
     payloads = [p for (p,) in admin.execute(
         "SELECT payload FROM kh.index_jobs WHERE kind = 'process_revision' AND state = 'queued'").fetchall()]
     assert {"revision_id": str(revision), "new_attempt": True, "reprocess": True} in payloads
+
+
+# ------------------------------------------------- fix-9 B: the stored fingerprint follows the route model
+
+
+async def test_a_changed_route_model_after_the_profile_state_was_written_runs_under_the_new_identity(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """kh.profile_state was written under the old identity and the request carries its fingerprint; the
+    model behind the route changes (no hub restart): the lane's run follows the new identity, the stored
+    row follows too, and a repeated request finds this row, not a cancelled one."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    old = w.row()["fingerprint"]
+    model.recognition_input = {**model.recognition_input,
+                               "route_model": {"configured": {"model": "granite-next"}}}
+    assert await w.lane(indexer_pool, blobs).run_once() is True
+    row = w.row()
+    assert row["state"] == "succeeded" and row["fingerprint"] != old
+    assert profile_row(admin, ENHANCED)[2] == row["fingerprint"]  # the stored row follows the identity
+    (enhanced,) = w.recognitions("enhanced")
+    assert enhanced["fingerprint"] == row["fingerprint"]
+    async with indexer_pool.connection() as conn:
+        again = await queue.request(conn, w.doc, w.sha, profile_row(admin, ENHANCED)[2], origin="manual",
+                                    requested_by="admin:boss@example.org", max_queued=10)
+    assert again["result"] == "exists" and again["id"] == str(row["id"]) and again["state"] == "succeeded"
+
+
+async def test_a_request_for_a_profile_that_changed_since_is_still_cancelled(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """A row whose fingerprint is no longer the stored one asked for an earlier profile: profile_changed."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    admin.execute("UPDATE kh.profile_state SET recognition_fingerprint = %s WHERE profile = %s",
+                  ("f" * 64, ENHANCED))
+    model.recognition_input = {**model.recognition_input, "pipeline": "vlm-changed"}
+    assert await w.lane(indexer_pool, blobs).run_once() is True
+    row = w.row()
+    assert (row["state"], row["reason"]) == ("cancelled", "profile_changed")
+    nothing_stored(w)
+    assert profile_row(admin, ENHANCED)[2] not in ("f" * 64, row["fingerprint"])  # it follows the converter
+
+
+async def test_the_profile_state_is_written_again_when_the_converter_was_not_listening_at_the_start(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path, monkeypatch
+):
+    """The start race: the converter restarts with the hub and is not yet listening at the hub's start."""
+    from knowledge_hub.indexer import worker as worker_module
+
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    old = profile_row(admin, ENHANCED)[2]
+    model.recognition_input = {**model.recognition_input,
+                               "route_model": {"configured": {"model": "granite-next"}}}
+    model.script("resolve", "down")  # not yet listening
+    monkeypatch.setattr(worker_module, "PROFILE_STATE_RETRY_SECONDS", 0.0)
+    hub = w.native_worker
+    hub.poll_seconds = 0.01
+    task = asyncio.create_task(hub.run_forever())
+    try:
+        async with asyncio.timeout(10):
+            while profile_row(admin, ENHANCED)[2] == old:
+                await asyncio.sleep(0.02)
+    finally:
+        hub.stop()
+        await asyncio.wait_for(task, 10)
+    assert model.counts["resolve"] >= 2
+
+
+async def test_a_route_model_that_changes_during_the_recognition_runs_again_under_the_new_identity(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """fix-9 D: the converter refuses with configuration_changed before any page; the row uses an attempt and
+    its next run resolves again and runs under the new identity (the guide's and the spec's statement)."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    old = w.row()["fingerprint"]
+    lane = w.lane(indexer_pool, blobs)
+    model.hold_next()
+    task = await started(lane, model)
+    model.recognition_input = {**model.recognition_input,
+                               "route_model": {"configured": {"model": "granite-next"}}}
+    model.hold.set()
+    assert await wait_done(task) is True
+    row = w.row()
+    assert (row["state"], row["reason"], row["attempts"]) == ("queued", "configuration_changed", 1)
+    w.due()
+    assert await lane.run_once() is True
+    row = w.row()
+    assert row["state"] == "succeeded" and row["fingerprint"] != old
+
+
+async def test_the_recognition_names_the_configuration_hash_the_run_confirmed(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """fix-9 G: the converter puts it on every page, and the gate refuses a page once its own hash differs,
+    so the bridge of a missing readiness answer never carries a page over a real configuration change."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    assert await w.lane(indexer_pool, blobs).run_once() is True
+    (sent,) = [x["manifest"] for x in model.requests if x["route"] == "recognize"]
+    assert sent["approved_configuration_hash"] == model.configuration_hash
+
+
+async def test_a_runtime_that_drops_the_run_after_pages_three_times_uses_an_attempt(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """fix-9 J: each end after the upstream contact is counted; the third in a row uses an attempt, so the
+    same pages are not sent for ever. An offline runtime before any page uses none (see above)."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    lane = w.lane(indexer_pool, blobs)
+    seen = []
+    for _ in range(queue.AWAY_LIMIT):
+        model.die_on_page_2, model.ready_flag = True, True
+        w.due()
+        lane.breaker.record(True)
+        assert await lane.run_once() is True
+        row = w.row()
+        seen.append((row["state"], row["attempts"], row["reason"]))
+    assert seen == [("waiting_runtime", 0, "runtime_not_ready")] * (queue.AWAY_LIMIT - 1) + [
+        ("queued", 1, "runtime_unavailable")]
+    assert admin.execute("SELECT away_after_contact FROM kh.enhancements WHERE document_id = %s",
+                         (w.doc,)).fetchone()[0] == 0
+    nothing_stored(w)
+
+
+async def test_evidence_that_never_answers_is_stored_as_unavailable_on_the_last_attempt(
+    admin, fresh_db, policies, blobs, native, model, indexer_pool, tmp_path
+):
+    """fix-9 K: without final the enhanced text would end without an assessment, never to be reviewed."""
+    w = await world(admin, fresh_db, indexer_pool, blobs, native, model, tmp_path)
+    lane = w.lane(indexer_pool, blobs, max_attempts=2)
+    model.script("evidence", "down", "down")
+    assert await lane.run_once() is True
+    row = w.row()
+    assert (row["state"], row["attempts"]) == ("queued", 1)  # not the last attempt: nothing is stored
+    w.due()
+    assert await lane.run_once() is True
+    assert w.row()["state"] == "succeeded"
+    ((candidate, _, _),) = w.candidates()
+    checks = admin.execute("SELECT outcome, checks FROM kh.assessments WHERE rendition_id = %s",
+                           (candidate,)).fetchall()
+    assert [c[0] for c in checks] == ["uncertain"]
+    assert "evidence_unavailable" in json.dumps(checks[0][1])

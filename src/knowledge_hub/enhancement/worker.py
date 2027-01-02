@@ -42,6 +42,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
+import json
 import logging
 import time
 import uuid
@@ -115,6 +117,29 @@ UPDATE kh.enhancements
 RETURNING id
 """
 
+# the enhancement profile row of kh.profile_state, and its update to what the converter resolved now (fix-9 B)
+_STORED_FINGERPRINT = """
+SELECT recognition_fingerprint FROM kh.profile_state
+ WHERE kind = 'profile' AND profile = %s AND content_type = %s AND converter = 'enhancement'
+   FOR UPDATE
+"""
+_FOLLOW_PROFILE_STATE = """
+INSERT INTO kh.profile_state (kind, profile, content_type, converter, problems, effective,
+                              recognition_fingerprint, derived_fingerprint)
+VALUES ('profile', %s, %s, 'enhancement', '[]'::jsonb, %s::jsonb, %s, %s)
+ON CONFLICT (kind, profile, content_type) DO UPDATE
+   SET converter = EXCLUDED.converter, problems = EXCLUDED.problems, effective = EXCLUDED.effective,
+       recognition_fingerprint = EXCLUDED.recognition_fingerprint,
+       derived_fingerprint = EXCLUDED.derived_fingerprint, updated_at = now()
+"""
+_FOLLOW_ROW = """
+UPDATE kh.enhancements SET fingerprint = %s, updated_at = now()
+ WHERE id = %s AND lease_token = %s AND state = 'running'
+   AND NOT EXISTS (SELECT 1 FROM kh.enhancements o
+                    WHERE o.document_id = %s AND o.sha256 = %s AND o.fingerprint = %s)
+RETURNING id
+"""
+
 _KEY_KEPT = "SELECT EXISTS (SELECT 1 FROM kh.recognitions WHERE artifacts -> 'document' ->> 'key' = %s)"
 _CHILD = (
     "UPDATE kh.enhancements SET converter_child = %s, updated_at = now() WHERE id = %s AND lease_token = %s"
@@ -162,6 +187,7 @@ class Run:
     revoked: str | None = None
     identity: tuple[str, float] | None = None  # the configuration hash this run confirmed, and when
     kept_unconfirmed: bool = False  # an earlier run's open unconfirmed mark was there at this run's contact
+    contacted: bool = False  # this run marked its upstream contact: pages may have left (fix-9 J)
 
 
 @dataclass(frozen=True)
@@ -192,6 +218,10 @@ class _GuardedStages:
         if job_id is not None:
             run.attempts.add(str(uuid.UUID(job_id)))
         run.job_id = job_id
+        if run.identity is not None:
+            # the gate's hash this run confirmed: the gate refuses each page once its own differs (fix-9 G),
+            # so the bridge of a missing readiness answer carries no page over a real configuration change
+            identity["approved_configuration_hash"] = run.identity[0]
         # identity: the hash of the resolved recognition input and the route's model in it (IR05)
         got = await self._client.recognize(
             original, content_type, profile, job_id=job_id, profiles=profiles, **identity
@@ -332,6 +362,7 @@ class EnhancementLane:
         async with self.pool.connection() as conn:
             marked = await queue.mark_upstream_contact(conn, run.row.id, run.row.lease_token)
         run.kept_unconfirmed = run.kept_unconfirmed or marked == "kept"
+        run.contacted = run.contacted or marked is not None
         return marked is not None
 
     async def runtime_ready(self) -> bool:
@@ -438,7 +469,8 @@ class EnhancementLane:
                 if isinstance(failure, RuntimeAway | StageBusy) or (
                     isinstance(failure, StageUnavailable) and not await self.runtime_ready()
                 ):
-                    await queue.wait_for_runtime(conn, row.id, row.lease_token, self.breaker)
+                    await queue.wait_for_runtime(conn, row.id, row.lease_token, self.breaker,
+                                                 contacted=run.contacted, max_attempts=self.max_attempts)
                     log.info("enhancement %s waits for the runtime", row.id)
                     return
                 if isinstance(failure, StageUnavailable):
@@ -495,7 +527,7 @@ class EnhancementLane:
         except staged.ProfileProblem as exc:
             raise Revoked(PROFILE_CHANGED) from exc
         if resolution.recognition_fingerprint != row.fingerprint:
-            raise Revoked(PROFILE_CHANGED)
+            row = run.row = await self._follow_identity(run, resolution)
         ctx = staged.StageCtx(
             document_id=str(row.document_id), sha256=row.sha256, blob_key=subject.blob_key,
             content_type=subject.content_type, resolution=resolution, job_id=None, kind="enhanced",
@@ -507,7 +539,10 @@ class EnhancementLane:
         rendition = await staged.ensure_rendition(deps, ctx, recognition)
         if rendition is None:
             raise Revoked(OWNED_ELSEWHERE)
-        staged.require_assessment(await staged.ensure_assessment(deps, ctx, rendition.id))
+        # on the row's last attempt evidence that stays unavailable is stored as such (fix-9 K): the candidate
+        # then ends with an assessment a person can review, instead of none for ever
+        final = row.attempts + 1 >= self.max_attempts
+        staged.require_assessment(await staged.ensure_assessment(deps, ctx, rendition.id, final=final))
         await self.check(run)
         build = None
         if rendition.state in ("passed", "degraded"):
@@ -517,6 +552,40 @@ class EnhancementLane:
                 build = None
         await self.check(run)  # the end is stored only while the permission holds
         return _Result(recognition, rendition, build)
+
+    async def _follow_identity(self, run: Run, resolution: staged.Resolution) -> queue.Claimed:
+        """The enhancement converter resolved another fingerprint than the row's (fix-9 B).
+
+        ``kh.profile_state`` is written at the hub's start and by a validation only, so after a changed route
+        model (name, revision or runtime) it can still hold the old identity's fingerprint, and every request
+        would carry it. The stored row of the profile follows the converter's answer now. A row that was
+        requested under the fingerprint stored until now asked for the current profile and follows too: it
+        runs under the new identity (no page has left for it under the new one; its old results are never
+        reused). A row whose fingerprint was no longer the stored one asked for a profile that changed since:
+        ``profile_changed``, as before, and so is a row whose new fingerprint another row of the same original
+        already holds."""
+        row = run.row
+        new = resolution.recognition_fingerprint
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute(_ADVISORY, (f"doc:{row.document_id}",))
+            cur = await conn.execute(_STORED_FINGERPRINT, (resolution.profile, resolution.content_type))
+            got = await cur.fetchone()
+            stored = got[0] if got else None
+            await conn.execute(
+                _FOLLOW_PROFILE_STATE,
+                (resolution.profile, resolution.content_type, json.dumps(resolution.effective), new,
+                 resolution.derived_fingerprint),
+            )
+            followed = False
+            if stored == row.fingerprint:
+                cur = await conn.execute(
+                    _FOLLOW_ROW, (new, row.id, row.lease_token, row.document_id, row.sha256, new)
+                )
+                followed = await cur.fetchone() is not None
+        if not followed:
+            raise Revoked(PROFILE_CHANGED)
+        log.info("enhancement %s follows the identity of the route's model: %s", row.id, new[:12])
+        return dataclasses.replace(row, fingerprint=new)
 
     async def _end(self, run: Run, result: _Result) -> None:
         """Store the end of a run that passed its last check, then let the database decide a promotion."""
@@ -564,7 +633,8 @@ class EnhancementLane:
                     # no identity is known now: no page may leave, but an absent runtime uses no attempt
                     if child is not None:
                         await conn.execute(_CHILD, (child, row.id, row.lease_token))
-                    await queue.wait_for_runtime(conn, row.id, row.lease_token, self.breaker)
+                    await queue.wait_for_runtime(conn, row.id, row.lease_token, self.breaker,
+                                                 contacted=run.contacted, max_attempts=self.max_attempts)
                     log.info("enhancement %s stopped and waits for the runtime", row.id)
                     return
                 done = False

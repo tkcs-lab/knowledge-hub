@@ -11,8 +11,9 @@
 #   MODEL_HOST_CERT     the certificate file, MODEL_HOST_CERT_KEY its private key file
 #   MODEL_HOST_KEY_FILE the file that holds the key the gate (or the router) sends as "Bearer <key>"
 #   MODEL_SERVER_PORT   the port of the model server on 127.0.0.1 (default 8000)
-# Run deploy/model-host/check-key on the key file first. Not proven without a real Caddy: the behaviour of the
-# matchers (the AND inside `not`, the trimming of the file) belongs to the hardware acceptance.
+# Run deploy/model-host/check-key on the key file first; the expression below refuses every request anyway when
+# the key would not pass it (scripts/ci_enhancement_route.sh proves that with a real Caddy: an empty and an
+# absent key file, and two Authorization fields over HTTP/2).
 # The key is read from its file at each request ({file.*}); it is never written here, in a variable or a log.
 
 {
@@ -33,21 +34,22 @@ https://{$MODEL_HOST_ADDRESS}:{$MODEL_HOST_PORT:8443} {
 
 	# No access log: this site has no log directive, so no request line, header or body is written.
 
-	# Exact comparison is Caddy's `header` matcher with a key that has no `*` (deploy/model-host/check-key refuses
-	# one); the header_regexp line refuses an empty key (a missing key file reads as empty). Both must hold.
-	@without_key not {
-		header Authorization "Bearer {file.{$MODEL_HOST_KEY_FILE}}"
-		header_regexp Authorization "^Bearer [A-Za-z0-9._~-]+$"
-	}
-	handle @without_key {
-		respond 401 {
-			close
+	# One credential semantics (fix-9 A): the key itself must be one line of [A-Za-z0-9._~-], 32 to 128 characters
+	# (a missing or empty key file never qualifies), and the whole Authorization field, all its values joined with
+	# a comma as Caddy's placeholder does, must equal "Bearer <key>". Two fields (HTTP/1.1 or HTTP/2) join to a
+	# value with a comma, which the key's alphabet lacks, so they never pass; nor does a prefix or a wildcard.
+	# `ph(req, "file.…")` reads the file at each request, without its one trailing newline; a missing file is null.
+	@with_key expression `cel.bind(key, ph(req, "file.{$MODEL_HOST_KEY_FILE}"), type(key) == string && key.matches("^[A-Za-z0-9._~-]{32,128}$") && ph(req, "http.request.header.Authorization") == "Bearer " + key)`
+	handle @with_key {
+		reverse_proxy 127.0.0.1:{$MODEL_SERVER_PORT:8000} {
+			header_up -Authorization
 		}
 	}
 
+	# everything else: refused before anything is forwarded
 	handle {
-		reverse_proxy 127.0.0.1:{$MODEL_SERVER_PORT:8000} {
-			header_up -Authorization
+		respond 401 {
+			close
 		}
 	}
 }

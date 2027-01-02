@@ -41,6 +41,8 @@ from knowledge_hub.docvlm_gate.settings import Settings, address_allowed, litera
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 READY_SECONDS = 4.0  # the whole readiness answer; the converter relays it with a limit of 5 s
+# the page header that names the configuration hash the hub approved for the run (fix-9 G)
+CONFIGURATION_HEADER = "X-KH-Configuration-Hash"
 HOP_SECONDS = 2.5  # the check of the router's second hop, in a readiness answer and before a page
 FINISH_REASONS = frozenset({"stop", "length"})
 BIFROST_PASSTHROUGH = "x-bf-passthrough-extra-params"
@@ -208,8 +210,10 @@ def exchange(
                 sock = tls_context(settings.ca_file).wrap_socket(sock, server_hostname=host)
         except TimeoutError as exc:
             raise UpstreamError("timeout", True) from exc
-        except (ssl.SSLError, ssl.CertificateError, OSError, ValueError) as exc:
-            raise UpstreamError("tls", True) from exc
+        except (ssl.SSLError, ssl.CertificateError, ValueError) as exc:
+            raise UpstreamError("tls", True) from exc  # only a TLS or certificate failure is a security one
+        except OSError as exc:
+            raise UpstreamError("unreachable", True) from exc  # a reset in the handshake: the runtime is away
         try:
             conn = _Held(host, port, timeout=deadline.left())
             conn.sock = sock
@@ -353,11 +357,19 @@ def require_second_hop(
 
 def complete(
     settings: Settings, page: dict[str, Any], resolver: Resolver, pin: Pin,
-    environ: Mapping[str, str] | None = None,
+    environ: Mapping[str, str] | None = None, approved: str | None = None,
 ) -> dict[str, Any]:
     """One page call; raises ``UpstreamError`` with the category on any failure. The route's security is
     checked for this very page first: the endpoint's address (``destination``, inside ``exchange``) and,
-    with a router, its second hop; a failure sends nothing."""
+    with a router, its second hop; a failure sends nothing.
+
+    ``approved`` is the configuration hash the hub approved for the run (the page's
+    ``CONFIGURATION_HEADER``): a page whose hash differs from the gate's own now is refused with
+    ``configuration_changed`` before any contact (fix-9 G). A run in flight may keep its hash while a
+    readiness answer is missing; it never keeps it over a real change of the gate's configuration."""
+    if approved is not None:
+        if configuration_hash(settings, destination(settings, resolver, pin), environ) != approved:
+            raise UpstreamError("configuration_changed", False)
     require_second_hop(settings, resolver, environ)
     headers = {"Content-Type": "application/json"}
     if settings.router == "bifrost":

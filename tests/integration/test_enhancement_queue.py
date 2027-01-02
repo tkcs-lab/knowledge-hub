@@ -70,10 +70,46 @@ def doc(admin, policy="wf-all", **fields):
     return add_doc(admin, policy=policy, **fields)
 
 
-async def ask(conn, document, sha="sha-1", origin="automatic", maximum=MAX):
-    return await queue.request(
-        conn, document, sha, FP, origin=origin, requested_by="job:1", max_queued=maximum
-    )
+_ADMIN: list = []
+
+
+@pytest.fixture(autouse=True)
+def _keep_admin(admin):
+    _ADMIN[:] = [admin]
+    yield
+    _ADMIN.clear()
+
+
+def ingestion_job(admin, document, sha) -> int:
+    """A running process_revision job that carries the ingestion mark of a revision of this original: what
+    an automatic request needs (fix-9 F). Only a superuser or a migrator definer writes the mark."""
+    found = admin.execute("SELECT policy FROM kh.documents WHERE id = %s", (str(document),)).fetchone()
+    if found is None:
+        return 0
+    (number,) = admin.execute(
+        "SELECT coalesce(max(number), 0) + 1 FROM kh.document_revisions WHERE document_id = %s",
+        (str(document),),
+    ).fetchone()
+    (rev,) = admin.execute(
+        "INSERT INTO kh.document_revisions (document_id, number, blob_key, sha256, size, content_type, title,"
+        " labels, supersedes, derived_from, authority, policy, digest, state)"
+        " VALUES (%s, %s, 'k', %s, 1, 'application/pdf', 'T', '{}', '{}', '{}', 'authoritative', %s, %s,"
+        " 'pending') RETURNING id",
+        (str(document), number, sha, found[0], f"{sha}-{number}"),
+    ).fetchone()
+    (job,) = admin.execute(
+        "INSERT INTO kh.index_jobs (kind, payload, state, ingest_revision_id)"
+        " VALUES ('process_revision', jsonb_build_object('revision_id', %s::text), 'running', %s)"
+        " RETURNING id",
+        (rev, rev),
+    ).fetchone()
+    return int(job)
+
+
+async def ask(conn, document, sha="sha-1", origin="automatic", maximum=MAX, by=None):
+    if by is None:
+        by = f"job:{ingestion_job(_ADMIN[0], document, sha)}" if origin == "automatic" else "job:1"
+    return await queue.request(conn, document, sha, FP, origin=origin, requested_by=by, max_queued=maximum)
 
 
 def row(admin, row_id):
@@ -108,6 +144,37 @@ async def running(indexer, admin, document="", sha="sha-1"):
     claimed = await queue.claim(indexer)
     assert claimed is not None and str(claimed.id) == str(got["id"])
     return claimed
+
+
+# --------------------------------------------------------------------------- fix-9 F: the mark in the definer
+
+
+async def test_an_automatic_request_needs_a_running_ingestion_job_of_that_original(admin, indexer):
+    d = doc(admin)
+    assert (await ask(indexer, d, by="job:1"))["result"] == "refused_not_ingestion"
+    assert (await ask(indexer, d, by="admin:someone"))["result"] == "refused_not_ingestion"
+    other = ingestion_job(admin, d, "sha-other")  # a job of another original of the document
+    assert (await ask(indexer, d, by=f"job:{other}"))["result"] == "refused_not_ingestion"
+    job = ingestion_job(admin, d, "sha-1")
+    admin.execute("UPDATE kh.index_jobs SET payload = payload || '{\"reprocess\": true}' WHERE id = %s",
+                  (job,))
+    assert (await ask(indexer, d, by=f"job:{job}"))["result"] == "refused_not_ingestion"  # a repeat
+    admin.execute("UPDATE kh.index_jobs SET payload = payload - 'reprocess', state = 'done' WHERE id = %s",
+                  (job,))
+    assert (await ask(indexer, d, by=f"job:{job}"))["result"] == "refused_not_ingestion"  # not running
+    admin.execute("UPDATE kh.index_jobs SET state = 'running' WHERE id = %s", (job,))
+    assert (await ask(indexer, d, by=f"job:{job}"))["result"] == "queued"
+    assert states(admin) == {"queued": 1}
+
+
+async def test_the_worker_role_cannot_insert_an_enhancement_row(admin, indexer):
+    d = doc(admin)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        await indexer.execute(
+            "INSERT INTO kh.enhancements (document_id, sha256, fingerprint, requested_by)"
+            " VALUES (%s, 's', 'f', 'x')",
+            (d,),
+        )
 
 
 # --------------------------------------------------------------------------- Same request twice
@@ -516,7 +583,9 @@ async def test_a_full_queue_and_stopped_admission_each_refuse_and_nothing_is_pub
         admin.execute("SELECT state, published_revision FROM kh.documents WHERE id = %s", (d,)).fetchone()
         == published
     )
-    assert admin.execute("SELECT count(*) FROM kh.index_jobs").fetchone() == (0,)
+    # no job but the ingestion jobs the automatic requests came from
+    assert admin.execute("SELECT count(*) FROM kh.index_jobs WHERE ingest_revision_id IS NULL"
+                         ).fetchone() == (0,)
     st = await queue.status(migrator)
     assert st["not_queued"] == 2 and "not_queued: 2" in enhancement_cmd.render_status(st)
     # while admission is off nothing comes back

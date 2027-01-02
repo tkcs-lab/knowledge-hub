@@ -196,7 +196,8 @@ async def _check_artifact(pool: Any, rendition_id: str, file_hash: str) -> None:
         return
     if assessed_file != file_hash:
         raise IndexMismatch("the chunk file is not the one that was assessed")
-    if assessed_derivation is not None and assessed_derivation != derivation:
+    # an assessment without a derivation never passes a staged text (fix-9 I): only the exact derivation does
+    if assessed_derivation != derivation:
         raise IndexMismatch("the assessment names another derivation")
 
 

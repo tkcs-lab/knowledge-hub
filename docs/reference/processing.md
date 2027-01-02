@@ -29,7 +29,7 @@ Secrets are files: the enhancement key is `secrets/kh_docvlm_api_key` (never a v
 | `KHD_TOKEN_FILE` | none | The token of `kh-convert-enhance`, at least 32 bytes. |
 | `KHD_PROMPT_HASHES_FILE` | none | SHA-256 hex lines of the prompts the gate accepts; at least one. |
 | `KHD_ROUTER` | `none` | `none` or `bifrost`; with `bifrost`, `KHD_ROUTER_PROVIDER` is required, and without a router it must be unset. |
-| `KHD_UPSTREAM_ENDPOINT`, `KHD_UPSTREAM_CA_FILE` | none | A router's second hop, checked on each readiness call (`https` with the pinned authority). |
+| `KHD_UPSTREAM_ENDPOINT`, `KHD_UPSTREAM_CA_FILE` | none | A router's second hop, checked on each readiness call and before every page (`https` with the pinned authority). |
 | `KHD_TIMEOUT_SECONDS` | `180` | 1 to 1800. |
 | `KHD_MAX_IMAGE_BYTES` | `16777216` | 1024 to 67108864: the largest page image. |
 | `KHD_CONCURRENCY` | `1` | 1 to 16 parallel page requests. |
@@ -57,7 +57,7 @@ The ceilings of a profile (default, all admit both reference profiles): `documen
 | `policies.<name>.processing` | the profile of a policy; it cannot send pages |
 | `policies.<name>.verification` | `none` (default) or `required` |
 | `policies.<name>.override_approvers` | an active group that may publish against a hold, or `null` |
-| `policies.<name>.enhancement.mode` | `off` (default), `on_request`, `automatic`. `automatic` requests an enhancement only for the ingestion of a new revision (and the retries of that job), never when a stage, `kh reprocess` or the backfill repeats the processing of a published text or of a held text with a usable result. A revision whose native run ended without a text is still new. The job must carry the ingestion mark (`kh.index_jobs.ingest_revision_id`, written only by `kh.submit_revision` and `kh.queue_ingestion_retry`, migration 0046); a job without it, such as one queued before the upgrade, never asks. |
+| `policies.<name>.enhancement.mode` | `off` (default), `on_request`, `automatic`. `automatic` requests an enhancement only for the ingestion of a new revision (and the retries of that job), never when a stage, `kh reprocess` or the backfill repeats the processing of a published text or of a held text with a usable result. A revision whose native run ended without a text is still new. The job must carry the ingestion mark (`kh.index_jobs.ingest_revision_id`, written only by `kh.submit_revision` and `kh.queue_ingestion_retry`, migration 0046); a job without it, such as one queued before the upgrade, never asks; `kh.queue_ingestion_retry` marks a rerun only after a submission since 0046, and `kh.enhancement_request` refuses an automatic request from any other requester (`refused_not_ingestion`). |
 | `policies.<name>.enhancement.profile` | a profile that sends pages |
 | `policies.<name>.enhancement.provisional` | `hold` (default) or `allow` |
 | `policies.<name>.enhancement.promotion` | `review` (default) or `auto` |

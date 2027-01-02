@@ -16,12 +16,27 @@
 -- * kh.queue_ingestion_retry(revision, payload) (kh_indexer): queues a process_revision job for the revision
 --   and marks it as its ingestion only while the revision is pending, its document is not withdrawn, its
 --   type is processed and its original has no passed, degraded or superseded rendition (its first run ended
---   without a text). Otherwise the job is queued without the mark. kh reprocess calls it for a revision it
---   does not mark as a repeat. Returns the job id and whether it carries the mark.
+--   without a text), and only when that revision's ingestion was submitted after this migration: an earlier
+--   job of it carries the mark (fix-9 E). A pending revision whose run failed under 0.13.1 has no such job,
+--   so neither a historical job nor the upgrade nor a later retry submits its original to the model.
+--   Otherwise the job is queued without the mark. kh reprocess calls it for a revision it does not mark as
+--   a repeat. Returns the job id and whether it carries the mark.
+--
+-- * kh.enhancement_request (from 0037) holds the same rule for origin automatic (fix-9 F): the requester
+--   must be 'job:<id>' of a running process_revision job that carries the mark of a revision of this very
+--   document and original and does not repeat a stage (no start, profile or reprocess); otherwise the
+--   answer is refused_not_ingestion and no row is written. kh_indexer loses INSERT on kh.enhancements:
+--   every row enters through the definer (the worker updates rows, never adds one).
+--
+-- * kh.enhancements.away_after_contact (fix-9 J): the consecutive ends of runs with upstream contact because
+--   the runtime went away; the worker uses an attempt at the third, so a run never resends the same pages
+--   for ever. An end before any contact is not counted.
 --
 -- A column added to kh.index_jobs later must be granted to kh_indexer explicitly (column privileges).
 
 ALTER TABLE kh.index_jobs ADD COLUMN ingest_revision_id uuid NULL;
+CREATE INDEX index_jobs_ingest_revision_idx ON kh.index_jobs (ingest_revision_id)
+    WHERE ingest_revision_id IS NOT NULL;
 
 REVOKE INSERT, UPDATE ON kh.index_jobs FROM kh_indexer;
 GRANT INSERT (kind, payload, state, attempts, last_error, created_at, run_after, claimed_at, lease_until)
@@ -46,6 +61,8 @@ BEGIN
           JOIN kh.documents d ON d.id = r.document_id
          WHERE r.id = p_rev AND r.state = 'pending' AND d.state <> 'withdrawn'
            AND kh.is_processed_type(r.content_type)
+           -- proof of a submission after 0046: only the migrator definers write the mark
+           AND EXISTS (SELECT 1 FROM kh.index_jobs j WHERE j.ingest_revision_id = p_rev)
            AND NOT EXISTS (SELECT 1 FROM kh.renditions rn
                             WHERE rn.document_id = r.document_id AND rn.sha256 = r.sha256
                               AND rn.state IN ('passed', 'degraded', 'superseded')))
@@ -300,3 +317,91 @@ EXCEPTION WHEN unique_violation THEN
     -- a caller-chosen document or revision id that already exists (anywhere) answers like a refusal
     RAISE EXCEPTION '%', deny USING ERRCODE = 'P0K10';
 END $$;
+
+
+-- ---------------------------------------------------------------------------
+-- kh.enhancement_request, from 0037: origin automatic needs the ingestion mark (fix-9 F).
+-- ---------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION kh.enhancement_request(
+    p_doc uuid, p_sha256 text, p_fingerprint text, p_origin text, p_by text, p_max_queued int
+) RETURNS jsonb
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+    SET search_path = kh, pg_temp
+    AS $$
+DECLARE
+    d    record;
+    v_mode text;
+    e    record;
+    ctl  record;
+    v_n  int;
+    v_id uuid;
+BEGIN
+    IF p_origin NOT IN ('automatic', 'manual') THEN
+        RAISE EXCEPTION 'origin must be automatic or manual' USING ERRCODE = '22023';
+    END IF;
+    IF p_sha256 IS NULL OR p_fingerprint IS NULL OR coalesce(p_by, '') = '' THEN
+        RAISE EXCEPTION 'sha256, fingerprint and requester are required' USING ERRCODE = '22023';
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('doc:' || p_doc::text));
+    PERFORM pg_advisory_xact_lock(hashtext('enhancement:queue'));
+    SELECT id, state, policy INTO d FROM kh.documents WHERE id = p_doc;
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('result', 'refused_document_not_found');
+    END IF;
+    IF d.state = 'withdrawn' THEN
+        RETURN jsonb_build_object('result', 'refused_document_withdrawn');
+    END IF;
+    SELECT enhancement INTO v_mode FROM kh.policies WHERE name = d.policy;
+    IF v_mode IS NULL OR v_mode = 'off' OR (p_origin = 'automatic' AND v_mode <> 'automatic') THEN
+        RETURN jsonb_build_object('result', 'refused_policy_off');
+    END IF;
+    -- an automatic request comes from the running ingestion job of this very original, and only from it
+    IF p_origin = 'automatic' AND NOT EXISTS (
+        SELECT 1 FROM kh.index_jobs j
+          JOIN kh.document_revisions r ON r.id = j.ingest_revision_id
+         WHERE p_by ~ '^job:[0-9]{1,18}$' AND j.id = substr(p_by, 5)::bigint
+           AND j.kind = 'process_revision' AND j.state = 'running'
+           AND j.payload ->> 'revision_id' = r.id::text
+           AND NOT (j.payload ? 'start') AND NOT (j.payload ? 'profile')
+           AND coalesce(j.payload -> 'reprocess', 'false'::jsonb) <> 'true'::jsonb
+           AND r.document_id = p_doc AND r.sha256 = p_sha256) THEN
+        RETURN jsonb_build_object('result', 'refused_not_ingestion');
+    END IF;
+    SELECT id, state INTO e FROM kh.enhancements
+     WHERE document_id = p_doc AND sha256 = p_sha256 AND fingerprint = p_fingerprint;
+    IF FOUND THEN
+        RETURN jsonb_build_object('result', 'exists', 'id', e.id, 'state', e.state);
+    END IF;
+    SELECT admission INTO ctl FROM kh.enhancement_control;
+    IF NOT ctl.admission THEN
+        IF p_origin = 'manual' THEN
+            RETURN jsonb_build_object('result', 'admission_off');
+        END IF;
+        INSERT INTO kh.enhancements (document_id, sha256, fingerprint, state, reason, requested_by)
+        VALUES (p_doc, p_sha256, p_fingerprint, 'not_queued', 'admission_off', p_by) RETURNING id INTO v_id;
+        RETURN jsonb_build_object('result', 'admission_off', 'id', v_id, 'state', 'not_queued');
+    END IF;
+    IF p_origin = 'automatic' THEN
+        SELECT count(*) INTO v_n FROM kh.enhancements WHERE state IN ('queued', 'running', 'waiting_runtime');
+        IF v_n >= p_max_queued THEN
+            INSERT INTO kh.enhancements (document_id, sha256, fingerprint, state, reason, requested_by)
+            VALUES (p_doc, p_sha256, p_fingerprint, 'not_queued', 'queue_full', p_by) RETURNING id INTO v_id;
+            RETURN jsonb_build_object('result', 'queue_full', 'id', v_id, 'state', 'not_queued');
+        END IF;
+    END IF;
+    INSERT INTO kh.enhancements (document_id, sha256, fingerprint, state, requested_by)
+    VALUES (p_doc, p_sha256, p_fingerprint, 'queued', p_by) RETURNING id INTO v_id;
+    IF p_origin = 'manual' THEN
+        PERFORM kh.audit_put('enhancement_requested', 'doc:' || p_doc, d.policy,
+                             jsonb_build_object('enhancement', v_id, 'sha256', p_sha256));
+    END IF;
+    RETURN jsonb_build_object('result', 'queued', 'id', v_id, 'state', 'queued');
+END $$;
+REVOKE EXECUTE ON FUNCTION kh.enhancement_request(uuid, text, text, text, text, int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION kh.enhancement_request(uuid, text, text, text, text, int) TO kh_indexer, kh_migrator;
+
+REVOKE INSERT ON kh.enhancements FROM kh_indexer;
+
+ALTER TABLE kh.enhancements ADD COLUMN away_after_contact int NOT NULL DEFAULT 0
+    CHECK (away_after_contact >= 0);

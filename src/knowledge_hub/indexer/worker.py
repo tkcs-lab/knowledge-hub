@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 5
 BACKOFF_SECONDS = 30
 UNAVAILABLE_BACKOFF_SECONDS = 60
+PROFILE_STATE_RETRY_SECONDS = 30.0
 
 _CLAIM = """
 UPDATE kh.index_jobs
@@ -45,7 +47,8 @@ RETURNING id, kind, payload, attempts
 """
 
 # Pending revisions of a converted original that have a usable rendition and no build that fits (plan 163,
-# 3.7). A rendition of origin enhanced counts only as the document's active one, as in kh.request_index_build.
+# 3.7), without a staged text that has no assessment yet. A rendition of origin enhanced counts only as the
+# document's active one, as in kh.request_index_build.
 _PENDING_WITHOUT_BUILD = """
 SELECT DISTINCT d.id, rn.id
   FROM kh.document_revisions r
@@ -53,6 +56,8 @@ SELECT DISTINCT d.id, rn.id
   JOIN kh.renditions rn ON rn.document_id = d.id AND rn.sha256 = r.sha256
  WHERE r.state = 'pending' AND d.state <> 'withdrawn' AND kh.is_processed_type(r.content_type)
    AND rn.state IN ('passed', 'degraded') AND (rn.origin <> 'enhanced' OR rn.id = d.active_rendition)
+   -- a staged text builds only once assessed (fix-9 L): its build would fail the assessment check for ever
+   AND (rn.derivation_id IS NULL OR EXISTS (SELECT 1 FROM kh.assessments a WHERE a.rendition_id = rn.id))
    AND NOT EXISTS (SELECT 1 FROM kh.index_builds b
                     WHERE b.rendition_id = rn.id AND b.state IN ('ready', 'active', 'retired')
                       AND b.audience = d.audience AND b.fingerprint = %s)
@@ -465,12 +470,24 @@ class Worker:
                     (error, BACKOFF_SECONDS * attempts, job_id),
                 )
 
+    async def _profile_state_at_start(self, due: float | None) -> float | None:
+        """Write ``kh.profile_state`` when ``due`` (a monotonic time) has come; None once written, else the
+        next try. A converter that is not yet listening at the hub's start (both are recreated together after
+        a changed route model) is asked again every ``PROFILE_STATE_RETRY_SECONDS`` (fix-9 B): until then a
+        request would carry the fingerprint of the old identity."""
+        if due is None or time.monotonic() < due:
+            return due
+        try:
+            await self.write_profile_state()
+        except Exception:
+            log.exception("writing kh.profile_state at start failed; tried again later")
+            return time.monotonic() + PROFILE_STATE_RETRY_SECONDS
+        return None
+
     async def run_forever(self) -> None:
+        state_due: float | None = None
         if self.stage_client is not None and (self.kinds is None or "process_revision" in self.kinds):
-            try:
-                await self.write_profile_state()
-            except Exception:
-                log.exception("writing kh.profile_state at start failed")
+            state_due = await self._profile_state_at_start(0.0)
         if (self.kinds is None or "build_index" in self.kinds) and "build_index" not in self.exclude:
             try:
                 queued = await self.queue_pending_builds()
@@ -479,6 +496,7 @@ class Worker:
             except Exception:
                 log.exception("queueing builds for pending revisions failed")
         while not self._stop.is_set():
+            state_due = await self._profile_state_at_start(state_due)
             try:
                 worked = await self.run_once()
             except Exception:

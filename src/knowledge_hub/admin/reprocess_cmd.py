@@ -86,8 +86,9 @@ def _repeat_mark(is_published: bool, renditions: list[dict[str, Any]]) -> dict[s
 async def _queue(conn: Any, rev_id: Any, payload: dict[str, Any]) -> None:
     """Queue one job. A repeat is an ordinary insert and never carries the ingestion mark; a job that may be
     the ingestion again goes through ``kh.queue_ingestion_retry`` (migration 0046), which decides from the
-    database alone whether it carries the mark (pending, not withdrawn, no usable rendition of its original)
-    and marks it as a repeat otherwise. The worker role cannot write the mark itself."""
+    database alone whether it carries the mark (pending, not withdrawn, no usable rendition of its original,
+    an earlier marked job of it, so a submission after 0046) and marks it as a repeat otherwise. The worker
+    role cannot write the mark itself."""
     if payload.get("reprocess") is True:
         await conn.execute(
             "INSERT INTO kh.index_jobs (kind, payload) VALUES ('process_revision', %s::jsonb)",

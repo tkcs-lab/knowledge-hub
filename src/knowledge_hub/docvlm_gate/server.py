@@ -285,7 +285,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return exc.status, exc.code, {"error": exc.code}
             try:
                 answer = upstream.complete(settings, page, self.server.resolver, self.server.pin,
-                                           self.server.environ)
+                                           self.server.environ,
+                                           self.headers.get(upstream.CONFIGURATION_HEADER))
             except upstream.UpstreamError as exc:
                 return (424 if exc.contacted else 503), exc.category, {"error": exc.category}
             return 200, "ok", answer

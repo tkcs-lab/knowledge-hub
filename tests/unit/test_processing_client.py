@@ -192,3 +192,19 @@ async def test_deeply_nested_answer_is_rejected_not_retried() -> None:
     with pytest.raises(ConverterRejected) as info:
         await _convert(lambda r: httpx.Response(200, content=body))
     assert not isinstance(info.value, ConverterBadEncoding)
+
+
+async def test_a_compressed_answer_is_refused_before_it_is_inflated() -> None:
+    """fix-9 I: the v1 client reads raw identity bytes, as the stage client does; httpx never inflates."""
+    import gzip
+
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["accept"] = request.headers.get("accept-encoding")
+        return httpx.Response(200, content=gzip.compress(FIXTURE.read_bytes()),
+                              headers={"Content-Encoding": "gzip"})
+
+    with pytest.raises(ConverterRejected):
+        await _convert(handler)
+    assert seen["accept"] == "identity"

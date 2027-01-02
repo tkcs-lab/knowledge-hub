@@ -580,3 +580,14 @@ async def test_an_answer_that_names_another_route_model_is_refused(tmp_path: Pat
     with pytest.raises(StageRejected):
         await client.recognize(ORIGINAL, "application/pdf", "default")  # none was expected, one came
 
+
+
+async def test_a_result_without_a_route_model_is_refused_when_one_was_resolved(tmp_path: Path) -> None:
+    """fix-9 I: a converter that answers a result without naming its model cannot claim the resolved one."""
+    fake = FakeStages()  # its answer names no route model
+    client = fake.client(tmp_path)
+    with pytest.raises(StageRejected) as exc:
+        await client.recognize(ORIGINAL, "application/pdf", "default", route_model=ROUTE_MODEL)
+    assert exc.value.code == "configuration_changed"
+    got = await client.recognize(ORIGINAL, "application/pdf", "default")  # none resolved, none named
+    assert got.answer.route_model is None

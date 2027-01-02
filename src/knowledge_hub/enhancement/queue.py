@@ -24,6 +24,8 @@ DEFAULT_LEASE_SECONDS = 600
 BREAKER_FIRST_SECONDS = 60
 BREAKER_MAX_SECONDS = 900
 BACKOFF_SECONDS = 30
+# consecutive ends of a run with upstream contact because the runtime went away; the last uses an attempt
+AWAY_LIMIT = 3
 MODEL_SERVER_SENTENCE = "This says nothing about the memory or the load of the model server."
 
 OUTCOMES = ("succeeded", "failed", "killed", "timed_out", "crashed")
@@ -230,7 +232,8 @@ async def finish(
             done = upstream == "unconfirmed" and not kept_unconfirmed and requests > 0 and answers >= requests
             await conn.execute(
                 "UPDATE kh.enhancements SET state = 'succeeded', reason = NULL, lease_until = NULL,"
-                " lease_token = NULL, converter_child = coalesce(%s, converter_child),"
+                " lease_token = NULL, away_after_contact = 0,"
+                " converter_child = coalesce(%s, converter_child),"
                 " upstream = CASE WHEN %s THEN 'completed' ELSE upstream END, updated_at = now()"
                 " WHERE id = %s",
                 (child, done, row_id),
@@ -240,7 +243,7 @@ async def finish(
         final = attempts >= max_attempts
         await conn.execute(
             "UPDATE kh.enhancements SET state = %s, attempts = %s, reason = %s, lease_until = NULL,"
-            " lease_token = NULL, converter_child = coalesce(%s, converter_child),"
+            " lease_token = NULL, away_after_contact = 0, converter_child = coalesce(%s, converter_child),"
             " not_before = now() + make_interval(secs => %s), updated_at = now() WHERE id = %s",
             ("failed" if final else "queued", attempts, reason or outcome, child,
              BACKOFF_SECONDS * attempts, row_id),
@@ -249,11 +252,38 @@ async def finish(
 
 
 async def wait_for_runtime(
-    conn: Connection, row_id: uuid.UUID, token: uuid.UUID, breaker: Breaker
+    conn: Connection, row_id: uuid.UUID, token: uuid.UUID, breaker: Breaker, *, contacted: bool = False,
+    max_attempts: int = 3, away_limit: int = AWAY_LIMIT,
 ) -> bool:
-    """The runtime is away: ``waiting_runtime`` until the breaker's next check; no attempt is used."""
+    """The runtime is away: ``waiting_runtime`` until the breaker's next check; no attempt is used.
+
+    ``contacted``: the run had marked its upstream contact, so pages may have been sent. Such ends are counted
+    on the row (``away_after_contact``); the ``away_limit``-th in a row uses an attempt instead (reason
+    ``runtime_unavailable``), so a run that the runtime drops mid-way cannot send the same pages for ever
+    (fix-9 J). An end before any contact (the runtime was offline) is not counted and uses none."""
     breaker.record(False)
     async with conn.transaction():
+        if contacted:
+            cur = await conn.execute(
+                "UPDATE kh.enhancements SET away_after_contact = away_after_contact + 1, updated_at = now()"
+                " WHERE id = %s AND lease_token = %s AND state = 'running' RETURNING away_after_contact,"
+                " attempts",
+                (row_id, token),
+            )
+            got = await cur.fetchone()
+            if got is None:
+                return False
+            away, attempts = got
+            if away >= away_limit:
+                attempts += 1
+                await conn.execute(
+                    "UPDATE kh.enhancements SET state = %s, attempts = %s, reason = 'runtime_unavailable',"
+                    " away_after_contact = 0, lease_until = NULL, lease_token = NULL,"
+                    " not_before = now() + make_interval(secs => %s), updated_at = now() WHERE id = %s",
+                    ("failed" if attempts >= max_attempts else "queued", attempts,
+                     max(breaker.delay(), BACKOFF_SECONDS * attempts), row_id),
+                )
+                return True
         cur = await conn.execute(
             "UPDATE kh.enhancements SET state = 'waiting_runtime', reason = 'runtime_not_ready',"
             " lease_until = NULL, lease_token = NULL, not_before = now() + make_interval(secs => %s),"
