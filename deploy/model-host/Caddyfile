@@ -11,6 +11,8 @@
 #   MODEL_HOST_CERT     the certificate file, MODEL_HOST_CERT_KEY its private key file
 #   MODEL_HOST_KEY_FILE the file that holds the key the gate (or the router) sends as "Bearer <key>"
 #   MODEL_SERVER_PORT   the port of the model server on 127.0.0.1 (default 8000)
+# Run deploy/model-host/check-key on the key file first. Not proven without a real Caddy: the behaviour of the
+# matchers (the AND inside `not`, the trimming of the file) belongs to the hardware acceptance.
 # The key is read from its file at each request ({file.*}); it is never written here, in a variable or a log.
 
 {
@@ -31,7 +33,12 @@ https://{$MODEL_HOST_ADDRESS}:{$MODEL_HOST_PORT:8443} {
 
 	# No access log: this site has no log directive, so no request line, header or body is written.
 
-	@without_key not header Authorization "Bearer {file.{$MODEL_HOST_KEY_FILE}}"
+	# Exact comparison is Caddy's `header` matcher with a key that has no `*` (deploy/model-host/check-key refuses
+	# one); the header_regexp line refuses an empty key (a missing key file reads as empty). Both must hold.
+	@without_key not {
+		header Authorization "Bearer {file.{$MODEL_HOST_KEY_FILE}}"
+		header_regexp Authorization "^Bearer [A-Za-z0-9._~-]+$"
+	}
 	handle @without_key {
 		respond 401 {
 			close
