@@ -14,6 +14,10 @@ The system SHALL accept named profiles in kh.yaml that extend a built-in preset 
 - **WHEN** a profile sets an upstream option for which the product has no setting
 - **THEN** the option is validated, appears in the effective configuration and reaches the conversion
 
+#### Scenario: Name of a built-in profile
+- **WHEN** an administrator profile has the name of a built-in preset or of a reference profile
+- **THEN** validation fails with the path of the name
+
 ### Requirement: Profiles are validated against the installed version
 The system SHALL check every key and value of a profile against the option models of the installed Docling and SHALL name the path of each problem. It SHALL refuse unknown keys, unknown kinds, values above a ceiling, engines or models that are not available and pipelines that the content type does not support.
 
@@ -71,6 +75,14 @@ The system SHALL identify the configuration of recognition, derivation, assessme
 #### Scenario: Serializer change
 - **WHEN** only the serializer or the token budget of a profile changes
 - **THEN** the recognition fingerprint stays the same and the derivation fingerprint changes
+
+#### Scenario: Change of what derivation writes
+- **WHEN** the code that writes the Markdown or the chunks changes its output
+- **THEN** `DERIVE_VERSION` rises in the same commit, the derivation fingerprint changes and no stored rendition is reused for the new output
+
+#### Scenario: Model behind the enhancement route changes
+- **WHEN** only the model name of the approved route changes
+- **THEN** the recognition fingerprint stays the same and earlier enhanced results are not marked outdated; an administrator asks for a new attempt (`kh reprocess --new-attempt`)
 
 #### Scenario: Unused model changes
 - **WHEN** a provisioned model that a profile does not use changes

@@ -122,6 +122,14 @@ The system SHALL assess PDFs, pictures, Word, PowerPoint, Excel and HTML origina
 - **WHEN** the check set changes to a new quality version
 - **THEN** every earlier assessment stays readable, no automatic promotion relies on it, and a new assessment is added without recognition or chunking
 
+#### Scenario: What the comparison leaves out
+- **WHEN** a Word, PowerPoint, Excel or HTML original holds page headers and footers, comments, notes, hidden sheets or text inside embedded pictures, or a picture is read under a built-in profile
+- **THEN** the first five are not compared and a picture under a built-in profile stays uncertain, because the built-in OCR engine is the one the character check would use; clear still means only that the applicable checks ran and found nothing
+
+#### Scenario: Assessment needs the new check set for an automatic promotion
+- **WHEN** an assessment was made before the current quality version
+- **THEN** it stays readable and shown, no automatic promotion relies on it, and `kh processing reassess` adds the current one
+
 ### Requirement: Chunks respect the token budget
 The system SHALL count the tokens of the stored text that is embedded, headings and repeated table headings included, with the tokenizer of the profile, and SHALL hold a text that has a chunk above the budget.
 
@@ -146,6 +154,10 @@ The system SHALL let an administrator register the stored native documents of ea
 #### Scenario: Registration and way back
 - **WHEN** the registration runs, is interrupted, runs again and is reverted
 - **THEN** published texts, chunks and approvals are unchanged and no registered row remains
+
+#### Scenario: Registered results are not derived yet
+- **WHEN** a result was registered as a legacy recognition
+- **THEN** it can be indexed again, but no command derives it again, because re-derivation and re-assessment skip documents of the profile `legacy-v1`
 
 ## MODIFIED Requirements
 

@@ -64,7 +64,7 @@ The system SHALL refuse an upload when the key's document policy does not list i
 - **THEN** the upload is refused with "document processing is not configured"
 
 ### Requirement: Processed originals publish only with a usable rendition
-The system SHALL convert every revision that is neither text/markdown nor text/plain and SHALL store the result as a rendition keyed by document, content hash and processing configuration. It SHALL leave the revision pending until a rendition checked for unreadable text passes the quality check, then publish it when its policy publishes at once, or let an approver approve it.
+The system SHALL convert every revision that is neither text/markdown nor text/plain and SHALL store the result as a rendition keyed by document, content hash and processing configuration. It SHALL leave the revision pending until a rendition checked for unreadable text passes the quality check, then publish it together with its prepared index when its policy publishes at once, or let an approver approve it.
 
 #### Scenario: Auto policy publishes after a passed rendition
 - **WHEN** a key syncs a PDF under a policy with publish auto and the conversion passes the quality check
@@ -82,8 +82,12 @@ The system SHALL convert every revision that is neither text/markdown nor text/p
 - **WHEN** the conversion of a new revision of a published document fails
 - **THEN** the rendition is failed with its reason and the earlier revision's chunks stay unchanged
 
+#### Scenario: Approval waits for the index
+- **WHEN** an approver approves a revision whose index is not ready
+- **THEN** nothing is published and the answer says that the index is being prepared
+
 ### Requirement: Reprocessing creates renditions, not revisions
-The system SHALL provide `kh reprocess`, which queues a conversion with the current configuration for the published content and for each other content of a pending revision of it, when none exists. A passed rendition of the published revision SHALL become active in one transaction with a `rendition_activated` audit event, without a new revision or approval, and its chunks SHALL replace the document's chunks.
+The system SHALL provide `kh reprocess`, which queues a conversion with the current configuration for the published content and for each other content of a pending revision, when none exists. A passed rendition of the published revision SHALL become active in one transaction with a `rendition_activated` audit event, without a new revision or approval, and its prepared chunks SHALL replace the document's chunks. A result of the second recognition SHALL NOT become active this way.
 
 #### Scenario: Reprocess with a new configuration activates a passed rendition
 - **WHEN** the processing configuration changed and `kh reprocess --doc doc:<uuid>` runs and the conversion passes
