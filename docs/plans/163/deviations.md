@@ -388,6 +388,7 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - final: OCR orientation detection stays on the system osd data, which the fingerprint does not cover; only CI proves that the image reads the best data.
 - final: The picture rule for no_form_controls changed without a new fact version, because the facts were never released.
 - final: Second review: kh processing rederive of a backfilled legacy recognition asks for an enhancement under mode automatic, for texts published earlier (against plan 3.8). Waiting for the owner.
+- final: Owner decision: keep yaml 2.9.1 and its lockfile change; fix the rederive fault and the second review's small items before the pull request.
 
 ## Finishing
 
