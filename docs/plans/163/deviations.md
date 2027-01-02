@@ -417,6 +417,12 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - final: An unmarked kh reprocess job queued by an earlier release and still open at the upgrade would be treated as ingestion.
 - final: Third review: kh reprocess of a held pending revision that already had a text could ask for an enhancement; fixed in fix 4.
 - final: A pending revision whose native run ended without a text is still new ingestion: running it again under mode automatic requests an enhancement.
+- final: Recognition OCR of the native presets reads the image's Debian Tesseract data again, as 0.13.1 does, not the tessdata_best the plan names: with the best data the image self-test had wrong values without a mark. The fingerprint names the Debian files by hash; the evidence OCR stays on tessdata_best. Owner to confirm.
+- final: Owner review corrections (IR01 to IR06 and the review findings) added migrations 0046 to 0048; automatic enhancement now needs a durable ingestion mark, so the plan's queue-drain upgrade step is gone.
+- final: Residual, predates the branch: kh_indexer can still set documents.active_rendition and the derivation columns directly. Follow-up: column privileges as in migration 0046.
+- final: Residual: revocation for a permission change is bounded by one heartbeat, and enhanced-run cleanup runs as plain SQL. Follow-up: a migrator function that deletes a run's rows by lease token.
+- final: Residual: a one-letter OCR misread of a heading in a single-reading picture is not marked at passage level; a standard-pipeline picture is never clear.
+- final: Residual: no model identity observed from the model is recorded, name resolution in the gate has no timeout, and an older converter or the probe sends no configuration hash to compare.
 
 ## Finishing
 
