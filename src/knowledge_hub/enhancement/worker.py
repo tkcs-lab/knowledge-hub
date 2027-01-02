@@ -42,6 +42,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
+import json
 import logging
 import time
 import uuid
@@ -112,6 +114,29 @@ UPDATE kh.enhancements
    SET state = 'cancelled', reason = %s, lease_until = NULL, lease_token = NULL,
        converter_child = coalesce(%s, converter_child), updated_at = now()
  WHERE id = %s AND lease_token = %s AND state = 'running'
+RETURNING id
+"""
+
+# the enhancement profile row of kh.profile_state, and its update to what the converter resolved now (fix-9 B)
+_STORED_FINGERPRINT = """
+SELECT recognition_fingerprint FROM kh.profile_state
+ WHERE kind = 'profile' AND profile = %s AND content_type = %s AND converter = 'enhancement'
+   FOR UPDATE
+"""
+_FOLLOW_PROFILE_STATE = """
+INSERT INTO kh.profile_state (kind, profile, content_type, converter, problems, effective,
+                              recognition_fingerprint, derived_fingerprint)
+VALUES ('profile', %s, %s, 'enhancement', '[]'::jsonb, %s::jsonb, %s, %s)
+ON CONFLICT (kind, profile, content_type) DO UPDATE
+   SET converter = EXCLUDED.converter, problems = EXCLUDED.problems, effective = EXCLUDED.effective,
+       recognition_fingerprint = EXCLUDED.recognition_fingerprint,
+       derived_fingerprint = EXCLUDED.derived_fingerprint, updated_at = now()
+"""
+_FOLLOW_ROW = """
+UPDATE kh.enhancements SET fingerprint = %s, updated_at = now()
+ WHERE id = %s AND lease_token = %s AND state = 'running'
+   AND NOT EXISTS (SELECT 1 FROM kh.enhancements o
+                    WHERE o.document_id = %s AND o.sha256 = %s AND o.fingerprint = %s)
 RETURNING id
 """
 
@@ -495,7 +520,7 @@ class EnhancementLane:
         except staged.ProfileProblem as exc:
             raise Revoked(PROFILE_CHANGED) from exc
         if resolution.recognition_fingerprint != row.fingerprint:
-            raise Revoked(PROFILE_CHANGED)
+            row = run.row = await self._follow_identity(run, resolution)
         ctx = staged.StageCtx(
             document_id=str(row.document_id), sha256=row.sha256, blob_key=subject.blob_key,
             content_type=subject.content_type, resolution=resolution, job_id=None, kind="enhanced",
@@ -517,6 +542,40 @@ class EnhancementLane:
                 build = None
         await self.check(run)  # the end is stored only while the permission holds
         return _Result(recognition, rendition, build)
+
+    async def _follow_identity(self, run: Run, resolution: staged.Resolution) -> queue.Claimed:
+        """The enhancement converter resolved another fingerprint than the row's (fix-9 B).
+
+        ``kh.profile_state`` is written at the hub's start and by a validation only, so after a changed route
+        model (name, revision or runtime) it can still hold the old identity's fingerprint, and every request
+        would carry it. The stored row of the profile follows the converter's answer now. A row that was
+        requested under the fingerprint stored until now asked for the current profile and follows too: it
+        runs under the new identity (no page has left for it under the new one; its old results are never
+        reused). A row whose fingerprint was no longer the stored one asked for a profile that changed since:
+        ``profile_changed``, as before, and so is a row whose new fingerprint another row of the same original
+        already holds."""
+        row = run.row
+        new = resolution.recognition_fingerprint
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute(_ADVISORY, (f"doc:{row.document_id}",))
+            cur = await conn.execute(_STORED_FINGERPRINT, (resolution.profile, resolution.content_type))
+            got = await cur.fetchone()
+            stored = got[0] if got else None
+            await conn.execute(
+                _FOLLOW_PROFILE_STATE,
+                (resolution.profile, resolution.content_type, json.dumps(resolution.effective), new,
+                 resolution.derived_fingerprint),
+            )
+            followed = False
+            if stored == row.fingerprint:
+                cur = await conn.execute(
+                    _FOLLOW_ROW, (new, row.id, row.lease_token, row.document_id, row.sha256, new)
+                )
+                followed = await cur.fetchone() is not None
+        if not followed:
+            raise Revoked(PROFILE_CHANGED)
+        log.info("enhancement %s follows the identity of the route's model: %s", row.id, new[:12])
+        return dataclasses.replace(row, fingerprint=new)
 
     async def _end(self, run: Run, result: _Result) -> None:
         """Store the end of a run that passed its last check, then let the database decide a promotion."""

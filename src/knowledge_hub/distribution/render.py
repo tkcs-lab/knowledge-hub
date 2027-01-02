@@ -210,7 +210,8 @@ def _enhancement(
     if cfg.router != "none":
         gate["KHD_ROUTER_PROVIDER"] = _safe(f"{p}.router_provider", cfg.router_provider)
     if cfg.upstream is not None:
-        # the gate checks the router's second hop on every readiness call (p32b), as khctl's check does
+        # the gate checks the router's second hop on every readiness call and before every page (p32b), as
+        # khctl's check does
         gate["KHD_UPSTREAM_ENDPOINT"] = _safe(f"{p}.upstream.endpoint", cfg.upstream.endpoint)
         gate["KHD_UPSTREAM_CA_FILE"] = "/etc/kh-docvlm/upstream-ca.pem"
     convert = {
@@ -282,6 +283,9 @@ def _enhancement(
         "KH_CONVERTER_ENHANCE_TOKEN_FILE": _secret("kh_convert_enhance_token"),
         "KH_ENHANCEMENT_ROUTE_FILE": "/etc/kh-enhancement/route.json",
         "KH_ENHANCEMENT_ROUTE_SHA256": hashlib.sha256(route_text.encode()).hexdigest(),
+        # the route model's identity (name, revision, runtime) is in the security file: a change recreates the
+        # hub too, whose start writes kh.profile_state again (fix-9 B); the lane follows a change it meets
+        "KH_ENHANCEMENT_SECURITY_SHA256": convert["KHC_SECURITY_SHA256"],
     }
     return files, variables, hub
 

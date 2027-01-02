@@ -92,7 +92,11 @@ The system SHALL identify the configuration of recognition, derivation, assessme
 
 #### Scenario: Route model changes during a recognition request
 - **WHEN** the approved identity differs from the one in the recognition input the hub resolved
-- **THEN** the converter sends no page and refuses with `configuration_changed`, and the job resolves again
+- **THEN** the converter sends no page and refuses with `configuration_changed`, and the job resolves again: a native job at its retry, an enhancement request at its next run (it uses an attempt), which runs under the new identity while attempts are left
+
+#### Scenario: Route model changes after the hub stored the fingerprint
+- **WHEN** the identity changes while `kh.profile_state` still holds the old fingerprint and a request carries it
+- **THEN** the enhancement run resolves the profile again, runs under the new identity and stores its fingerprint, and a repeated request finds that request instead of a cancelled one
 
 #### Scenario: Unused model changes
 - **WHEN** a provisioned model that a profile does not use changes

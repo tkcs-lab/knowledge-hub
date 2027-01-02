@@ -117,7 +117,8 @@ async def do_request(settings: Settings, email: str, document_id: uuid.UUID) -> 
         if profile:
             cur = await conn.execute(
                 "SELECT recognition_fingerprint FROM kh.profile_state"
-                " WHERE kind = 'profile' AND profile = %s AND content_type = %s",
+                " WHERE kind = 'profile' AND profile = %s AND content_type = %s AND converter = 'enhancement'"
+                "   AND problems = '[]'::jsonb",
                 (profile, content_type),
             )
             got = await cur.fetchone()
