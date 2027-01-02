@@ -773,6 +773,19 @@ class AssessmentRow:
     created: bool  # this call stored the row
 
 
+class EvidenceNotAvailable(StageBusy):
+    """The evidence stage was busy or unreachable, so the text has no assessment: it may not be built yet
+    (review finding F11). A job re-queues without using an attempt; an enhancement run waits."""
+
+
+def require_assessment(row: AssessmentRow | None) -> None:
+    """Before the build of a staged text: raise ``EvidenceNotAvailable`` when ``ensure_assessment`` stored
+    nothing because the evidence stage did not answer now. ``None`` (a text that is not assessed at all,
+    such as a failed one) passes: it is never built."""
+    if row is not None and row.id is None:
+        raise EvidenceNotAvailable("evidence_not_available")
+
+
 _ASSESSED_RENDITION = """
 SELECT r.state, r.artifacts, r.derivation_id, r.config, r.recognition_id, c.kind, c.result_id,
        c.native_sha256, c.artifacts, c.diagnostics, r.sha256, c.sha256, c.effective
@@ -940,8 +953,9 @@ async def ensure_assessment(deps: StageDeps, ctx: StageCtx, rendition_id: str) -
 
     Evidence that is not available gives the outcome ``uncertain`` (``incomplete_checks``): a converter
     without the stage or an answer that is refused is stored as such; a busy or unreachable stage stores
-    nothing (the text stays ``not assessed`` and ``kh processing reassess`` can run it later). Publication
-    follows the policy as before. The facts of the answer are stored in the transaction of the assessment
+    nothing (the text stays ``not assessed``; ``require_assessment`` then keeps it from being built, so a
+    job re-queues and an enhancement run waits, review finding F11). Publication follows the policy.
+    The facts of the answer are stored in the transaction of the assessment
     row; evidence that is not available (busy, unreachable, refused, or about other hashes) stores no fact.
     """
     pool = deps.pool

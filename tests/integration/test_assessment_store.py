@@ -207,14 +207,24 @@ async def test_evidence_that_is_refused_is_uncertain_with_incomplete_checks(
     assert admin.execute("SELECT count(*) FROM kh.index_builds").fetchone()[0] == 1
 
 
-async def test_a_busy_evidence_stage_stores_nothing_and_does_not_hold_the_text(
+async def test_a_busy_evidence_stage_stores_nothing_and_the_job_waits_for_it(
     admin, fresh_db, policies, blobs, stages, indexer_pool, tmp_path
 ):
+    """Review finding F11: a staged text is built only with its assessment. A busy evidence stage stores no
+    row; the job goes back to the queue without using an attempt, and its next run assesses and publishes
+    without recognizing or deriving again."""
     stages.script("evidence", "busy")
     got = await run(admin, fresh_db, blobs, indexer_pool, stages, tmp_path)
     assert assessments(admin, got["document_id"]) == []  # not assessed; that word is never stored
-    assert revision_state(admin, got["revision_id"]) == "published"
-    assert job_row(admin)[0] == "done"
+    assert revision_state(admin, got["revision_id"]) == "pending"
+    assert job_row(admin)[0] == "queued"
+    assert admin.execute("SELECT count(*) FROM kh.index_builds").fetchone()[0] == 0
+    counts = {k: stages.counts[k] for k in ("recognize", "derive")}
+    admin.execute("UPDATE kh.index_jobs SET run_after = now()")
+    await drain(stage_lane(indexer_pool, blobs, stages, tmp_path))
+    assert len(assessments(admin, got["document_id"])) == 1
+    assert revision_state(admin, got["revision_id"]) == "published" and job_row(admin)[0] == "done"
+    assert {k: stages.counts[k] for k in ("recognize", "derive")} == counts
 
 
 # --- a new version of the checks ------------------------------------------------------------------

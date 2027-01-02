@@ -504,7 +504,7 @@ class EnhancementLane:
         rendition = await staged.ensure_rendition(deps, ctx, recognition)
         if rendition is None:
             raise Revoked(OWNED_ELSEWHERE)
-        await staged.ensure_assessment(deps, ctx, rendition.id)
+        staged.require_assessment(await staged.ensure_assessment(deps, ctx, rendition.id))
         await self.check(run)
         build = None
         if rendition.state in ("passed", "degraded"):
