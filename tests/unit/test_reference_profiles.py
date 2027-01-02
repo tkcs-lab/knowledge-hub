@@ -350,7 +350,9 @@ def test_the_ocr_mode_and_the_pdf_backend_rows_of_the_table_in_2_159_2() -> None
 
 
 def test_granite_full_differs_from_the_granite_reference_as_the_table_says() -> None:
-    assert differences("granite-full", GRANITE) == {"options.generate_page_images"}  # default True upstream
+    # F3: no recognition option differs (generate_page_images is false in both; upstream's default is true)
+    assert differences("granite-full", GRANITE) == set()
+    assert effective("granite-full").effective["recognition"]["options"]["generate_page_images"] is False
     full = effective("granite-full")
     ref = effective(GRANITE)
     assert full.operational["vlm_options.model_spec.api_overrides.api.timeout"] == 180.0
