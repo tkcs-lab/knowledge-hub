@@ -1021,3 +1021,25 @@ def test_enhancement_needs_a_converter():
         DeploymentError, match="converter.enhancement.enabled needs converter.enabled or converter.image"
     ):
         load("version: 1\n" + ENH_BASE.replace("  enabled: true\n  enhancement", "  enhancement"))
+
+
+def test_disabled_enhancement_renders_what_origin_main_rendered():
+    """F13: the golden render was taken from origin/main (tests/unit/golden/take_render.py), not from this tree."""
+    import sys
+    from pathlib import Path
+
+    golden_dir = Path(__file__).parent / "golden"
+    sys.path.insert(0, str(golden_dir))
+    try:
+        import take_render
+    finally:
+        sys.path.remove(str(golden_dir))
+    golden = json.loads((golden_dir / "render_main.json").read_text())
+    assert golden.pop("_source").startswith("origin/main ")
+    now = take_render.render_cases()
+    assert set(now) == set(golden)
+    for case, files in golden.items():
+        assert now[case] == files, case
+    # the comparison can fail: the same case with the enhancement on differs from main's render
+    on = _enh(ENH_BASE)
+    assert on != golden["converter"] and set(on) > set(golden["converter"])
