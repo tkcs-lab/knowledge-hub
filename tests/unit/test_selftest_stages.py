@@ -467,6 +467,23 @@ def test_engines_are_registered_in_the_image(artifacts: Path):
     assert "not registered" not in (problem or "")
 
 
+def test_the_self_test_checks_that_ocr_reads_the_best_data_folder(artifacts: Path, tmp_path: Path):
+    """Finding 2: the folder whose hashes the fingerprint names holds every language of the profiles, and the
+    options of recognize carry it as ``ocr_options.path`` (the image's own run of this check is CI only)."""
+    from kh_convert.stages import StageSettings
+
+    folder = tmp_path / "tessdata-best"
+    folder.mkdir()
+    settings = StageSettings(artifacts_path=str(artifacts), tessdata_path=str(folder))
+    assert ".traineddata" in (selftest_stages.tessdata_problem(settings) or "")
+    for language in ("eng", "hun"):
+        (folder / f"{language}.traineddata").write_bytes(b"x")
+    assert selftest_stages.tessdata_problem(settings) is None
+    missing = StageSettings(artifacts_path=str(artifacts), tessdata_path=str(tmp_path / "none"))
+    assert "not in the image" in (selftest_stages.tessdata_problem(missing) or "")
+    assert selftest_stages.stage_settings(artifacts).tessdata_path
+
+
 def test_extra_plain_text_is_no_claim_but_an_extra_heading_is_wrong():
     from kh_convert.selftest_stages import layout_report
 

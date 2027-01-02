@@ -183,6 +183,32 @@ def test_native_reference_builds_the_upstream_classes(
     assert converter.calls[0]["max_num_pages"] == 5000
 
 
+@pytest.mark.parametrize("profile", ["native-standard", "native-quality", "reference-kh16-native"])
+def test_ocr_of_a_native_profile_reads_the_best_data_folder_of_the_settings(
+    tmp_path: Path, artifacts: Path, fake_converter: type[FakeConverter], profile: str
+) -> None:
+    """The recognition fingerprint names the tessdata_best hashes, so Docling's OCR call gets that folder
+    (``ocr_options.path`` becomes ``--tessdata-dir``) and not Tesseract's own default data."""
+    folder = tmp_path / "tessdata-best"
+    settings = StageSettings(
+        artifacts_path=str(artifacts), security_file=write_policy(tmp_path), tessdata_path=str(folder)
+    )
+    fake_converter.result = conversion(native_docs.right(4))
+    recognize.run(manifest(profile), {"original": ORIGINAL}, settings)
+    ocr = fake_converter.built[-1].format_options[InputFormat.PDF].pipeline_options.ocr_options
+    assert ocr.kind == "tesseract"
+    assert ocr.path == str(folder)
+    assert ocr.lang == ["hun", "eng"]
+
+
+def test_without_a_best_data_folder_the_ocr_keeps_the_default_data(
+    native_settings: StageSettings, fake_converter: type[FakeConverter]
+) -> None:
+    fake_converter.result = conversion(native_docs.right(4))
+    recognize.run(manifest("reference-kh16-native"), {"original": ORIGINAL}, native_settings)
+    assert fake_converter.built[-1].format_options[InputFormat.PDF].pipeline_options.ocr_options.path is None
+
+
 def test_granite_reference_builds_the_vlm_pipeline_with_the_route_of_the_policy(
     vlm_settings: StageSettings, fake_converter: type[FakeConverter]
 ) -> None:

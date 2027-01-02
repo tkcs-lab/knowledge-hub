@@ -466,6 +466,7 @@ def create_app(
         gate_token_file=str(cfg.gate_token_file) if cfg.gate_token_file is not None else None,
         tesseract_cmd=cfg.tesseract_cmd,
         ocr_lang=cfg.ocr_lang,
+        tessdata_path=str(cfg.tessdata_path),
     )
 
     def authorized(request: Request) -> bool:

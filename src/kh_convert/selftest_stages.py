@@ -716,12 +716,14 @@ class Run:
 
 
 def stage_settings(artifacts: Path) -> Any:
+    from kh_convert.settings import DEFAULT_TESSDATA_PATH
     from kh_convert.stages import StageSettings
 
     return StageSettings(
         artifacts_path=str(artifacts),
         tesseract_cmd=os.environ.get("KHC_TESSERACT_CMD") or "tesseract",
         ocr_lang=os.environ.get("KHC_OCR_LANG") or "eng+hun",
+        tessdata_path=os.environ.get("KHC_TESSDATA_PATH") or DEFAULT_TESSDATA_PATH,
     )
 
 
@@ -930,6 +932,28 @@ def engines_problem(settings: Any) -> str | None:
         return f"engines are not registered: {', '.join(missing)}"
     if shutil.which(settings.tesseract_cmd) is None:
         return f"the OCR command {settings.tesseract_cmd!r} is not in the image"
+    return tessdata_problem(settings)
+
+
+def tessdata_problem(settings: Any) -> str | None:
+    """The OCR of a native profile must read the folder whose hashes the recognition fingerprint names: the
+    options that recognize builds carry it as ``ocr_options.path``, and it holds every language they name."""
+    from kh_convert.profiles.resolve import resolve
+    from kh_convert.recognize import _inventory, _policy, pipeline_options
+
+    folder = getattr(settings, "tessdata_path", None)
+    if not folder or not Path(folder).is_dir():
+        return f"the Tesseract best data folder {folder!r} is not in the image"
+    for profile in (*PROFILES, REFERENCE):
+        resolved = resolve(profile, PDF, None, policy=_policy(settings), inventory=_inventory(settings))
+        ocr = getattr(pipeline_options(resolved, _policy(settings), settings, None), "ocr_options", None)
+        if getattr(ocr, "kind", None) != "tesseract":
+            continue
+        if getattr(ocr, "path", None) != str(folder):
+            return f"{profile}: OCR does not read the best data folder (ocr_options.path={ocr.path!r})"
+        for language in ocr.lang:
+            if not (Path(folder) / f"{language}.traineddata").is_file():
+                return f"{profile}: the best data folder has no {language}.traineddata"
     return None
 
 

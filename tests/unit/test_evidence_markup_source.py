@@ -457,3 +457,66 @@ def test_the_truth_is_a_copy() -> None:
     first.units.clear()
     assert docs.truth("docx_table").units
     assert re.fullmatch(r"[a-z]+_[a-z]+", "docx_table")
+
+
+CANARIES = ("zqxheader", "zqxfooter", "zqxcomment", "zqxfootnote", "zqxnotes", "zqxhidden", "zqxpicture")
+
+
+def _all_read_text(source: MarkupSource) -> str:
+    cells = [c.text for t in source.tables for row in t.rows for c in row]
+    return " ".join([*(u.text for u in source.units), *(h.text for h in source.headings), *cells]).lower()
+
+
+def _text_picture(word: str) -> bytes:
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (160, 40), "white")
+    ImageDraw.Draw(image).text((4, 10), word, fill="black")
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_headers_footers_comments_notes_and_picture_text_are_not_compared() -> None:
+    """Spec document-indexing, "What the comparison leaves out": a word that only a header, footer, comment,
+    note, hidden sheet or picture holds is in no unit, heading or table that the reading is compared with."""
+    from docx import Document
+    from openpyxl import Workbook
+    from pptx import Presentation
+
+    body = "plainbodytext"
+    document = Document()
+    document.add_paragraph(body)
+    document.sections[0].header.paragraphs[0].text = CANARIES[0]
+    document.sections[0].footer.paragraphs[0].text = CANARIES[1]
+    document.add_comment(document.paragraphs[0].runs, text=CANARIES[2], author="Tester")
+    document.add_paragraph().add_run().add_picture(io.BytesIO(_text_picture(CANARIES[6])))
+    out = io.BytesIO()
+    document.save(out)
+    docx = MarkupSource(out.getvalue(), DOCX)
+
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])
+    slide.shapes.title.text = body
+    slide.notes_slide.notes_text_frame.text = CANARIES[4]
+    out = io.BytesIO()
+    deck.save(out)
+    pptx = MarkupSource(out.getvalue(), PPTX)
+
+    book = Workbook()
+    book.active["A1"] = body
+    book.create_sheet("Hidden")["A1"] = CANARIES[5]
+    book["Hidden"].sheet_state = "hidden"
+    out = io.BytesIO()
+    book.save(out)
+    xlsx = MarkupSource(out.getvalue(), XLSX)
+
+    try:
+        for source in (docx, pptx, xlsx):
+            text = _all_read_text(source)
+            assert body in text  # the body itself is read, so the absence below is not an empty reading
+            assert not [word for word in CANARIES if word in text]
+        assert docx.pictures == 1  # a picture is counted, and the words drawn in it are not read
+    finally:
+        for source in (docx, pptx, xlsx):
+            source.close()
