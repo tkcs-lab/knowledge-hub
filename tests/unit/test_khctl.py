@@ -151,19 +151,6 @@ def test_setup_removes_the_gate_when_picture_descriptions_are_off(env: Env) -> N
     assert all("rm -sf kh-vlm-gate" not in c for c in env.calls())
 
 
-@pytest.mark.parametrize("image", ["", "kh-convert:1"])
-def test_removing_the_enhancement_services_needs_no_configured_converter_image(env: Env, image: str) -> None:
-    env.configured()
-    assert env.run("setup", FAKE_CONVERTER_IMAGE=image).returncode == 0
-    calls = env.calls()
-    at = next(i for i, c in enumerate(calls) if "--profile enhancement rm -sf kh-convert-enhance" in c)
-    placeholder = [c for c in calls if c.startswith("converter-image ")]
-    if image:
-        assert placeholder == []
-    else:
-        assert calls[at + 1] == "converter-image kh-converter-not-configured" and len(placeholder) == 1
-
-
 def test_setup_pull_policy(env: Env) -> None:
     env.configured()
     assert env.run("setup", FAKE_COMPOSE_PROFILES="managed-ollama").returncode == 0

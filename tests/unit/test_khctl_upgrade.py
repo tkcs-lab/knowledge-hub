@@ -330,12 +330,18 @@ def test_the_enhancement_override_is_a_further_compose_file_only_when_rendered(i
 
 
 def test_setup_removes_the_enhancement_services_when_the_profile_is_off(env: Env) -> None:
+    """By label, not with compose: it rejects the profile while it is off (no env files, maybe no image)."""
     env.configured()
-    assert env.run("setup").returncode == 0
-    assert any("--profile enhancement rm -sf kh-convert-enhance kh-docvlm-gate" in c for c in env.calls())
+    assert env.run("setup", FAKE_SERVICE_ID="abc123").returncode == 0
+    calls = env.calls()
+    for service in ("kh-convert-enhance", "kh-docvlm-gate"):
+        label = f"com.docker.compose.service={service}"
+        assert any(c.startswith("ps -aq") and c.endswith(label) for c in calls), service
+    assert calls.count("rm -f abc123") == 2
+    assert all("--profile enhancement" not in c for c in calls)
     env.log.write_text("")
-    assert env.run("setup", FAKE_COMPOSE_PROFILES="enhancement").returncode == 0
-    assert all("kh-docvlm-gate" not in c for c in env.calls() if " rm " in c)
+    assert env.run("setup", FAKE_COMPOSE_PROFILES="enhancement", FAKE_SERVICE_ID="abc123").returncode == 0
+    assert "rm -f abc123" not in env.calls()
 
 
 def test_khctl_stays_short() -> None:
