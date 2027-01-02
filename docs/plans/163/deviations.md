@@ -389,6 +389,9 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 - final: The picture rule for no_form_controls changed without a new fact version, because the facts were never released.
 - final: Second review: kh processing rederive of a backfilled legacy recognition asks for an enhancement under mode automatic, for texts published earlier (against plan 3.8). Waiting for the owner.
 - final: Owner decision: keep yaml 2.9.1 and its lockfile change; fix the rederive fault and the second review's small items before the pull request.
+- final: Fix 3: only the ingestion of a new revision, its retries and an explicit request ask for an enhancement; kh reprocess of a published text no longer does. A job says so by start, profile or reprocess in its payload.
+- final: A database that ran an unreleased build of this branch must delete kh.source_facts by disabling its guard trigger before reassess.
+- final: An unmarked kh reprocess job queued by an earlier release and still open at the upgrade would be treated as ingestion.
 
 ## Finishing
 
