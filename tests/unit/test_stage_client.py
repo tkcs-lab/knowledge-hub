@@ -279,6 +279,94 @@ async def test_the_declared_length_is_checked_before_reading(tmp_path: Path) -> 
     assert not _Unread.read
 
 
+class _Inflated(httpx.AsyncByteStream):
+    """A gzip body whose inflated size is far above every cap; records how much was handed out."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+
+    async def __aiter__(self):
+        yield self.data
+
+
+def _bomb(size: int = 64 * 1024 * 1024) -> bytes:
+    return gzip.compress(b"\0" * size, compresslevel=9)
+
+
+async def test_an_oversized_compressed_answer_is_refused_before_it_is_inflated(tmp_path: Path) -> None:
+    import tracemalloc
+
+    bomb = _bomb()
+    assert len(bomb) < 1024 * 1024
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Inflated(bomb))
+
+    client = _client(tmp_path, handler, limits=StageLimits(json_bytes=1024))
+    tracemalloc.start()
+    try:
+        with pytest.raises(StageRejected) as exc:
+            await client.info()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert exc.value.code == "bad_answer"
+    assert peak < 16 * 1024 * 1024
+    assert sent[0].headers["accept-encoding"] == "identity"
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "br", "deflate", "zstd", "x-unknown", "gzip, identity"])
+async def test_an_answer_with_an_unsupported_encoding_is_refused(tmp_path: Path, encoding: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-encoding": encoding}, stream=_Inflated(b"{}"))
+
+    with pytest.raises(StageRejected) as exc:
+        await _client(tmp_path, handler).info()
+    assert exc.value.code == "bad_answer"
+
+
+async def test_a_framed_answer_with_a_compressed_encoding_is_refused(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = gzip.compress(_derive_body())
+        return httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Inflated(body))
+
+    with pytest.raises(StageRejected) as exc:
+        await _client(tmp_path, handler).derive(b"{}", "default", 512)
+    assert exc.value.code == "bad_answer"
+
+
+async def test_an_identity_encoding_is_read(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-encoding": "identity"}, content=_derive_body())
+
+    derived = await _client(tmp_path, handler).derive(b"{}", "default", 512)
+    assert derived is not None
+
+
+@pytest.mark.parametrize("number", ["1e999", "-1e999"])
+async def test_a_json_answer_with_a_number_that_parses_to_infinity_is_refused(
+    tmp_path: Path, number: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=('{"ready": true, "x": ' + number + "}").encode())
+
+    with pytest.raises(StageRejected) as exc:
+        await _client(tmp_path, handler).ready()
+    assert exc.value.code == "bad_answer"
+
+
+async def test_a_framed_answer_with_a_number_that_parses_to_infinity_is_refused(tmp_path: Path) -> None:
+    body = _derive_body()
+    mlen = int.from_bytes(body[:8], "big")
+    manifest = body[8 : 8 + mlen].replace(b'"token_budget":512', b'"token_budget":512,"x":1e999')
+    forged = len(manifest).to_bytes(8, "big") + manifest + body[8 + mlen :]
+    with pytest.raises(StageRejected) as exc:
+        await _derive(tmp_path, forged)
+    assert exc.value.code == "frame_manifest"
+
+
 async def test_no_redirect_is_followed_and_errors_never_carry_text(tmp_path: Path) -> None:
     seen: list[str] = []
 

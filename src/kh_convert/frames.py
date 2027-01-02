@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -85,6 +86,14 @@ def _constant(name: str) -> Any:
     raise FrameError("frame_manifest", f"{name} is not allowed")
 
 
+def _float(text: str) -> float:
+    """A JSON number as a float; a literal that overflows to infinity (``1e999``) is refused."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise FrameError("frame_manifest", "number not finite")
+    return value
+
+
 def encode(manifest: dict, parts: list[Part]) -> bytes:
     if "parts" in manifest:
         raise FrameError("frame_manifest", "the key 'parts' is reserved")
@@ -121,7 +130,9 @@ def decode(
     if not _depth_ok(raw):
         raise FrameError("frame_manifest", "too deep")
     try:
-        manifest = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_constant)
+        manifest = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_constant, parse_float=_float
+        )
     except FrameError:
         raise
     except (ValueError, RecursionError) as exc:  # includes UnicodeDecodeError
