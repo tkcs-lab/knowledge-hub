@@ -397,4 +397,5 @@ Every deviation from the plan is listed under its phase. "None." means the phase
 
 ## Finishing
 
-- pending
+- final: Fix round skipped beyond the final review's fix workers: the owner asked to keep the last round narrow, so the non-blocking findings are listed in the pull request as deferred.
+- scope: Out-of-scope paths recorded at the phase merges are accepted while they are in the final diff.
