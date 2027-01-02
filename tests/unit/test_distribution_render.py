@@ -351,7 +351,9 @@ def test_converter_cpus_above_host_refused_only_with_converter(monkeypatch):
 def test_oauth_redirect_uris_extend_the_defaults():
     uri = "https://chat.example.com/oauth/clients/mcp:kh/callback"
     default = "https://claude.ai/api/mcp/auth_callback,http://localhost,http://127.0.0.1"
-    on = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_redirect_uris: ['{uri}', 'https://claude.ai/api/mcp/auth_callback']}}\n")
+    on = dep(
+        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_redirect_uris: ['{uri}', 'https://claude.ai/api/mcp/auth_callback']}}\n"
+    )
     hub = env(render(on, kh()), "hub.env")
     assert hub["KH_OAUTH_REDIRECT_ALLOWLIST"] == f"{default},{uri}"
     off = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n")
@@ -1021,3 +1023,25 @@ def test_enhancement_needs_a_converter():
         DeploymentError, match="converter.enhancement.enabled needs converter.enabled or converter.image"
     ):
         load("version: 1\n" + ENH_BASE.replace("  enabled: true\n  enhancement", "  enhancement"))
+
+
+def test_disabled_enhancement_renders_what_origin_main_rendered():
+    """F13: the golden render was taken from origin/main (golden/take_render.py), not from this tree."""
+    import sys
+    from pathlib import Path
+
+    golden_dir = Path(__file__).parent / "golden"
+    sys.path.insert(0, str(golden_dir))
+    try:
+        import take_render
+    finally:
+        sys.path.remove(str(golden_dir))
+    golden = json.loads((golden_dir / "render_main.json").read_text())
+    assert golden.pop("_source").startswith("origin/main ")
+    now = take_render.render_cases()
+    assert set(now) == set(golden)
+    for case, files in golden.items():
+        assert now[case] == files, case
+    # the comparison can fail: the same case with the enhancement on differs from main's render
+    on = _enh(ENH_BASE)
+    assert on != golden["converter"] and set(on) > set(golden["converter"])

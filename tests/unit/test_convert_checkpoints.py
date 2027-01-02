@@ -1,7 +1,7 @@
 """convert/checkpoints.json (plan 163, section 4 "Real image checkpoints").
 
 A checkpoint is recorded only for a workflow run that ended in success, with the commit that was tested.
-The file may be absent until the first checkpoint ran; when present it must have this form.
+The file holds all four checkpoints (the tests below fail when it or one of them is missing).
 """
 
 from __future__ import annotations
@@ -44,7 +44,6 @@ def check_sequence(records: list[dict]) -> None:
     assert numbers == sorted(numbers) and set(numbers) <= set(PHASES)
 
 
-@pytest.mark.skipif(not FILE.exists(), reason="no checkpoint recorded yet")
 def test_recorded_checkpoints_have_the_form_and_succeeded() -> None:
     records = _records()
     assert records
@@ -69,6 +68,22 @@ def test_a_failed_or_unfinished_run_is_rejected() -> None:
             check_record({**good, "conclusion": bad})
     with pytest.raises(AssertionError):
         check_record({k: v for k, v in good.items() if k != "run_id"})
+    # every other field is checked too, not the conclusion alone
+    for field, bad in (
+        ("commit", "abc"),
+        ("commit", "G" * 40),
+        ("run_id", 0),
+        ("run_id", "1"),
+        ("platforms", []),
+        ("platforms", ["riscv"]),
+        ("image_bytes", 0),
+        ("selftest", {}),
+        ("checkpoint", 0),
+    ):
+        with pytest.raises(AssertionError):
+            check_record({**good, field: bad})
+    with pytest.raises(AssertionError):
+        check_record({**good, "extra": 1})
 
 
 def _record(number: int) -> dict:
@@ -101,11 +116,9 @@ def test_a_fifth_checkpoint_or_a_checkpoint_out_of_order_is_refused():
         check_sequence([_record(2), _record(2)])
 
 
-@pytest.mark.skipif(not FILE.exists(), reason="no checkpoint recorded yet")
 def test_checkpoint_3_names_a_run_of_every_format_original():
     third = [r for r in _records() if r["checkpoint"] == 3]
-    if not third:
-        pytest.skip("checkpoint 3 is not recorded yet")
+    assert third, "checkpoint 3 is recorded in convert/checkpoints.json"
     numbers = third[0]["selftest"]
     assert set(numbers["formats_run"]) == FORMATS
     for arch in third[0]["platforms"]:  # seconds and peak memory of each format, by platform
@@ -125,11 +138,9 @@ REFUSALS = {
 FACTS = {"source_text_layer", "no_form_controls"}
 
 
-@pytest.mark.skipif(not FILE.exists(), reason="no checkpoint recorded yet")
 def test_checkpoint_4_names_both_routes_every_refusal_and_both_candidates():
     fourth = [r for r in _records() if r["checkpoint"] == 4]
-    if not fourth:
-        pytest.skip("checkpoint 4 is not recorded yet")
+    assert fourth, "checkpoint 4 is recorded in convert/checkpoints.json"
     assert "amd64" in fourth[0]["platforms"]
     run = fourth[0]["selftest"]["enhancement"]
     assert run["routes"] == ["direct", "router"]

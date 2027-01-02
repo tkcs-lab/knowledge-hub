@@ -147,6 +147,8 @@ step "a throwaway authority, a certificate for $MODEL_HOST, a wrong authority, t
     -out proxy.pem 2>/dev/null
   openssl rand -hex 32 >model.key  # the proxy's key: the gate's on the direct route, the router's upstream key
   openssl rand -hex 32 >router.key # the router's key for the gate, limited to one provider and model
+  "$ROOT/deploy/model-host/check-key" model.key # the alphabet Caddy's header matcher reads exactly (no `*`)
+  "$ROOT/deploy/model-host/check-key" router.key
 )
 
 # --- the images -------------------------------------------------------------------------------------------

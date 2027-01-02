@@ -4,6 +4,12 @@ All notable changes to knowledge-hub, the trusted core of the company knowledge 
 
 ## [Unreleased]
 
+### Changed
+
+- The unchanged-output test of a disabled enhancement compares with a golden render taken from `origin/main`, not with a render of this tree with `enabled: false`; a test renders every khctl compose call for the converter and the enhancement off, with the converter on, and with both on, and checks each with `docker compose config` (skipped where the docker CLI is absent) (plan 163, fix-8).
+- `deploy/model-host/check-key` accepts only a key of one line of `A-Za-z0-9._~-`, 32 to 128 characters (Caddy's `header` matcher reads a leading or trailing `*` as a wildcard); the Caddyfile also refuses an empty key (a missing key file reads as empty) and `scripts/ci_enhancement_route.sh` runs the check. The behaviour in a real Caddy is unproven and belongs to the hardware acceptance (plan 163, fix-8).
+- The document gate settings (`KHD_*`) are listed in `docs/reference/processing.md`; the docstrings of `kh candidates compare` say what it returns (section headings, counts, numbers, never chunk text); two integration tests no longer depend on the clock second (CSRF token) or on a background worker (lifecycle snapshot); the checkpoint tests fail instead of skipping when a checkpoint is missing (plan 163, fix-8).
+
 ### Added
 
 #### Stages, profiles and the converter

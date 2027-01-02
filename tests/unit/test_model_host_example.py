@@ -95,8 +95,9 @@ def test_the_proxy_listens_with_tls_only() -> None:
 
 def test_a_request_without_the_key_is_refused_and_the_key_is_read_from_a_file() -> None:
     lines = _directives()
-    matcher = '@without_key not header Authorization "Bearer {file.{$MODEL_HOST_KEY_FILE}}"'
-    assert matcher in lines
+    assert "@without_key not {" in lines
+    assert 'header Authorization "Bearer {file.{$MODEL_HOST_KEY_FILE}}"' in lines
+    assert 'header_regexp Authorization "^Bearer [A-Za-z0-9._~-]+$"' in lines
     refuse = lines.index("handle @without_key {")
     assert lines[refuse + 1] == "respond 401 {"
     assert refuse < lines.index("handle {")  # the refusal is decided before anything is forwarded
@@ -502,3 +503,90 @@ def test_plain_text_to_another_machine_is_refused_by_the_configuration_check(sam
         ValueError, match=re.escape("converter.enhancement.endpoint is refused (plaintext_route)")
     ):
         DeploymentConfig.model_validate(raw)
+
+
+# --- the key file (F15): what Caddy's header matcher would read as a wildcard never passes check-key ----
+
+
+def _caddy_header_matches(expected: str, actual: str) -> bool:
+    """A model of Caddy's `header` matcher as documented (leading/trailing `*`); unproven in a real Caddy."""
+    if expected.startswith("*") and expected.endswith("*") and len(expected) > 1:
+        return expected[1:-1] in actual
+    if expected.startswith("*"):
+        return actual.endswith(expected[1:])
+    if expected.endswith("*"):
+        return actual.startswith(expected[:-1])
+    return actual == expected
+
+
+def _check_key(tmp_path: Path, content: bytes) -> int:
+    import subprocess
+
+    f = tmp_path / "k"
+    f.write_bytes(content)
+    r = subprocess.run([str(ROOT / "deploy" / "model-host" / "check-key"), str(f)], capture_output=True)
+    return r.returncode
+
+
+GOOD = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        GOOD.encode() + b"\n",
+        GOOD.encode(),
+        b"aB3._~-" * 5,
+        b"",
+        b"\n",
+        b"short\n",
+        b"x" * 129,
+        (GOOD + "*").encode(),
+        ("*" + GOOD).encode(),
+        b"*",
+        b"**",
+        (GOOD[:10] + "*" + GOOD[10:]).encode(),
+        (GOOD + " ").encode(),
+        (GOOD + "\r\n").encode(),
+        (GOOD + "\n\n").encode(),
+        (GOOD + "\nsecond").encode(),
+        (GOOD + "{").encode(),
+        (GOOD + '"').encode(),
+        (GOOD + "\\").encode(),
+        (GOOD + "\u00e9").encode(),
+        GOOD.encode() + b"\x00",
+        b" " + GOOD.encode(),
+    ],
+)
+def test_check_key_accepts_only_plain_keys(tmp_path: Path, content: bytes) -> None:
+    accepted = _check_key(tmp_path, content) == 0
+    key = content.decode("utf-8", "replace").rstrip("\n")
+    one_line = content.count(b"\n") == (1 if content.endswith(b"\n") else 0)
+    assert accepted == (re.fullmatch(r"[A-Za-z0-9._~-]{32,128}", key) is not None and one_line)
+    if accepted:
+        # an accepted key has no `*`, so the matcher compares exactly: another value never matches
+        expected = "Bearer " + key
+        assert "*" not in key
+        assert _caddy_header_matches(expected, expected)
+        assert not _caddy_header_matches(expected, expected + "x")
+        assert not _caddy_header_matches(expected, "Bearer ")
+
+
+def test_check_key_missing_file_and_directory(tmp_path: Path) -> None:
+    import subprocess
+
+    script = str(ROOT / "deploy" / "model-host" / "check-key")
+    assert subprocess.run([script, str(tmp_path / "none")], capture_output=True).returncode == 1
+    assert subprocess.run([script, str(tmp_path)], capture_output=True).returncode == 1
+    assert subprocess.run([script], capture_output=True).returncode == 1
+
+
+def test_the_model_shows_why_a_star_key_is_refused() -> None:
+    assert _caddy_header_matches("Bearer abc*", "Bearer abcANYTHING")  # a key ending in `*` is a prefix match
+    assert _caddy_header_matches("Bearer abc", "Bearer abc")
+
+
+def test_the_ci_script_and_the_guide_use_the_check() -> None:
+    assert "check-key" in (ROOT / "scripts" / "ci_enhancement_route.sh").read_text()
+    guide = (ROOT / "docs" / "guides" / "document-enhancement.md").read_text()
+    assert "check-key" in guide and "unproven" in guide.lower()

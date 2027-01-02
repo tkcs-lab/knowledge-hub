@@ -129,8 +129,9 @@ The usual arrangement is the hub on one machine and the model server on another 
      -extfile ext.cnf -out proxy.pem
    openssl rand -hex 32 >model.key
    ```
-3. Run Caddy with `deploy/model-host/Caddyfile` (the tested example; CI runs it with Caddy 2.11.9). It listens with TLS only, answers 401 to a request without `Authorization: Bearer <key>`, forwards to `127.0.0.1` only and writes no log. Its settings are environment variables, none a secret: `MODEL_HOST_ADDRESS` (the name or address in the certificate), `MODEL_HOST_PORT` (8443), `MODEL_HOST_CERT`, `MODEL_HOST_CERT_KEY`, `MODEL_HOST_KEY_FILE` (the file with the key), `MODEL_SERVER_PORT` (8000).
-4. Check from the hub machine: `curl --cacert model-ca.pem https://model.example.internal:8443/v1/models` answers 401, and with the key it answers 200.
+3. Check the key file: `deploy/model-host/check-key model.key` accepts one line of `A-Za-z0-9._~-`, 32 to 128 characters, and refuses anything else. Caddy's `header` matcher reads a leading or trailing `*` of the expected value as a wildcard, and a missing key file reads as an empty key, so the Caddyfile also refuses an empty key with a `header_regexp` line. Unproven without a real Caddy (it could not be run in the session that wrote this): the AND of the two matchers inside `not`, the trimming of the file's trailing newline, and that Caddy's comparison is a plain string comparison, not constant time. That behaviour belongs to the hardware acceptance; the unit tests cover the script and the Caddyfile text only.
+4. Run Caddy with `deploy/model-host/Caddyfile` (the tested example; CI runs it with Caddy 2.11.9). It listens with TLS only, answers 401 to a request without `Authorization: Bearer <key>`, forwards to `127.0.0.1` only and writes no log. Its settings are environment variables, none a secret: `MODEL_HOST_ADDRESS` (the name or address in the certificate), `MODEL_HOST_PORT` (8443), `MODEL_HOST_CERT`, `MODEL_HOST_CERT_KEY`, `MODEL_HOST_KEY_FILE` (the file with the key), `MODEL_SERVER_PORT` (8000).
+5. Check from the hub machine: `curl --cacert model-ca.pem https://model.example.internal:8443/v1/models` answers 401, and with the key it answers 200.
 
 **On the hub machine, direct route.** Copy `model-ca.pem` and the key (`secrets/kh_docvlm_api_key`, the same text as `model.key`):
 
