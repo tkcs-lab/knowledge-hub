@@ -79,7 +79,7 @@ on_exit() {
     echo "::endgroup::"
   fi
   [ ! -x "$H/khctl" ] || khctl reset --yes >/dev/null 2>&1 || true
-  docker rm -f kh-ci-model-proxy kh-ci-model-server kh-ci-open-model kh-ci-router >/dev/null 2>&1 || true
+  docker rm -f kh-ci-model-proxy kh-ci-proxy-empty kh-ci-proxy-absent kh-ci-model-server kh-ci-open-model kh-ci-router >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   rm -rf "$PKI"
   exit "$rc"
@@ -181,8 +181,42 @@ proxy_serves() { [ "$(status --cacert "$PKI/model-ca.pem" -K "$PKI/curl-key.cfg"
 wait_for 60 "the TLS proxy" proxy_serves
 [ "$(status --cacert "$PKI/model-ca.pem" "https://$MODEL_HOST:8443/v1/models")" = 401 ] || fail "the proxy served a request without the key"
 [ "$(status "http://$MODEL_HOST:8443/v1/models")" = 400 ] || fail "the proxy answered plain text"
+# one credential semantics (fix-9 A): the whole Authorization field must be "Bearer <key>", over HTTP/1.1 and
+# HTTP/2; two fields never pass, whatever either of them holds
+printf '%s\n' "header = \"Authorization: Bearer $(cat "$PKI/model.key")\"" 'header = "Authorization: Bearer x"' \
+  >"$PKI/curl-two.cfg"
+for proto in --http1.1 --http2; do
+  [ "$(status "$proto" --cacert "$PKI/model-ca.pem" -K "$PKI/curl-key.cfg" "https://$MODEL_HOST:8443/v1/models")" = 200 ] \
+    || fail "the proxy refused the key over $proto"
+  [ "$(status "$proto" --cacert "$PKI/model-ca.pem" -K "$PKI/curl-two.cfg" "https://$MODEL_HOST:8443/v1/models")" = 401 ] \
+    || fail "the proxy served two Authorization fields over $proto"
+  [ "$(status "$proto" --cacert "$PKI/model-ca.pem" -H "Authorization: Bearer " "https://$MODEL_HOST:8443/v1/models")" = 401 ] \
+    || fail "the proxy served an empty key over $proto"
+done
+# a key file that is empty or absent: no request passes, also not an empty key or two fields of which one is empty
+: >"$PKI/empty.key"
+for kind in empty absent; do
+  docker run -d --name "kh-ci-proxy-$kind" --network "$NET" -p "$MODEL_HOST:$([ $kind = empty ] && echo 8445 || echo 8446):8443" \
+    -e MODEL_HOST_ADDRESS="$MODEL_HOST" -e MODEL_HOST_CERT=/certs/proxy.pem -e MODEL_HOST_CERT_KEY=/certs/proxy.key \
+    -e MODEL_HOST_KEY_FILE="/certs/$kind.key" \
+    -v "$ROOT/deploy/model-host/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$PKI:/certs:ro" "$CADDY_IMAGE" >/dev/null
+done
+for port in 8445 8446; do
+  up() { [ "$(status --cacert "$PKI/model-ca.pem" "https://$MODEL_HOST:$port/v1/models")" = 401 ]; }
+  wait_for 60 "the TLS proxy on $port" up
+  for proto in --http1.1 --http2; do
+    for auth in "Authorization: Bearer " "Authorization: Bearer" "Authorization:"; do
+      [ "$(status "$proto" --cacert "$PKI/model-ca.pem" -H "$auth" "https://$MODEL_HOST:$port/v1/models")" = 401 ] \
+        || fail "the proxy with an empty or absent key file served '$auth' over $proto ($port)"
+    done
+    [ "$(status "$proto" --cacert "$PKI/model-ca.pem" -H "Authorization: Bearer " -H "Authorization: Bearer x" \
+      "https://$MODEL_HOST:$port/v1/models")" = 401 ] \
+      || fail "the proxy with an empty or absent key file served two Authorization fields over $proto ($port)"
+  done
+done
+docker rm -f kh-ci-proxy-empty kh-ci-proxy-absent >/dev/null
 [ "$(pages)" -eq 0 ] || fail "a model listing counted as a page"
-record '{"model_host": {"tls": true, "without_key": 401, "plain_text": 400}}'
+record '{"model_host": {"tls": true, "without_key": 401, "plain_text": 400, "two_fields": 401, "empty_or_absent_key_file": 401}}'
 
 # --- the stack with the enhancement on the direct route ---------------------------------------------------
 step "install the stack with the enhancement on the direct route"

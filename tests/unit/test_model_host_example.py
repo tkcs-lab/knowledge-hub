@@ -48,6 +48,7 @@ MODEL = "granite-docling-ci"
 PRIVATE = "10.0.0.5"  # the model machine's private address; connections to it go to loopback here
 NAME = "model.internal"
 KEY = "-".join(("model", "host", "key", "0123456789"))
+GOOD_KEY = "0123456789abcdef0123456789abcdef"
 ROUTER_KEY = "-".join(("router", "virtual", "key", "0123456789"))
 
 
@@ -93,16 +94,67 @@ def test_the_proxy_listens_with_tls_only() -> None:
     assert not any(line.startswith("http://") or line.startswith(":80") for line in lines)
 
 
+def _expression() -> str:
+    lines = [line for line in _directives() if line.startswith("@with_key expression `")]
+    assert len(lines) == 1
+    return lines[0].removeprefix("@with_key expression `").removesuffix("`")
+
+
 def test_a_request_without_the_key_is_refused_and_the_key_is_read_from_a_file() -> None:
     lines = _directives()
-    assert "@without_key not {" in lines
-    assert 'header Authorization "Bearer {file.{$MODEL_HOST_KEY_FILE}}"' in lines
-    assert 'header_regexp Authorization "^Bearer [A-Za-z0-9._~-]+$"' in lines
-    refuse = lines.index("handle @without_key {")
+    expr = _expression()
+    assert 'ph(req, "file.{$MODEL_HOST_KEY_FILE}")' in expr  # read from its file at each request
+    assert "header Authorization" not in CADDYFILE.read_text(encoding="utf-8")  # no any-value matcher (fix-9 A)
+    assert "header_regexp" not in CADDYFILE.read_text(encoding="utf-8")
+    forward = lines.index("handle @with_key {")
+    assert lines[forward + 1].startswith("reverse_proxy")
+    refuse = lines.index("handle {")
     assert lines[refuse + 1] == "respond 401 {"
-    assert refuse < lines.index("handle {")  # the refusal is decided before anything is forwarded
+    assert sum(1 for line in lines if line.startswith("reverse_proxy")) == 1  # only the keyed handle forwards
     text = CADDYFILE.read_text(encoding="utf-8")
     assert "basic_auth" not in text and "Bearer " + "{$" not in text  # no key in a variable or in the file
+
+
+def _passes(key: str | None, fields: list[str]) -> bool:
+    """A model of the expression as Caddy evaluates it: a missing file reads as null, the file loses one
+    trailing newline, and the Authorization placeholder joins all field values with a comma."""
+    expr = _expression()
+    pattern = re.search(r'key\.matches\("([^"]+)"\)', expr)
+    assert pattern is not None and "type(key) == string" in expr
+    assert 'ph(req, "http.request.header.Authorization") == "Bearer " + key' in expr
+    if key is None:
+        return False
+    key = key.removesuffix("\n")
+    return re.search(pattern.group(1), key) is not None and ",".join(fields) == "Bearer " + key
+
+
+@pytest.mark.parametrize(
+    ("key", "fields", "passes"),
+    [
+        (GOOD_KEY + "\n", ["Bearer " + GOOD_KEY], True),
+        (GOOD_KEY, ["Bearer " + GOOD_KEY, "Bearer x"], False),  # two fields never pass
+        (GOOD_KEY, ["Bearer x", "Bearer " + GOOD_KEY], False),
+        (GOOD_KEY, [], False),
+        (GOOD_KEY, ["Bearer " + GOOD_KEY[:-1]], False),
+        ("", ["Bearer "], False),  # an empty key file
+        ("", ["Bearer ", "Bearer x"], False),  # the review's case: each field matched one old matcher
+        (None, ["Bearer "], False),  # an absent key file
+        (None, ["Bearer ", "Bearer x"], False),
+        ("short", ["Bearer short"], False),  # a key the check refuses is refused by Caddy too
+        (GOOD_KEY + "*", ["Bearer " + GOOD_KEY + "*"], False),
+    ],
+)
+def test_one_credential_semantics_the_key_itself_is_checked(
+    key: str | None, fields: list[str], passes: bool
+) -> None:
+    assert _passes(key, fields) is passes
+
+
+def test_the_ci_script_runs_the_empty_and_absent_key_and_two_fields_against_a_real_caddy() -> None:
+    script = (ROOT / "scripts" / "ci_enhancement_route.sh").read_text()
+    assert 'MODEL_HOST_KEY_FILE="/certs/$kind.key"' in script and "for kind in empty absent" in script
+    assert '-H "Authorization: Bearer " -H "Authorization: Bearer x"' in script
+    assert "for proto in --http1.1 --http2" in script
 
 
 def test_the_only_target_is_the_loopback_address() -> None:
