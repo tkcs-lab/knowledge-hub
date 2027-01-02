@@ -319,6 +319,28 @@ async def test_a_finding_of_a_derived_check_reaches_its_chunk(mcp_client, admin)
     assert first_hit["assessment"] == "uncertain"  # the assessment of the text, the reasons of the passage
 
 
+async def test_a_carried_heading_finding_reaches_a_hit_under_the_same_heading(mcp_client, admin):
+    """Review finding F10: the hit is placed with its heading path, as a read places its passage."""
+    chunks = [
+        chunk(2, "opening okapi text", heading="Alpha", box=[50.0, 100.0, 300.0, 200.0]),
+        chunk(5, "middle okapi text", heading="Alpha > Sub", box=[50.0, 100.0, 300.0, 200.0]),
+        chunk(6, "other okapi text", heading="Beta", box=[50.0, 100.0, 300.0, 200.0]),
+        chunk(8, "late okapi text", heading="Alpha > Later", box=[50.0, 100.0, 300.0, 200.0]),
+    ]
+    doc, _ = converted(
+        admin,
+        "Carried heading",
+        chunks,
+        # the heading lies above the first passage on page 2 and touches no chunk box
+        checks=[check("heading_scope", "uncertain",
+                      finding("heading_scope_wide", 2, [50.0, 20.0, 300.0, 40.0]))],
+    )
+    late = hit_of(await search(mcp_client, "late okapi"), doc)
+    assert late["snippet"] == "late okapi text" and late["assessment_reasons"] == ["heading_scope_wide"]
+    other = hit_of(await search(mcp_client, "other okapi"), doc)
+    assert other["snippet"] == "other okapi text" and other["assessment_reasons"] == []
+
+
 async def test_findings_of_another_derivation_are_not_shown(mcp_client, admin):
     doc, rendition = converted(
         admin,

@@ -93,7 +93,8 @@ async def purge_documents(indexer_pool: Any, blobs: Any, days: int) -> tuple[int
 
     ``kh.documents_purge`` deletes the rows (revisions and chunks with them) in its own transaction; database
     triggers queue their files (plan 157, 3.1), and ``drain`` deletes the queue after the commit. A failed
-    delete stays queued and is tried again by the next call, so no object is orphaned.
+    delete stays queued and is tried again by the next call, so no object is orphaned. A document that a live
+    lease skips (the next run takes it) is not counted as purged (review finding F34).
     """
     async with indexer_pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
@@ -104,10 +105,12 @@ async def purge_documents(indexer_pool: Any, blobs: Any, days: int) -> tuple[int
         )
         doc_ids = [str(row[0]) for row in await cur.fetchall()]
         await conn.execute("SELECT * FROM kh.documents_purge(%s::int)", (days,))
+        cur = await conn.execute("SELECT count(*) FROM kh.documents WHERE id = ANY(%s::uuid[])", (doc_ids,))
+        kept = int((await cur.fetchone())[0])
     result = await object_queue.drain(indexer_pool, blobs)
     if result.failed:
         log.warning("object deletions failed: %s", result.failed)
-    return len(doc_ids), result.failed
+    return len(doc_ids) - kept, result.failed
 
 
 async def purge_uploads(indexer_pool: Any, blobs: Any, days: int = 7) -> tuple[int, int, int]:

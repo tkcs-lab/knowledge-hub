@@ -197,6 +197,25 @@ async def test_withdrawn_document_purged_by_daily(world, indexer_pool):
     assert await purge_documents(indexer_pool, blobs, 90) == (0, 0)
 
 
+async def test_a_document_a_lease_skips_is_not_counted_as_purged(world, indexer_pool):
+    """Review finding F34: kh.documents_purge skips a document with a live lease; the count says 0, and the
+    next run, after the lease, purges and counts it."""
+    blobs = MemoryBlobStore()
+    now = datetime.now(UTC)
+    with conn_for(world) as conn:
+        old = add_doc(conn, source="drive", source_ref="leased", policy="p", state="withdrawn",
+                      withdrawn_at=now - timedelta(days=91), revision=False)
+        conn.execute(
+            "INSERT INTO kh.enhancements (document_id, sha256, fingerprint, requested_by, state, lease_until,"
+            " lease_token) VALUES (%s, %s, 'fp-vlm', 'pat@example.test', 'cancelled',"
+            " now() + interval '1 hour', gen_random_uuid())", (old, "a" * 64))
+    assert await purge_documents(indexer_pool, blobs, 90) == (0, 0)
+    with conn_for(world) as conn:
+        assert conn.execute("SELECT count(*) FROM kh.documents WHERE id = %s", (old,)).fetchone() == (1,)
+        conn.execute("UPDATE kh.enhancements SET lease_until = now() - interval '1 second'")
+    assert await purge_documents(indexer_pool, blobs, 90) == (1, 0)
+
+
 async def test_document_blob_failures_are_counted(world, indexer_pool):
     class Failing(MemoryBlobStore):
         async def delete(self, key):

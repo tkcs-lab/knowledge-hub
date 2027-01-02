@@ -107,7 +107,10 @@ def _hit(
         outcome=outcome,
         checks=checks,
         recognition=recognition,
-        place=place_of(row["text"], row["locator"], row["page_from"], row["page_to"]),
+        # with the heading path, as a read places it: a heading finding carried to the passages under the same
+        # first heading reaches this hit too (review finding F10)
+        place=place_of(row["text"], row["locator"], row["page_from"], row["page_to"],
+                       row.get("heading_path") or ""),
     )
     return {
         "id": row["owner_key"],

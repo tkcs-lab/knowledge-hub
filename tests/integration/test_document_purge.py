@@ -477,7 +477,8 @@ async def test_purge_waits_for_an_enhancement(db, db_settings, indexer_pool, fre
     # the retention purge leaves it for a later run too
     db.execute("UPDATE kh.documents SET withdrawn_at = now() - interval '400 days' WHERE id = %s", (doc,))
     db.commit()
-    assert await purge_documents(indexer_pool, blobs, 30) == (1, 0)
+    # the skipped document is not counted as purged (review finding F34)
+    assert await purge_documents(indexer_pool, blobs, 30) == (0, 0)
     assert db.execute("SELECT count(*) FROM kh.documents WHERE id = %s", (doc,)).fetchone() == (1,)
     db.execute("UPDATE kh.documents SET withdrawn_at = now() WHERE id = %s", (doc,))
     db.execute("UPDATE kh.enhancements SET lease_until = now() - interval '1 minute' WHERE document_id = %s",
