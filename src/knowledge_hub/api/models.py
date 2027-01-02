@@ -20,6 +20,10 @@ ErrorCode = Literal[
     "bad_request",
     "proposal_changed",
     "index_not_ready",
+    # plan 163, 3.8: a strict rule of the policy holds the text; an override by a person who may not
+    "publication_held",
+    "override_refused",
+    "too_large",
     "rate_limited",
     "internal",
 ]
@@ -72,6 +76,10 @@ class ErrorAnswer(Answer):
     error: ErrorCode
     message: str
     ref: str | None = None  # the uuid logged with an ``internal`` error
+    # ``publication_held`` only (web/reviews.py ``_failure``): the first rule that holds the text, and every
+    # rule an override must name
+    reason: HoldReason | None = None
+    reasons: list[HoldReason] | None = None
 
 
 class Me(Answer):
@@ -538,13 +546,15 @@ class ReviewCandidate(Answer):
 
 
 class RollbackTarget(Answer):
-    """An earlier text a rollback accepts now, with the ids that decision must name."""
+    """An earlier text a rollback accepts now, with the ids that decision must name. ``hold_reasons`` lists
+    the rules an override must name for it (migration 0047); empty: an ordinary rollback accepts it."""
 
     rendition: str
     build: str
     assessment: str | None
     origin: RecognitionKind
     first_active_at: str
+    hold_reasons: list[HoldReason] = Field(default_factory=list)
 
 
 class ReviewDetail(Answer):

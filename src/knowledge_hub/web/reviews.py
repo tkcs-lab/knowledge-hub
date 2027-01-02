@@ -172,7 +172,8 @@ def _detail(p: service.ReviewProposal) -> dict[str, Any]:
         "candidate": _candidate(p.candidate),
         "rollback_targets": [
             {"rendition": t.get("rendition"), "build": t.get("build"), "assessment": t.get("assessment"),
-             "origin": t.get("origin"), "first_active_at": t.get("first_active_at")}
+             "origin": t.get("origin"), "first_active_at": t.get("first_active_at"),
+             "hold_reasons": [x for x in (t.get("hold_reasons") or []) if x in HOLD_TEXT]}
             for t in p.rollback_targets
         ],
     }

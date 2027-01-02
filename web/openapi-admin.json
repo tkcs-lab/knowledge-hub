@@ -1067,6 +1067,9 @@
               "bad_request",
               "proposal_changed",
               "index_not_ready",
+              "publication_held",
+              "override_refused",
+              "too_large",
               "rate_limited",
               "internal"
             ],
@@ -1076,6 +1079,47 @@
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "awaiting_enhancement",
+                  "enhancement_failed",
+                  "enhancement_unresolved",
+                  "enhancement_not_available",
+                  "verification_required"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "awaiting_enhancement",
+                    "enhancement_failed",
+                    "enhancement_unresolved",
+                    "enhancement_not_available",
+                    "verification_required"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reasons"
           },
           "ref": {
             "anyOf": [

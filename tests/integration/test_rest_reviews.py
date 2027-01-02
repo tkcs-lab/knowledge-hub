@@ -684,7 +684,8 @@ async def test_roll_back_with_the_ids_the_answer_lists(rig):
     [target] = d["rollback_targets"]
     assert {k: target[k] for k in ("rendition", "build", "assessment", "origin")} == {
         "rendition": native["rendition"], "build": native["build"], "assessment": None, "origin": "native"}
-    assert set(target) == {"rendition", "build", "assessment", "origin", "first_active_at"}
+    assert set(target) == {"rendition", "build", "assessment", "origin", "first_active_at", "hold_reasons"}
+    assert target["hold_reasons"] == []
     body = {"decision": "rollback", "digest": cw.digest, "rendition": target["rendition"],
             "build": target["build"], "assessment": target["assessment"], "note": "back"}
     stale = await decide(client, cw.rev, {**body, "build": str(uuid.uuid4())})
@@ -752,6 +753,7 @@ async def test_a_text_without_a_fitting_build_is_no_rollback_target(rig):
 
 
 async def test_rollback_targets_leave_out_what_a_rollback_would_refuse(rig):
+    """A held text is listed with its hold_reasons (only an override rolls back to it); the rest is not."""
     cw = await candidate_world(rig)
     assert (await decide(rig.client(), cw.rev, cw.ids())).status_code == 200
     native = cw.w["native"]
@@ -764,10 +766,12 @@ async def test_rollback_targets_leave_out_what_a_rollback_would_refuse(rig):
         conn.execute("UPDATE kh.renditions SET quality = jsonb_set(quality, '{metrics,text_integrity}',"
                      " '{\"gate\": 1}') WHERE id = %s", (native["rendition"],))
         assert len(targets_as(rig, cw.rev)) == 1
-        # a text held by a strict rule
+        # a text held by a strict rule is listed with the rules an override must name (review finding F35)
         conn.execute("UPDATE kh.policies SET verification = 'required' WHERE name = 'enh-hr'")
-        assert targets_as(rig, cw.rev) == []
+        [held] = targets_as(rig, cw.rev)
+        assert held["rendition"] == native["rendition"] and held["hold_reasons"] == ["verification_required"]
         conn.execute("UPDATE kh.policies SET verification = 'none' WHERE name = 'enh-hr'")
+        assert targets_as(rig, cw.rev)[0]["hold_reasons"] == []
         assert len(targets_as(rig, cw.rev)) == 1
         # a rejected text
         conn.execute("INSERT INTO kh.promotions (document_id, action, to_rendition, sha256, person)"
@@ -790,6 +794,10 @@ async def test_a_held_text_answers_409_with_the_reason_and_verify_opens_it(rig):
     held = await decide(client, cw.rev, cw.ids())
     assert held.status_code == 409 and held.json()["error"] == "publication_held", held.text
     assert held.json()["reason"] == "verification_required" and "compare" in held.json()["message"]
+    # review finding F9: the answer is one of the contract's error answers, reason fields included
+    from knowledge_hub.api.models import ErrorAnswer
+
+    assert ErrorAnswer.model_validate(held.json()).reasons == ["verification_required"]
     assert cw.active() == cw.w["native"]["rendition"]
     verify = cw.ids(decision="verify", derivation=cw.enh["derivation"], accepted_findings=[],
                     note="compared with the original")

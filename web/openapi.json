@@ -1495,6 +1495,9 @@
               "bad_request",
               "proposal_changed",
               "index_not_ready",
+              "publication_held",
+              "override_refused",
+              "too_large",
               "rate_limited",
               "internal"
             ],
@@ -1504,6 +1507,47 @@
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "awaiting_enhancement",
+                  "enhancement_failed",
+                  "enhancement_unresolved",
+                  "enhancement_not_available",
+                  "verification_required"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "awaiting_enhancement",
+                    "enhancement_failed",
+                    "enhancement_unresolved",
+                    "enhancement_not_available",
+                    "verification_required"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reasons"
           },
           "ref": {
             "anyOf": [
@@ -2574,7 +2618,7 @@
       },
       "RollbackTarget": {
         "additionalProperties": false,
-        "description": "An earlier text a rollback accepts now, with the ids that decision must name.",
+        "description": "An earlier text a rollback accepts now, with the ids that decision must name. ``hold_reasons`` lists\nthe rules an override must name for it (migration 0047); empty: an ordinary rollback accepts it.",
         "properties": {
           "assessment": {
             "anyOf": [
@@ -2594,6 +2638,20 @@
           "first_active_at": {
             "title": "First Active At",
             "type": "string"
+          },
+          "hold_reasons": {
+            "items": {
+              "enum": [
+                "awaiting_enhancement",
+                "enhancement_failed",
+                "enhancement_unresolved",
+                "enhancement_not_available",
+                "verification_required"
+              ],
+              "type": "string"
+            },
+            "title": "Hold Reasons",
+            "type": "array"
           },
           "origin": {
             "enum": [

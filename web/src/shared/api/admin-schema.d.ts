@@ -718,9 +718,19 @@ export interface components {
              * Error
              * @enum {string}
              */
-            error: "unauthorized" | "reauth" | "csrf" | "forbidden" | "not_found" | "bad_request" | "proposal_changed" | "index_not_ready" | "rate_limited" | "internal";
+            error: "unauthorized" | "reauth" | "csrf" | "forbidden" | "not_found" | "bad_request" | "proposal_changed" | "index_not_ready" | "publication_held" | "override_refused" | "too_large" | "rate_limited" | "internal";
             /** Message */
             message: string;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required") | null;
+            /**
+             * Reasons
+             * @default null
+             */
+            reasons: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required")[] | null;
             /**
              * Ref
              * @default null

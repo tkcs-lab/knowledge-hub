@@ -7,6 +7,9 @@ export type ApiErrorCode =
   | "bad_request"
   | "proposal_changed"
   | "index_not_ready"
+  | "publication_held"
+  | "override_refused"
+  | "too_large"
   | "rate_limited"
   | "internal"
   | "network";

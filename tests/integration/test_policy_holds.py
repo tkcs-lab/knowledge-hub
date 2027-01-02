@@ -727,6 +727,33 @@ def test_rollback_to_an_enhanced_text_needs_no_override(db, fresh_db):
     assert state(db, w)["active"] == enh["rendition"]
 
 
+def test_an_override_publishes_a_metadata_only_revision_on_the_active_enhanced_text(db, fresh_db):
+    """Review finding F8: a new title on the same original reuses the active (enhanced) text; a strict rule
+    holds it, and the override publishes the revision through the publication path, not a promotion."""
+    w = world(db, fresh_db, pol="hold")
+    enh = candidate(db, w, "enh")
+    promote = (enh["rendition"], enh["build"], enh["assessment"], w["revision"], w["digest"], "", False)
+    assert call(fresh_db, PROMOTE, promote, groups="all")["action"] == "promoted"
+    db.execute("UPDATE kh.policies SET verification = 'required' WHERE name = 'hold'")
+    rev = _insert(
+        db,
+        "document_revisions",
+        dict(document_id=w["doc"], number=2, blob_key=f"docs/{w['doc']}/rev1/{w['original']}",
+             sha256=w["original"], size=1, content_type=PDF, title="Scan, renamed", labels=[], supersedes=[],
+             derived_from=[], authority="reference", base_revision=w["revision"], policy="hold",
+             digest=f"digest-{w['doc']}-meta", state="pending", publish_rule="pending",
+             submitted_by_sub=f"key:{KEYS['hold']}", submitted_by_type="n8n_workflow"),
+    )
+    meta = dict(w, revision=rev, digest=f"digest-{w['doc']}-meta")
+    publish = (rev, meta["digest"], "", enh["rendition"], False)
+    assert refused(fresh_db, PUBLISH, publish, groups="all")[:2] == ("P0K18", "verification_required")
+    answer = call(fresh_db, OVERRIDE, override_args(meta, enh, ["verification_required"]))
+    assert answer["action"] == "overridden" and answer["path"] == "publish" and answer["published"] is True
+    assert revision_row(db, rev) == ("published", f"u:{APPROVER}")
+    assert state(db, w)["active"] == enh["rendition"] and state(db, w)["published"] == rev
+    assert [p["action"] for p in promotions(db, w)][-1] == "override"
+
+
 # --------------------------------------------------------------------------- the provisional mark
 
 
