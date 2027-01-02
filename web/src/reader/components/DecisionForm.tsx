@@ -19,6 +19,13 @@ const LABELS: Record<Decision, string> = {
   accept_degraded: "Accept the degraded extraction and approve",
   reject: "Reject",
   changes: "Request changes",
+  // decisions on a candidate text and on a strict rule: the review page of plan 163 (p36) offers them
+  promote_candidate: "Promote the other text",
+  reject_candidate: "Reject the other text",
+  rollback: "Roll back to the earlier text",
+  verify: "I compared this text with the original",
+  override: "Publish against the rule of the policy",
+  accept_native: "Accept this text without the enhancement",
 };
 
 interface Props {

@@ -29,6 +29,8 @@ resources:
   postgres_shared_buffers: 256MB
 ```
 
+**The second converter.** With `converter.enhancement.enabled` a second instance of the converter image, `kh-convert-enhance`, runs with the **same** limits as the first (`resources.converter_memory` and `resources.converter_cpus` apply to each), plus the gate `kh-docvlm-gate` at 256 MB. Budget both: at `7g` each the two converters can reach 14 GB together, so the worst case above grows by up to 7.3 GB. The enhancement instance is busy only while it reads pages through the model, one request at a time; the memory and load of the model server are on another machine and are not measured here.
+
 Not configurable on purpose: the converter handles one document at a time, there are two index lanes of one job each, and an embedding call carries 32 texts. Each protects the shared Ollama and the host. Only a measurement of steps B5 to B7 that shows the Ollama or the host starved while these hold would justify a setting.
 
 ## Tools

@@ -1,51 +1,61 @@
 # The kh-convert image (plan 111, 3.8): Docling, Tesseract, the layout, table and tokenizer models.
 # Build: docker build -f Dockerfile.convert -t kh-convert:test .
 # Self-test: docker run --rm --network none --entrypoint python kh-convert:test -m kh_convert.selftest
+# Self-test with the stages (recognize, derive, evidence), run after the one above:
+#   docker run --rm --network none --entrypoint python kh-convert:test -m kh_convert.selftest --stages
+# (it also builds the Word, PowerPoint, Excel, HTML and picture fixtures in the image, with the libraries above)
 # Nothing is downloaded at run time. The token is a file named by KHC_TOKEN_FILE; none is baked in.
+# Recognition OCR reads the Debian language data installed below (pinned versions; their hashes are pinned in
+# kh_convert/profiles/ocr_data.py and checked at start); the OCR of the evidence checks reads the best data.
 # base image pinned by digest (plan 118)
 FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-hun \
+    && apt-get install -y --no-install-recommends tesseract-ocr \
+        tesseract-ocr-eng=1:4.1.0-2 tesseract-ocr-hun=1:4.1.0-2 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin khc
 
 # Two install steps, so the PyTorch CPU index can serve torch and torchvision and nothing else (no dependency
 # confusion): torch and torchvision from convert/requirements-torch.txt (CPU index only), everything else from
-# convert/requirements.txt
-# (plain PyPI, --index-url explicit). PIP_CONFIG_FILE=/dev/null loads no pip.conf and --isolated ignores the
-# PIP_* variables, so neither can add an index (extra-index-url) to either step. The files have no hashes yet, so
-# --require-hashes is not used: there was no network to the torch index to generate them. Pending follow-up
-# (the owner decides whether it is a merge condition): regenerate both with --generate-hashes (pip-compile or
-# uv pip compile, see the file headers) and install with --require-hashes.
+# convert/requirements.txt (plain PyPI, --index-url explicit). PIP_CONFIG_FILE=/dev/null loads no pip.conf and
+# --isolated ignores the PIP_* variables, so neither can add an index (extra-index-url) to either step.
+# Both files carry hashes and are installed with --require-hashes.
 COPY convert/requirements-torch.txt convert/requirements.txt /tmp/
-RUN PIP_CONFIG_FILE=/dev/null python -m pip install --isolated --no-cache-dir --no-deps \
+RUN PIP_CONFIG_FILE=/dev/null python -m pip install --isolated --no-cache-dir --no-deps --require-hashes \
         -r /tmp/requirements-torch.txt \
-    && PIP_CONFIG_FILE=/dev/null python -m pip install --isolated --no-cache-dir --no-deps \
+    && PIP_CONFIG_FILE=/dev/null python -m pip install --isolated --no-cache-dir --no-deps --require-hashes \
         --index-url https://pypi.org/simple -r /tmp/requirements.txt \
     && rm -f /tmp/requirements-torch.txt /tmp/requirements.txt
 
-# Models and the embedding tokenizer, fetched once at build into /opt/kh-convert/models. The tokenizer goes
-# where docling-core looks for it (get_tokenizer_folder), which is where kh_convert.chunks loads it from.
-RUN HF_HOME=/tmp/hf docling-tools models download layout tableformer -o /opt/kh-convert/models \
-    && HF_HOME=/tmp/hf python -c "import os; \
-from huggingface_hub import snapshot_download; \
-from docling_core.transforms.chunker.tokenizer.huggingface import get_tokenizer_folder; \
-snapshot_download(repo_id='BAAI/bge-m3', \
-allow_patterns=['tokenizer*', 'special_tokens_map.json', 'sentencepiece.bpe.model', 'config.json'], \
-local_dir=os.path.join('/opt/kh-convert/models', get_tokenizer_folder('BAAI/bge-m3')))" \
-    && rm -rf /tmp/hf \
-    && find /opt/kh-convert/models -type f -exec sha256sum {} + | sort > /opt/kh-convert/models.sha256 \
-    && chmod -R a-w /opt/kh-convert
+# Models, the embedding tokenizer and the Tesseract best data, fetched once at build exactly as convert/models.json
+# lists them (repository, commit, file, size, SHA-256); any difference or extra file fails the build.
+# /opt/kh-convert/models: Docling's folders (<owner>--<name>), which is also where docling-core looks for the
+# tokenizer (get_tokenizer_folder) and where kh_convert.chunks loads it from; /opt/kh/tessdata-best: eng and hun
+# best data and the TSV configuration, read by the OCR of the evidence checks (recognition reads the Debian
+# data above).
+# The manifest itself stays at /opt/kh-convert/models/models.json: the converter reads its model list there
+# (kh_convert.recognize._inventory, GET /v2/info, /v2/catalog and /v2/resolve) and verifies every file against it
+# at start (kh_convert.server.verify_models); inventory.json, written by the fetch, records its hash.
+COPY convert/fetch_models.py convert/models.json /tmp/convert/
+RUN python /tmp/convert/fetch_models.py --manifest /tmp/convert/models.json \
+        --models /opt/kh-convert/models --tessdata /opt/kh/tessdata-best \
+    && cp /tmp/convert/models.json /opt/kh-convert/models/models.json \
+    && rm -rf /tmp/convert /root/.cache \
+    && find /opt/kh-convert/models /opt/kh/tessdata-best -type f -exec sha256sum {} + | sort > /opt/kh-convert/models.sha256 \
+    && chmod -R a-w /opt/kh-convert /opt/kh
 
 ENV HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1 \
     DOCLING_ARTIFACTS_PATH=/opt/kh-convert/models \
     KHC_ARTIFACTS_PATH=/opt/kh-convert/models \
+    KHC_TESSDATA_PATH=/opt/kh/tessdata-best \
     PYTHONPATH=/app \
     PYTHONUNBUFFERED=1
 
+# the whole package: the stages (recognize, derive, evidence, control), the profiles and evidence packages, the
+# self-test with the committed synthetic PDFs, and selftest_stages with the truth it needs as data
 COPY src/kh_convert /app/kh_convert
 
 USER 10001

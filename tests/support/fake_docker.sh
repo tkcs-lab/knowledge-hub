@@ -23,6 +23,7 @@ case "$1" in
     echo "current-at-pull $(readlink "$KHCTL_HOME/current")" >>"$FAKE_DOCKER_LOG"
     ;;
   ps)
+    case " $* " in *com.docker.compose.service=*) [ -z "${FAKE_SERVICE_ID:-}" ] || echo "$FAKE_SERVICE_ID"; exit 0 ;; esac
     [ -z "${FAKE_PS_WORKDIRS:-}" ] || printf '%s\n' "$FAKE_PS_WORKDIRS"
     ;;
   info)

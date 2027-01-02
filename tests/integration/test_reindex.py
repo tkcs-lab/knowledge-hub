@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 import psycopg
 import pytest
 
@@ -10,6 +12,8 @@ from tests.support.pg import FRESH_DB
 from tests.support.seed import add_chunk, add_doc
 
 pytestmark = pytest.mark.integration
+
+PDF = "application/pdf"
 
 
 @pytest.fixture
@@ -31,14 +35,16 @@ def env(fresh_db, monkeypatch, tmp_path):
     return config
 
 
-def published(db, ref: str, chunks: bool = True, state: str = "published") -> tuple[str, str]:
+def published(
+    db, ref: str, chunks: bool = True, state: str = "published", content_type: str = "text/markdown"
+) -> tuple[str, str]:
     """A document with a published revision (and a chunk of it unless ``chunks`` is False)."""
     doc = add_doc(db, source="drive", source_ref=ref, policy="slow", state=state, revision=False)
     rev = str(
         db.execute(
-            "INSERT INTO kh.document_revisions (document_id, number, blob_key, policy, digest, state)"
-            " VALUES (%s, 1, 'k', 'slow', 'd', 'published') RETURNING id",
-            (doc,),
+            "INSERT INTO kh.document_revisions (document_id, number, blob_key, policy, digest, state,"
+            " content_type, sha256) VALUES (%s, 1, 'k', 'slow', 'd', 'published', %s, %s) RETURNING id",
+            (doc, content_type, f"sha-{doc}"),
         ).fetchone()[0]
     )
     db.execute("UPDATE kh.documents SET published_revision = %s WHERE id = %s", (rev, doc))
@@ -51,6 +57,54 @@ def jobs(db):
     return db.execute(
         "SELECT payload ->> 'revision_id' FROM kh.index_jobs WHERE kind = 'index_document' ORDER BY id"
     ).fetchall()
+
+
+def converted(conn, doc: str, state: str, *, active: bool = True) -> str:
+    """Give the published PDF revision of ``doc`` a rendition of ``state``.
+
+    ``active=False`` is a document from before the upgrade: it has chunks but no active rendition.
+    """
+    rid = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, accepted_by,"
+        " finished_at) VALUES (%s, %s, %s, 'cfg', 'docling', %s, %s, now())",
+        (rid, doc, f"sha-{doc}", state, "approver@example.test" if state == "degraded" else None),
+    )
+    if active:
+        conn.execute("UPDATE kh.documents SET active_rendition = %s WHERE id = %s", (rid, doc))
+    return rid
+
+
+def build_jobs(db):
+    return db.execute(
+        "SELECT payload ->> 'document_id', payload ->> 'rendition_id' FROM kh.index_jobs"
+        " WHERE kind = 'build_index' ORDER BY id"
+    ).fetchall()
+
+
+def test_reindex_queues_builds_for_converted_documents_and_jobs_for_authored_text(db, capsys):
+    """A passed, an accepted degraded and an old converted document get build_index, authored text a job."""
+    passed, _ = published(db, "passed", content_type=PDF)
+    degraded, _ = published(db, "degraded", content_type=PDF)
+    old, _ = published(db, "old", content_type=PDF)  # chunks from before the upgrade, no build
+    bare, _ = published(db, "bare", content_type=PDF)  # no active rendition: nothing to build
+    text, text_rev = published(db, "text")
+    expect = [(d, converted(db, d, s)) for d, s in
+              ((passed, "passed"), (degraded, "degraded"), (old, "passed"))]
+    converted(db, bare, "passed", active=False)
+    assert main(["reindex"]) == 0
+    assert capsys.readouterr().out == "queued 4\n"
+    assert sorted(build_jobs(db)) == sorted(expect)
+    assert jobs(db) == [(text_rev,)]
+    assert main(["reindex"]) == 0  # nothing twice, also while a job is running
+    assert capsys.readouterr().out == "queued 0\n"
+    db.execute("UPDATE kh.index_jobs SET state = 'running' WHERE kind = 'build_index'")
+    assert main(["reindex", "--doc", f"doc:{old}"]) == 0
+    assert capsys.readouterr().out == "queued 0\n"
+    db.execute("UPDATE kh.index_jobs SET state = 'done' WHERE kind = 'build_index'")
+    assert main(["reindex", "--doc", f"doc:{old}"]) == 0
+    assert capsys.readouterr().out == "queued 1\n"
+    assert len(build_jobs(db)) == 4
 
 
 def test_reindex_of_a_document(db, capsys):

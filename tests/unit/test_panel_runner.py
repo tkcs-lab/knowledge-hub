@@ -449,3 +449,34 @@ async def test_a_forty_item_output_passes_the_old_limit():
     r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc([text.encode()])))
     job = await run_one(r, withdraw())
     assert job["output"] == text and job["preview_digest"] == DIGEST
+
+
+# ---- p33b: the digest lines of kh processing and kh profile set, and the restart after a profile ----
+
+PROFILE = json.dumps({"extends": "native-standard"}, separators=(",", ":"))
+
+
+async def test_the_text_digest_of_a_processing_preview_is_found():
+    head = b"rederive: x; nothing is converted\nselected 2, to queue 2\ndigest "
+    out = head + DIGEST.encode() + b"\nwould queue 2\n"
+    r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc([out])))
+    job = await run_one(r, validate("processing.rederive", {"all": True}, True, None))
+    assert job["ok"] is True and job["preview_digest"] == DIGEST and job["restart_expected"] is False
+
+
+async def test_a_preview_of_one_group_has_no_digest_and_a_digest_word_in_text_is_not_one():
+    out = b"the digest " + DIGEST.encode() + b" is in the middle\n"
+    r = Runner(make_ctx(), env={}, spawn=FakeSpawn(FakeProc([out])))
+    job = await run_one(r, validate("processing.rederive", {"group": "all"}, True, None))
+    assert job["preview_digest"] is None
+
+
+async def test_a_profile_preview_has_a_digest_and_the_write_expects_a_restart():
+    out = b"--- kh.yaml\n+++ kh.yaml\n+  quality: {}\n" + json.dumps({"digest": DIGEST}).encode() + b"\n"
+    spawn = FakeSpawn(FakeProc([out]), FakeProc([b"ok\n"]))
+    r = Runner(make_ctx(), env={}, spawn=spawn)
+    preview = await run_one(r, validate("profile.save", {"name": "quality", "text": PROFILE}, True, None))
+    assert preview["preview_digest"] == DIGEST and preview["restart_expected"] is False
+    apply = validate("profile.save", {"name": "quality", "text": PROFILE}, False, None, DIGEST)
+    done = await run_one(r, apply, email="a@b.test")
+    assert done["ok"] is True and done["restart_expected"] is True and done["preview_digest"] is None

@@ -102,7 +102,8 @@ async def test_auto_policy_publishes_after_a_passed_rendition_end_to_end(
     got = submit_pdf(admin, fresh_db, b"%PDF-1.7 e2e")
     assert got["processing"] is True and got["state"] == "pending"
     assert await drain(lane(indexer_pool, blobs, fake)) == 1
-    assert await drain(main_lane(indexer_pool, blobs)) == 1
+    # the index is built and published by the conversion itself (plan 163, 3.7): no second job
+    assert await drain(main_lane(indexer_pool, blobs)) == 0
     assert [s for s, _q, _j in renditions(admin, got["document_id"])] == ["passed"]
     res = await mcp_client.call(alice_all, "search", {"query": "leltárt"})
     assert not res.is_error, res.text
@@ -399,7 +400,7 @@ async def test_listed_group_gets_marked_descriptions(admin, fresh_db, policies, 
     assert diagnostics["enrichment"]["model"] == "vlm-test"
     assert diagnostics["enrichment"]["items"][0]["outcome"] == "described"
     assert "pump" not in json.dumps(diagnostics) and "pump" not in json.dumps(quality)
-    # artifacts of a rendition with descriptions carry the hash of their bytes
+    # every artifact carries the hash of its bytes (plan 163, 3.4)
     for name in ("content.md", "document.json.gz", "chunks.json.gz"):
         key = {"content.md": "markdown", "document.json.gz": "document", "chunks.json.gz": "chunks"}[name]
         leaf = artifacts[key]["key"].rsplit("/", 1)[1]
@@ -414,12 +415,17 @@ async def test_listed_group_gets_marked_descriptions(admin, fresh_db, policies, 
                          (got["revision_id"],)).fetchone() == ("published",)
 
 
-async def test_same_bytes_of_native_artifacts_stay_unprefixed_without_descriptions(
+async def test_native_artifacts_carry_the_hash_of_their_bytes_also_without_descriptions(
     admin, fresh_db, policies, blobs, indexer_pool
 ):
     got = await process(admin, fresh_db, blobs, indexer_pool, FakeConverter("success"))
     artifacts = rendition_row(admin, got["document_id"])[3]
-    assert artifacts["chunks"]["key"].endswith(f"/{plain_hash()}/chunks.json.gz")
+    for name, key in (("content.md", "markdown"), ("document.json.gz", "document"),
+                      ("chunks.json.gz", "chunks")):
+        folder, leaf = artifacts[key]["key"].rsplit("/", 1)
+        data = blobs.objects[artifacts[key]["key"]][0]
+        assert folder.endswith(f"/{plain_hash()}")
+        assert leaf == f"{hashlib.sha256(data).hexdigest()[:16]}-{name}"
 
 
 async def test_text_free_picture_is_held(admin, fresh_db, policies, blobs, indexer_pool):
@@ -451,7 +457,8 @@ async def test_approving_an_ai_only_proposal_publishes_its_description(
     with review_conn(fresh_db) as review:
         review.execute("SELECT kh.publish_revision(%s, %s, '', %s, true)",
                        (rev, digest(admin, rev), rendition_id(admin, doc)))
-    assert await drain(main_lane(indexer_pool, blobs)) == 1
+    # the approval itself writes the chunks of the build (plan 163, 3.7): no index job follows
+    assert await drain(main_lane(indexer_pool, blobs)) == 0
     ((text, _h, _pf, _pt, locator, *_),) = chunk_rows(admin, doc)
     assert text == DESCRIPTION and locator["ai"] is True
     assert admin.execute("SELECT state FROM kh.document_revisions WHERE id = %s", (rev,)).fetchone() == (

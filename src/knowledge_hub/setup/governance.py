@@ -17,6 +17,8 @@ from knowledge_hub.setup.steps import Change
 POLICY_COLUMNS = (
     "audience", "kind", "sources", "scope", "content_types", "authority", "max_authority", "labels",
     "operations", "publish", "on_update", "reduced_authority", "on_source_delete", "approver_group",
+    "processing", "enhancement", "enhancement_profile", "provisional", "verification", "override_approvers",
+    "promotion", "auto_requires",
 )
 
 
@@ -45,7 +47,11 @@ class GovernanceStep:
                 "max_authority": p.max_authority, "labels": list(p.labels),
                 "operations": list(p.operations), "publish": p.publish, "on_update": p.on_update,
                 "reduced_authority": p.reduced_authority, "on_source_delete": p.on_source_delete,
-                "approver_group": p.approvers,
+                "approver_group": p.approvers, "processing": p.processing,
+                "enhancement": p.enhancement.mode, "enhancement_profile": p.enhancement.profile,
+                "provisional": p.enhancement.provisional, "verification": p.verification,
+                "override_approvers": p.override_approvers, "promotion": p.enhancement.promotion,
+                "auto_requires": list(p.enhancement.auto_requires),
             }
             out[name] = row
         return out

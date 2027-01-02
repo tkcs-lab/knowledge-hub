@@ -45,6 +45,10 @@ Agents read them with `list_authority`, search with `min_authority` (the lowest 
 | `reduced_authority` | none | with `publish_reduced`: the authority while the update waits |
 | `on_source_delete` | `withdraw` | what `withdraw_documents` does: `withdraw` or `keep` |
 | `approvers` | the policy's `group` | the group whose approvers review |
+| `processing` | none | the [processing profile](processing-profiles.md) of this policy's originals; without it the default of the content type, else `legacy-v1`; a profile that sends pages is refused here |
+| `verification` | `none` | `required`: a person must have compared the text with the original before it publishes |
+| `override_approvers` | none | an active group whose approvers may publish against a hold, or accept the native text without the enhancement; none: nobody may |
+| `enhancement` | off | `{mode, profile, provisional, promotion, auto_requires}`: a model's second reading of whole pages, held or provisional, promoted by a person or by rule; see [document enhancement](document-enhancement.md) |
 
 Rules that `kh.yaml` enforces when it loads (the error starts `config: policy <name> `):
 
@@ -135,6 +139,7 @@ policies:
 
 - **Publication waits for the extraction.** A revision of an original stays `pending` until its text was extracted. With a policy that publishes by itself, a **passed** extraction then publishes it (the rule stored at submission is applied only if the current policy still allows it: same group, source, content type and operation, a publish rule that still publishes by itself, and the authority within the current limits; and only if the hub key that submitted it is still live. Otherwise the revision waits for an approver). A **degraded** one is held; a **failed** one never publishes.
 - **Reprocessing needs no approval.** After an upgrade, a new passed extraction of the published original becomes active at once. The revision, its approver and its authority stay.
+- **Strict rules are not opened by an ordinary approval.** An approver can approve, accept a degraded text and promote, but cannot publish against `awaiting_enhancement`, `enhancement_failed`, `enhancement_unresolved`, `enhancement_not_available` or `verification_required`. That is an override, a separate decision with a written reason for a person who is an approver and in `override_approvers`; it is audited as `publication_overridden`. Accepting a native text without the enhancement is audited as `enhancement_waived`. A promotion or an override counts only for the exact text it names. The review page shows the reason and only the decisions the person may take.
 - **The key** needs the tool `upload` besides `sync_document`; the policy must list the content type and the source (`X-KH-Source`), else the upload is refused with `no ingestion policy permits this write` and audited as `policy_denied` (reason `upload`).
 
 ## Keys and policies

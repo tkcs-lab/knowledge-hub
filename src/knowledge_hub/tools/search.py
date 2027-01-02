@@ -19,9 +19,10 @@ from knowledge_hub.mcp.errors import ToolCall, kh_error, tool_guard
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.metrics import METRICS
 from knowledge_hub.search.cursor import decode_cursor, encode_cursor
-from knowledge_hub.search.snippet import snippet
+from knowledge_hub.search.snippet import doubt, place_of, snippet
 from knowledge_hub.search.sql import SearchFilters, build_search_query
 from knowledge_hub.settings import Settings
+from knowledge_hub.tools.docs import assessed_many, provisional_many
 from knowledge_hub.usage import UsageEvent
 
 log = logging.getLogger(__name__)
@@ -89,6 +90,8 @@ def _hit(
     ranks: dict[str, int],
     published: dict[str, Any] | None = None,
     query: str = "",
+    assessed: dict[str, Any] | None = None,
+    provisional: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     is_doc = row["doc_title"] is not None
     pre = "doc_" if is_doc else "rec_"
@@ -97,6 +100,18 @@ def _hit(
     revision = pub.get("number")
     hub = links.hub_url(settings, row["owner_key"])
     title = row[pre + "title"]
+    converted = is_doc and (row["rendition_id"] is not None or bool(row["staged"]))
+    outcome, checks, recognition = (assessed or {}).get(str(row["rendition_id"]), (None, None, None))
+    shown = doubt(
+        converted=converted,
+        outcome=outcome,
+        checks=checks,
+        recognition=recognition,
+        # with the heading path, as a read places it: a heading finding carried to the passages under the same
+        # first heading reaches this hit too (review finding F10)
+        place=place_of(row["text"], row["locator"], row["page_from"], row["page_to"],
+                       row.get("heading_path") or ""),
+    )
     return {
         "id": row["owner_key"],
         "authority": row["authority"],
@@ -126,6 +141,8 @@ def _hit(
         "heading_path": row["heading_path"],
         "ai_generated": bool(row["ai_generated"]),
         "table_uncertain": row["table_uncertain"],
+        **shown.fields(),
+        "provisional": (provisional or {}).get(str(row["document_id"])) if converted else None,
         "url": doc_url(settings, row["document_id"], page=row["page_from"]) if is_doc else None,
         "hub_url": hub,
         "authority_rank": ranks.get(row["authority"]),
@@ -225,10 +242,23 @@ async def search(
         rows = await cur.fetchall()
     meta = rows[0]  # the statement always returns at least the aggregate row
     published = await _published(call, rows)
+    found = [r for r in rows if r["id"] is not None]
+    assessed = await assessed_many(call, (r["rendition_id"] for r in found))
+    provisional = await provisional_many(
+        call, (r["document_id"] for r in found if r["rendition_id"] is not None or r["staged"])
+    )
     hits = [
-        _hit(r, deps.config, deps.settings, ranks, published.get(r["document_id"]), query)
-        for r in rows
-        if r["id"] is not None
+        _hit(
+            r,
+            deps.config,
+            deps.settings,
+            ranks,
+            published.get(r["document_id"]),
+            query,
+            assessed,
+            provisional,
+        )
+        for r in found
     ]
     if offset == 0:
         call.events.append(

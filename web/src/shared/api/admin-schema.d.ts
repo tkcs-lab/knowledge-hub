@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Candidates with numbers */
+        get: operations["get_api_candidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/datasets": {
         parameters: {
             query?: never;
@@ -64,6 +81,40 @@ export interface paths {
         };
         /** Documents with state */
         get: operations["get_api_documents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{id}/stages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stages of one document */
+        get: operations["get_api_documents_by_id_stages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/enhancement/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Enhancement queue and rows */
+        get: operations["get_api_enhancement_queue"];
         put?: never;
         post?: never;
         delete?: never;
@@ -217,6 +268,23 @@ export interface paths {
         };
         /** Stored policies */
         get: operations["get_api_policies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Profiles, problems and the catalogue */
+        get: operations["get_api_profiles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -480,6 +548,75 @@ export interface components {
             weight: number;
         };
         /**
+         * CandidatePage
+         * @description ``GET /api/candidates``.
+         */
+        CandidatePage: {
+            /** Items */
+            items: components["schemas"]["CandidateRow"][];
+            /** Next */
+            next: string | null;
+        };
+        /** CandidateParams */
+        CandidateParams: {
+            /**
+             * Before
+             * @description base64url of '<at ISO>|<id>'
+             * @default null
+             */
+            before: string | null;
+            /**
+             * Limit
+             * @default 50
+             */
+            limit: number;
+        };
+        /**
+         * CandidateRow
+         * @description A second text of the same original beside the active one, with numbers only.
+         */
+        CandidateRow: {
+            active: components["schemas"]["CandidateSide"] | null;
+            /** Assessment */
+            assessment: string | null;
+            candidate: components["schemas"]["CandidateSide"];
+            /** Checks */
+            checks: number;
+            /** Created At */
+            created_at: string | null;
+            /** Document */
+            document: string;
+            /** Group */
+            group: string;
+            /** Index Ready */
+            index_ready: boolean;
+            /** Open Findings */
+            open_findings: number;
+            /** Title */
+            title: string | null;
+        };
+        /** CandidateSide */
+        CandidateSide: {
+            /** Build */
+            build: string | null;
+            /** Build State */
+            build_state: string | null;
+            /** Chunks */
+            chunks: number | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "native" | "enhanced";
+            /** Rendition */
+            rendition: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "passed" | "degraded" | "failed" | "superseded";
+        };
+        /**
          * DatasetAdminList
          * @description ``GET /api/datasets``.
          */
@@ -559,15 +696,41 @@ export interface components {
             /** Members */
             members: string[];
         };
+        /**
+         * DocumentStages
+         * @description ``GET /api/documents/{id}/stages``.
+         */
+        DocumentStages: {
+            /** Active Rendition */
+            active_rendition: string | null;
+            /** Document */
+            document: string;
+            /** Group */
+            group: string;
+            /** Renditions */
+            renditions: components["schemas"]["StageRendition"][];
+            /** Title */
+            title: string | null;
+        };
         /** ErrorAnswer */
         ErrorAnswer: {
             /**
              * Error
              * @enum {string}
              */
-            error: "unauthorized" | "reauth" | "csrf" | "forbidden" | "not_found" | "bad_request" | "proposal_changed" | "rate_limited" | "internal";
+            error: "unauthorized" | "reauth" | "csrf" | "forbidden" | "not_found" | "bad_request" | "proposal_changed" | "index_not_ready" | "publication_held" | "override_refused" | "too_large" | "rate_limited" | "internal";
             /** Message */
             message: string;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required") | null;
+            /**
+             * Reasons
+             * @default null
+             */
+            reasons: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required")[] | null;
             /**
              * Ref
              * @default null
@@ -897,6 +1060,150 @@ export interface components {
             /** Sources */
             sources: string[];
         };
+        /**
+         * ProfileList
+         * @description ``GET /api/profiles``.
+         */
+        ProfileList: {
+            /** Catalog */
+            catalog: unknown | null;
+            /** Catalog Updated At */
+            catalog_updated_at: string | null;
+            /** Profiles */
+            profiles: components["schemas"]["ProfileRow"][];
+        };
+        /**
+         * ProfileRow
+         * @description One profile and content type of ``kh.profile_state``.
+         */
+        ProfileRow: {
+            /** Content Type */
+            content_type: string;
+            /** Converter */
+            converter: ("native" | "enhancement") | null;
+            /** Derived Fingerprint */
+            derived_fingerprint: string | null;
+            /** Effective */
+            effective: {
+                [key: string]: unknown;
+            };
+            /** Problems */
+            problems: unknown[];
+            /** Profile */
+            profile: string;
+            /** Recognition Fingerprint */
+            recognition_fingerprint: string | null;
+            /** Updated At */
+            updated_at: string | null;
+        };
+        /**
+         * QueueAnswer
+         * @description ``GET /api/enhancement/queue``: the control, then rows newest first.
+         */
+        QueueAnswer: {
+            control: components["schemas"]["QueueControl"];
+            /** Items */
+            items: components["schemas"]["QueueRow"][];
+            /** Next */
+            next: string | null;
+        };
+        /**
+         * QueueControl
+         * @description The four statements of 3.8, each apart, and the fixed sentence about the model server.
+         */
+        QueueControl: {
+            /**
+             * Admission
+             * @enum {string}
+             */
+            admission: "on" | "off";
+            /** Converter Child */
+            converter_child: string;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Drained */
+            drained: boolean;
+            /** Draining */
+            draining: boolean;
+            /** Not Queued */
+            not_queued: number;
+            /** Note */
+            note: string;
+            /** Oldest Wait Seconds */
+            oldest_wait_seconds: number;
+            /** Paused */
+            paused: boolean;
+            /** Running */
+            running: number;
+            /** Sentence */
+            sentence: string;
+            /** Upstream Acknowledged At */
+            upstream_acknowledged_at: string | null;
+            /** Upstream Acknowledged By */
+            upstream_acknowledged_by: string | null;
+            /** Upstream Last */
+            upstream_last: string | null;
+            /** Upstream Unconfirmed */
+            upstream_unconfirmed: number;
+            /** Waiting */
+            waiting: number;
+        };
+        /** QueueParams */
+        QueueParams: {
+            /**
+             * Before
+             * @description base64url of '<at ISO>|<id>'
+             * @default null
+             */
+            before: string | null;
+            /**
+             * Limit
+             * @default 50
+             */
+            limit: number;
+            /**
+             * State
+             * @default null
+             */
+            state: string | null;
+        };
+        /** QueueRow */
+        QueueRow: {
+            /** Attempts */
+            attempts: number;
+            /** Converter Child */
+            converter_child: ("terminated" | "unknown") | null;
+            /** Created At */
+            created_at: string | null;
+            /** Document */
+            document: string;
+            /** Group */
+            group: string;
+            /** Id */
+            id: string;
+            /** Not Before */
+            not_before: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Requested By */
+            requested_by: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_queued" | "queued" | "running" | "waiting_runtime" | "succeeded" | "failed" | "cancelled";
+            /** Title */
+            title: string | null;
+            /** Updated At */
+            updated_at: string | null;
+            /**
+             * Upstream
+             * @enum {string}
+             */
+            upstream: "not_contacted" | "completed" | "unconfirmed";
+        };
         /** RenditionListParams */
         RenditionListParams: {
             /**
@@ -966,6 +1273,113 @@ export interface components {
             versions: {
                 [key: string]: unknown;
             };
+        };
+        /** StageAssessment */
+        StageAssessment: {
+            /** Applicable */
+            applicable: string[];
+            /** Checks */
+            checks: components["schemas"]["StageCheck"][];
+            /** Created At */
+            created_at: string | null;
+            /** Id */
+            id: string;
+            /** Open Findings */
+            open_findings: number;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "clear" | "uncertain" | "failed";
+            /** Quality Version */
+            quality_version: number;
+        };
+        /** StageBuild */
+        StageBuild: {
+            /** Activated At */
+            activated_at: string | null;
+            /** Chunks */
+            chunks: number | null;
+            /** Created At */
+            created_at: string | null;
+            /** Embedded */
+            embedded: boolean;
+            /** Id */
+            id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "building" | "ready" | "active" | "retired" | "failed";
+        };
+        /** StageCheck */
+        StageCheck: {
+            /** Check */
+            check: string | null;
+            /** Locators */
+            locators: number;
+            /** Outcome */
+            outcome: string | null;
+            /** Reason */
+            reason: string | null;
+        };
+        /** StageRecognition */
+        StageRecognition: {
+            /** Attempt */
+            attempt: number;
+            /** Created At */
+            created_at: string | null;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "native" | "enhanced" | "legacy";
+            /** Pages */
+            pages: {
+                [key: string]: number;
+            };
+            /** Profile */
+            profile: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "succeeded" | "partial" | "failed" | "abandoned";
+        };
+        /** StageRendition */
+        StageRendition: {
+            /** Active */
+            active: boolean;
+            assessment: components["schemas"]["StageAssessment"] | null;
+            /** Builds */
+            builds: components["schemas"]["StageBuild"][];
+            /** Created At */
+            created_at: string | null;
+            /** Derived Fingerprint */
+            derived_fingerprint: string | null;
+            /** First Active At */
+            first_active_at: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "native" | "enhanced";
+            /** Reasons */
+            reasons: string[];
+            recognition: components["schemas"]["StageRecognition"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "passed" | "degraded" | "failed" | "superseded";
         };
         /** UiConfigAnswer */
         UiConfigAnswer: {
@@ -1117,6 +1531,38 @@ export interface operations {
             };
         };
     };
+    get_api_candidates: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidatePage"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorAnswer"];
+                };
+            };
+        };
+    };
     get_api_datasets: {
         parameters: {
             query?: never;
@@ -1169,6 +1615,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminDocumentPage"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorAnswer"];
+                };
+            };
+        };
+    };
+    get_api_documents_by_id_stages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentStages"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorAnswer"];
+                };
+            };
+        };
+    };
+    get_api_enhancement_queue: {
+        parameters: {
+            query?: {
+                state?: string | null;
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueAnswer"];
                 };
             };
             /** @description Error */
@@ -1436,6 +1946,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PolicyList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorAnswer"];
+                };
+            };
+        };
+    };
+    get_api_profiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileList"];
                 };
             };
             /** @description Error */

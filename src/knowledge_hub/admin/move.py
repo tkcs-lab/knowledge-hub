@@ -70,7 +70,9 @@ async def _move_document(call: ToolCall, key: str, from_group: str, to_group: st
     """Move a document through ``kh.move_document``, which runs for ``kh_migrator`` (plan 109, 3.6).
 
     The marks of ``kh.yaml`` and of ``kh.groups`` both count (plan 128, 3.4): the function gets the result,
-    because a mark that is not applied yet is not in the database.
+    because a mark that is not applied yet is not in the database. The function deletes every index build of
+    the document, cancels its open enhancements and queues a build for the new group (plan 163, 3.7); the
+    relabelled chunks serve search until that build is active.
     """
     caller = call.caller
     to_local = await _is_local_only(call, to_group)

@@ -84,7 +84,10 @@ REQUIRED_EXTRAS = {
     "models-local",
 }
 
-PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;]+)(\s*;.*)?$")
+PIN = re.compile(
+    r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;]+)(\s*;[^\\]*?)?(\s+--hash=sha256:[0-9a-f]{64})*\s*$"
+)
+HASH = re.compile(r"--hash=sha256:[0-9a-f]{64}")
 
 
 def normalize(name: str) -> str:
@@ -94,7 +97,8 @@ def normalize(name: str) -> str:
 def pins(path: Path) -> dict[str, str]:
     """Distribution -> version of an exact-pinned requirements file; any other requirement line fails."""
     found: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    text = path.read_text(encoding="utf-8").replace("\\\n", " ")  # a pin and its --hash options are one entry
+    for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or line.startswith("--index-url "):
             continue
@@ -127,6 +131,23 @@ def pypi_pins() -> dict[str, str]:
 @pytest.fixture(scope="module")
 def torch_pins() -> dict[str, str]:
     return pins(CONVERT / "requirements-torch.txt")
+
+
+@pytest.mark.parametrize("name", ["requirements.txt", "requirements-torch.txt"])
+def test_every_pin_has_a_hash(name):
+    """Dockerfile.convert installs both files with --require-hashes: no pin may lack a hash."""
+    text = (CONVERT / name).read_text(encoding="utf-8").replace("\\\n", " ")
+    entries = [
+        ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith(("#", "--index-url "))
+    ]
+    assert entries
+    for entry in entries:
+        assert HASH.search(entry), f"{name}: no hash for {entry.split()[0]}"
+    docker = (ROOT / "Dockerfile.convert").read_text(encoding="utf-8")
+    installs = [
+        ln for ln in docker.splitlines() if "pip install" in ln or ln.strip().startswith("&& PIP_CONFIG")
+    ]
+    assert len(installs) == 2 and all("--require-hashes" in ln for ln in installs)
 
 
 def test_every_kh_convert_import_is_mapped_and_pinned(pypi_pins, torch_pins):

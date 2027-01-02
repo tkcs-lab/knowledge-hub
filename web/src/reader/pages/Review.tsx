@@ -1,8 +1,9 @@
-import { Divider, Group, Stack, Switch, Table, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Divider, Group, Stack, Switch, Table, Text, Title } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import "@mantine/notifications/styles.css";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import PdfPreview from "../components/PdfPreview";
 import { useParams } from "react-router";
 import { hubApi } from "../../shared/api/client";
 import { ApiError, unwrap } from "../../shared/api/errors";
@@ -10,12 +11,51 @@ import { queryKeys } from "../../shared/api/queries";
 import { AiBadge } from "../../shared/components/AiBadge";
 import { ExtractionBadge } from "../../shared/components/ExtractionBadge";
 import StatusPage from "../../shared/components/StatusPage";
+import { CANDIDATE_DECISIONS, CandidateCompare, HOLD_WORDS, INDEX_PREPARING } from "../components/CandidateCompare";
 import { DecisionForm } from "../components/DecisionForm";
 import { DiffView } from "../components/DiffView";
 import { MarkdownView } from "../components/MarkdownView";
 import { reasonText } from "../components/reasons";
 import { TextFigures } from "../components/TextFigures";
 import { ConfidentialityBadge } from "../components/ConfidentialityBadge";
+
+/** The original beside the text: a PDF is shown, any other file is offered as a download. */
+function OriginalBeside({ document, number, contentType }: { document: string; number: number; contentType: string }) {
+  const pdf = contentType === "application/pdf";
+  const original = useQuery({
+    queryKey: ["review-original", document, number],
+    enabled: pdf,
+    queryFn: async () => {
+      const r = await hubApi.GET("/api/v1/documents/{id}/original", {
+        params: { path: { id: document }, query: { revision: number } },
+        parseAs: "arrayBuffer",
+      });
+      if (r.data === undefined) throw new ApiError("internal", "The original could not be loaded.", r.response.status);
+      return r.data as ArrayBuffer;
+    },
+  });
+  return (
+    <Stack gap="xs">
+      <Text fw={600} size="sm">
+        Original
+      </Text>
+      {pdf ? (
+        original.data ? (
+          <PdfPreview data={original.data} />
+        ) : original.error ? (
+          <Alert color="red">The original could not be loaded.</Alert>
+        ) : (
+          <Text c="dimmed">Loading…</Text>
+        )
+      ) : null}
+      <Anchor href={`/api/v1/documents/${document}/original?revision=${number}`} download size="sm">
+        Download the original
+      </Anchor>
+    </Stack>
+  );
+}
+
+const CONVERTED_DECISIONS = new Set<string>(CANDIDATE_DECISIONS);
 
 export default function Review() {
   const { rev = "" } = useParams();
@@ -39,6 +79,16 @@ export default function Review() {
     .filter((l) => l.kind === "add" || l.kind === "context")
     .map((l) => l.text)
     .join("\n");
+
+  // The decisions about a second text are made in CandidateCompare; an approval waits for the index.
+  const formReview = {
+    ...r,
+    decisions: r.decisions.filter(
+      (d) => !CONVERTED_DECISIONS.has(d) && !(r.index_ready === false && (d === "approve" || d === "accept_degraded")),
+    ),
+  };
+  const showCompare =
+    r.candidate !== null || (r.rollback_targets ?? []).length > 0 || r.decisions.some((d) => CONVERTED_DECISIONS.has(d));
 
   const facts: [string, string][] = [
     ["Document", r.document],
@@ -123,8 +173,32 @@ export default function Review() {
         </Stack>
       ) : null}
 
+      {r.hold_reason ? (
+        <Alert color="yellow" title="Held by the policy" role="status">
+          {HOLD_WORDS[r.hold_reason]}
+        </Alert>
+      ) : null}
+      {r.index_ready === false ? (
+        <Alert color="blue" role="status">
+          {INDEX_PREPARING}
+        </Alert>
+      ) : null}
+
+      {showCompare ? (
+        <>
+          <Divider />
+          <CandidateCompare
+            review={r}
+            onReload={() => void review.refetch()}
+            originalView={
+              r.candidate ? <OriginalBeside document={r.document} number={r.number} contentType={r.content_type} /> : undefined
+            }
+          />
+        </>
+      ) : null}
+
       <Divider />
-      <DecisionForm review={r} onReload={() => void review.refetch()} />
+      <DecisionForm review={formReview} onReload={() => void review.refetch()} />
     </Stack>
   );
 }

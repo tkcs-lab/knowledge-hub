@@ -27,6 +27,54 @@ A policy lists the processed types in `content_types` (see [governance](governan
 
 States of a rendition: `queued`, `running`, `passed`, `degraded`, `failed`, `superseded` (a newer one became active). A revision stays `pending` until a usable rendition exists; no path publishes a processed revision without one. If two uploads of one document overlap, only the newest pending revision publishes; an older conversion that finishes last marks its revision `stale`.
 
+## Stages and the assessment
+
+With a profile other than `legacy-v1` ([processing profiles](processing-profiles.md)) the job is a resumable sequence, and each step looks for its finished output first, so a crash repeats only the open step:
+
+1. **recognize**: the converter reads the original and the hub stores the native document (one attempt per original and profile).
+2. **derive**: Markdown and chunks from the stored reading, then the text gate above.
+3. **assess**: the converter measures the reading and the derived text against the original; the hub decides the verdict.
+4. **build**: the chunks are embedded into staged rows; a build is ready only when its rows equal the chunk file that was assessed.
+5. **ready**: the rendition is published or activated in one step, so search sees the old text or the new one, never a mix.
+
+An approval of a converted document waits until its index exists: during an embedding outage the answer is "The index of this text is being prepared. Try again in a moment." With `legacy-v1` steps 1 to 3 are the version 1 call and the quality rules above. **Picture descriptions exist only with `legacy-v1`**: `kh processing validate` warns `picture_descriptions_not_available` for a policy whose group uses them and selects another profile.
+
+**Repeat one stage.** `kh processing rederive` (serializer, chunker, tokenizer), `reassess` (the quality version) and `reindex` (the embedding) start at derive, assess and index and never convert; each prints numbers first (`--dry-run`), and `--all` needs the digest of that dry run. `rederive` and `reassess` skip documents whose profile is `legacy-v1`, so no command rechunks those; `kh reprocess` converts again. Commands and options: [processing reference](../reference/processing.md).
+
+### The assessment
+
+| Word | Meaning |
+|---|---|
+| `not_assessed` | no assessment of this text yet |
+| `clear` | every check that applies to this format and pipeline ran and found nothing |
+| `uncertain` | a check found something, or an applicable check did not run (`incomplete_checks`) |
+| `failed` | a check failed |
+
+**`clear` means only that the applicable checks ran and found nothing.** It does not mean the text is correct and it is never called verified; only a person's verification is. The checks find doubt and repair nothing. Hits and reads show the word, the reasons (at most five), the kind of recognition and `provisional`; a text in a table without recognized headings says `header_unknown`, and a control in doubt sets `form_uncertain`.
+
+### Which checks apply
+
+A means the check applies, N that it does not, with the reason that is stored. A **not applicable** check is fixed by this table for the quality version, the content type and the pipeline, and nothing at run time changes it. An applicable check that gave no answer is **not run** with its reason and the assessment is `uncertain`; the two are never mixed.
+
+| Check | PDF | Picture | DOCX, PPTX, XLSX, HTML |
+|---|---|---|---|
+| `table_text_coverage`, `table_header`, `table_groups`, `table_boundary`, `control_state`, `label_value`, `heading_scope`, `text_agreement` | A | A | A |
+| `table_alignment` | A | A | N `grid_from_source`: a cell has a grid position and no box |
+| `cross_recognition` | A with the `vlm` pipeline; N `no_second_reading` with `standard` | the same | N `no_second_reading` |
+| the five `derived_` checks | A | A | A |
+
+What each compares the reading with: for a **PDF** the words, ruled lines and form fields of the file's own text layer; for a **picture** one independent Tesseract reading of the image, ruled lines found as long straight dark runs and drawn boxes of control size with their ink; for an **Office file or HTML** the markup itself (tables with cells, spans and header marks, headings and their levels, text units, controls), read without Docling's own readers so a fault of a reader cannot hide itself. `kh processing effective NAME --type T` prints both lists for a profile.
+
+### Limits of the assessment
+
+- **Pictures stay uncertain in the real image** under the built-in presets: their OCR engine is Tesseract, so there is no independent reference for characters (`text_agreement` is `not_run`, `ocr_not_independent`). The same picture can be clear through the enhancement (the model reads, Tesseract is the witness) or with a profile that uses another OCR engine.
+- Some check boxes of DOCX and XLSX files are not read by Docling, and a correct DOCX or HTML table stays `uncertain` when a unit line stands outside the table (`unit_line_outside_table`).
+- Headers, footers, comments, notes, hidden sheets and text inside pictures are not compared. A finding on a format without pages has no page and no box and is shown on every passage of the document.
+- Only findings of heading checks are carried to passages at read time. Another finding that no passage covers can leave a passage `uncertain` without a named reason.
+- The thresholds are tuned on a synthetic corpus and a few real fixtures; they are heuristics.
+
+**After the upgrade to quality version 2, run `kh processing reassess` before you expect an automatic promotion:** every version 1 assessment counts as stale until then. Nothing is reassessed by the upgrade.
+
 ## Quality rules
 
 The first rule that fits decides.
@@ -170,11 +218,11 @@ Upgrade order:
 1. Deploy the new hub first, then the new converter (see the [deployment guide](deployment.md)); an older hub rejects the new converter's answer (`ocr_replaced`, `text_repair`, `tables`); a failed rendition made that way needs `kh reprocess --all --retry-failed`. The hub goes first because it must know the new fields (`table_uncertain`, the reason `table_unclear`, the figures `table_structure`); without them it rejects the answer. Converter 0.4.0 (table chunks, plan 154) changes every configuration hash, so every document is converted again. With `khctl upgrade` both come together, hub first. Build the converter image first when you use `converter.image`.
 2. `kh reprocess --all --dry-run` prints `would queue N` and queues nothing.
 3. `kh reprocess --all --limit 200`, repeated in batches. The conversions run one at a time; the `index_document` jobs of the new renditions embed in the main lane and can delay records for a while after a large batch.
-4. `kh renditions list --state failed` and `--state degraded` show what needs attention; `kh reprocess --all --retry-failed` queues the failed ones again. `kh reprocess --cancel-queued` drops what is still queued.
+4. `kh renditions list --state failed` and `--state degraded` show what needs attention; `kh reprocess --all --retry-failed` queues the failed ones again (it still uses the version 1 configuration hash). `kh reprocess --cancel-queued` drops what is still queued.
 
 With picture descriptions on, `kh reprocess --all --retry-incomplete` queues again the documents whose descriptions failed, and a reprocess after turning the feature off restores the text without them; see [picture descriptions](picture-descriptions.md).
 
-`kh reindex` rebuilds chunks from the active rendition's artifacts; it does not convert.
+`kh reindex` rebuilds chunks from the active rendition's artifacts; it does not convert. Upgrade, backfill and the way back are in [processing profiles](processing-profiles.md).
 
 ## Benchmark and thresholds
 
@@ -206,4 +254,4 @@ When a threshold fails, change the `KH_PROCESSING_*` settings (`KH_PROCESSING_MA
 
 ## Metrics
 
-`/metrics` (when `KH_METRICS_TOKEN_FILE` is set) has `kh_renditions_total{state}`, `kh_conversion_seconds_sum` and `kh_conversion_seconds_count`, `kh_uploads_total{result}` and `kh_text_recovery_total{outcome}` (`recovered`, `not_recovered`: documents with pages read by OCR). The audit log records `rendition_failed`, `rendition_held` and `rendition_activated`, and `published` with the rendition.
+`/metrics` (when `KH_METRICS_TOKEN_FILE` is set) has `kh_renditions_total{state}`, `kh_conversion_seconds_sum` and `kh_conversion_seconds_count`, `kh_uploads_total{result}` and `kh_text_recovery_total{outcome}` (`recovered`, `not_recovered`: documents with pages read by OCR). The stage gauges (`kh_stage_results`, `kh_assessment_results`, `kh_enhancement_queue`, `kh_promotions`) are gauges read at each scrape, not counters; see the [processing reference](../reference/processing.md). The audit log records `rendition_failed`, `rendition_held` and `rendition_activated`, and `published` with the rendition.

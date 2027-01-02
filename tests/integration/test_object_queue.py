@@ -152,3 +152,100 @@ async def test_a_queue_entry_that_would_name_a_wide_prefix_is_refused(world):
                     "INSERT INTO kh.object_deletions (kind, value, document_id) VALUES (%s, %s, %s)",
                     (kind, value, doc),
                 )
+
+
+# --------------------------------------------------------------------------- recognitions (plan 163, 3.12)
+
+
+def add_recognition(conn, doc, attempt, key, kind="native"):
+    rid = conn.execute(
+        "INSERT INTO kh.recognitions (id, document_id, sha256, fingerprint, attempt, kind, profile,"
+        " artifacts) VALUES (gen_random_uuid(), %s, 's', 'fp', %s, %s, 'p', %s::jsonb) RETURNING id",
+        (doc, attempt, kind, json.dumps({"document": {"key": key, "sha256": "z"}})),
+    ).fetchone()[0]
+    conn.execute("UPDATE kh.recognitions SET state = 'succeeded', finished_at = now() WHERE id = %s", (rid,))
+    return rid
+
+
+def queue_key(conn, key, doc):
+    conn.execute(
+        "INSERT INTO kh.object_deletions (kind, value, document_id) VALUES ('key', %s, %s)", (key, doc)
+    )
+
+
+async def test_an_object_that_two_recognitions_name_goes_only_with_the_last(world, indexer_pool):
+    blobs = MemoryBlobStore()
+    with conn_for(world) as conn:
+        doc = add_doc(conn, source="drive", source_ref="a", policy="p", revision=False)
+        key = f"derived/{doc}/recognitions/shared/native.json.gz"
+        first, second = add_recognition(conn, doc, 0, key), add_recognition(conn, doc, 1, key)
+        await blobs.put(key, b"x", "application/gzip")
+        for rid, gone in ((first, False), (second, True)):
+            conn.execute("DELETE FROM kh.recognitions WHERE id = %s", (rid,))
+            queue_key(conn, key, doc)  # what the retention of a recognition does
+            result = await drain(indexer_pool, blobs)
+            assert (key not in blobs.objects) is gone
+            assert result.deleted == int(gone) and await pending(indexer_pool) == 0
+
+
+async def test_an_object_of_an_old_rendition_and_a_registered_recognition_goes_with_the_last(
+    world, indexer_pool
+):
+    blobs = MemoryBlobStore()
+    with conn_for(world) as conn:
+        doc = add_doc(conn, source="drive", source_ref="a", policy="p", revision=False)
+        key = f"derived/{doc}/s/c/document.json.gz"
+        (rendition,) = conn.execute(
+            "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, artifacts)"
+            " VALUES (gen_random_uuid(), %s, 's', 'c', 'docling', 'passed', %s::jsonb) RETURNING id",
+            (doc, json.dumps({"document": {"key": key, "sha256": "z"}})),
+        ).fetchone()
+        legacy = add_recognition(conn, doc, 0, key, kind="legacy")  # what the backfill registers
+        await blobs.put(key, b"x", "application/gzip")
+        conn.execute("DELETE FROM kh.renditions WHERE id = %s", (rendition,))
+        queue_key(conn, key, doc)
+        assert (await drain(indexer_pool, blobs)).deleted == 0 and key in blobs.objects
+        conn.execute("DELETE FROM kh.recognitions WHERE id = %s", (legacy,))
+        queue_key(conn, key, doc)
+        assert (await drain(indexer_pool, blobs)).deleted == 1 and key not in blobs.objects
+
+
+async def test_a_prefix_whose_document_has_a_recognition_is_not_deleted(world, indexer_pool):
+    blobs = MemoryBlobStore()
+    with conn_for(world) as conn:
+        doc = add_doc(conn, source="drive", source_ref="a", policy="p", revision=False)
+        key = f"derived/{doc}/recognitions/a0/native.json.gz"
+        add_recognition(conn, doc, 0, key)
+        conn.execute(
+            "INSERT INTO kh.object_deletions (kind, value, document_id) VALUES ('prefix', %s, %s)",
+            (f"derived/{doc}/", doc),
+        )
+    await blobs.put(key, b"x", "application/gzip")
+    assert (await drain(indexer_pool, blobs)).deleted == 0
+    assert key in blobs.objects and await pending(indexer_pool) == 0
+
+
+async def test_rows_of_a_purged_document_keep_no_object_alive(world, indexer_pool):
+    """A row that a late writer left for a purged document names its file, but keeps nothing."""
+    blobs = MemoryBlobStore()
+    with conn_for(world) as conn:
+        doc = add_doc(conn, source="drive", source_ref="a", policy="p", revision=False, state="withdrawn",
+                      withdrawn_at="now", purged_at="now")
+        key = f"derived/{doc}/recognitions/late/native.json.gz"
+        add_recognition(conn, doc, 0, key)
+        conn.execute(
+            "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, artifacts)"
+            " VALUES (gen_random_uuid(), %s, 's', 'c', 'docling', 'passed', %s::jsonb)",
+            (doc, json.dumps({"markdown": {"key": key, "sha256": "z"}})),
+        )
+        queue_key(conn, key, doc)
+        conn.execute(
+            "INSERT INTO kh.object_deletions (kind, value, document_id) VALUES ('prefix', %s, %s)",
+            (f"derived/{doc}/", doc),
+        )
+    other = f"derived/{doc}/renditions/r/chunks.json.gz"
+    for k in (key, other):
+        await blobs.put(k, b"x", "application/gzip")
+    result = await drain(indexer_pool, blobs)
+    assert (result.deleted, result.failed) == (2, 0)
+    assert blobs.objects == {}

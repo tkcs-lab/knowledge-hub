@@ -106,7 +106,8 @@ async def test_reprocess_with_a_new_configuration_activates_a_passed_rendition(
     assert queued_jobs(admin) == [got["revision_id"]]
 
     assert await drain(lane_for(indexer_pool, blobs, converter)) == 1
-    assert await drain(main_lane(indexer_pool, blobs)) == 1
+    # the conversion builds the index and activates it (plan 163, 3.7): no second job
+    assert await drain(main_lane(indexer_pool, blobs)) == 0
     states = admin.execute("SELECT id, state FROM kh.renditions WHERE document_id = %s ORDER BY created_at",
                            (doc,)).fetchall()
     assert [s for _i, s in states] == ["superseded", "passed"]
@@ -271,7 +272,7 @@ async def test_retry_after_an_outage_activates_the_described_rendition(
     assert capsys.readouterr().out == "queued 1\n"
     payload = admin.execute("SELECT payload FROM kh.index_jobs WHERE kind = 'process_revision'"
                             " AND state = 'queued'").fetchone()[0]
-    assert payload == {"revision_id": got["revision_id"], "attempt": 1}
+    assert payload == {"revision_id": got["revision_id"], "attempt": 1, "reprocess": True}
 
     await run(admin, blobs, indexer_pool, describing)
     assert states(admin, doc) == [("superseded", 0, "failed"), ("passed", 1, "complete")]

@@ -23,7 +23,14 @@ AFTER = ["0018_job_lanes.sql", "0019_renditions.sql", "0020_submit_processing.sq
          "0021_rendition_definers.sql", "0022_rendition_recheck.sql", "0023_rendition_hardening.sql",
          "0024_reader_views.sql", "0025_oauth_client_host.sql", "0026_trust_zone.sql",
          "0027_oauth_local_clients.sql", "0028_text_check.sql", "0029_object_deletions.sql",
-         "0030_admin_withdraw.sql", "0031_admin_purge.sql"]
+         "0030_admin_withdraw.sql", "0031_admin_purge.sql", "0032_processing_stages.sql",
+         "0033_stage_builds.sql", "0034_activation_functions.sql", "0035_build_activation.sql",
+         "0036_stage_lifecycle.sql", "0037_enhancement_queue.sql",
+         "0038_promotion_eligibility.sql", "0039_candidate_promotion.sql", "0040_publication_policy.sql",
+         "0041_candidate_grants.sql", "0042_source_facts.sql",
+         "0043_format_assessment.sql", "0044_expired_grants.sql", "0045_rollback_targets.sql",
+         "0046_ingest_provenance.sql", "0047_publication_fixes.sql",
+         "0048_form_facts_v2.sql"]
 UPGRADE_DB = "kh_upgrade_0017"
 SUB = "n8n-token:feed"
 

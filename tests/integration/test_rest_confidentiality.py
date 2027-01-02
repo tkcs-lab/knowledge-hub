@@ -7,6 +7,9 @@ The local app serves both groups; the public app withholds ``hr``.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
+import uuid
 
 import httpx
 import psycopg
@@ -15,14 +18,23 @@ import pytest
 from knowledge_hub.api import models
 from knowledge_hub.app import build_app
 from knowledge_hub.datasets.model import Column
+from knowledge_hub.directory.model import Membership
 from knowledge_hub.embed.base import FakeEmbedder
+from knowledge_hub.mcp.server import Deps
 from tests.integration.conftest import EVERY_GROUP, PUBLIC_URL, ensure_groups, session_cookie, web_config
+from tests.integration.test_rest_documents import _decide
 from tests.integration.test_rest_reviews import (
     add_policy as add_review_policy,
 )
 from tests.integration.test_rest_reviews import rig  # noqa: F401  (fixture)
+from tests.integration.test_search_assessment import BOX, check, finding
+from tests.integration.test_stage_tables import add_assessment, add_recognition, add_rendition
+from tests.support.bearer import TestBearerResolver
+from tests.support.blobs import SEEDED_BODIES, MemoryBlobStore
 from tests.support.datasets import make_dataset
 from tests.support.pg import FRESH_DB
+from tests.support.principals import alice_all, dave_none
+from tests.support.processed import add_processed_doc, add_ready_build
 from tests.support.seed import add_chunked_doc, add_chunked_record, add_doc, add_policy
 
 pytestmark = pytest.mark.integration
@@ -66,6 +78,7 @@ async def client_in(web_settings, web_deps, db):
             base_url=PUBLIC_URL,
             headers={"Cookie": session_cookie()},
         )
+        client.membership = deps.web.membership  # a test swaps ``.m`` to change the person's groups
         clients.append(client)
         return client
 
@@ -239,3 +252,214 @@ async def test_mcp_answers_hold_no_local_only_key(read_stack):
     assert "local_only" not in found.text
     doc = await keys_stack.mcp_call(key, "get_doc", {"id": keys_stack.doc("all")})
     assert not doc.is_error and "local_only" not in doc.text
+
+
+# --- a candidate is invisible to readers (plan 163, p35, 3.9 and 3.11) ------------------------------------
+#
+# A candidate is the enhanced rendition of a document or a native replacement that is held; neither is the
+# document's active text. Every case runs for both kinds. The answers of every route are compared, byte for
+# byte, with the answers given before the candidate existed, and searched for every mark of the candidate.
+
+KINDS = ("enhanced", "native")
+SECRET = "candidate zebra secret"
+CANDIDATE_REASON = "candidate_only_reason"
+ACTIVE_REASON = "active_reason"
+
+
+def seed_active(db, *, audience: str = "all") -> tuple[str, str]:
+    """A published converted document with its active text, an assessment with one finding and a blob for
+    its original. Returns ``(document, active rendition)``."""
+    doc, active = add_processed_doc(
+        db, audience=audience, title="Rates scan", markdown="Active reading", chunk_text="active lynx text"
+    )
+    sha = db.execute("SELECT sha256 FROM kh.renditions WHERE id = %s", (active,)).fetchone()[0]
+    SEEDED_BODIES[f"docs/{doc}/rev1/{sha}"] = b"%PDF-1.7 original bytes " + doc.encode()
+    _decide(db, doc)
+    db.execute(  # a section read takes the chunks of the published revision
+        "UPDATE kh.chunks SET revision_id = (SELECT published_revision FROM kh.documents WHERE id = %s)"
+        " WHERE document_id = %s", (doc, doc),
+    )
+    assess(db, active, [check("table_header", "uncertain", finding(ACTIVE_REASON, 1, BOX))], "uncertain")
+    db.commit()
+    return doc, active
+
+
+def assess(db, rendition: str, checks: list, outcome: str) -> None:
+    from tests.integration.test_search_assessment import assess as write
+
+    write(db, rendition, checks, outcome)
+
+
+def add_candidate(db, doc: str, active: str, kind: str) -> dict[str, str]:
+    """A passed rendition of the same original that is not active, with its Markdown, an assessment that has
+    a finding of its own and a ready build of one staged row. ``kind`` is the recognition: ``enhanced``, or
+    ``native`` for a held replacement of the native text."""
+    original = db.execute("SELECT sha256 FROM kh.renditions WHERE id = %s", (active,)).fetchone()[0]
+    rec = add_recognition(db, doc, original, kind=kind, fingerprint=f"fp-{kind}", attempt_no=1)
+    md = SECRET.encode()
+    key = f"derived/{doc}/candidate-{kind}.md"
+    SEEDED_BODIES[key] = md
+    artifacts = {"markdown": {"key": key, "sha256": hashlib.sha256(md).hexdigest()},
+                 "chunks": {"key": f"{key}.json", "sha256": "c" * 64}}
+    rendition = add_rendition(db, doc, original, rec, artifacts=json.dumps(artifacts))
+    assessment = add_assessment(
+        db, rendition, outcome="uncertain",
+        checks=json.dumps([check("table_header", "uncertain", finding(CANDIDATE_REASON, 2, BOX))]),
+    )
+    build = add_ready_build(db, doc, rendition, texts=(SECRET,))
+    db.commit()
+    return {"rendition": rendition, "recognition": rec, "assessment": assessment, "build": build}
+
+
+HEADERS = ("etag", "cache-control", "content-disposition", "content-type", "content-length", "vary")
+
+
+def routes(doc: str) -> list[str]:
+    base = f"/api/v1/documents/{doc}"
+    return [
+        "/api/v1/documents", "/api/v1/documents?limit=1", base, f"{base}/revisions", f"{base}/content",
+        f"{base}/content?revision=1", f"{base}/original", f"{base}/original?revision=1", "/api/v1/facets",
+        "/api/v1/search?q=zebra", "/api/v1/search?q=lynx", "/api/v1/search?q=active+reading+rates",
+        "/api/v1/search?q=candidate", "/api/v1/search?q=secret&limit=50",
+    ]
+
+
+async def sweep(client, doc: str) -> dict[str, tuple]:
+    """Status, body and the headers that decide caching and download of every reader route."""
+    out: dict[str, tuple] = {}
+    for path in routes(doc):
+        res = await client.get(path)
+        out[path] = (res.status_code, res.content, {h: res.headers.get(h) for h in HEADERS})
+    tag = out[f"/api/v1/documents/{doc}/original"][2]["etag"]
+    if tag:  # a conditional request gets the same answer with or without a candidate
+        again = await client.get(f"/api/v1/documents/{doc}/original", headers={"If-None-Match": tag})
+        out["conditional"] = (again.status_code, again.content, {h: again.headers.get(h) for h in HEADERS})
+    return out
+
+
+def marks(c: dict[str, str]) -> list[str]:
+    return [SECRET, "zebra secret", CANDIDATE_REASON, *(v for v in c.values() if v)]
+
+
+def assert_no_sign(answers: dict[str, tuple], c: dict[str, str]) -> None:
+    for path, (_, body, headers) in answers.items():
+        text = body.decode("utf-8", errors="replace") + json.dumps(headers)
+        for mark in marks(c):
+            assert mark not in text, (path, mark)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("zone", ["local", "public"])
+async def test_a_reader_gets_no_sign_of_a_candidate_on_any_route(client_in, db, kind, zone):
+    """Search, detail, list, counts, history, content, downloads, citation and caching headers are the
+    answers of the world without the candidate; the candidate's findings are not the document's."""
+    doc, active = seed_active(db)
+    client = client_in(zone)
+    before = await sweep(client, doc)
+    assert before[f"/api/v1/documents/{doc}"][0] == 200
+    assert before[f"/api/v1/documents/{doc}/original"][0] == 200
+    c = add_candidate(db, doc, active, kind)
+    after = await sweep(client, doc)
+    assert after == before
+    assert_no_sign(after, c)
+    found = models.SearchAnswer.model_validate(json.loads(after["/api/v1/search?q=lynx"][1]))
+    assert [h.id for h in found.hits] == [f"doc:{doc}"] and found.hits[0].citation
+    zebra = json.loads(after["/api/v1/search?q=zebra"][1])["hits"]  # the vector half always answers
+    assert all(h["id"] == f"doc:{doc}" and "zebra" not in json.dumps(h) for h in zebra)
+    detail = models.DocumentDetail.model_validate(json.loads(after[f"/api/v1/documents/{doc}"][1]))
+    assert [f.reason for f in detail.findings or []] == [ACTIVE_REASON]  # the active text's own
+    assert (detail.history_count, detail.recognition) == (1, "native")
+    assert detail.rendition is not None and detail.rendition.id == active
+    facets = json.loads(after["/api/v1/facets"][1])
+    assert facets == json.loads(before["/api/v1/facets"][1])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_reader_of_the_public_instance_gets_nothing_of_a_local_only_document(client_in, db, kind):
+    """The document's group is local-only: the public instance answers as for a missing document, with or
+    without a candidate; the local instance shows the active text and still no candidate."""
+    doc, active = seed_active(db, audience="hr")
+    c = add_candidate(db, doc, active, kind)
+    public = await sweep(client_in("public"), doc)
+    gone = str(uuid.uuid4())
+    missing = await sweep(client_in("public"), gone)
+    for path, (status, body, _) in public.items():
+        if "/search" in path or path.endswith(("/documents", "limit=1", "/facets")):
+            assert status == 200 and doc not in body.decode() and b"lynx" not in body, path
+        else:
+            assert status == 404, path
+    assert json.loads(public["/api/v1/search?q=lynx"][1])["hits"] == []
+    assert json.loads(public["/api/v1/documents"][1])["items"] == []
+    for tail in ("", "/revisions", "/content", "/original"):  # a hidden document answers as a missing one
+        assert public[f"/api/v1/documents/{doc}{tail}"][1] == missing[f"/api/v1/documents/{gone}{tail}"][1]
+    assert_no_sign(public, c)
+    assert_no_sign(missing, c)
+    local = await sweep(client_in("local"), doc)
+    assert local[f"/api/v1/documents/{doc}/content"][0] == 200
+    assert_no_sign(local, c)
+    assert json.loads(local[f"/api/v1/documents/{doc}"][1])["local_only"] is True
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_person_who_loses_the_group_between_two_requests_gets_nothing(client_in, db, kind):
+    """One session, two requests: the same cookie reads the document, then the person's group is gone and
+    search, detail, citation, content and download answer as for a stranger. The candidate never shows."""
+    doc, active = seed_active(db, audience="hr")
+    c = add_candidate(db, doc, active, kind)
+    client = client_in("local")
+    first = await sweep(client, doc)
+    hit = json.loads(first["/api/v1/search?q=lynx"][1])["hits"][0]
+    assert first[f"/api/v1/documents/{doc}/content"][0] == 200 and hit["citation"]
+    assert first[f"/api/v1/documents/{doc}/original"][0] == 200
+    client.membership.m = Membership.from_config(web_config(["all"], (), False))
+    second = await sweep(client, doc)
+    for path, (status, body, _) in second.items():
+        if "/search" in path or path.endswith(("/documents", "limit=1", "/facets")):
+            assert status == 200 and doc not in body.decode() and b"lynx" not in body, path
+        else:
+            assert status == 404, path
+    assert json.loads(second["/api/v1/search?q=lynx"][1])["hits"] == []
+    assert hit["citation"] not in b"".join(v[1] for v in second.values()).decode()
+    assert_no_sign(first, c)
+    assert_no_sign(second, c)
+
+
+@pytest.fixture
+def deps(app_settings, kh_config, app_pool, indexer_pool) -> Deps:
+    return Deps(
+        settings=app_settings, config=kh_config, app_pool=app_pool, indexer_pool=indexer_pool,
+        embedder=FakeEmbedder(), bearer=TestBearerResolver(kh_config), blobs=MemoryBlobStore(),
+    )
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_search_section_whole_read_and_citation_show_no_candidate(mcp_client, db, kind):
+    """The connector's reads of the same document: search, a whole read, a read by section and by page.
+    A person without the group gets nothing from any of them."""
+    doc, active = seed_active(db)
+    c = add_candidate(db, doc, active, kind)
+    seen: list[str] = []
+    for query in ("zebra", "lynx", "candidate secret"):
+        res = await mcp_client.call(alice_all, "search", {"query": query})
+        assert not res.is_error, res.text
+        seen.append(res.text)
+    whole = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{doc}"})
+    assert not whole.is_error and whole.data["body"] == "Active reading"
+    assert whole.data["citation"] and whole.data["rendition"]["id"] == active
+    seen.append(whole.text)
+    for section in ("Heading", "page:3"):
+        part = await mcp_client.call(alice_all, "get_doc", {"id": f"doc:{doc}", "section": section})
+        assert not part.is_error and part.data["body"] == "active lynx text", part.text
+        seen.append(part.text)
+    for text in seen:
+        for mark in marks(c):
+            assert mark not in text, mark
+    # the same requests without the group: nothing, not even the citation of the document
+    cited = whole.data["citation"]
+    for tool, args in (
+        ("search", {"query": "lynx"}), ("get_doc", {"id": f"doc:{doc}"}),
+        ("get_doc", {"id": f"doc:{doc}", "section": "Heading"}),
+    ):
+        lost = await mcp_client.call(dave_none, tool, args)
+        assert (lost.is_error and "not found" in lost.text) or (tool == "search" and lost.data["hits"] == [])
+        assert cited not in lost.text and "lynx" not in lost.text and doc not in lost.text

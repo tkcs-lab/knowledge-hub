@@ -95,6 +95,15 @@ async def _revision(call: ToolCall, key: uuid.UUID, number: int | None) -> dict[
     return json.loads(value) if isinstance(value, str) else value
 
 
+# The state a superseded rendition had before it was replaced, as its quality says (as a restore sets it).
+_SHOWN_STATE = (
+    "CASE WHEN r.state <> 'superseded' THEN r.state"
+    " WHEN r.quality ->> 'state' IN ('passed', 'degraded') THEN r.quality ->> 'state'"
+    " WHEN jsonb_array_length(coalesce(r.quality -> 'reasons', '[]'::jsonb)) = 0 THEN 'passed'"
+    " ELSE 'degraded' END"
+)
+
+
 async def _rendition_of(call: ToolCall, key: uuid.UUID, rev: dict[str, Any]) -> dict[str, Any] | None:
     """The usable rendition (passed or degraded, with Markdown) of the revision's original."""
     if "rendition" in rev:  # the published revision carries its active rendition
@@ -107,14 +116,20 @@ async def _rendition_of(call: ToolCall, key: uuid.UUID, rev: dict[str, Any]) -> 
             "key": active["markdown_key"],
             "sha256": active["markdown_sha256"],
         }
-    async with call.conn.cursor(row_factory=dict_row) as cur:  # a retired revision: its original's rendition
+    # A retired revision: the active rendition when it is of the same original, else the newest one of that
+    # original that was ever active (a superseded one included). A result that was never active (a held
+    # native replacement, an enhanced candidate) is not shown; row-level security hides it from kh_app too.
+    async with call.conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
-            "SELECT r.id, r.state, r.artifacts -> 'markdown' ->> 'key' AS key,"
+            "SELECT r.id, " + _SHOWN_STATE + " AS state, r.artifacts -> 'markdown' ->> 'key' AS key,"
             " r.artifacts -> 'markdown' ->> 'sha256' AS sha256"
             " FROM kh.renditions r JOIN kh.documents d ON d.id = r.document_id"
-            " WHERE r.document_id = %s AND r.sha256 = %s AND r.state IN ('passed', 'degraded')"
+            " WHERE r.document_id = %s AND r.sha256 = %s"
+            " AND (r.id = d.active_rendition OR r.first_active_at IS NOT NULL)"
+            " AND r.state IN ('passed', 'degraded', 'superseded')"
             " AND r.artifacts -> 'markdown' ->> 'key' IS NOT NULL"
-            " ORDER BY (r.id = d.active_rendition) DESC, r.finished_at DESC NULLS LAST LIMIT 1",
+            " ORDER BY (r.id = d.active_rendition) DESC, r.first_active_at DESC NULLS LAST,"
+            " r.finished_at DESC NULLS LAST LIMIT 1",
             (key, rev["sha256"]),
         )
         row = await cur.fetchone()

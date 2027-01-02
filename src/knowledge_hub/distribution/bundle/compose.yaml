@@ -253,6 +253,63 @@ services:
       retries: 3
       start_period: 10s
 
+  # Full-page enhancement (plan 163, 3.10), profile `enhancement`, off unless deployment.yaml enables it.
+  # A second instance of the converter image with its own token and its own networks: it shares no network
+  # and no secret with kh-convert, and the hub reaches it on `convert-enhance` (compose.enhancement.yaml).
+  kh-convert-enhance:
+    <<: *hardened
+    image: ${KH_CONVERTER_IMAGE}
+    profiles: [enhancement]
+    networks:
+      convert-enhance: {aliases: [kh-private-convert-enhance]}
+      docvlm: {}   # internal: the document gate is the only way out
+    env_file: ./generated/convert-enhance.env
+    mem_limit: ${KH_CONVERTER_MEMORY}
+    pids_limit: 256
+    cpus: ${KH_CONVERTER_CPUS}
+    tmpfs: ["/tmp:size=1g,mode=1777"]
+    volumes:
+      - ./generated/docvlm-security.json:/etc/kh-convert/security.json:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; t=open('/run/secrets/kh_convert_enhance_token').read().strip(); r=urllib.request.Request('http://127.0.0.1:8090/v1/info', headers={'Authorization': 'Bearer '+t}); sys.exit(0 if urllib.request.urlopen(r, timeout=15).status==200 else 1)"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 60s
+    secrets:
+      - kh_convert_enhance_token
+      - kh_docvlm_gate_token
+
+  # The document gate (plan 163, 3.10): the only service that holds the endpoint key and reaches the model
+  # endpoint. It is on `docvlm` (internal, with kh-convert-enhance) and `docvlm-out`; no other service is on
+  # either. host.docker.internal serves an endpoint on the same machine.
+  kh-docvlm-gate:
+    <<: *hardened
+    image: ${KH_IMAGE}
+    profiles: [enhancement]
+    entrypoint: ["python", "-m", "knowledge_hub.docvlm_gate"]
+    networks:
+      docvlm: {aliases: [kh-private-docvlm-gate]}
+      docvlm-out: {}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 256m
+    pids_limit: 64
+    env_file: ./generated/docvlm-gate.env
+    volumes:
+      - ./generated/docvlm-prompts.txt:/etc/kh-docvlm/prompts.txt:ro
+      - ${KH_DOCVLM_CA_FILE:-/dev/null}:/etc/kh-docvlm/ca.pem:ro
+      - ${KH_DOCVLM_UPSTREAM_CA_FILE:-/dev/null}:/etc/kh-docvlm/upstream-ca.pem:ro
+    secrets:
+      - kh_docvlm_gate_token
+      - kh_docvlm_api_key
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8092/healthz', timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
   # One-off tools (profile tools): `up` never starts them.
   kh-init:
     image: ${KH_IMAGE}
@@ -317,6 +374,9 @@ networks:
   kh: {internal: true}
   convert: {internal: true}   # knowledge-hub and kh-convert only
   vlm: {internal: true}       # kh-convert and kh-vlm-gate only
+  convert-enhance: {internal: true}   # knowledge-hub and kh-convert-enhance only
+  docvlm: {internal: true}    # kh-convert-enhance and kh-docvlm-gate only
+  docvlm-out: {}              # kh-docvlm-gate only: the way to the one approved endpoint
   egress: {}   # not internal: Docker publishes ports only on a non-internal network
 
 volumes:
@@ -347,3 +407,6 @@ secrets:
   kh_directory_keycloak_secret: {file: ./secrets/kh_directory_keycloak_secret}
   kh_vlm_gate_token: {file: ./secrets/kh_vlm_gate_token}
   kh_vlm_api_key: {file: ./secrets/kh_vlm_api_key}
+  kh_convert_enhance_token: {file: ./secrets/kh_convert_enhance_token}
+  kh_docvlm_gate_token: {file: ./secrets/kh_docvlm_gate_token}
+  kh_docvlm_api_key: {file: ./secrets/kh_docvlm_api_key}

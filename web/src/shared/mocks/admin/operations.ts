@@ -48,7 +48,7 @@ export const documents: DocumentRow[] = [
 ];
 
 const PREVIEW_DIGEST = "a".repeat(64);
-const DIGEST_OPS = ["documents.withdraw", "documents.purge", "dataset.delete"];
+const DIGEST_OPS = ["documents.withdraw", "documents.purge", "dataset.delete", "profile.save", "processing.rederive", "processing.reassess", "processing.reindex"];
 
 export const renditions: Rendition[] = [
   {
@@ -75,6 +75,7 @@ let counter = 0;
 const jobs = new Map<string, { req: OpRequest; polls: number }>();
 
 export function opOutput(req: OpRequest): string {
+  if (req.op === "profile.save") return req.dry_run ? JSON.stringify({ digest: PREVIEW_DIGEST }) : "profile saved\n";
   return req.dry_run ? `--- before\n+++ after\n@@ -1 +1 @@\n-old\n+${req.op}\n` : `${req.op}: done\n`;
 }
 

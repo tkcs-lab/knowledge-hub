@@ -44,6 +44,40 @@ describe("Document", () => {
     expect(screen.queryByRole("tab", { name: "Preview" })).toBeNull();
   });
 
+  it("Reader sees a doubt: the assessment, its reasons and the pages with links to the original", async () => {
+    server.use(
+      http.get("*/api/v1/documents/:id", () =>
+        HttpResponse.json({
+          ...details[markdownDoc.uuid],
+          assessment: "uncertain",
+          assessment_reasons: ["incomplete_checks"],
+          provisional: true,
+          findings: [{ check: "table_header", reason: "no_header", page: 3, box: null }],
+        }),
+      ),
+    );
+    renderAt(`/doc/${markdownDoc.uuid}`);
+    expect(await screen.findByText("Uncertain")).toBeTruthy();
+    expect(screen.getByText("some checks could not run")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "page 3" }).getAttribute("href")).toBe(`/doc/${markdownDoc.uuid}#page=3`);
+    expect(screen.getByText("Provisional: the second reading that the policy asks for is not accepted yet")).toBeTruthy();
+  });
+
+  it("says a clear text was only checked, and shows nothing for an item without assessment", async () => {
+    server.use(
+      http.get("*/api/v1/documents/:id", () => HttpResponse.json({ ...details[markdownDoc.uuid], assessment: "clear", assessment_reasons: [] })),
+    );
+    const first = renderAt(`/doc/${markdownDoc.uuid}`);
+    expect(await screen.findByText("No problem found by the checks")).toBeTruthy();
+    expect(screen.getByText("The checks found nothing. No person has verified this text.")).toBeTruthy();
+    first.unmount();
+    queryClient.clear();
+    server.use(http.get("*/api/v1/documents/:id", () => HttpResponse.json({ ...details[markdownDoc.uuid], assessment: null })));
+    renderAt(`/doc/${markdownDoc.uuid}`);
+    await screen.findByText("Document text");
+    expect(screen.queryByLabelText("Assessment")).toBeNull();
+  });
+
   it("shows the AI badge from ai_generated_content only", async () => {
     server.use(
       http.get("*/api/v1/documents/:id", () => HttpResponse.json({ ...details[markdownDoc.uuid], ai_generated_content: true })),

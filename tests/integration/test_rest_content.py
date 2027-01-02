@@ -400,3 +400,211 @@ async def test_pending_revision_retired_by_key_revoke_is_not_readable(client_for
     client = client_for(["all"])
     assert (await client.get(f"/api/v1/documents/{doc}/content?revision=3")).status_code == 404
     assert (await client.get(f"/api/v1/documents/{doc}/original?revision=3")).status_code == 404
+
+
+# --- retired processed revisions and the stage tables (plan 163, 3.3) -----------------------------------
+
+
+def _publish_markdown_update(db, doc: str) -> None:
+    """Retire revision 1 of ``doc`` and publish a Markdown revision 2 (the active rendition stays)."""
+    _decide(db, doc, 1, "retired")
+    new = b"Authored text"
+    sha = hashlib.sha256(new).hexdigest()
+    key = f"docs/{doc}/rev2/{sha}"
+    SEEDED_BODIES[key] = new
+    rev = _insert(
+        db, "document_revisions",
+        dict(
+            document_id=doc, number=2, blob_key=key, sha256=sha, size=len(new), content_type="text/markdown",
+            title="Scan", labels=[], supersedes=[], derived_from=[], authority="authoritative",
+            policy="wf-all", digest=sha, state="published", published_authority="authoritative",
+        ),
+    )  # fmt: skip
+    db.execute("UPDATE kh.documents SET published_revision = %s WHERE id = %s", (rev, doc))
+    _decide(db, doc, 2, "published")
+
+
+def _extra_rendition(
+    db, doc: str, text: str, state: str, finished: str, recognition: str | None = None
+) -> str:
+    """A further rendition of revision 1's original with Markdown ``text``; never made active here."""
+    original = db.execute(
+        "SELECT sha256 FROM kh.document_revisions WHERE document_id = %s AND number = 1", (doc,)
+    ).fetchone()[0]
+    rid = str(uuid.uuid4())
+    md = text.encode()
+    key = f"derived/{doc}/{rid}/document.md"
+    SEEDED_BODIES[key] = md
+    cols = dict(
+        id=rid, document_id=doc, sha256=original, config_hash=f"cfg-{rid}", processor="docling", state=state,
+        artifacts=json.dumps({"markdown": {"key": key, "sha256": hashlib.sha256(md).hexdigest()}}),
+        finished_at=finished,
+    )
+    if recognition is not None:
+        cols["recognition_id"] = recognition
+    db.execute(
+        f"INSERT INTO kh.renditions ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})",
+        list(cols.values()),
+    )
+    return rid
+
+
+def _candidates(db, doc: str) -> tuple[str, str]:
+    """An unused enhanced rendition and a held native one of revision 1's original, both newer than all."""
+    original = db.execute(
+        "SELECT sha256 FROM kh.document_revisions WHERE document_id = %s AND number = 1", (doc,)
+    ).fetchone()[0]
+    rec = str(uuid.uuid4())
+    db.execute(
+        "INSERT INTO kh.recognitions (id, document_id, sha256, fingerprint, attempt, kind, profile)"
+        " VALUES (%s, %s, %s, 'fp-vlm', 0, 'enhanced', 'granite-full')",
+        (rec, doc, original),
+    )
+    enhanced = _extra_rendition(db, doc, "Enhanced candidate", "passed", "2099-01-01", recognition=rec)
+    held = _extra_rendition(db, doc, "Held native text", "passed", "2099-01-02")
+    return enhanced, held
+
+
+async def test_retired_revision_with_its_rendition_still_active(client_for, db):
+    doc, rendition = add_processed_doc(db, markdown="First reading")
+    _publish_markdown_update(db, doc)
+    enhanced, held = _candidates(db, doc)
+    db.commit()
+    client = client_for(["all"])
+    old = (await client.get(f"/api/v1/documents/{doc}/content?revision=1")).json()
+    assert old["body"] == "First reading" and old["rendition"] == rendition
+    assert (await client.get(f"/api/v1/documents/{doc}/content")).json()["body"] == "Authored text"
+
+
+async def test_retired_revision_shows_its_superseded_rendition_and_not_the_candidates(client_for, db):
+    doc, first = add_processed_doc(db, markdown="First reading")
+    db.execute("""UPDATE kh.renditions SET quality = '{"state": "passed"}' WHERE id = %s""", (first,))
+    # revision 2 with another original publishes its own rendition; the first one is superseded
+    _decide(db, doc, 1, "retired")
+    pdf = b"%PDF-1.7 second original " + doc.encode()
+    sha = hashlib.sha256(pdf).hexdigest()
+    rev = _insert(
+        db, "document_revisions",
+        dict(
+            document_id=doc, number=2, blob_key=f"docs/{doc}/rev2/{sha}", sha256=sha, size=len(pdf),
+            content_type="application/pdf", title="Scan", labels=[], supersedes=[], derived_from=[],
+            authority="authoritative", policy="wf-all", digest=sha, state="published",
+            published_authority="authoritative",
+        ),
+    )  # fmt: skip
+    md = b"Second reading"
+    key = f"derived/{doc}/{sha}/cfg/document.md"
+    SEEDED_BODIES[key] = md
+    second = str(uuid.uuid4())
+    db.execute(
+        "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, artifacts)"
+        " VALUES (%s, %s, %s, 'cfg', 'docling', 'passed', %s::jsonb)",
+        (second, doc, sha, json.dumps({"markdown": {"key": key, "sha256": hashlib.sha256(md).hexdigest()}})),
+    )
+    db.execute("UPDATE kh.renditions SET state = 'superseded' WHERE id = %s", (first,))
+    db.execute(
+        "UPDATE kh.documents SET published_revision = %s, active_rendition = %s WHERE id = %s",
+        (rev, second, doc),
+    )
+    _decide(db, doc, 2, "published")
+    enhanced, held = _candidates(db, doc)
+    db.commit()
+    client = client_for(["all"])
+    old = (await client.get(f"/api/v1/documents/{doc}/content?revision=1")).json()
+    assert old == {
+        "format": "markdown", "body": "First reading", "truncated": False, "extraction": "passed",
+        "rendition": first,
+    }  # fmt: skip
+    new = (await client.get(f"/api/v1/documents/{doc}/content")).json()
+    assert new["body"] == "Second reading" and new["rendition"] == second
+
+
+@pytest.mark.parametrize("kind", ["enhanced", "held_native"])
+async def test_history_of_a_retired_revision_shows_no_candidate(client_for, db, kind):
+    """Plan 163, p35: revision 1 was retired for a Markdown revision 2. Its text, its history row and its
+    original are the active text's; a candidate of its original (an enhanced one, or a held native
+    replacement, each newer than everything) is in none of them."""
+    doc, first = add_processed_doc(db, markdown="First reading")
+    sha = db.execute("SELECT sha256 FROM kh.renditions WHERE id = %s", (first,)).fetchone()[0]
+    SEEDED_BODIES[f"docs/{doc}/rev1/{sha}"] = b"%PDF-1.7 original bytes " + doc.encode()
+    _publish_markdown_update(db, doc)
+    enhanced, held = _candidates(db, doc)
+    db.execute("DELETE FROM kh.renditions WHERE id = %s", (held if kind == "enhanced" else enhanced,))
+    candidate = enhanced if kind == "enhanced" else held
+    db.commit()
+    client = client_for(["all"])
+    old = await client.get(f"/api/v1/documents/{doc}/content?revision=1")
+    assert old.json() == {
+        "format": "markdown", "body": "First reading", "truncated": False, "extraction": "passed",
+        "rendition": first,
+    }  # fmt: skip
+    history = await client.get(f"/api/v1/documents/{doc}/revisions")
+    download = await client.get(f"/api/v1/documents/{doc}/original?revision=1")
+    assert download.status_code == 200 and download.headers["etag"] == f'"{sha}"'
+    for res in (old, history, download):
+        for mark in (candidate, "Enhanced candidate", "Held native text"):
+            assert mark not in res.text and mark not in str(dict(res.headers))
+    assert [r["number"] for r in history.json()["items"]] == [2, 1]
+    assert (await client.get(f"/api/v1/documents/{doc}/content")).json()["body"] == "Authored text"
+
+
+# The rule of the retired revision's text before migration 0032 (web/content.py until then).
+_RULE_BEFORE_0032 = (
+    "SELECT r.id FROM kh.renditions r JOIN kh.documents d ON d.id = r.document_id"
+    " WHERE r.document_id = %s AND r.sha256 = %s AND r.state IN ('passed', 'degraded')"
+    " AND r.artifacts -> 'markdown' ->> 'key' IS NOT NULL"
+    " ORDER BY (r.id = d.active_rendition) DESC, r.finished_at DESC NULLS LAST LIMIT 1"
+)
+
+
+@pytest.fixture
+def before_0032(fresh_db):
+    """``kh_fresh`` rebuilt at migration 0031, before the app and the ``db`` connection open."""
+    from knowledge_hub.db.migrate import migrate
+
+    with psycopg.connect(fresh_db.admin_dsn(), autocommit=True) as conn:
+        conn.execute(f"DROP DATABASE IF EXISTS {FRESH_DB} WITH (FORCE)")
+        conn.execute(f"CREATE DATABASE {FRESH_DB} OWNER kh_migrator")
+    with psycopg.connect(fresh_db.admin_dsn(FRESH_DB), autocommit=True) as conn:
+        conn.execute("CREATE EXTENSION vector")
+    dsn = fresh_db.dsn("kh_migrator", FRESH_DB)
+    migrate(dsn, stop_after="0031_admin_purge.sql")
+    return lambda: migrate(dsn, stop_after="0032_processing_stages.sql")
+
+
+async def test_the_same_revision_shows_the_same_text_before_and_after_the_migration(
+    before_0032, client_for, db, fresh_db
+):
+    # still active after a Markdown update
+    active_doc, active = add_processed_doc(db, markdown="Kept reading")
+    _publish_markdown_update(db, active_doc)
+    # neither active nor superseded: the newest usable rendition of the original was shown
+    loose_doc, loose_first = add_processed_doc(db, markdown="Older reading")
+    _publish_markdown_update(db, loose_doc)
+    db.execute("UPDATE kh.renditions SET finished_at = '2026-01-01' WHERE id = %s", (loose_first,))
+    loose_newest = _extra_rendition(db, loose_doc, "Newest reading", "degraded", "2026-02-01")
+    db.execute("UPDATE kh.documents SET active_rendition = NULL WHERE id = %s", (loose_doc,))
+    # a published processed revision
+    published_doc, _ = add_processed_doc(db, markdown="Published reading")
+    db.commit()
+    expected = {}
+    with psycopg.connect(fresh_db.dsn("kh_app", FRESH_DB)) as conn:
+        conn.execute("SELECT set_config('kh.audiences', 'all', false)")
+        for doc in (active_doc, loose_doc):
+            original = db.execute(
+                "SELECT sha256 FROM kh.document_revisions WHERE document_id = %s AND number = 1", (doc,)
+            ).fetchone()[0]
+            expected[doc] = str(conn.execute(_RULE_BEFORE_0032, (doc, original)).fetchone()[0])
+    assert expected == {active_doc: active, loose_doc: loose_newest}
+    client = client_for(["all"])
+    published_before = (await client.get(f"/api/v1/documents/{published_doc}/content")).json()
+
+    assert before_0032() == ["0032_processing_stages.sql"]
+    for doc in (active_doc, loose_doc):
+        _candidates(db, doc)
+    db.commit()
+    for doc, rendition in expected.items():
+        got = (await client.get(f"/api/v1/documents/{doc}/content?revision=1")).json()
+        assert got["rendition"] == rendition, doc
+        assert got["body"] == {active: "Kept reading", loose_newest: "Newest reading"}[rendition]
+    assert (await client.get(f"/api/v1/documents/{published_doc}/content")).json() == published_before

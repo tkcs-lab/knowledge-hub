@@ -35,6 +35,21 @@ The fingerprint is a SHA-256 over a version line, the whole converter definition
 - A run that finds an approved image checks, for every declared platform on a native runner, that the index has the platform, that the pulled image has the platform's architecture and the fingerprint label, and that the offline self-test passes. It builds nothing.
 - Rejected designs: two approvals (component, then product); a bot commit of the digest; resolving the converter from the network at install time (render runs with `--network none` and rollback would depend on the registry).
 
+## Model pins and the inventory
+
+The converter image carries the models of staged document processing (plan 163), pinned so that one fingerprint still maps to one image:
+
+| Pin | Where | Effect |
+|---|---|---|
+| Docling 2.159.2 and docling-core 2.110.0 (docling-parse, docling-ibm-models, transformers pinned with hashes) | `components.json`, `convert/requirements*.txt` | A changed Docling pin changes the fingerprint; a test checks the definition against `requirements.txt`. PyTorch comes from the CPU index with hashes (`requirements-torch.txt`). |
+| The model inventory | `convert/models.json` (an input glob, so a change rebuilds the converter) | Per repository the 40-character commit and the SHA-256 and size of each file: the layout models (heron, egret-large), TableFormer and TableFormerV2, the form field classifier, the bge-m3 tokenizer, the Tesseract best data and its TSV configuration (read by the OCR of the evidence checks; recognition reads the Debian language data that `Dockerfile.convert` pins, with hashes in `kh_convert/profiles/ocr_data.py`); the Granite document model is listed `external` with no files, because it runs on the model server. |
+| Fetch at build | `convert/fetch_models.py` | A wrong size or hash, a revision that is not a commit, an unsafe path or an extra file fails the build; the inventory manifest is written into the image and nothing is downloaded at run time. |
+| Check at start and in profiles | `kh_convert/profiles/security.py` | The service verifies the files of the inventory at start; a profile that names a model or revision outside it is `model_unavailable`, and a preset whose model is missing is listed `available: false`. A model used by a profile is part of the recognition fingerprint. |
+
+`kh processing catalog` and `GET /v2/catalog` carry the catalogue hash of the installed Docling; a new Docling version means a new review of the catalogue (the test suite names each new option that has no recorded class) and new pins here.
+
+**Checkpoints.** `.github/workflows/converter-checkpoint.yml` builds the image on both platforms for a branch named `claude/*--*-checkpoint*`, runs the self-test (`kh_convert.selftest --stages`, with `--network none`) and `scripts/checkpoint_extra.sh`, reads the repository only and pushes nothing; `convert/checkpoints.json` records each run (commit, run id, platforms, image size). The image is about 2.9 GB on amd64. A checkpoint is not a release: the release workflow is unchanged and still builds, self-tests and approves the converter as above. The image job of `ci.yml`, the 0.13.1 upgrade job and the enhancement route in the distribution job have not run on the tree that closed plan 163.
+
 ## Tags and retention
 
 | Tag | Created by | Moves? |

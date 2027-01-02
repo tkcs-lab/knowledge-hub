@@ -11,6 +11,7 @@ import pytest
 from psycopg import errors
 
 from tests.support.pg import FRESH_DB
+from tests.support.processed import add_ready_build
 from tests.support.seed import add_chunk
 
 pytestmark = pytest.mark.integration
@@ -412,7 +413,15 @@ def add_rendition(admin, doc: str, data: bytes, state: str, checked: bool = True
         "INSERT INTO kh.renditions (id, document_id, sha256, config_hash, processor, state, quality,"
         " finished_at) VALUES (%s, %s, %s, %s, 'docling', %s, %s, now())",
         (rid, doc, sha_bytes(data), rid, state, json.dumps(quality)))
+    if state in ("passed", "degraded"):
+        add_ready_build(admin, doc, rid, texts=(f"text of {rid}",))  # the worker builds first (plan 163, 3.7)
     return rid
+
+
+def indexed(admin, doc: str) -> list[tuple[str, str]]:
+    """The (revision, rendition) of the document's chunks, written by the publication itself (plan 163)."""
+    return [(str(r), str(n)) for r, n in admin.execute(
+        "SELECT DISTINCT revision_id, rendition_id FROM kh.chunks WHERE document_id = %s", (doc,)).fetchall()]
 
 
 def publish5(conn, rev: str, dig: str | None, rendition, accept: bool = False) -> dict:
@@ -447,7 +456,7 @@ def test_approval_of_processed_revision_without_usable_rendition_is_refused(admi
     assert document(admin, doc)[1] == uuid.UUID(rev)
     assert admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone() == (
         uuid.UUID(usable),)
-    assert jobs(admin) == [{"revision_id": rev, "rendition_id": usable}]
+    assert indexed(admin, doc) == [(rev, usable)]
     (event,) = admin.execute("SELECT detail FROM kh.audit_events WHERE action = 'published'").fetchone()[:1]
     assert event["rendition"] == usable and event["accepted_degraded"] is False
 
@@ -464,7 +473,7 @@ def test_approver_accepts_degraded_rendition(admin, fresh_db):
                          ).fetchone() == ("degraded", "boss@example.test")
     assert admin.execute("SELECT active_rendition FROM kh.documents WHERE id = %s", (doc,)).fetchone() == (
         uuid.UUID(degraded),)
-    assert jobs(admin) == [{"revision_id": rev, "rendition_id": degraded}]
+    assert indexed(admin, doc) == [(rev, degraded)]
     (detail,) = admin.execute("SELECT detail FROM kh.audit_events WHERE action = 'published'").fetchone()[:1]
     assert detail["rendition"] == degraded and detail["accepted_degraded"] is True
     assert detail["approver"] == BOSS and detail["submitter"] == KEY_SUB

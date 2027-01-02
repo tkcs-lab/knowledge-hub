@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from kh_convert.profiles.security import SecurityPolicy
 
 MIN_TOKEN_BYTES = 32
 
@@ -14,6 +20,11 @@ DEFAULT_ARTIFACTS_PATH = "/opt/kh-convert/models"
 DEFAULT_MAX_BYTES = 52428800
 DEFAULT_MEMORY_BYTES = 6442450944
 DEFAULT_PORT = 8090
+DEFAULT_TESSDATA_PATH = "/opt/kh/tessdata-best"
+DEFAULT_OCR_DATA_PATH = "/usr/share/tesseract-ocr/5/tessdata"  # kh_convert.profiles.ocr_data.DEFAULT_PATH
+DEFAULT_TESSERACT_CMD = "tesseract"
+DEFAULT_OCR_LANG = "eng+hun"
+_OCR_LANG = re.compile(r"^[a-z]{3}(\+[a-z]{3})*$")
 
 
 class SettingsError(ValueError):
@@ -90,12 +101,58 @@ class Settings:
     memory_bytes: int
     port: int
     describe: DescribeSettings | None = None
+    # the administrator's security policy (plan 163, 3.6); None is the built-in default: no gate route
+    security: SecurityPolicy | None = None
+    security_file: Path | None = None
+    gate_token_file: Path | None = None  # the gate's token, required with a gate route
+    # OCR for the stages (plan 163, 3.6): the command and languages of evidence/text.py, the folder of the
+    # Tesseract best data that the model inventory verifies and the evidence OCR reads, and the folder of the
+    # system data that recognition reads (kh_convert.profiles.ocr_data pins and verifies it)
+    tesseract_cmd: str = DEFAULT_TESSERACT_CMD
+    ocr_lang: str = DEFAULT_OCR_LANG
+    tessdata_path: Path = Path(DEFAULT_TESSDATA_PATH)
+    ocr_data_path: Path = Path(DEFAULT_OCR_DATA_PATH)
 
     def __repr__(self) -> str:  # never print the token
         return (
             f"Settings(artifacts_path={self.artifacts_path!r}, max_bytes={self.max_bytes}, "
             f"memory_bytes={self.memory_bytes}, port={self.port})"
         )
+
+    @property
+    def gate_route(self) -> str | None:
+        return self.security.gate_route if self.security is not None else None
+
+
+def load_security(env: Mapping[str, str]) -> tuple[SecurityPolicy | None, Path | None, Path | None]:
+    """The policy of ``KHC_SECURITY_FILE`` and its path, and the gate token file; an unreadable or invalid
+    file, a gate route that is not an http or https URL, or a route without a readable
+    ``KHC_GATE_TOKEN_FILE`` stops the start. Without the setting the built-in default applies."""
+    raw = env.get("KHC_SECURITY_FILE")
+    if not raw:
+        return None, None, None
+    from kh_convert.profiles.security import load_policy  # the profile models load only with a policy
+
+    path = Path(raw)
+    try:
+        policy = load_policy(path)
+    except ValueError as exc:
+        raise SettingsError(f"KHC_SECURITY_FILE: {exc}") from None
+    if policy.gate_route is None:
+        return policy, path, None
+    route = urlsplit(policy.gate_route)
+    if route.scheme not in ("http", "https") or not route.hostname:
+        raise SettingsError("KHC_SECURITY_FILE: gate_route must be an http or https URL")
+    token_file = env.get("KHC_GATE_TOKEN_FILE")
+    if not token_file:
+        raise SettingsError("KHC_GATE_TOKEN_FILE is required when the security policy has a gate route")
+    try:
+        token = Path(token_file).read_bytes().strip()
+    except OSError as exc:
+        raise SettingsError(f"KHC_GATE_TOKEN_FILE cannot be read: {exc.strerror or exc}") from exc
+    if len(token) < MIN_TOKEN_BYTES:
+        raise SettingsError(f"KHC_GATE_TOKEN_FILE must hold at least {MIN_TOKEN_BYTES} bytes")
+    return policy, path, Path(token_file)
 
 
 def _int(env: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:
@@ -178,6 +235,7 @@ def load(environ: Mapping[str, str] | None = None) -> Settings:
     token_file = env.get("KHC_TOKEN_FILE")
     if not token_file:
         raise SettingsError("KHC_TOKEN_FILE is required")
+    security, security_file, gate_token_file = load_security(env)
     return Settings(
         token=read_token(Path(token_file)),
         artifacts_path=Path(env.get("KHC_ARTIFACTS_PATH") or DEFAULT_ARTIFACTS_PATH),
@@ -185,7 +243,28 @@ def load(environ: Mapping[str, str] | None = None) -> Settings:
         memory_bytes=_int(env, "KHC_MEMORY_BYTES", DEFAULT_MEMORY_BYTES, 1, 1 << 50),
         port=_int(env, "KHC_PORT", DEFAULT_PORT, 1, 65535),
         describe=load_describe(env),
+        security=security,
+        security_file=security_file,
+        gate_token_file=gate_token_file,
+        tesseract_cmd=_tesseract_cmd(env),
+        ocr_lang=_ocr_lang(env),
+        tessdata_path=Path(env.get("KHC_TESSDATA_PATH") or DEFAULT_TESSDATA_PATH),
+        ocr_data_path=Path(env.get("KHC_OCR_DATA_PATH") or DEFAULT_OCR_DATA_PATH),
     )
+
+
+def _tesseract_cmd(env: Mapping[str, str]) -> str:
+    command = env.get("KHC_TESSERACT_CMD") or DEFAULT_TESSERACT_CMD
+    if "\x00" in command or command != command.strip():
+        raise SettingsError("KHC_TESSERACT_CMD must be a command name or a path")
+    return command
+
+
+def _ocr_lang(env: Mapping[str, str]) -> str:
+    lang = env.get("KHC_OCR_LANG") or DEFAULT_OCR_LANG
+    if not _OCR_LANG.match(lang):
+        raise SettingsError("KHC_OCR_LANG must be language codes joined by +, for example eng+hun")
+    return lang
 
 
 def load_or_exit(environ: Mapping[str, str] | None = None) -> Settings:

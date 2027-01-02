@@ -382,3 +382,145 @@ async def test_a_purge_leaves_the_queue_of_other_documents_to_the_daily_drain(db
     out = await apply(db_settings, indexer_pool, blobs, [doc])
     assert (out["objects_deleted"], out["objects_pending"]) == (3, 1)
     assert "docs/elsewhere/1/sha" in blobs.objects
+
+
+# ------------------------------------------------------------------- the stage tables (plan 163, 3.12)
+
+
+def stage_left(db, doc) -> dict[str, int]:
+    from tests.integration.test_stage_lifecycle import stage_counts
+
+    return stage_counts(db, doc)
+
+
+def promotion_content(db, doc) -> list[tuple]:
+    return db.execute("SELECT evidence, reason, sha256, derivation_id, action, person, fingerprint"
+                      " FROM kh.promotions WHERE document_id = %s", (doc,)).fetchall()
+
+
+def sha_of_revision(db, doc, number=1) -> str:
+    return db.execute("SELECT sha256 FROM kh.document_revisions WHERE document_id = %s AND number = %s",
+                      (doc, number)).fetchone()[0]
+
+
+async def test_a_purge_leaves_no_row_in_any_stage_table_and_no_object_under_the_prefix(
+    db, db_settings, indexer_pool
+):
+    from tests.integration.test_stage_lifecycle import add_stages
+
+    blobs = MemoryBlobStore()
+    doc = await make_rich(db, blobs)
+    got = await add_stages(db, blobs, doc, sha_of_revision(db, doc), enhancement="cancelled")
+    other = await make_rich(db, blobs, ref="other")
+    other_got = await add_stages(db, blobs, other, sha_of_revision(db, other))
+    db.commit()
+    other_before = stage_left(db, other)
+    assert all(stage_left(db, doc)[t] > 0 for t in ("recognitions", "renditions", "assessments",
+               "index_builds", "staged_chunks", "candidate_grants", "enhancements", "verifications"))
+    out = await apply(db_settings, indexer_pool, blobs, [doc])
+    assert (out["purged"], out["objects_pending"]) == (1, 0)
+    # every table of plan 163 is empty for the purged document
+    assert stage_left(db, doc) == dict.fromkeys(stage_left(db, doc), 0)
+    # the promotion history stays without its content: no evidence, reason or content hash
+    assert promotion_content(db, doc) == [({}, None, None, None, "reject", "pat@example.test", "fp-vlm")]
+    # no object remains under the prefix: the attempts (abandoned and partial too) and the renditions
+    assert [k for k in blobs.objects if k.startswith(f"derived/{doc}/")] == []
+    assert not any(str(doc) in k for k in blobs.objects)
+    assert len(got["files"]) == 5
+    # the other withdrawn document keeps all of it
+    assert stage_left(db, other) == other_before
+    assert {k for k in blobs.objects if k.startswith(f"derived/{other}/")} >= set(other_got["files"])
+    assert promotion_content(db, other)[0][2] is not None
+    db.commit()
+
+
+async def test_the_retention_purge_leaves_no_stage_row_and_no_object(db, db_settings, indexer_pool):
+    from tests.integration.test_stage_lifecycle import add_stages
+
+    blobs = MemoryBlobStore()
+    doc = await make_rich(db, blobs)
+    await add_stages(db, blobs, doc, sha_of_revision(db, doc))
+    db.execute("UPDATE kh.documents SET withdrawn_at = now() - interval '400 days' WHERE id = %s", (doc,))
+    db.commit()
+    assert await purge_documents(indexer_pool, blobs, 30) == (1, 0)
+    assert db.execute("SELECT count(*) FROM kh.documents WHERE id = %s", (doc,)).fetchone() == (0,)
+    assert stage_left(db, doc) == dict.fromkeys(stage_left(db, doc), 0)
+    assert promotion_content(db, doc) == []
+    assert db.execute("SELECT kind, state, payload FROM kh.index_jobs WHERE kind <> 'embed_record'"
+                      ).fetchall() == []
+    assert not any(str(doc) in k for k in blobs.objects)
+    db.commit()
+
+
+async def test_purge_waits_for_an_enhancement(db, db_settings, indexer_pool, fresh_db):
+    """Scenario "Purge waits for an enhancement": a withdrawal cancels a running enhancement, which keeps its
+    lease; the purge is refused until the lease ends, then removes it with everything else."""
+    from tests.integration.test_stage_lifecycle import add_stages
+
+    blobs = MemoryBlobStore()
+    doc = await make_rich(db, blobs, state="published")
+    await add_stages(db, blobs, doc, sha_of_revision(db, doc), enhancement="running", lease=True)
+    db.commit()
+    digest = (await do_withdraw(db_settings, ADMIN, parsed([doc]), confirm=None))["digest"]
+    await do_withdraw(db_settings, ADMIN, parsed([doc]), confirm=digest)
+    assert db.execute("SELECT state FROM kh.enhancements WHERE document_id = %s", (doc,)).fetchall() == [
+        ("cancelled",)]
+    db.commit()
+    with pytest.raises(DocumentError) as exc:
+        await purge(db_settings, indexer_pool, blobs, [doc])
+    assert str(exc.value) == f"doc:{doc} is being converted; try again when the job ends"
+    with psycopg.connect(fresh_db.dsn("kh_migrator", FRESH_DB)) as conn, \
+            pytest.raises(psycopg.Error) as err:
+        conn.execute("SELECT kh.admin_purge_documents(ARRAY[%s]::uuid[])", (doc,))
+    assert err.value.sqlstate == "P0K16" and "being enhanced" in str(err.value)
+    assert stage_left(db, doc)["recognitions"] == 3 and any(str(doc) in k for k in blobs.objects)
+    # the retention purge leaves it for a later run too
+    db.execute("UPDATE kh.documents SET withdrawn_at = now() - interval '400 days' WHERE id = %s", (doc,))
+    db.commit()
+    # the skipped document is not counted as purged (review finding F34)
+    assert await purge_documents(indexer_pool, blobs, 30) == (0, 0)
+    assert db.execute("SELECT count(*) FROM kh.documents WHERE id = %s", (doc,)).fetchone() == (1,)
+    db.execute("UPDATE kh.documents SET withdrawn_at = now() WHERE id = %s", (doc,))
+    db.execute("UPDATE kh.enhancements SET lease_until = now() - interval '1 minute' WHERE document_id = %s",
+               (doc,))
+    db.commit()
+    out = await apply(db_settings, indexer_pool, blobs, [doc])
+    assert out["purged"] == 1
+    assert stage_left(db, doc) == dict.fromkeys(stage_left(db, doc), 0)
+    assert not any(str(doc) in k for k in blobs.objects)
+    db.commit()
+
+
+async def test_late_file_after_a_purge_is_queued_and_deleted(db, db_settings, indexer_pool):
+    """Scenario "Late file after a purge": a worker that wrote a file after the purge finds the document
+    purged under its lock, queues the file and records nothing; the drain deletes it."""
+    blobs = MemoryBlobStore()
+    doc = await make_rich(db, blobs)
+    alive = await make_rich(db, blobs, ref="alive", state="published")
+    await apply(db_settings, indexer_pool, blobs, [doc])
+    assert not any(str(doc) in k for k in blobs.objects)
+    late = f"derived/{doc}/recognitions/{uuid.uuid4()}/native.json.gz"
+    kept = f"derived/{alive}/recognitions/{uuid.uuid4()}/native.json.gz"
+    for key in (late, kept):
+        await blobs.put(key, b"late", "application/gzip")
+    async with indexer_pool.connection() as conn, conn.transaction():
+        assert await lifecycle.store_if_alive(conn, doc, late) is False
+        assert await lifecycle.store_if_alive(conn, alive, kept) is True
+    assert db.execute("SELECT kind, value FROM kh.object_deletions").fetchall() == [("key", late)]
+    db.commit()
+    done = await document_cmd._drain(indexer_pool, blobs)
+    assert done == {"objects_deleted": 1, "objects_pending": 0}
+    assert late not in blobs.objects and kept in blobs.objects
+
+
+async def test_a_late_file_of_a_withdrawn_or_deleted_document_is_queued(db, indexer_pool):
+    blobs = MemoryBlobStore()
+    withdrawn = await make_rich(db, blobs, ref="w")
+    gone = str(uuid.uuid4())
+    keys = [f"derived/{withdrawn}/late.json", f"derived/{gone}/late.json"]
+    async with indexer_pool.connection() as conn, conn.transaction():
+        assert await lifecycle.store_if_alive(conn, withdrawn, keys[0]) is False
+        assert await lifecycle.store_if_alive(conn, gone, keys[1]) is False
+    queued = db.execute("SELECT value FROM kh.object_deletions").fetchall()
+    assert sorted(v for (v,) in queued) == sorted(keys)
+    db.commit()

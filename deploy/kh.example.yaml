@@ -60,3 +60,23 @@ labels:
 #     max_authority: reference
 #     publish: auto
 #     on_update: publish
+# Processing profiles and enhancement (plan 163). Without this block every document keeps the profile legacy-v1.
+# Built-in profiles: legacy-v1, native-standard, native-quality, granite-full, reference-kh16-native,
+# reference-kh16-granite (the last two repeat an experiment; they are no recommendation and no default).
+# processing:
+#   defaults: {application/pdf: native-standard}   # per content type; a policy's own `processing` wins
+#   profiles:
+#     my-quality:                                  # a name of your own, 1-40 of a-z, 0-9 and -
+#       extends: native-quality
+#       recognition: {application/pdf: {pipeline: standard, options: {images_scale: 2.0}}}
+# The enhancement stays off (twice: deployment.yaml and the policy). Keys to add to a policy under `policies:`:
+#   manuals:
+#     processing: native-standard
+#     verification: none            # none | required
+#     override_approvers: null      # a group that may publish against a hold; null: nobody
+#     enhancement:
+#       mode: off                   # off | on_request | automatic
+#       profile: granite-full       # needed when mode is not off
+#       provisional: hold           # hold (default) | allow
+#       promotion: review           # review (default) | auto
+#       auto_requires: []           # source_text_layer, no_form_controls, recognitions_agree

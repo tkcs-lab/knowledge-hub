@@ -13,6 +13,8 @@ from knowledge_hub.config import KhConfig
 from knowledge_hub.db.pool import make_app_pool, make_indexer_pool, make_review_pool
 from knowledge_hub.directory.store import MembershipCache
 from knowledge_hub.embed.factory import make_embedder, read_applied_local_groups
+from knowledge_hub.enhancement.route import RouteContext, load_route
+from knowledge_hub.enhancement.worker import EnhancementLane
 from knowledge_hub.indexer.worker import Worker
 from knowledge_hub.mcp.server import Deps
 from knowledge_hub.oauth.flow import AuthorizationFlow
@@ -21,6 +23,7 @@ from knowledge_hub.oauth.store import OAuthStore
 from knowledge_hub.oauth.upstream import UpstreamClient, UpstreamConfig
 from knowledge_hub.processing.client import ConverterClient
 from knowledge_hub.processing.config import ProcessingConfig
+from knowledge_hub.processing.stage_client import StageClient
 from knowledge_hub.ratelimit import RateLimiter
 from knowledge_hub.read.app import ReadContext
 from knowledge_hub.settings import Settings
@@ -71,6 +74,49 @@ def make_converter_client(settings: Settings) -> ConverterClient | None:
     )
 
 
+def make_stage_client(settings: Settings) -> StageClient | None:
+    """The client of the converter's stage contract v2, or None when processing is off.
+
+    It reads the token from the same file as the v1 client, on every call, so a rotated token needs no
+    restart. A converter without v2 is found by the job (``converter_too_old``), not here.
+    """
+    if not settings.processing_enabled:
+        return None
+    return StageClient(
+        settings.converter_url,  # type: ignore[arg-type]
+        settings.converter_token_file,  # type: ignore[arg-type]
+        timeout_s=settings.converter_timeout_seconds,
+    )
+
+
+def make_enhancement_context(settings: Settings) -> RouteContext:
+    """The enhancement converter's client and the route conditions (plan 163, 3.10).
+
+    Only a public process with workers and processing gets a client, and only when
+    ``KH_CONVERTER_ENHANCE_URL`` is set; the route file is read once here, and a missing or wrong file leaves
+    ``route`` None, so every enhancement is refused. The token is read from its file on every call.
+    """
+    client = None
+    if (
+        settings.processing_enabled
+        and settings.workers
+        and settings.trust_zone == "public"
+        and settings.converter_enhance_url
+        and settings.converter_enhance_token_file is not None
+    ):
+        client = StageClient(
+            settings.converter_enhance_url,
+            settings.converter_enhance_token_file,
+            timeout_s=settings.converter_timeout_seconds,
+        )
+    return RouteContext(
+        client=client,
+        route=load_route(settings.enhancement_route_file) if client is not None else None,
+        trust_zone=settings.trust_zone,
+        max_queued=settings.enhancement_max_queued,
+    )
+
+
 async def build_deps(
     settings: Settings, config: KhConfig, *, upstream_http: httpx.AsyncClient | None = None
 ) -> Deps:
@@ -107,10 +153,12 @@ async def build_deps(
             config,
             blobs,
             chunker_version=settings.chunker_version,
-            exclude=("process_revision",),
+            exclude=("process_revision", "validate_profiles"),
+            embed_provider=settings.embed_provider,
         )
-    processing_worker = None
+    processing_worker = enhancement_worker = None
     if converter is not None and settings.workers:
+        enhancement = make_enhancement_context(settings)
         processing_worker = Worker(
             indexer_pool,
             None,
@@ -118,12 +166,28 @@ async def build_deps(
             config,
             blobs,
             chunker_version=settings.chunker_version,
-            kinds=("process_revision",),
+            kinds=("process_revision", "validate_profiles"),
             lease_seconds=settings.processing_lease_seconds,
             converter=converter,
             processing_config=ProcessingConfig.from_settings(settings),
             describe_groups=settings.converter_describe_groups_set,
+            embed_provider=settings.embed_provider,
+            stage_client=make_stage_client(settings),
+            profiles=config.processing,
+            enhancement=enhancement,
+            config_file=settings.config_file,
         )
+        if enhancement.client is not None:
+            # the second recognition: its own lane and converter, so native conversion never waits for it
+            enhancement_worker = EnhancementLane(
+                indexer_pool,
+                blobs,
+                embedder,
+                config,
+                enhancement,
+                profiles=config.processing,
+                max_attempts=settings.enhancement_max_attempts,
+            )
     membership = MembershipCache(app_pool, config, settings)
     provider = flow = upstream = web = read = None
     own_http: httpx.AsyncClient | None = None
@@ -199,6 +263,7 @@ async def build_deps(
         ),
         worker=worker,
         processing_worker=processing_worker,
+        enhancement_worker=enhancement_worker,
         bearer=bearer,
         membership=membership,
         web=web,
@@ -214,6 +279,8 @@ async def close_deps(deps: Deps) -> None:
         deps.worker.stop()
     if deps.processing_worker is not None:
         deps.processing_worker.stop()
+    if deps.enhancement_worker is not None:
+        deps.enhancement_worker.stop()
     if deps.web is not None and deps.web.review_pool is not None:
         await deps.web.review_pool.close()
     if deps.oauth and deps.oauth.get("http") is not None:

@@ -17,7 +17,7 @@ from tests.integration.test_publish_definers import BOSS, _conn, add_policy, err
 from tests.integration.test_publish_definers import admin as _admin
 from tests.integration.test_submit_definer import submit
 from tests.support.pg import FRESH_DB
-from tests.support.processed import add_api_key, make_upload
+from tests.support.processed import add_api_key, add_ready_build, make_upload
 
 pytestmark = pytest.mark.integration
 admin = _admin  # the superuser connection fixture, with the policies of the publish tests
@@ -64,7 +64,10 @@ CHECKED = {"text_integrity": {"gate": 1}}
 
 def add_rendition(admin, doc: str, data: bytes, state: str = "passed", checked: bool = True,
                   **quality) -> str:
-    """A rendition made by hand; ``checked`` adds the figures of the text check, as a current worker does."""
+    """A rendition made by hand; ``checked`` adds the figures of the text check, as a current worker does.
+
+    A passed or degraded one gets a ready index build, as the worker builds one before kh.rendition_ready
+    (plan 163, 3.7)."""
     if checked:
         quality.setdefault("metrics", dict(CHECKED))
     rid = str(uuid.uuid4())
@@ -74,6 +77,8 @@ def add_rendition(admin, doc: str, data: bytes, state: str = "passed", checked: 
         (rid, doc, hashlib.sha256(data).hexdigest(), uuid.uuid4().hex, state, json.dumps(quality),
          json.dumps({"markdown": {"key": f"docs/{rid}.md", "sha256": "0" * 64, "size": 3}})),
     )
+    if state in ("passed", "degraded"):
+        add_ready_build(admin, doc, rid, texts=(f"text of {rid}",))
     return rid
 
 
@@ -92,9 +97,11 @@ def doc_row(admin, doc: str) -> tuple:
                          " WHERE id = %s", (doc,)).fetchone()
 
 
-def jobs(admin) -> list:
-    return [p for (p,) in admin.execute(
-        "SELECT payload FROM kh.index_jobs WHERE kind = 'index_document' ORDER BY id").fetchall()]
+def indexed(admin, doc: str) -> list[tuple[str, str]]:
+    """The (revision, rendition) of the document's chunks: since plan 163, 3.7 they are written in the
+    transaction that publishes or activates, not by a later index_document job."""
+    return [(str(r), str(n)) for r, n in admin.execute(
+        "SELECT DISTINCT revision_id, rendition_id FROM kh.chunks WHERE document_id = %s", (doc,)).fetchall()]
 
 
 def audit(admin, action: str) -> list:
@@ -110,12 +117,12 @@ def test_auto_policy_publishes_after_a_passed_rendition(admin, fresh_db, policie
     data = b"%PDF-1.7 auto"
     got = submit_pdf(admin, fresh_db, "auto", data)
     rev, doc = got["revision_id"], got["document_id"]
-    assert got["state"] == "pending" and jobs(admin) == []
+    assert got["state"] == "pending" and indexed(admin, doc) == []
     rendition = add_rendition(admin, doc, data)
     assert ready(fresh_db, rendition) == {"action": "published", "revision": rev, "restore_revision_id": None}
     assert revision(admin, rev) == ("published", None, "unverified")
     assert doc_row(admin, doc) == ("published", u(rev), u(rendition), "unverified")
-    assert jobs(admin) == [{"revision_id": rev, "rendition_id": rendition}]
+    assert indexed(admin, doc) == [(rev, rendition)]
     (event,) = audit(admin, "published")
     assert event["rendition"] == rendition and event["rule"] == "now" and event["revision"] == rev
 
@@ -126,12 +133,12 @@ def test_degraded_rendition_is_held(admin, fresh_db, policies):
     ready(fresh_db, good)
     second = submit_pdf(admin, fresh_db, "auto", b"%PDF second")
     bad = add_rendition(admin, second["document_id"], b"%PDF second", "degraded", reasons=["little_text"])
-    before_jobs = jobs(admin)
+    before_jobs = indexed(admin, first["document_id"])
     assert ready(fresh_db, bad) == {"action": "held"}
     assert revision(admin, second["revision_id"])[0] == "pending"
     assert revision(admin, first["revision_id"])[0] == "published"
     assert doc_row(admin, first["document_id"])[1:3] == (u(first["revision_id"]), u(good))
-    assert jobs(admin) == before_jobs
+    assert indexed(admin, first["document_id"]) == before_jobs
     assert audit(admin, "rendition_held") == [{"rendition": bad, "reasons": ["little_text"]}]
 
 
@@ -141,12 +148,12 @@ def test_failed_conversion_keeps_the_published_revision(admin, fresh_db, policie
     ready(fresh_db, good)
     second = submit_pdf(admin, fresh_db, "auto", b"%PDF broken")
     bad = add_rendition(admin, second["document_id"], b"%PDF broken", "failed", reasons=["corrupt"])
-    before_jobs = jobs(admin)
+    before_jobs = indexed(admin, first["document_id"])
     assert ready(fresh_db, bad) == {"action": "failed"}
     assert doc_row(admin, first["document_id"])[1:3] == (u(first["revision_id"]), u(good))
     assert revision(admin, first["revision_id"])[0] == "published"
     assert revision(admin, second["revision_id"])[0] == "pending"
-    assert jobs(admin) == before_jobs
+    assert indexed(admin, first["document_id"]) == before_jobs
     assert audit(admin, "rendition_failed") == [{"rendition": bad, "reasons": ["corrupt"]}]
 
 
@@ -169,7 +176,7 @@ def test_reprocess_activation_keeps_revision_and_approver(admin, fresh_db, polic
     assert admin.execute("SELECT state FROM kh.renditions WHERE id = %s", (old,)).fetchone() == (
         "superseded",)
     assert audit(admin, "rendition_activated") == [{"rendition": new, "previous": old}]
-    assert jobs(admin)[-1] == {"revision_id": rev, "rendition_id": new}
+    assert indexed(admin, doc) == [(rev, new)]
     assert ready(fresh_db, new) == {"action": "none"}
 
 
@@ -225,8 +232,7 @@ def test_reduced_rule_publishes_reduced_and_queues_restore(admin, fresh_db, poli
     assert admin.execute("SELECT state, authority, publish_rule, base_revision, sha256 FROM"
                          " kh.document_revisions WHERE id = %s", (restore,)).fetchone() == (
         "pending", "reference", "pending", u(got["revision_id"]), hashlib.sha256(data).hexdigest())
-    assert jobs(admin)[-1] == {"revision_id": got["revision_id"], "rendition_id": rendition}
-    assert not any(j["revision_id"] == restore for j in jobs(admin))
+    assert indexed(admin, got["document_id"]) == [(got["revision_id"], rendition)]
     # the restore revision waits for an approver and reuses the rendition: reprocessing changes nothing
     assert ready(fresh_db, rendition) == {"action": "none"}
 
@@ -237,7 +243,8 @@ def test_rendition_is_idempotent(admin, fresh_db, policies):
     rendition = add_rendition(admin, got["document_id"], data)
     assert ready(fresh_db, rendition)["action"] == "published"
     assert ready(fresh_db, rendition) == {"action": "none"}
-    assert len(jobs(admin)) == 1 and len(audit(admin, "published")) == 1
+    assert indexed(admin, got["document_id"]) == [(got["revision_id"], rendition)]
+    assert len(audit(admin, "published")) == 1
 
 
 def test_withdrawn_document_is_not_published(admin, fresh_db, policies):
@@ -248,7 +255,7 @@ def test_withdrawn_document_is_not_published(admin, fresh_db, policies):
     rendition = add_rendition(admin, got["document_id"], data)
     assert ready(fresh_db, rendition) == {"action": "none"}
     assert revision(admin, got["revision_id"])[0] == "pending"
-    assert jobs(admin) == [] and audit(admin, "published") == []
+    assert indexed(admin, got["document_id"]) == [] and audit(admin, "published") == []
 
 
 def test_older_conversion_finishing_last_does_not_replace_newer_upload(admin, fresh_db, policies):
@@ -263,7 +270,7 @@ def test_older_conversion_finishing_last_does_not_replace_newer_upload(admin, fr
     assert revision(admin, r1["revision_id"])[0] == "stale"
     assert revision(admin, r2["revision_id"])[0] == "published"
     assert doc_row(admin, doc)[1:3] == (u(r2["revision_id"]), u(rend2))
-    assert jobs(admin) == [{"revision_id": r2["revision_id"], "rendition_id": rend2}]
+    assert indexed(admin, doc) == [(r2["revision_id"], rend2)]
     # the other order: the older rendition finishes first and is marked stale, the newer one publishes
     a = submit_pdf(admin, fresh_db, "auto", b"%PDF a", ref="drive:specs/other")
     b = submit_pdf(admin, fresh_db, "auto", b"%PDF b", ref="drive:specs/other")
@@ -284,7 +291,7 @@ def test_removed_policy_holds_revision(admin, fresh_db, policies):
     assert ready(fresh_db, rendition) == {"action": "held"}
     assert revision(admin, got["revision_id"])[0] == "pending"
     assert doc_row(admin, got["document_id"])[1:3] == (None, None)
-    assert jobs(admin) == []
+    assert indexed(admin, got["document_id"]) == []
     assert audit(admin, "rendition_held") == [
         {"rendition": rendition, "revision": got["revision_id"], "reason": "policy_changed"}]
 
@@ -315,7 +322,7 @@ def assert_held(admin, cluster, got: dict, rendition: str, reason: str) -> None:
     assert ready(cluster, rendition) == {"action": "held"}
     assert revision(admin, got["revision_id"])[0] == "pending"
     assert doc_row(admin, got["document_id"])[1:3] == (None, None)
-    assert jobs(admin) == [] and audit(admin, "published") == []
+    assert indexed(admin, got["document_id"]) == [] and audit(admin, "published") == []
     assert audit(admin, "rendition_held") == [
         {"rendition": rendition, "revision": got["revision_id"], "reason": reason}]
 
@@ -521,7 +528,7 @@ def test_unchecked_passed_rendition_neither_publishes_nor_activates(admin, fresh
     old = add_rendition(admin, doc, data, checked=False)
     assert ready(fresh_db, old) == {"action": "held"}
     assert revision(admin, rev)[0] == "pending" and doc_row(admin, doc)[1:3] == (None, None)
-    assert jobs(admin) == []
+    assert indexed(admin, doc) == []
     assert audit(admin, "rendition_held") == [{"rendition": old, "reason": "not_checked"}]
     # a checked rendition of the same content publishes
     new = add_rendition(admin, doc, data)

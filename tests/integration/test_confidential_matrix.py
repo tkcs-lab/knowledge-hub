@@ -935,10 +935,16 @@ async def test_no_leak_through_any_route(world):
             resp = await actor.stack.hub.get(f"/read/{item}", headers=cookie)
             seen.append(Seen(actor.name, f"/read/{item}", resp.status_code, _plain(resp), [item]))
         # the decision route: a hidden proposal cannot be decided, and nothing changes
-        csrf = (await actor.get("/api/v1/me")).json()["csrf"]
-        decision = await actor.post(
+        session = actor.web()  # one cookie: the token is bound to its issue second (F17)
+        csrf = (await actor.stack.hub.get("/api/v1/me", headers=session)).json()["csrf"]
+        decision = await actor.stack.hub.post(
             f"/api/v1/reviews/{w.vault.ids['pending_revision']}/decision",
-            headers={"origin": actor.stack.public_url, "sec-fetch-site": "same-origin", "x-kh-csrf": csrf},
+            headers={
+                **session,
+                "origin": actor.stack.public_url,
+                "sec-fetch-site": "same-origin",
+                "x-kh-csrf": csrf,
+            },
             json={
                 "decision": "approve",
                 "digest": "0" * 64,
@@ -1037,12 +1043,15 @@ async def test_hidden_id_looks_unknown_through_routes(world):
             if (a.status_code, swapped(_plain(a), [(hid, unk)])) != (b.status_code, _plain(b)):
                 differing.append((actor.name, f"/read/{hid}", a.status_code, b.status_code))
         # a hidden proposal cannot be decided: the same answer as for an unknown one
-        csrf = (await actor.get("/api/v1/me")).json()["csrf"]
+        # one cookie for the token and the write: the token is bound to the cookie's issue second (F17)
+        session = actor.web()
+        csrf = (await actor.stack.hub.get("/api/v1/me", headers=session)).json()["csrf"]
         answers = []
         for rev in (w.vault.ids["pending_revision"], str(uuid.uuid4())):
-            r = await actor.post(
+            r = await actor.stack.hub.post(
                 f"/api/v1/reviews/{rev}/decision",
                 headers={
+                    **session,
                     "origin": actor.stack.public_url,
                     "sec-fetch-site": "same-origin",
                     "x-kh-csrf": csrf,

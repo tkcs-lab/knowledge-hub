@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import os
 import re
 import tarfile
@@ -350,7 +351,9 @@ def test_converter_cpus_above_host_refused_only_with_converter(monkeypatch):
 def test_oauth_redirect_uris_extend_the_defaults():
     uri = "https://chat.example.com/oauth/clients/mcp:kh/callback"
     default = "https://claude.ai/api/mcp/auth_callback,http://localhost,http://127.0.0.1"
-    on = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_redirect_uris: ['{uri}', 'https://claude.ai/api/mcp/auth_callback']}}\n")
+    on = dep(
+        f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}, oauth_redirect_uris: ['{uri}', 'https://claude.ai/api/mcp/auth_callback']}}\n"
+    )
     hub = env(render(on, kh()), "hub.env")
     assert hub["KH_OAUTH_REDIRECT_ALLOWLIST"] == f"{default},{uri}"
     off = dep(f"hub: {{public_url: 'https://kh.example.com', oidc: {OIDC}}}\n")
@@ -550,6 +553,8 @@ def test_local_only_group_with_external_embedding_refused():
     render(dep(ok), kh_local())
     render(dep(text), kh())
     render(dep("embedding: {mode: managed}\n"), kh_local())
+
+
 PD_ON = (
     "converter: {image: 'kh-convert:1.0.0', picture_description: {enabled: true, "
     "url: 'https://gw.lan/v1/chat/completions', model: m, groups: [eng, ops]}}\n"
@@ -735,6 +740,8 @@ def test_local_env_uses_the_plain_names_without_networks():
     assert local["KH_S3_ENDPOINT"] == "http://garage:3900"
     assert local["KH_OLLAMA_URL"] == "http://ollama:11434"
     assert local["KH_CONVERTER_URL"] == "http://kh-convert:8090"
+
+
 def test_picture_description_group_must_be_defined_in_kh_yaml():
     with pytest.raises(DeploymentError, match=r"groups names a group that kh.yaml does not define: ops"):
         render(dep(PD_ON), kh_groups("eng"))
@@ -770,3 +777,291 @@ def test_local_env_has_no_describe_groups_and_nothing_of_the_gate():
     assert local["KH_CONVERTER_URL"] == "http://kh-convert:8090"
     assert local["KH_WORKERS"] == "false"  # it converts nothing, so it never asks for a description
     assert "vlm" not in files["local.env"].lower() and "KHG_" not in files["local.env"]
+
+
+# --- converter.enhancement (plan 163, 3.10) ---------------------------------------------------------
+
+ENH_NEW = {
+    "compose.enhancement.yaml", "convert-enhance.env", "docvlm-gate.env", "docvlm-prompts.txt",
+    "docvlm-security.json", "enhancement-route.json",
+}  # fmt: skip
+ENDPOINT = "https://model.example.internal:8443/v1/chat/completions"
+ENH_BASE = (
+    "converter:\n  enabled: true\n  enhancement:\n    enabled: true\n"
+    f"    endpoint: {ENDPOINT}\n    model: placeholder-model\n    ca_file: /etc/kh-ca/model-ca.pem\n"
+)
+ENH_CONF = ENH_BASE + (
+    f"    confidential: true\n    confidential_endpoints: ['{ENDPOINT}']\n    groups: [secret]\n"
+)
+
+
+def enh_kh(local_only: bool = True):
+    groups = {"secret": {"members": ["ann"], "approvers": ["ann"], "local_only": local_only}}
+    return parse_config({"people": {"ann": "ann@example.com"}, "groups": groups})
+
+
+def converter_on(text: str = "") -> str:
+    return "converter: {enabled: true}\n" + text
+
+
+def _enhancement_off_files():
+    # the converter needs a published image in a source tree: use the custom image field
+    return render(dep("converter: {image: 'kh-convert:1.0.0'}\n"), kh())
+
+
+def test_enhancement_off_renders_what_it_rendered_before():
+    files = _enhancement_off_files()
+    assert set(files) == FILES
+    explicit = render(dep("converter: {image: 'kh-convert:1.0.0', enhancement: {enabled: false}}\n"), kh())
+    assert explicit == files
+    assert "enhancement" not in env(files, "compose.env")["COMPOSE_PROFILES"].split(",")
+    for name, text in files.items():
+        assert "DOCVLM" not in text and "ENHANC" not in text and "KHD_" not in text, name
+    assert "kh_docvlm_api_key" not in files["required-secrets.txt"]
+    for name in ("convert.env", "hub.env", "init.env"):
+        assert "KHC_SECURITY_FILE" not in files[name]
+
+
+def _enh(text: str, kh_cfg=None):
+    return render(
+        dep(text.replace("enabled: true\n  enhancement", "image: 'kh-convert:1.0.0'\n  enhancement")),
+        kh_cfg or enh_kh(),
+    )
+
+
+def test_enhancement_on_adds_its_files_and_the_profile():
+    files = _enh(ENH_BASE)
+    assert set(files) == FILES | ENH_NEW
+    assert env(files, "compose.env")["COMPOSE_PROFILES"] == "convert,enhancement,managed-ollama"
+    assert "kh_docvlm_api_key converter.enhancement\n" in files["required-secrets.txt"]
+    # the files of the present services are those of the disabled case, but for the hub's new keys
+    off = _enhancement_off_files()
+    for name in ("convert.env", "vlm-gate.env", "panel.env", "jobs.env", "embed.env", "directory.env"):
+        assert files[name] == off[name], name
+
+
+def test_the_native_converter_gets_no_security_file_the_enhancement_converter_does():
+    files = _enh(ENH_BASE)
+    assert "KHC_SECURITY_FILE" not in files["convert.env"]
+    assert "KHC_GATE_TOKEN_FILE" not in files["convert.env"]
+    conv = env(files, "convert-enhance.env")
+    assert conv["KHC_SECURITY_FILE"] == "/etc/kh-convert/security.json"
+    assert conv["KHC_TOKEN_FILE"] == "/run/secrets/kh_convert_enhance_token"
+    assert conv["KHC_GATE_TOKEN_FILE"] == "/run/secrets/kh_docvlm_gate_token"
+    assert env(files, "convert.env")["KHC_TOKEN_FILE"] == "/run/secrets/kh_convert_token"
+    assert json.loads(files["docvlm-security.json"]) == {
+        "gate_route": "http://kh-private-docvlm-gate:8092/v1/chat/completions",
+        "gate_model": "placeholder-model",  # a page names the route's model (p32b)
+        "vlm_available": True,
+    }
+
+
+def test_enhancement_files_are_accepted_by_the_gate_the_converter_and_the_hub(tmp_path):
+    from kh_convert.settings import load_security
+    from knowledge_hub.docvlm_gate.settings import from_env as gate_from_env
+    from knowledge_hub.processing.config import RouteConditions
+
+    files = _enh(ENH_CONF)
+    token, key, ca = tmp_path / "token", tmp_path / "key", tmp_path / "prompts"
+    token.write_text("t" * 40)
+    key.write_text("k")
+    ca.write_text(files["docvlm-prompts.txt"])
+    gate = env(files, "docvlm-gate.env")
+    gate_ca = tmp_path / "ca.pem"
+    gate_ca.write_text(_CA_PEM())
+    gate.update(KHD_API_KEY_FILE=str(key), KHD_TOKEN_FILE=str(token), KHD_PROMPT_HASHES_FILE=str(ca))
+    gate["KHD_CA_FILE"] = str(gate_ca)
+    settings = gate_from_env(gate)
+    assert settings.model == "placeholder-model" and settings.endpoint == ENDPOINT
+    assert settings.port == 8092 and len(settings.prompt_hashes) == 1
+    security = tmp_path / "security.json"
+    security.write_text(files["docvlm-security.json"])
+    conv = env(files, "convert-enhance.env")
+    conv.update(KHC_SECURITY_FILE=str(security), KHC_GATE_TOKEN_FILE=str(token))
+    policy, _, gate_token = load_security(conv)
+    assert policy is not None and policy.allows_sends_pages and gate_token == token
+    route = tmp_path / "route.json"
+    route.write_text(files["enhancement-route.json"])
+    conditions = RouteConditions.load(route)
+    assert conditions.confidential and conditions.endpoint == ENDPOINT and conditions.groups == ["secret"]
+    assert conditions.tls_pinned_ca and not conditions.same_host and conditions.key
+    assert conditions.confidential_endpoints == [ENDPOINT] and conditions.upstream is None
+
+
+def _CA_PEM() -> str:
+    """A self-signed certificate the gate's loader accepts, made for this test."""
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test-authority")])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def test_the_prompt_hash_list_is_the_one_of_the_granite_full_preset():
+    pytest.importorskip("docling")
+    from docling.datamodel.pipeline_options import VlmConvertOptions
+
+    from kh_convert.profiles.presets import GRANITE_FULL, PRESETS
+
+    options = PRESETS[GRANITE_FULL]["recognition"]["application/pdf"]["options"]["vlm_options"]
+    prompt = VlmConvertOptions.from_preset(options["preset"]).model_spec.prompt
+    lines = [x for x in _enh(ENH_BASE)["docvlm-prompts.txt"].splitlines() if not x.startswith("#")]
+    assert lines == [hashlib.sha256(prompt.encode()).hexdigest()]
+
+
+def test_the_route_file_holds_every_condition_of_3_10():
+    files = _enh(ENH_CONF)
+    route = json.loads(files["enhancement-route.json"])
+    assert route == {
+        "confidential": True,
+        "confidential_endpoints": [ENDPOINT],
+        "endpoint": ENDPOINT,
+        "groups": ["secret"],
+        "key": True,
+        "model": "placeholder-model",
+        "router": "none",
+        "router_local_only": False,
+        "same_host": False,
+        "tls_pinned_ca": True,
+        "upstream": None,
+    }
+    hub = env(files, "hub.env")
+    assert hub["KH_ENHANCEMENT_ROUTE_FILE"] == "/etc/kh-enhancement/route.json"
+    assert hub["KH_CONVERTER_ENHANCE_URL"] == "http://kh-private-convert-enhance:8090"
+    assert hub["KH_CONVERTER_ENHANCE_TOKEN_FILE"] == "/run/secrets/kh_convert_enhance_token"
+    override = yaml.safe_load(files["compose.enhancement.yaml"])
+    assert set(override["services"]) == {"knowledge-hub"}
+    assert override["services"]["knowledge-hub"]["networks"] == ["convert-enhance"]
+    assert "docvlm" not in files["compose.enhancement.yaml"].replace("docvlm-", "")
+    assert override["services"]["knowledge-hub"]["secrets"] == ["kh_convert_enhance_token"]
+
+
+def test_the_route_file_for_a_router_and_for_the_same_host():
+    router = (
+        ENH_CONF
+        + "    router: bifrost\n    router_provider: p1\n    router_local_only: true\n"
+        + "    upstream: {endpoint: 'https://proxy.example.internal:8443/v1/chat/completions', "
+        + "ca_file: /etc/kh-ca/up.pem}\n"
+    )
+    files = _enh(router)
+    route = json.loads(files["enhancement-route.json"])
+    assert route["router"] == "bifrost" and route["router_local_only"] is True
+    assert route["upstream"] == "https://proxy.example.internal:8443/v1/chat/completions"
+    gate = env(files, "docvlm-gate.env")
+    assert gate["KHD_ROUTER"] == "bifrost" and gate["KHD_ROUTER_PROVIDER"] == "p1"
+    assert env(files, "compose.env")["KH_DOCVLM_UPSTREAM_CA_FILE"] == "/etc/kh-ca/up.pem"
+    local = (
+        "converter:\n  image: 'kh-convert:1.0.0'\n  enhancement:\n    enabled: true\n"
+        "    endpoint: http://host.docker.internal:8000/v1/chat/completions\n    model: placeholder-model\n"
+        "    same_host: true\n"
+    )
+    files = render(dep(local), enh_kh())
+    route = json.loads(files["enhancement-route.json"])
+    assert route["same_host"] is True and route["tls_pinned_ca"] is False
+    gate = env(files, "docvlm-gate.env")
+    assert "KHD_CA_FILE" not in gate and gate["KHD_SAME_HOST"] == "true"
+    assert env(files, "compose.env")["KH_DOCVLM_CA_FILE"] == "/dev/null"
+
+
+def test_enhancement_address_token_and_model_never_reach_the_local_instance():
+    local = (
+        "local_hub: {enabled: true, public_url: 'https://kb-local.example.com'}\nhub: {oidc: " + OIDC + "}\n"
+    )
+    files = _enh(ENH_CONF + local)
+    local_env = files["local.env"]
+    for needle in (
+        "ENHANC",
+        "DOCVLM",
+        "docvlm",
+        "kh_convert_enhance",
+        "model.example.internal",
+        "placeholder-model",
+    ):
+        assert needle not in local_env, needle
+    assert "KH_CONVERTER_URL" in local_env  # the native converter stays
+    before = _enh(ENH_CONF)
+    assert "kh-private-convert-enhance" not in json.dumps(before["local.env"])
+    # and with the hub on private networks the enhancement names stay out of the local instance
+    for name, text in files.items():
+        if name not in ENH_NEW | {"hub.env", "required-secrets.txt", "compose.env"}:
+            assert "model.example.internal" not in text and "placeholder-model" not in text, name
+
+
+def test_enhancement_values_pass_safe():
+    with pytest.raises(DeploymentError, match=r"converter.enhancement.model: characters"):
+        _enh(ENH_BASE.replace("model: placeholder-model", 'model: "a\'b"'))
+
+
+def test_enhancement_group_must_be_defined_in_kh_yaml():
+    refused = r"converter.enhancement.groups names a group that kh.yaml does not define: secret"
+    with pytest.raises(DeploymentError, match=refused):
+        _enh(ENH_CONF, kh())
+    assert _enh(ENH_CONF, enh_kh())
+
+
+def test_enhancement_needs_a_converter():
+    from knowledge_hub.distribution.config import load_deployment as load
+
+    with pytest.raises(
+        DeploymentError, match="converter.enhancement.enabled needs converter.enabled or converter.image"
+    ):
+        load("version: 1\n" + ENH_BASE.replace("  enabled: true\n  enhancement", "  enhancement"))
+
+
+def test_disabled_enhancement_renders_what_origin_main_rendered():
+    """F13: the golden render was taken from origin/main (golden/take_render.py), not from this tree."""
+    import sys
+    from pathlib import Path
+
+    golden_dir = Path(__file__).parent / "golden"
+    sys.path.insert(0, str(golden_dir))
+    try:
+        import take_render
+    finally:
+        sys.path.remove(str(golden_dir))
+    golden = json.loads((golden_dir / "render_main.json").read_text())
+    assert golden.pop("_source").startswith("origin/main ")
+    now = take_render.render_cases()
+    assert set(now) == set(golden)
+    for case, files in golden.items():
+        assert now[case] == files, case
+    # the comparison can fail: the same case with the enhancement on differs from main's render
+    on = _enh(ENH_BASE)
+    assert on != golden["converter"] and set(on) > set(golden["converter"])
+
+
+def test_the_declared_revision_and_runtime_of_the_route_model_reach_the_security_policy():
+    """IR05: the operator's declaration of the model behind the route goes to the enhancement converter's
+    security policy, whose approved identity is a recognition input; a block without it renders as before."""
+    from kh_convert.profiles.security import SecurityPolicy
+
+    declared = ENH_BASE + (
+        "    model_revision: 1188de9c73d1944d15bbd03ea8691fffe9d1ac09\n"
+        "    model_runtime: 'Python 3.15.3 arm64; MLX 0.33.0; MLX-VLM 0.8.6; Transformers 5.27.1'\n"
+    )
+    policy = SecurityPolicy.from_json(_enh(declared)["docvlm-security.json"])
+    assert policy.approved_model() == {
+        "name": "placeholder-model",
+        "revision": "1188de9c73d1944d15bbd03ea8691fffe9d1ac09",
+        "runtime": "Python 3.15.3 arm64; MLX 0.33.0; MLX-VLM 0.8.6; Transformers 5.27.1",
+    }
+    assert "gate_model_revision" not in _enh(ENH_BASE)["docvlm-security.json"]
+    with pytest.raises(DeploymentError, match=r"converter.enhancement.model_runtime: characters"):
+        _enh(ENH_BASE + "    model_runtime: 'a$b'\n")

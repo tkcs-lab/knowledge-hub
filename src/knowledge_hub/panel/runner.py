@@ -32,7 +32,8 @@ log = logging.getLogger(__name__)
 MAX_JOBS = 50
 MAX_OUTPUT = 8192
 MAX_LIFECYCLE_OUTPUT = 65536  # plan 157, 3.5: 40 items of a document operation pass MAX_OUTPUT
-DIGEST_RE = re.compile(r'^\{"digest": "([0-9a-f]{64})"', re.MULTILINE)
+# ``{"digest": "..."}`` of a document operation and profile.save, ``digest ...`` of ``kh processing --all``
+DIGEST_RE = re.compile(r'^(?:\{"digest": "|digest )([0-9a-f]{64})', re.MULTILINE)
 MAX_SECRET_FILE = 4096
 MIN_SECRET = 8
 READ_CHUNK = 4096
@@ -202,7 +203,7 @@ class Runner:
                     ok=ok,
                     exit_code=exit_code,
                     output=output,
-                    restart_expected=bool(ok and valid.op.is_config_op and not valid.dry_run),
+                    restart_expected=bool(ok and valid.op.restarts_hub and not valid.dry_run),
                     finished_at=_iso(self._now()),
                     preview_digest=self._digest(valid, output),
                 )
@@ -217,7 +218,7 @@ class Runner:
     @staticmethod
     def _digest(valid: ValidatedOp, output: str) -> str | None:
         """The digest of a finished dry run of a lifecycle operation, else None."""
-        if not (valid.op.needs_digest and valid.dry_run):
+        if not (valid.dry_run and (valid.op.needs_digest or valid.op.digest_key)):
             return None
         found = DIGEST_RE.search(output)
         return found.group(1) if found else None

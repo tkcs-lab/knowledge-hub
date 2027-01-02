@@ -1,0 +1,194 @@
+[
+  {
+    "repo_id": "docling-project/docling-layout-heron",
+    "revision": "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "fdea30805ce2f5666b147fca941dcdd27ad468e27d6ed21902207d3da056a97d",
+        "size": 3268
+      },
+      {
+        "path": "model.safetensors",
+        "sha256": "00333a43451945aaf89db8ca9c0a17e75d1537c17db60fdb91aa95f4c7929e0c",
+        "size": 171658996
+      },
+      {
+        "path": "preprocessor_config.json",
+        "sha256": "cd38cd59999e7a95d68e487fbe5132df3d4e5c32a0836add57e6126ba0c4eaf1",
+        "size": 444
+      }
+    ],
+    "use": "layout default: legacy-v1, native-standard"
+  },
+  {
+    "repo_id": "docling-project/docling-layout-egret-large",
+    "revision": "fff417c78abd6bab338c87706c95a8d79dc68f1e",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "1e711ae115d2e7e0a0648eaa5a48efd496a79af807d60755bedc570ab70a84cb",
+        "size": 4219
+      },
+      {
+        "path": "model.safetensors",
+        "sha256": "f79def9d4a0d4e6e62cab25ec7846d1579ef1ef657c39554363813f7d1a14f1b",
+        "size": 125100636
+      },
+      {
+        "path": "preprocessor_config.json",
+        "sha256": "cd38cd59999e7a95d68e487fbe5132df3d4e5c32a0836add57e6126ba0c4eaf1",
+        "size": 444
+      }
+    ],
+    "use": "layout: native-quality"
+  },
+  {
+    "repo_id": "docling-project/docling-models",
+    "revision": "fc0f2d45e2218ea24bce5045f58a389aed16dc23",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "9c34024dc28ff47b75818f415e769809798c29bf9bde6f2ccc63a4acb62396d9",
+        "size": 41
+      },
+      {
+        "path": "model_artifacts/tableformer/accurate/tableformer_accurate.safetensors",
+        "sha256": "2a7d6c924b3cd12fb99a09280ca9c33a89c5d60b93253617d2e088c1a40374d9",
+        "size": 212758388
+      },
+      {
+        "path": "model_artifacts/tableformer/accurate/tm_config.json",
+        "sha256": "984e122ceb8ccf84d84c9d2882f6f2302a44b4f1e577babd6289892c36f3cffd",
+        "size": 7060
+      },
+      {
+        "path": "model_artifacts/tableformer/fast/tableformer_fast.safetensors",
+        "sha256": "3119563aab5a7c96fda4d621119b63fd8806272b86c30936d15507616422f718",
+        "size": 145453276
+      },
+      {
+        "path": "model_artifacts/tableformer/fast/tm_config.json",
+        "sha256": "dca6762508dddfae6d57d6cb4ef822c6000119dff0f3b6489db7413118c2622a",
+        "size": 7060
+      }
+    ],
+    "use": "TableFormer: legacy-v1, native-standard"
+  },
+  {
+    "repo_id": "docling-project/TableFormerV2",
+    "revision": "e41ba5da7ef69004f4b329168791c2987abf917c",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "86475d3ca5e2cf73a50c9919b8ee26412524e09699bc4a7c41be40afae77cc9b",
+        "size": 353
+      },
+      {
+        "path": "generation_config.json",
+        "sha256": "3d37070771271bf6437630f080de1ada8a0c080d3b261167e5273400a39ef5aa",
+        "size": 65
+      },
+      {
+        "path": "model.safetensors",
+        "sha256": "8a640f1e6d4c69769e8bb968bfe29596559817bf165441e1dd5c69186663aa25",
+        "size": 209735468
+      },
+      {
+        "path": "special_tokens_map.json",
+        "sha256": "ea9f22f875c9ea4aa7ce48765a209c9def98ca828057f5012ccf31795e970585",
+        "size": 553
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "257d975b51b251f3b234e7d3f7eea8acba183234ceb36ca82b0f60b374ced0e3",
+        "size": 2914
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "72706205d804da10ecb8cf59dc17d9902cf0c3894232ed5e90fa176cb1cf41c8",
+        "size": 2477
+      }
+    ],
+    "use": "TableFormer V2: native-quality"
+  },
+  {
+    "repo_id": "docling-project/docling-form-field-classifier",
+    "revision": "4f29a8a99a3fe1a549078e354df2dc5ef3c67466",
+    "files": [
+      {
+        "path": "model.npz",
+        "sha256": "c892e73474ad722be16c007c92303bbfba87371a223e91eceafdb02e6e1110de",
+        "size": 599283
+      }
+    ],
+    "use": "form field classifier: form extraction"
+  },
+  {
+    "repo_id": "BAAI/bge-m3",
+    "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa",
+        "size": 687
+      },
+      {
+        "path": "sentencepiece.bpe.model",
+        "sha256": "cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865",
+        "size": 5069051
+      },
+      {
+        "path": "special_tokens_map.json",
+        "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835",
+        "size": 964
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08",
+        "size": 17098108
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "a62b2b6784f990259fddef5f16388693a8043be4f69179e6a5257eeb3f9abac4",
+        "size": 444
+      }
+    ],
+    "use": "tokenizer: all"
+  },
+  {
+    "repo_id": "github.com/tesseract-ocr/tessdata_best",
+    "revision": "62367fe704461011109aafb29855b0ebb74b6f3d",
+    "files": [
+      {
+        "path": "eng.traineddata",
+        "sha256": "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba",
+        "size": 15400601
+      },
+      {
+        "path": "hun.traineddata",
+        "sha256": "08786ad5fe25d502d1cfcdf606ba215f320409a1630109582fa1a38d93b3e32d",
+        "size": 12350405
+      }
+    ],
+    "use": "Tesseract best data: native presets"
+  },
+  {
+    "repo_id": "github.com/tesseract-ocr/tesseract",
+    "revision": "0cd9f8158087cb892631d6030c2ba0bb1ef0aa92",
+    "files": [
+      {
+        "path": "tessdata/configs/tsv",
+        "sha256": "59d079bb75d8b3d7c839a3564580cb559e362c93a9d70f234e421c0c3e767e04",
+        "size": 22
+      }
+    ],
+    "use": "Tesseract TSV configuration: native presets"
+  },
+  {
+    "repo_id": "ibm-granite/granite-docling-v2-2b",
+    "revision": "1188de9c73d1944d15bbd03ea8691fffe9d1ac09",
+    "files": [],
+    "use": "external"
+  }
+]

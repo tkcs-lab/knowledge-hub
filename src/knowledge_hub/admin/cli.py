@@ -25,9 +25,13 @@ COMMAND_MODULES = (
     "document_cmd",
     "reindex_cmd",
     "reprocess_cmd",
+    "processing_cmd",
     "renditions_cmd",
     "bench_cmd",
     "eval_cmd",
+    "enhancement_cmd",
+    "candidates_cmd",
+    "profile_cmd",
 )
 
 

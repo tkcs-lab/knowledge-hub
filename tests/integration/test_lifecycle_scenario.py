@@ -185,6 +185,20 @@ class World:
         out.append([(k, k in self.blobs.objects or k in SEEDED_BODIES) for k in files])
         return out
 
+    async def settled(self) -> list[Any]:
+        """The retained rows once the background workers are idle and two reads agree (F18): a worker of the
+        booted stacks may still be indexing the seeded documents, and its write would otherwise differ the
+        snapshot from the later check."""
+        last = None
+        for _ in range(60):
+            busy = self.sql("SELECT count(*) FROM kh.index_jobs WHERE state IN ('queued', 'running')")[0][0]
+            now = self.retained()
+            if not busy and now == last:
+                return now
+            last = now
+            await asyncio.sleep(0.5)
+        raise AssertionError("the background workers did not settle")
+
     async def citations(self) -> dict[str, list[Any]]:
         got = {}
         for group in STAY:
@@ -259,7 +273,7 @@ async def test_cleanup_of_the_evaluation_groups_end_to_end(world: World, monkeyp
     evals = [d for g in EVAL for d in w.docs[g]]
     eval_ids = lifecycle.parse_ids(ids(w, *EVAL))
     mine = {d for g in (*STAY, *EVAL) for d in w.docs[g]}
-    before, cites = w.retained(), await w.citations()
+    before, cites = await w.settled(), await w.citations()
     for group in EVAL:
         assert len(await w.hits(group)) >= 1, group
     assert w.sql("SELECT count(*) FROM kh.records WHERE source = 'dataset:evalds'") == [(1,)]

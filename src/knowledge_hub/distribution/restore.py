@@ -16,6 +16,8 @@ from knowledge_hub.distribution.backup import (
     BI_ROLE_PATTERN,
     KIND,
     ObjectStore,
+    _exists,
+    _missing_reference,
     migration_name,
     newest_shipped_migration,
     sha256_file,
@@ -102,8 +104,56 @@ def prepare(dir: Path, settings: Settings, config: KhConfig, superuser_dsn: str)
     return 0
 
 
-def restore_objects(dir: Path, store: ObjectStore) -> int:
-    """Put every object of ``objects.json`` back under its key, checking its sha256 first."""
+# What a restored database must hold for converted documents (plan 163, 3.12); each query answers the ids of
+# the documents that break the rule. A document published before the upgrade has chunks and no build, and a
+# moved one has a queued build, so neither is a fault.
+CONSISTENCY = (
+    (
+        "more than one active build",
+        "SELECT document_id FROM kh.index_builds WHERE state = 'active'"
+        " GROUP BY document_id HAVING count(*) > 1",
+    ),
+    (
+        "an active build that is not of the active rendition",
+        "SELECT b.document_id FROM kh.index_builds b JOIN kh.documents d ON d.id = b.document_id"
+        " WHERE b.state = 'active' AND d.active_rendition IS DISTINCT FROM b.rendition_id",
+    ),
+    (
+        "a published document with neither an active build, chunks nor a queued build_index job",
+        "SELECT d.id FROM kh.documents d"
+        " WHERE d.state = 'published' AND d.active_rendition IS NOT NULL"
+        "   AND NOT EXISTS (SELECT 1 FROM kh.index_builds b"
+        "                    WHERE b.document_id = d.id AND b.state = 'active')"
+        "   AND NOT EXISTS (SELECT 1 FROM kh.chunks c WHERE c.document_id = d.id)"
+        "   AND NOT EXISTS (SELECT 1 FROM kh.index_jobs j WHERE j.state IN ('queued', 'running')"
+        "        AND ((j.kind = 'build_index' AND j.payload ->> 'document_id' = d.id::text)"
+        "          OR (j.kind = 'index_document'"
+        "              AND j.payload ->> 'revision_id' = d.published_revision::text)))",
+    ),
+)
+
+
+def check_database(conn: Any, store: ObjectStore | None = None) -> list[str]:
+    """The faults of a restored database: the rules of ``CONSISTENCY`` and, with a ``store``, an object that a
+    row names and the store lacks (an interrupted restore). Empty when it is sound; a database of an older
+    schema has no builds and gives nothing to check."""
+    problems: list[str] = []
+    if _exists(conn, "kh.index_builds"):
+        for message, query in CONSISTENCY:
+            problems += [f"restore: {message}: document {row[0]}" for row in conn.execute(query).fetchall()]
+    if store is not None:
+        missing = _missing_reference(conn, set(store.list_keys()))
+        if missing:
+            problems.append(missing.replace("backup:", "restore:", 1))
+    return problems
+
+
+def restore_objects(dir: Path, store: ObjectStore, dsn: str | None = None) -> int:
+    """Put every object of ``objects.json`` back under its key, checking its sha256 first.
+
+    With ``dsn`` (the restored database) the rows are then checked: every object that a row names is in the
+    store, and the builds and pointers of converted documents agree. A fault is printed and answers 1, so an
+    interrupted restore is never taken for a finished one; running the step again completes it."""
     try:
         entries = json.loads((dir / "objects.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -115,4 +165,12 @@ def restore_objects(dir: Path, store: ObjectStore) -> int:
     for entry in entries:
         store.put(entry["key"], (dir / entry["file"]).read_bytes(), entry["content_type"])
     print(f"restore: {len(entries)} objects")
+    if dsn is not None:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            problems = check_database(conn, store)
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        if problems:
+            return 1
+        print("restore: rows and objects agree")
     return 0

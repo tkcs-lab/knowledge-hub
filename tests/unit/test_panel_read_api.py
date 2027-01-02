@@ -307,3 +307,100 @@ def test_rendition_keeps_picture_fingerprints_outside_local_only_groups():
     assert api_read._rendition(row, frozenset({"secret"}))["metrics"]["described_images"] == ["d" * 64]
     masked = api_read._rendition((*row[:3], "secret", *row[4:]), frozenset({"secret"}))
     assert masked["metrics"] == {"enrichment": {"described": 1}}
+
+
+# ---- profiles, stages, queue and candidates (plan 163) ----
+
+
+def test_checks_keep_codes_and_numbers_only():
+    checks, open_count = api_read._checks(
+        [
+            {"check": "derived_coverage", "outcome": "pass", "reason": None, "locators": []},
+            {"check": "text_agreement", "outcome": "fail", "reason": "Total 4,500 EUR", "locators": [{}, {}]},
+            {"check": "cross_recognition", "outcome": "not_run"},
+            "not a check",
+        ]
+    )
+    assert open_count == 1
+    assert checks[1] == {"check": "text_agreement", "outcome": "fail", "reason": None, "locators": 2}
+    assert [c["check"] for c in checks] == ["derived_coverage", "text_agreement", "cross_recognition"]
+
+
+def test_codes_and_page_outcomes_drop_free_text():
+    assert api_read._codes(["table_uncertain", "A sentence of the document", 3]) == ["table_uncertain"]
+    assert api_read._codes("not a list") == []
+    pages = [{"outcome": "ok"}, {"outcome": "ok"}, {"state": "failed"}, {"outcome": "Some text"}, "x"]
+    assert api_read._page_outcomes(pages) == {"ok": 2, "failed": 1, "unknown": 2}
+
+
+def test_new_routes_answer_and_validate(setup, monkeypatch):
+    from knowledge_hub.api import admin_models as a
+
+    client, _, _ = setup
+    doc = "11111111-1111-1111-1111-111111111111"
+
+    async def load_profiles(pool):
+        return {"profiles": [], "catalog": None, "catalog_updated_at": None}
+
+    async def document_stages(pool, document, local):
+        return {"document": f"doc:{document}", "title": "T", "group": "all", "active_rendition": None,
+                "renditions": []}
+
+    async def queue_state(pool, state, limit, before, local):
+        assert (state, limit) == ("queued", 5)
+        return {
+            "control": {
+                "admission": "on", "paused": False, "draining": False, "drained": False,
+                "converter_child": "none", "upstream_unconfirmed": 0, "upstream_last": None,
+                "upstream_acknowledged_at": None, "upstream_acknowledged_by": None, "note": "",
+                "waiting": 0, "running": 0, "oldest_wait_seconds": 0, "not_queued": 0, "counts": {},
+                "sentence": "s",
+            },
+            "items": [], "next": None,
+        }
+
+    async def list_candidates(pool, limit, before, local):
+        return {"items": [], "next": None}
+
+    for name, fn in (("load_profiles", load_profiles), ("document_stages", document_stages),
+                     ("queue_state", queue_state), ("list_candidates", list_candidates)):
+        monkeypatch.setattr(api_read, name, fn)
+    assert a.ProfileList.model_validate(client.get("/api/profiles").json())
+    assert a.DocumentStages.model_validate(client.get(f"/api/documents/{doc}/stages").json()).title == "T"
+    assert a.QueueAnswer.model_validate(client.get("/api/enhancement/queue?state=queued&limit=5").json())
+    assert a.CandidatePage.model_validate(client.get("/api/candidates").json()).items == []
+
+
+def test_new_routes_refuse_bad_input(setup, monkeypatch):
+    client, _, _ = setup
+
+    async def no_stages(pool, document, local):
+        return None
+
+    monkeypatch.setattr(api_read, "document_stages", no_stages)
+    assert client.get("/api/documents/not-an-id/stages").status_code == 404
+    assert client.get("/api/documents/11111111-1111-1111-1111-111111111111/stages").status_code == 404
+    assert client.get("/api/enhancement/queue?state=bogus").status_code == 400
+    assert client.get("/api/enhancement/queue?limit=0").status_code == 400
+    assert client.get("/api/candidates?before=garbage").status_code == 400
+
+
+def test_new_routes_are_reads_only(setup):
+    client, _, _ = setup
+    for path in ("/api/profiles", "/api/enhancement/queue", "/api/candidates",
+                 "/api/documents/11111111-1111-1111-1111-111111111111/stages"):
+        assert client.post(path).status_code in (403, 405), path
+
+
+def test_the_panel_has_no_converter_address():
+    import dataclasses
+    import inspect
+
+    from knowledge_hub.panel.context import PanelContext
+    from knowledge_hub.panel.settings import PanelSettings
+
+    fields = set(PanelSettings.model_fields) | {f.name for f in dataclasses.fields(PanelContext)}
+    banned = ("converter", "enhancement", "stage", "docling")
+    assert not [f for f in fields if any(w in f.lower() for w in banned)]
+    source = inspect.getsource(api_read)
+    assert "StageClient" not in source and "converter_url" not in source

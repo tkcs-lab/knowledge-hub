@@ -59,6 +59,23 @@ converter:
   #   max_total_tokens: 10000    # 100..100000 per document
   #   reasoning_effort: none     # none | low | medium | high
   #   prompt: null               # default: the built-in prompt
+  # enhancement:                 # optional (plan 163): a model on your own network reads whole pages; off by default
+  #   enabled: false             # true needs converter.enabled or converter.image, endpoint and model; save the key in secrets/kh_docvlm_api_key
+  #   endpoint: https://model.example.internal:8443/v1/chat/completions   # one chat completions URL on a private address
+  #   model: your-model-name     # the model name the endpoint serves; there is no default
+  #   model_revision: null       # optional: the weights' revision you approved (e.g. a 40-character commit); a change marks enhanced results outdated
+  #   model_runtime: null        # optional: the runtime release that serves it (e.g. "MLX-VLM 0.8.6"); a change marks enhanced results outdated
+  #   ca_file: /etc/kh-ca/model-ca.pem   # an https endpoint pins this authority (absolute path on this host)
+  #   same_host: false           # true: the endpoint is on this machine; plain http is then allowed for host.docker.internal, 127.0.0.1 and ::1 only
+  #   router: none               # none | bifrost; a router also needs router_provider and upstream
+  #   router_provider: null      # the one provider the router may use
+  #   router_local_only: false   # your statement that the router sends nothing off the private network
+  #   upstream: null             # with a router: {endpoint: https://model.example.internal:8443/v1/chat/completions, ca_file: /etc/kh-ca/model-ca.pem}
+  #   confidential: false        # true allows local-only groups; needs the endpoint in confidential_endpoints and groups
+  #   confidential_endpoints: [] # exact endpoint addresses you approve for local-only groups
+  #   groups: []                 # local-only groups whose pages may go to the endpoint
+  #   timeout_seconds: 180       # 1..1800 per page request
+  #   max_image_bytes: 16777216  # 1024..67108864 per page image
 embedding:
   mode: managed                 # managed (bundled Ollama) | external (an Ollama you run elsewhere)
   url: null                     # external only: http(s)://host[:port], no credentials, path, query or fragment

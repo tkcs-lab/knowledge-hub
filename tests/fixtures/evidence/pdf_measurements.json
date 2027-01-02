@@ -1,0 +1,6220 @@
+{
+ "form/right/1": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [
+    {
+     "box": [
+      60.0,
+      69.08,
+      179.02,
+      85.73
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      138.82,
+      361.92,
+      150.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      178.82,
+      336.91,
+      190.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      218.82,
+      384.14,
+      230.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      258.82,
+      354.14,
+      270.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      298.82,
+      378.34,
+      310.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      303.0,
+      338.82,
+      366.9,
+      348.07
+     ],
+     "numbers": [
+      1.0
+     ],
+     "page": 1,
+     "reason": "ocr_number_not_in_reading"
+    },
+    {
+     "box": [
+      60.0,
+      393.1,
+      111.95,
+      403.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      423.1,
+      105.23,
+      433.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      453.1,
+      113.2,
+      463.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      483.1,
+      117.45,
+      493.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "form/right/2": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "form/right/3": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "form/right/4": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [
+    {
+     "box": [
+      60.0,
+      69.08,
+      180.04,
+      85.73
+     ],
+     "numbers": [],
+     "page": 4,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      133.38,
+      276.12,
+      144.48
+     ],
+     "numbers": [],
+     "page": 4,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      155.38,
+      285.46,
+      166.48
+     ],
+     "numbers": [],
+     "page": 4,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      233.38,
+      304.79,
+      244.48
+     ],
+     "numbers": [],
+     "page": 4,
+     "reason": "unreadable_characters"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "form/wrong/D8": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [
+    {
+     "box": [
+      300.0,
+      391.0,
+      311.0,
+      402.0
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "control_state_differs"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [
+    {
+     "box": [
+      60.0,
+      69.08,
+      179.02,
+      85.73
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      138.82,
+      361.92,
+      150.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      178.82,
+      336.91,
+      190.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      218.82,
+      384.14,
+      230.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      258.82,
+      354.14,
+      270.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      298.82,
+      378.34,
+      310.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      303.0,
+      338.82,
+      366.9,
+      348.07
+     ],
+     "numbers": [
+      1.0
+     ],
+     "page": 1,
+     "reason": "ocr_number_not_in_reading"
+    },
+    {
+     "box": [
+      60.0,
+      393.1,
+      111.95,
+      403.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      423.1,
+      105.23,
+      433.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      453.1,
+      113.2,
+      463.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      483.1,
+      117.45,
+      493.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "form/wrong/D9": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [
+    {
+     "box": [
+      300.0,
+      391.0,
+      311.0,
+      402.0
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "control_without_result"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [
+    {
+     "box": [
+      60.0,
+      69.08,
+      179.02,
+      85.73
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      138.82,
+      361.92,
+      150.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      178.82,
+      336.91,
+      190.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      218.82,
+      384.14,
+      230.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      258.82,
+      354.14,
+      270.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      298.82,
+      378.34,
+      310.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      303.0,
+      338.82,
+      366.9,
+      348.07
+     ],
+     "numbers": [
+      1.0
+     ],
+     "page": 1,
+     "reason": "ocr_number_not_in_reading"
+    },
+    {
+     "box": [
+      60.0,
+      393.1,
+      111.95,
+      403.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      423.1,
+      105.23,
+      433.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      453.1,
+      113.2,
+      463.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    },
+    {
+     "box": [
+      60.0,
+      483.1,
+      117.45,
+      493.28
+     ],
+     "numbers": [],
+     "page": 1,
+     "reason": "unreadable_characters"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/1": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/10": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/11": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/12": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/13": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/14": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/15": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/16": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/17": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/18": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/19": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/2": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/20": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/21": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/22": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/23": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/3": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/4": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/5": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/6": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/7": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/8": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/right/9": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D1": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [
+    {
+     "box": [
+      65.0,
+      129.82,
+      373.89,
+      271.07
+     ],
+     "numbers": [
+      0.0,
+      7.0,
+      3.0
+     ],
+     "page": 18,
+     "reason": "no_header"
+    },
+    {
+     "box": [
+      60.0,
+      94.1,
+      218.37,
+      104.28
+     ],
+     "numbers": [
+      0.0
+     ],
+     "page": 18,
+     "reason": "unit_line_outside"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [
+    {
+     "box": [
+      195.0,
+      129.82,
+      217.24,
+      139.07
+     ],
+     "numbers": [
+      0.0
+     ],
+     "page": 18,
+     "reason": "row_value_without_label"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D10": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [
+    {
+     "box": [
+      260.0,
+      122.82,
+      285.02,
+      132.07
+     ],
+     "numbers": [],
+     "page": 13,
+     "reason": "value_without_label"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D11": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [
+    {
+     "box": [
+      65.0,
+      171.82,
+      220.02,
+      181.07
+     ],
+     "numbers": [
+      1.0
+     ],
+     "page": 20,
+     "reason": "ocr_number_not_in_reading"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D12": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [
+    {
+     "box": [
+      60.0,
+      99.82,
+      189.46,
+      109.07
+     ],
+     "numbers": [],
+     "page": 19,
+     "reason": "column_labels_as_heading"
+    },
+    {
+     "box": [
+      60.0,
+      99.82,
+      189.46,
+      109.07
+     ],
+     "numbers": [],
+     "page": 19,
+     "reason": "heading_in_columns"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D2": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [
+    {
+     "box": [
+      65.0,
+      173.82,
+      108.91,
+      183.07
+     ],
+     "numbers": [
+      0.0,
+      2.0
+     ],
+     "page": 18,
+     "reason": "group_row_unmarked"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D3": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [
+    {
+     "box": [
+      65.0,
+      193.82,
+      337.22,
+      225.07
+     ],
+     "numbers": [
+      0.0,
+      3.0,
+      3.0,
+      4.0
+     ],
+     "page": 4,
+     "reason": "column_pattern_change"
+    },
+    {
+     "box": [
+      65.0,
+      149.82,
+      337.24,
+      269.07
+     ],
+     "numbers": [
+      0.0,
+      348.0,
+      390.0
+     ],
+     "page": 4,
+     "reason": "ruled_width_change"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D4": [
+  {
+   "check": "table_text_coverage",
+   "items": [
+    {
+     "box": [
+      245.0,
+      131.82,
+      261.68,
+      141.07
+     ],
+     "numbers": [
+      0.0,
+      1.0,
+      2.0
+     ],
+     "page": 10,
+     "reason": "ink_in_empty_cell"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [
+    {
+     "box": [
+      65.0,
+      373.82,
+      261.68,
+      383.07
+     ],
+     "numbers": [
+      1.0
+     ],
+     "page": 10,
+     "reason": "ocr_number_not_in_reading"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D5": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [
+    {
+     "box": [
+      65.0,
+      215.82,
+      83.89,
+      225.07
+     ],
+     "numbers": [],
+     "page": 6,
+     "reason": "control_without_mark"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D6": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [
+    {
+     "box": [
+      65.0,
+      237.82,
+      291.68,
+      247.07
+     ],
+     "numbers": [
+      0.0,
+      4.0,
+      5.0
+     ],
+     "page": 7,
+     "reason": "rows_on_one_line"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [
+    {
+     "box": [
+      275.0,
+      237.82,
+      291.68,
+      247.07
+     ],
+     "numbers": [
+      5.0
+     ],
+     "page": 7,
+     "reason": "row_value_without_label"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D7": [
+  {
+   "check": "table_text_coverage",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [
+    {
+     "box": [
+      83.54,
+      164.0,
+      91.86,
+      230.0
+     ],
+     "numbers": [
+      0.0,
+      2.0,
+      3.0
+     ],
+     "page": 9,
+     "reason": "span_against_rules"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D8": [
+  {
+   "check": "table_text_coverage",
+   "items": [
+    {
+     "box": [
+      222.5,
+      169.5,
+      234.5,
+      181.5
+     ],
+     "numbers": [
+      0.0,
+      1.0,
+      1.0
+     ],
+     "page": 11,
+     "reason": "control_doubted_in_cell"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [
+    {
+     "box": [
+      222.5,
+      169.5,
+      234.5,
+      181.5
+     ],
+     "numbers": [],
+     "page": 11,
+     "reason": "control_state_differs"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ],
+ "layout/wrong/D9": [
+  {
+   "check": "table_text_coverage",
+   "items": [
+    {
+     "box": [
+      195.0,
+      171.82,
+      205.56,
+      181.07
+     ],
+     "numbers": [
+      0.0,
+      1.0,
+      1.0
+     ],
+     "page": 12,
+     "reason": "control_doubted_in_cell"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "table_header",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_groups",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_boundary",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "table_alignment",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "control_state",
+   "items": [
+    {
+     "box": [
+      195.0,
+      171.82,
+      205.56,
+      181.07
+     ],
+     "numbers": [],
+     "page": 12,
+     "reason": "control_without_result"
+    }
+   ],
+   "status": "uncertain",
+   "version": 1
+  },
+  {
+   "check": "label_value",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "text_agreement",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "heading_scope",
+   "items": [],
+   "status": "pass",
+   "version": 1
+  },
+  {
+   "check": "cross_recognition",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "no_second_reading"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_tables",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_headings",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_unknown_header",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_coverage",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  },
+  {
+   "check": "derived_doubt",
+   "items": [
+    {
+     "box": null,
+     "numbers": [],
+     "page": null,
+     "reason": "derived_parts_missing"
+    }
+   ],
+   "status": "not_applicable",
+   "version": 1
+  }
+ ]
+}

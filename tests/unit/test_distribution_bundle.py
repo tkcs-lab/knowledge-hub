@@ -27,6 +27,8 @@ KH_SERVICES = (
     "knowledge-hub-local",
     "kh-convert",
     "kh-vlm-gate",
+    "kh-convert-enhance",
+    "kh-docvlm-gate",
 )
 
 
@@ -36,9 +38,19 @@ def _compose() -> dict:
 
 def test_internal_networks():
     nets = _compose()["networks"]
-    assert set(nets) == {"db", "s3", "kh", "convert", "vlm", "egress"}
+    assert set(nets) == {
+        "db",
+        "s3",
+        "kh",
+        "convert",
+        "vlm",
+        "convert-enhance",
+        "docvlm",
+        "docvlm-out",
+        "egress",
+    }
     for name, spec in nets.items():
-        assert bool((spec or {}).get("internal")) is (name != "egress"), name
+        assert bool((spec or {}).get("internal")) is (name not in ("egress", "docvlm-out")), name
     used = {n for s in _compose()["services"].values() for n in s.get("networks", [])}
     assert used <= set(nets)
 
@@ -135,6 +147,7 @@ def test_every_secret_declared():
         *("kh_convert_token", "kh_oidc_client_secret", "kh_panel_oidc_client_secret"),
         *("kh_directory_google_key", "kh_directory_keycloak_secret", "kh_local_session_key"),
         *("kh_vlm_gate_token", "kh_vlm_api_key"),
+        *("kh_convert_enhance_token", "kh_docvlm_gate_token", "kh_docvlm_api_key"),
     }
 
 
@@ -311,8 +324,16 @@ def test_gate_token_is_recreatable_not_generated():
     khctl = (BUNDLE / "khctl").read_text()
     generated = khctl.split('GENERATED_SECRETS="', 1)[1].split('"', 1)[0]
     assert "kh_vlm_gate_token" not in generated
-    assert 'RECREATABLE_SECRETS="kh_vlm_gate_token:token"' in khctl
-    assert "kh_vlm_api_key" in khctl.split('EXTERNAL_SECRETS="', 1)[1].split('"', 1)[0]
+    recreatable = khctl.split('RECREATABLE_SECRETS="', 1)[1].split('"', 1)[0].split()
+    assert recreatable == [
+        "kh_vlm_gate_token:token",
+        "kh_convert_enhance_token:token",
+        "kh_docvlm_gate_token:token",
+    ]
+    external = khctl.split('EXTERNAL_SECRETS="', 1)[1].split('"', 1)[0].split()
+    assert {"kh_vlm_api_key", "kh_docvlm_api_key"} <= set(external)
+    for name in ("kh_convert_enhance_token", "kh_docvlm_gate_token", "kh_docvlm_api_key"):
+        assert name not in generated
 
 
 def test_example_picture_description_block_is_commented():
@@ -328,3 +349,81 @@ def test_private_aliases_are_declared_on_the_private_networks():
     assert svc["ollama"]["networks"] == {"kh": {"aliases": ["kh-private-ollama"]}}
     assert svc["kh-convert"]["networks"]["convert"] == {"aliases": ["kh-private-convert"]}
     assert svc["kh-vlm-gate"]["networks"]["vlm"] == {"aliases": ["kh-private-vlm-gate"]}
+
+
+def _on(svc: dict) -> set[str]:
+    return set(svc.get("networks", []))
+
+
+def test_enhancement_services_are_in_their_own_profile_with_the_limits_of_the_present_ones():
+    services = _compose()["services"]
+    convert, gate = services["kh-convert"], services["kh-vlm-gate"]
+    enhance, docgate = services["kh-convert-enhance"], services["kh-docvlm-gate"]
+    assert enhance["profiles"] == docgate["profiles"] == ["enhancement"]
+    assert enhance["image"] == convert["image"] == "${KH_CONVERTER_IMAGE}"
+    assert docgate["image"] == "${KH_IMAGE}"
+    for key in ("mem_limit", "pids_limit", "cpus", "tmpfs"):
+        assert enhance[key] == convert[key], key
+    for key in ("mem_limit", "pids_limit"):
+        assert docgate[key] == gate[key], key
+    assert enhance["env_file"] == "./generated/convert-enhance.env"
+    assert docgate["env_file"] == "./generated/docvlm-gate.env"
+    assert docgate["entrypoint"] == ["python", "-m", "knowledge_hub.docvlm_gate"]
+    assert docgate["extra_hosts"] == ["host.docker.internal:host-gateway"]
+    assert "extra_hosts" not in enhance
+    assert "/healthz" in docgate["healthcheck"]["test"][-1]
+
+
+def test_the_two_converters_share_no_network_and_no_secret():
+    services = _compose()["services"]
+    convert, gate = services["kh-convert"], services["kh-vlm-gate"]
+    enhance, docgate = services["kh-convert-enhance"], services["kh-docvlm-gate"]
+    assert _on(enhance) == {"convert-enhance", "docvlm"}
+    assert enhance["networks"]["convert-enhance"] == {"aliases": ["kh-private-convert-enhance"]}
+    assert _on(docgate) == {"docvlm", "docvlm-out"}
+    assert docgate["networks"]["docvlm"] == {"aliases": ["kh-private-docvlm-gate"]}
+    native = [convert, gate]
+    for svc in native:
+        assert not _on(svc) & (_on(enhance) | _on(docgate))
+        assert not set(svc["secrets"]) & (set(enhance["secrets"]) | set(docgate["secrets"]))
+    assert set(enhance["secrets"]) == {"kh_convert_enhance_token", "kh_docvlm_gate_token"}
+    assert set(docgate["secrets"]) == {"kh_docvlm_gate_token", "kh_docvlm_api_key"}
+    assert "kh_docvlm_api_key" not in enhance["secrets"]
+    assert "kh_convert_enhance_token" not in docgate["secrets"]
+
+
+def test_only_the_document_gate_is_on_docvlm_out_and_the_hub_is_not_on_docvlm():
+    services = _compose()["services"]
+    nets = _compose()["networks"]
+    assert nets["docvlm"] == {"internal": True}
+    assert nets["convert-enhance"] == {"internal": True}
+    assert nets["docvlm-out"] == {}
+    for name, svc in services.items():
+        if name != "kh-docvlm-gate":
+            assert "docvlm-out" not in _on(svc), name
+        if name not in ("kh-docvlm-gate", "kh-convert-enhance"):
+            assert "docvlm" not in _on(svc), name
+            assert "convert-enhance" not in _on(svc), name
+            assert not {"kh_docvlm_api_key", "kh_docvlm_gate_token"} & set(svc.get("secrets", [])), name
+    assert "egress" not in _on(services["kh-docvlm-gate"])
+
+
+def test_the_enhancement_additions_to_the_hub_are_rendered_not_static():
+    # the hub joins convert-enhance and mounts its route file only through compose.enhancement.yaml
+    hub = _compose()["services"]["knowledge-hub"]
+    assert "convert-enhance" not in hub["networks"]
+    assert "kh_convert_enhance_token" not in hub["secrets"]
+    local = _compose()["services"]["knowledge-hub-local"]
+    assert _on(local).isdisjoint({"convert-enhance", "docvlm", "docvlm-out"})
+    assert "kh_convert_enhance_token" not in local["secrets"]
+    assert not any("enhancement" in v for v in hub["volumes"])
+
+
+def test_enhancement_files_name_no_model_and_no_address():
+    # the model is the administrator's: no default name and no address anywhere in the product's files
+    for name in ("compose.yaml", "khctl", "deployment.example.yaml"):
+        text = (BUNDLE / name).read_text().lower()
+        assert "granite" not in text and "docling" not in text, name
+    example = (BUNDLE / "deployment.example.yaml").read_text()
+    assert "#   model: your-model-name" in example
+    assert yaml.safe_load(example)["converter"] == {"enabled": False, "image": None}

@@ -272,6 +272,31 @@ export interface components {
             /** Rank */
             rank: number;
         };
+        /** CandidateAssessment */
+        CandidateAssessment: {
+            /** Derivation Id */
+            derivation_id: string | null;
+            /** Id */
+            id: string | null;
+            /** Open Findings */
+            open_findings: components["schemas"]["CandidateFinding"][];
+            /** Outcome */
+            outcome: string;
+        };
+        /**
+         * CandidateFinding
+         * @description One open finding of a candidate's assessment: where, never a text or a value.
+         */
+        CandidateFinding: {
+            /** Box */
+            box: number[] | null;
+            /** Check */
+            check: string | null;
+            /** Page */
+            page: number | null;
+            /** Reason */
+            reason: string | null;
+        };
         /** ContentAnswer */
         ContentAnswer: {
             /** Body */
@@ -427,16 +452,28 @@ export interface components {
         };
         /** DecisionRequest */
         DecisionRequest: {
+            /** Accept */
+            accept?: boolean;
+            /** Accepted Findings */
+            accepted_findings?: {
+                [key: string]: unknown;
+            }[];
+            /** Assessment */
+            assessment?: string | null;
             /**
              * Authority
              * @default null
              */
             authority: string | null;
+            /** Build */
+            build?: string | null;
             /**
              * Decision
              * @enum {string}
              */
-            decision: "approve" | "accept_degraded" | "reject" | "changes";
+            decision: "approve" | "accept_degraded" | "reject" | "changes" | "promote_candidate" | "reject_candidate" | "rollback" | "verify" | "override" | "accept_native";
+            /** Derivation */
+            derivation?: string | null;
             /** Digest */
             digest: string;
             /**
@@ -449,6 +486,8 @@ export interface components {
              * @default null
              */
             rendition: string | null;
+            /** Unmet */
+            unmet?: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required")[];
         };
         /** DiffBlock */
         DiffBlock: {
@@ -480,6 +519,16 @@ export interface components {
             ai_generated_content: boolean | null;
             /** Approved By */
             approved_by: string | null;
+            /**
+             * Assessment
+             * @default null
+             */
+            assessment: ("not_assessed" | "clear" | "uncertain" | "failed") | null;
+            /**
+             * Assessment Reasons
+             * @default null
+             */
+            assessment_reasons: string[] | null;
             /** Audience */
             audience: string;
             /** Authority */
@@ -492,6 +541,16 @@ export interface components {
             content_type: string;
             /** Derived From */
             derived_from: string[];
+            /**
+             * Findings
+             * @default null
+             */
+            findings: components["schemas"]["FindingPlace"][] | null;
+            /**
+             * Form Uncertain
+             * @default null
+             */
+            form_uncertain: boolean | null;
             /** History Count */
             history_count: number;
             /** Hub Url */
@@ -519,8 +578,18 @@ export interface components {
             original_size: number | null;
             /** Policy */
             policy: string;
+            /**
+             * Provisional
+             * @default null
+             */
+            provisional: boolean | null;
             /** Published At */
             published_at: string | null;
+            /**
+             * Recognition
+             * @default null
+             */
+            recognition: ("native" | "enhanced" | "legacy") | null;
             /** @default null */
             rendition: components["schemas"]["RenditionSummary"] | null;
             /** Review By */
@@ -657,6 +726,16 @@ export interface components {
         };
         /** DocumentRow */
         DocumentRow: {
+            /**
+             * Assessment
+             * @default null
+             */
+            assessment: ("not_assessed" | "clear" | "uncertain" | "failed") | null;
+            /**
+             * Assessment Reasons
+             * @default null
+             */
+            assessment_reasons: string[] | null;
             /** Authority */
             authority: string;
             /** Content Type */
@@ -671,6 +750,16 @@ export interface components {
             labels: string[];
             /** Local Only */
             local_only: boolean;
+            /**
+             * Provisional
+             * @default null
+             */
+            provisional: boolean | null;
+            /**
+             * Recognition
+             * @default null
+             */
+            recognition: ("native" | "enhanced" | "legacy") | null;
             /** Review By */
             review_by: string | null;
             /** Revision */
@@ -705,9 +794,19 @@ export interface components {
              * Error
              * @enum {string}
              */
-            error: "unauthorized" | "reauth" | "csrf" | "forbidden" | "not_found" | "bad_request" | "proposal_changed" | "rate_limited" | "internal";
+            error: "unauthorized" | "reauth" | "csrf" | "forbidden" | "not_found" | "bad_request" | "proposal_changed" | "index_not_ready" | "publication_held" | "override_refused" | "too_large" | "rate_limited" | "internal";
             /** Message */
             message: string;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required") | null;
+            /**
+             * Reasons
+             * @default null
+             */
+            reasons: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required")[] | null;
             /**
              * Ref
              * @default null
@@ -759,6 +858,26 @@ export interface components {
             groups: components["schemas"]["GroupCount"][];
             /** Sources */
             sources: components["schemas"]["SourceCount"][];
+        };
+        /**
+         * FindingPlace
+         * @description One finding of the newest assessment of the text shown (plan 163, 3.11): check, reason, place.
+         */
+        FindingPlace: {
+            /**
+             * Box
+             * @default null
+             */
+            box: number[] | null;
+            /** Check */
+            check: string;
+            /**
+             * Page
+             * @default null
+             */
+            page: number | null;
+            /** Reason */
+            reason: string;
         };
         /** GroupCount */
         GroupCount: {
@@ -874,6 +993,38 @@ export interface components {
             /** Versions */
             versions: unknown;
         };
+        /**
+         * ReviewCandidate
+         * @description A second text of the same original beside the shown one, for approvers only (plan 163, 3.9).
+         */
+        ReviewCandidate: {
+            /** Allowed Decisions */
+            allowed_decisions: ("approve" | "accept_degraded" | "reject" | "changes" | "promote_candidate" | "reject_candidate" | "rollback" | "verify" | "override" | "accept_native")[];
+            assessment: components["schemas"]["CandidateAssessment"];
+            /** Build */
+            build: string | null;
+            /** Derivation */
+            derivation: string | null;
+            differences: components["schemas"]["DiffBlock"];
+            /** Hold Reasons */
+            hold_reasons: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required")[];
+            /** Index Ready */
+            index_ready: boolean;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "native" | "enhanced" | "legacy";
+            /** Reasons */
+            reasons: string[];
+            /** Rendition */
+            rendition: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "passed" | "degraded";
+        };
         /** ReviewDetail */
         ReviewDetail: {
             /** Approver Group */
@@ -882,10 +1033,12 @@ export interface components {
             authorities: string[];
             /** Authority */
             authority: string;
+            /** @default null */
+            candidate: components["schemas"]["ReviewCandidate"] | null;
             /** Content Type */
             content_type: string;
             /** Decisions */
-            decisions: ("approve" | "accept_degraded" | "reject" | "changes")[];
+            decisions: ("approve" | "accept_degraded" | "reject" | "changes" | "promote_candidate" | "reject_candidate" | "rollback" | "verify" | "override" | "accept_native")[];
             diff: components["schemas"]["DiffBlock"];
             /** Digest */
             digest: string;
@@ -894,6 +1047,16 @@ export interface components {
             extraction: components["schemas"]["ExtractionState"] | null;
             /** Group */
             group: string;
+            /**
+             * Hold Reason
+             * @default null
+             */
+            hold_reason: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required") | null;
+            /**
+             * Index Ready
+             * @default null
+             */
+            index_ready: boolean | null;
             /** Local Only */
             local_only: boolean;
             /** Meta */
@@ -904,6 +1067,8 @@ export interface components {
             policy: string;
             /** Revision */
             revision: string;
+            /** Rollback Targets */
+            rollback_targets?: components["schemas"]["RollbackTarget"][];
             /** Sha256 */
             sha256: string;
             /** Source */
@@ -992,6 +1157,28 @@ export interface components {
             /** Url */
             url: string | null;
         };
+        /**
+         * RollbackTarget
+         * @description An earlier text a rollback accepts now, with the ids that decision must name. ``hold_reasons`` lists
+         *     the rules an override must name for it (migration 0047); empty: an ordinary rollback accepts it.
+         */
+        RollbackTarget: {
+            /** Assessment */
+            assessment: string | null;
+            /** Build */
+            build: string;
+            /** First Active At */
+            first_active_at: string;
+            /** Hold Reasons */
+            hold_reasons?: ("awaiting_enhancement" | "enhancement_failed" | "enhancement_unresolved" | "enhancement_not_available" | "verification_required")[];
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "native" | "enhanced" | "legacy";
+            /** Rendition */
+            rendition: string;
+        };
         /** SavedQuery */
         SavedQuery: {
             /** Audience */
@@ -1020,6 +1207,16 @@ export interface components {
         SearchHit: {
             /** Ai Generated */
             ai_generated: boolean;
+            /**
+             * Assessment
+             * @default null
+             */
+            assessment: ("not_assessed" | "clear" | "uncertain" | "failed") | null;
+            /**
+             * Assessment Reasons
+             * @default null
+             */
+            assessment_reasons: string[] | null;
             /** Audience */
             audience: string;
             /** Authority */
@@ -1034,6 +1231,11 @@ export interface components {
             dataset_row: string;
             /** Extraction */
             extraction: ("passed" | "degraded") | null;
+            /**
+             * Form Uncertain
+             * @default null
+             */
+            form_uncertain: boolean | null;
             /** Heading Path */
             heading_path: unknown;
             /** Hub Url */
@@ -1057,8 +1259,18 @@ export interface components {
             page_from: number | null;
             /** Page To */
             page_to: number | null;
+            /**
+             * Provisional
+             * @default null
+             */
+            provisional: boolean | null;
             /** Published At */
             published_at: string;
+            /**
+             * Recognition
+             * @default null
+             */
+            recognition: ("native" | "enhanced" | "legacy") | null;
             /** Rendition */
             rendition: string | null;
             /** Replaced By */

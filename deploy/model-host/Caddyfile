@@ -1,0 +1,55 @@
+# The TLS proxy on the model machine (plan 163, 3.10): the tested example of the direct route's first hop
+# and of the router's second hop. Tested in CI by scripts/ci_enhancement_route.sh with Caddy 2.11.9.
+#
+# What it does: it listens with TLS only (a certificate of your private authority, which the gate pins), refuses
+# every request without the key, forwards to the model server on the loopback address of this machine only,
+# and writes no request or answer body to any log. The model server itself listens on 127.0.0.1 only.
+#
+# The places to fill, as environment variables of the Caddy process (none of them is a secret):
+#   MODEL_HOST_ADDRESS  the private address (or name) the gate connects to, as in the certificate
+#   MODEL_HOST_PORT     the TLS port (default 8443)
+#   MODEL_HOST_CERT     the certificate file, MODEL_HOST_CERT_KEY its private key file
+#   MODEL_HOST_KEY_FILE the file that holds the key the gate (or the router) sends as "Bearer <key>"
+#   MODEL_SERVER_PORT   the port of the model server on 127.0.0.1 (default 8000)
+# Run deploy/model-host/check-key on the key file first; the expression below refuses every request anyway when
+# the key would not pass it (scripts/ci_enhancement_route.sh proves that with a real Caddy: an empty and an
+# absent key file, and two Authorization fields over HTTP/2).
+# The key is read from its file at each request ({file.*}); it is never written here, in a variable or a log.
+
+{
+	admin off
+	auto_https off
+	persist_config off
+	# a client that connects to an address sends no server name (SNI): this name picks the certificate then
+	default_sni {$MODEL_HOST_ADDRESS}
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://{$MODEL_HOST_ADDRESS}:{$MODEL_HOST_PORT:8443} {
+	tls {$MODEL_HOST_CERT} {$MODEL_HOST_CERT_KEY} {
+		protocols tls1.2 tls1.3
+	}
+
+	# No access log: this site has no log directive, so no request line, header or body is written.
+
+	# One credential semantics (fix-9 A): the key itself must be one line of [A-Za-z0-9._~-], 32 to 128 characters
+	# (a missing or empty key file never qualifies), and the whole Authorization field, all its values joined with
+	# a comma as Caddy's placeholder does, must equal "Bearer <key>". Two fields (HTTP/1.1 or HTTP/2) join to a
+	# value with a comma, which the key's alphabet lacks, so they never pass; nor does a prefix or a wildcard.
+	# `ph(req, "file.…")` reads the file at each request, without its one trailing newline; a missing file is null.
+	@with_key expression `cel.bind(key, ph(req, "file.{$MODEL_HOST_KEY_FILE}"), type(key) == string && key.matches("^[A-Za-z0-9._~-]{32,128}$") && ph(req, "http.request.header.Authorization") == "Bearer " + key)`
+	handle @with_key {
+		reverse_proxy 127.0.0.1:{$MODEL_SERVER_PORT:8000} {
+			header_up -Authorization
+		}
+	}
+
+	# everything else: refused before anything is forwarded
+	handle {
+		respond 401 {
+			close
+		}
+	}
+}

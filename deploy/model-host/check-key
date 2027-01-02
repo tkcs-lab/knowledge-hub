@@ -1,0 +1,17 @@
+#!/bin/sh
+# check-key <file>: the gate of the key file that the Caddyfile reads (plan 163, fix-8 F15). Run it before Caddy starts.
+# The key is limited to one line of [A-Za-z0-9._~-], 32 to 128 characters (an `openssl rand -hex 32` key
+# qualifies); the Caddyfile's expression refuses every request when the key breaks that rule (fix-9 A).
+# Exit 0 when the file qualifies, 1 with the reason on stderr otherwise.
+set -eu
+f="${1:-}"
+[ -n "$f" ] && [ -f "$f" ] && [ -s "$f" ] || { echo "check-key: $f is not a non-empty regular file" >&2; exit 1; }
+[ "$(wc -l <"$f")" -le 1 ] || { echo "check-key: $f holds more than one line" >&2; exit 1; }
+[ "$(tr -d '\000' <"$f" | wc -c)" = "$(wc -c <"$f")" ] || { echo "check-key: $f holds a NUL byte" >&2; exit 1; }
+key="$(cat "$f")"
+case "$key" in
+  *[!A-Za-z0-9._~-]*) echo "check-key: the key has a character outside A-Za-z0-9._~-" >&2; exit 1 ;;
+esac
+# the file may end in one newline and nothing else (an ending CR or a space was refused above)
+[ "$(wc -c <"$f")" -le $((${#key} + 1)) ] || { echo "check-key: $f has trailing bytes" >&2; exit 1; }
+[ "${#key}" -ge 32 ] && [ "${#key}" -le 128 ] || { echo "check-key: the key needs 32 to 128 characters" >&2; exit 1; }

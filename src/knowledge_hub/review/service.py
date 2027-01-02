@@ -2,9 +2,13 @@
 
 The review REST API (``web/reviews.py``) stands on this module. Every database call goes through the
 ``kh_review`` pool as the person (``review_tx``); the
-definers (``kh.pending_for_reviewer``, ``kh.revision_view``, ``kh.publish_revision``, ``kh.decide_revision``)
-decide, this module only shapes their answers. Failures are raised as ``ReviewError`` subclasses; a
-database or pool failure that is none of those propagates to the REST API's error handling.
+definers (``kh.pending_for_reviewer``, ``kh.revision_view``, ``kh.publish_revision``, ``kh.decide_revision``,
+and for a text of a converted original ``kh.promote_candidate``, ``kh.reject_candidate``,
+``kh.rollback_rendition``, ``kh.verify_rendition``, ``kh.publish_with_override`` and ``kh.accept_native``)
+decide, this module only shapes their answers. A strict rule of a policy (plan 163, 3.8) that holds a text
+is the database's refusal P0K18, raised here as ``PublicationHeld`` with the reason. Failures are raised as
+``ReviewError`` subclasses; a database or pool failure that is none of those propagates to the REST
+API's error handling.
 
 Text that is shown is never trusted: ``mark`` replaces control and format characters (bidirectional
 controls, zero-width characters and the like) by a visible ``⟨U+XXXX⟩`` mark; ``proposal`` returns its diff
@@ -15,11 +19,13 @@ from __future__ import annotations
 
 import difflib
 import unicodedata
+import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from knowledge_hub.processing.artifacts import read_artifact
 from knowledge_hub.processing.formats import NATIVE_TYPES
@@ -35,6 +41,30 @@ DECISION_STATES = {
     "reject": "rejected",
     "changes": "changes_requested",
 }
+
+# a decision on one text of a converted original (plan 163, 3.9) -> the state its answer leads to
+CANDIDATE_DECISIONS = {
+    "promote_candidate": "promoted",
+    "reject_candidate": "rejected",
+    "rollback": "rolled_back",
+}
+
+# the decisions on a policy's strict rules (plan 163, 3.8 and 3.9) -> the state their answer leads to;
+# override and accept_native are offered only when kh.revision_view says may_override
+POLICY_DECISIONS = {
+    "verify": "verified",
+    "override": "overridden",
+    "accept_native": "accepted_native",
+}
+
+# the reasons of kh.hold_reasons (migration 0040)
+HOLD_REASONS = frozenset({
+    "awaiting_enhancement", "enhancement_failed", "enhancement_unresolved", "enhancement_not_available",
+    "verification_required",
+})
+
+# the shortest reason an override or accept_native takes (the database checks it too)
+MIN_OVERRIDE_REASON = 10
 
 _READABLE = ("passed", "degraded")
 
@@ -88,6 +118,33 @@ class AuthorityNotPermitted(ReviewError):
 
 class ExtractionUnusable(ReviewError):
     """P0K15, or no rendition given for a processed original."""
+
+
+INDEX_NOT_READY = "The index of this text is being prepared. Try again in a moment."
+
+
+class IndexNotReady(ReviewError):
+    """P0K17: the index of the text is not built yet (plan 163, 3.7); its build was asked for."""
+
+    code = "index_not_ready"
+    text = INDEX_NOT_READY
+
+
+class PublicationHeld(ReviewError):
+    """P0K18: a strict rule of the policy holds the text (plan 163, 3.8). ``reason`` is the first unmet
+    requirement, ``reasons`` all of them, as an override has to name them."""
+
+    code = "publication_held"
+
+    def __init__(self, rev: str, reason: str, reasons: tuple[str, ...] = ()) -> None:
+        super().__init__(rev)
+        self.reason = reason
+        self.reasons = reasons or (reason,)
+
+
+class OverrideRefused(ReviewError):
+    """P0K20: the person may not set a strict rule of this policy aside (not a member of its
+    override_approvers now, or the policy names none)."""
 
 
 # --- data --------------------------------------------------------------------------------------------
@@ -149,6 +206,28 @@ class Diff:
 
 
 @dataclass(frozen=True)
+class Candidate:
+    """A second text of the same original beside the shown one (plan 163, 3.9), as the approver sees it.
+
+    ``build`` and ``assessment`` are the ids a decision on it must name; ``differences`` is the shown text
+    against this one; ``decisions`` are those that fit now (``candidate_decisions``)."""
+
+    rendition: str
+    origin: str
+    state: str
+    reasons: tuple[str, ...]
+    build: str | None
+    index_ready: bool
+    assessment: str | None
+    outcome: str
+    derivation: str | None
+    open_findings: tuple[Mapping[str, Any], ...]
+    hold_reasons: tuple[str, ...]
+    differences: Diff
+    decisions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class ReviewProposal:
     """What the proposal page shows. ``view`` and ``base`` are the ``kh.revision_view`` objects."""
 
@@ -164,6 +243,8 @@ class ReviewProposal:
     decisions: tuple[str, ...]
     authorities: tuple[str, ...]
     digest: str
+    candidate: Candidate | None = None
+    rollback_targets: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -173,6 +254,41 @@ class Decision:
     rendition: str = ""
     authority: str = ""
     note: str = ""
+
+
+@dataclass(frozen=True)
+class CandidateDecision:
+    """A decision on one text of a revision's original, with the ids the person saw (plan 163, 3.9).
+
+    ``rendition`` is the text; ``build`` and ``assessment`` (empty: the text has none) are those the page
+    showed for it, and ``digest`` is the revision's. ``accept`` is the explicit accept decision for a
+    degraded text; ``authority`` applies when a promotion publishes a pending revision; ``note`` is the
+    reason of a rejection or a rollback, and of an override or accept_native (at least ten characters).
+    ``verify`` also names the ``derivation`` and the ``accepted_findings`` (each open finding, as shown);
+    ``override`` names the ``unmet`` requirements the page showed (``hold_reasons``).
+    """
+
+    decision: str
+    digest: str
+    rendition: str
+    build: str = ""
+    assessment: str = ""
+    authority: str = ""
+    accept: bool = False
+    note: str = ""
+    derivation: str = ""
+    unmet: tuple[str, ...] = ()
+    accepted_findings: tuple[Mapping[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class CandidateOutcome:
+    state: str
+    revision: str
+    document: str
+    rendition: str
+    published: bool
+    number: int = field(default=0, compare=False)  # of the shown revision; not part of the outcome
 
 
 @dataclass(frozen=True)
@@ -271,17 +387,75 @@ def is_processed(rev: Mapping[str, Any]) -> bool:
     return bool(content_type) and content_type not in NATIVE_TYPES
 
 
-def allowed_decisions(state: str | None, *, checked: bool) -> tuple[str, ...]:
+def allowed_decisions(
+    state: str | None,
+    *,
+    checked: bool,
+    held: tuple[str, ...] = (),
+    may_override: bool = False,
+    provisional: bool = False,
+) -> tuple[str, ...]:
     """The decisions offered: a native or passed text approves; a degraded one is accepted on purpose;
     a failed extraction, or one that the check for unreadable text never saw (``checked`` False), can only
-    be rejected or sent back. ``state`` is the rendition's (None: native)."""
+    be rejected or sent back. ``state`` is the rendition's (None: native).
+
+    A text that a strict rule holds (``held``, the hold reasons of ``kh.revision_view``) is never approved
+    or accepted plainly (plan 163, 3.8): ``verify`` is offered while verification is required, and only
+    with ``may_override`` ``override`` (while held) and ``accept_native`` (for a provisional text)."""
     if not checked:
-        return ("reject", "changes")
-    if state is None or state == "passed":
-        return ("approve", "reject", "changes")
-    if state == "degraded":
-        return ("accept_degraded", "reject", "changes")
-    return ("reject", "changes")
+        base: tuple[str, ...] = ("reject", "changes")
+    elif state is None or state == "passed":
+        base = ("approve", "reject", "changes")
+    elif state == "degraded":
+        base = ("accept_degraded", "reject", "changes")
+    else:
+        base = ("reject", "changes")
+    if held and checked and state in _READABLE:
+        base = tuple(d for d in base if d not in ("approve", "accept_degraded"))
+        if "verification_required" in held:
+            base += ("verify",)
+    if may_override:
+        if held and checked and state in _READABLE:
+            base += ("override",)
+        if provisional:
+            base += ("accept_native",)
+    return base
+
+
+def candidate_decisions(
+    *,
+    state: str,
+    origin: str,
+    index_ready: bool,
+    assessed: bool,
+    derived: bool,
+    held: tuple[str, ...],
+    may_override: bool,
+) -> tuple[str, ...]:
+    """The decisions on a candidate that fit now (plan 163, 3.8 and 3.9). A text that a strict rule holds
+    is promoted by no ordinary decision: ``verify`` while verification is required and only with
+    ``may_override`` ``override``. Without a ready index nothing is offered that activates it. An enhanced
+    text without assessment is never promoted. Rejecting is always possible; a database refusal still
+    decides."""
+    out: list[str] = []
+    readable = state in _READABLE
+    if readable and (assessed or origin != "enhanced"):
+        if not held and index_ready:
+            out.append("promote_candidate")
+        if "verification_required" in held and derived and assessed:
+            out.append("verify")
+        if held and may_override:
+            out.append("override")
+    out.append("reject_candidate")
+    return tuple(out)
+
+
+def hold_of(view: Mapping[str, Any]) -> tuple[str, ...]:
+    """The hold reasons ``kh.revision_view`` reports (empty: nothing holds the text)."""
+    reasons = view.get("hold_reasons")
+    if not isinstance(reasons, (list, tuple)):
+        return ()
+    return tuple(str(r) for r in reasons)
 
 
 # --- reading -----------------------------------------------------------------------------------------
@@ -329,6 +503,48 @@ async def _body_text(blobs: Any, view: Mapping[str, Any]) -> str:
     return _text(await read_verified(blobs, view["blob_key"], view["sha256"]))
 
 
+async def _candidate_text(blobs: Any, cand: Mapping[str, Any]) -> str:
+    if cand.get("state") in _READABLE and cand.get("markdown_key") and cand.get("markdown_sha256"):
+        key = {"key": cand["markdown_key"], "sha256": cand["markdown_sha256"]}
+        return _text(await read_artifact(blobs, key))
+    return ""
+
+
+def _candidate(
+    cand: Mapping[str, Any], found: Mapping[str, Any] | None, shown: str, text: str, *, may_override: bool
+) -> Candidate:
+    """The candidate block from the ``candidate`` of ``kh.revision_view`` and ``kh.candidate_findings``."""
+    reasons = cand.get("reasons")
+    holds = cand.get("hold_reasons")
+    held = tuple(str(h) for h in holds) if isinstance(holds, (list, tuple)) else ()
+    open_found = (found or {}).get("open_findings")
+    findings = tuple(f for f in open_found if isinstance(f, dict)) if isinstance(open_found, list) else ()
+    assessment = cand.get("assessment_id")
+    build = cand.get("build")
+    ready = cand.get("index_ready") is True and build is not None
+    derivation = cand.get("derivation_id")
+    outcome = str(cand.get("assessment") or (found or {}).get("outcome") or "not_assessed")
+    return Candidate(
+        rendition=str(cand["rendition"]),
+        origin=str(cand.get("origin") or "native"),
+        state=str(cand.get("state") or ""),
+        reasons=tuple(str(r) for r in reasons) if isinstance(reasons, (list, tuple)) else (),
+        build=None if build is None else str(build),
+        index_ready=ready,
+        assessment=None if assessment is None else str(assessment),
+        outcome=outcome,
+        derivation=None if derivation is None else str(derivation),
+        open_findings=findings,
+        hold_reasons=held,
+        differences=marked_diff(shown, text),
+        decisions=candidate_decisions(
+            state=str(cand.get("state") or ""), origin=str(cand.get("origin") or "native"),
+            index_ready=ready, assessed=assessment is not None, derived=derivation is not None,
+            held=held, may_override=may_override,
+        ),
+    )
+
+
 def _item(row: Mapping[str, Any]) -> ReviewItem:
     return ReviewItem(
         revision=str(row.get("id") or ""),
@@ -374,11 +590,26 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
         base_id = view.get("base_revision")
         base = await _view(conn, str(base_id)) if base_id else None
         authorities = await _authorities(conn, str(view.get("max_authority") or ""))
+        cand = view.get("candidate") if is_processed(view) else None
+        cand = cand if isinstance(cand, dict) and cand.get("rendition") else None
+        targets: list[Any] = []
+        if is_processed(view) and view.get("state") == "published":
+            # the earlier texts a rollback accepts now (migration 0045); null for anyone who may not decide
+            cur = await conn.execute("SELECT kh.rollback_targets(%s::uuid)", (rev,))
+            row = await cur.fetchone()
+            targets = row[0] if row and isinstance(row[0], list) else []
+        checked: Mapping[str, Any] | None = None
+        if cand is not None:
+            # the approver's own call: the definer answers null for anyone else (migration 0041)
+            cur = await conn.execute("SELECT kh.candidate_findings(%s::uuid)", (cand["rendition"],))
+            row = await cur.fetchone()
+            checked = row[0] if row and isinstance(row[0], dict) else None
     if ctx.blobs is None:
         raise Unavailable(rev)
     try:
         new_text = await _body_text(ctx.blobs, view)
         old_text = await _body_text(ctx.blobs, base) if base else ""
+        cand_text = await _candidate_text(ctx.blobs, cand) if cand is not None else ""
     except BlobIntegrityError as exc:
         raise IntegrityFailed(str(exc)) from exc
     processed = is_processed(view)
@@ -404,22 +635,197 @@ async def proposal(ctx: ReviewContext, email: str, rev: str) -> ReviewProposal:
     # A pending proposal whose extraction still runs cannot be decided; a decided one has nothing to decide.
     running = state in ("queued", "running")
     pending = view.get("state") == "pending" and not running
-    decisions = allowed_decisions(state, checked=not unchecked) if pending else ()
+    may_override = view.get("may_override") is True
+    if pending:
+        decisions = allowed_decisions(
+            state, checked=not unchecked, held=hold_of(view), may_override=may_override
+        )
+    elif processed and view.get("state") == "published":
+        # a held earlier text (migration 0047) is listed with its hold_reasons: no ordinary rollback reaches
+        # it, only an override that names them (the database checks the right and answers override_refused)
+        ordinary = any(isinstance(t, dict) and not t.get("hold_reasons") for t in targets)
+        decisions = ("rollback",) if ordinary else ()
+        if may_override and view.get("provisional") is True:
+            decisions += ("accept_native",)
+    else:
+        decisions = ()
     shown = state not in ("queued", "running", "failed", "superseded")
     diff = marked_diff(old_text, new_text) if shown else Diff((), False)
+    candidate = None
+    if cand is not None:
+        candidate = _candidate(cand, checked, new_text, cand_text, may_override=may_override)
     return ReviewProposal(
         revision=rev, view=view, base=base, old_text=old_text, new_text=new_text,
         facts=facts(view), meta=meta_rows(view, base), diff=diff, extraction=extraction,
         decisions=decisions, authorities=tuple(authorities), digest=str(view.get("digest") or ""),
+        candidate=candidate, rollback_targets=tuple(t for t in targets if isinstance(t, dict)),
     )
 
 
 # --- deciding ----------------------------------------------------------------------------------------
 
 
+async def _request_index(ctx: ReviewContext, who: Reviewer, rev: str, rendition: str) -> None:
+    """Ask for the build of the rendition the person saw, in its own transaction (the refused publication
+    rolled back its own). ``kh.request_index_build`` queues one ``build_index`` job at most."""
+    async with review_tx(ctx, who) as conn:
+        await conn.execute("SELECT kh.request_index_build(%s::uuid, %s::uuid)", (rev, rendition))
+
+
+def _uuid(value: str, *, required: bool) -> str | None:
+    """``value`` as a canonical uuid string; None when empty and not required. InvalidDecision otherwise."""
+    if not value:
+        if required:
+            raise InvalidDecision("missing id")
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError as exc:
+        raise InvalidDecision("malformed id") from exc
+
+
+def _override_reason(decision: CandidateDecision) -> str:
+    reason = decision.note.strip()
+    if len(reason) < MIN_OVERRIDE_REASON:
+        raise InvalidDecision(f"{decision.decision} needs a reason of {MIN_OVERRIDE_REASON}+ characters")
+    return reason
+
+
+def candidate_statement(rev: str, decision: CandidateDecision) -> tuple[str, tuple[Any, ...]]:
+    """The definer call of a candidate decision, with the ids the person saw. Raises ``InvalidDecision`` for
+    an unknown decision, a missing or malformed id, the accept decision on anything but a promotion or an
+    override, an override without the unmet requirements it saw, or an override or accept_native without a
+    reason."""
+    choice = decision.decision
+    if choice not in CANDIDATE_DECISIONS and choice not in POLICY_DECISIONS:
+        raise InvalidDecision(choice)
+    if decision.accept and choice not in ("promote_candidate", "override"):
+        raise InvalidDecision(choice)
+    revision = _uuid(rev, required=True)
+    rendition = _uuid(decision.rendition, required=True)
+    if choice == "verify":
+        if not decision.derivation:
+            raise InvalidDecision("missing derivation")
+        return (
+            "SELECT kh.verify_rendition(%s::uuid, %s, %s::uuid, %s::uuid, %s, %s, %s)",
+            (rendition, decision.derivation, _uuid(decision.assessment, required=False), revision,
+             decision.digest, Jsonb([dict(f) for f in decision.accepted_findings]), decision.note),
+        )
+    if choice == "accept_native":
+        return (
+            "SELECT kh.accept_native(%s::uuid, %s::uuid, %s, %s)",
+            (rendition, revision, decision.digest, _override_reason(decision)),
+        )
+    if choice == "override":
+        unmet = tuple(decision.unmet)
+        if not unmet or not set(unmet) <= HOLD_REASONS:
+            raise InvalidDecision("an override names the unmet requirements it saw")
+        return (
+            "SELECT kh.publish_with_override(%s::uuid, %s, %s::uuid, %s::uuid, %s::uuid, %s, %s,"
+            " %s::text[], %s)",
+            (revision, decision.digest, rendition, _uuid(decision.build, required=False),
+             _uuid(decision.assessment, required=False), decision.authority.strip(), decision.accept,
+             list(unmet), _override_reason(decision)),
+        )
+    if choice == "reject_candidate":
+        return (
+            "SELECT kh.reject_candidate(%s::uuid, %s::uuid, %s, %s)",
+            (rendition, revision, decision.digest, decision.note),
+        )
+    build = _uuid(decision.build, required=True)
+    assessment = _uuid(decision.assessment, required=False)
+    if choice == "rollback":
+        return (
+            "SELECT kh.rollback_rendition(%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s)",
+            (rendition, build, assessment, revision, decision.digest, decision.note),
+        )
+    return (
+        "SELECT kh.promote_candidate(%s::uuid, %s::uuid, %s::uuid, %s::uuid, %s, %s, %s)",
+        (rendition, build, assessment, revision, decision.digest, decision.authority.strip(),
+         decision.accept),
+    )
+
+
+def _refusal(exc: psycopg.Error, rev: str) -> ReviewError | None:
+    """The ``ReviewError`` of a definer's refusal, or None for any other database failure."""
+    state = exc.sqlstate
+    if state == "P0K12":
+        return ProposalChanged(rev)
+    if state == "P0K13":
+        return NotFound(rev)
+    if state == "P0K15":
+        return ExtractionUnusable(rev)
+    if state == "P0K10":
+        return AuthorityNotPermitted(rev)
+    if state == "P0K18":
+        return held_error(exc, rev)
+    if state == "P0K20":
+        return OverrideRefused(rev)
+    if state == "22023":
+        return InvalidDecision(rev)
+    return None
+
+
+def held_error(exc: Any, rev: str) -> PublicationHeld:
+    """``PublicationHeld`` from the P0K18 refusal: its message is the first reason, its detail all of them."""
+    diag = getattr(exc, "diag", None)
+    reason = str(getattr(diag, "message_primary", "") or "")
+    detail = str(getattr(diag, "message_detail", "") or "")
+    reasons = tuple(r for r in detail.split(",") if r) or ((reason,) if reason else ())
+    return PublicationHeld(rev, reason or (reasons[0] if reasons else "held"), reasons)
+
+
+async def decide_candidate(
+    ctx: ReviewContext, email: str, rev: str, decision: CandidateDecision
+) -> CandidateOutcome:
+    """Promote, reject or roll back to one text of the revision's original, verify it, override a strict
+    rule of the policy for it, or accept the published native text without the enhancement, as the person.
+
+    ``rev`` is the revision the page showed (the published one, or for a promotion, a verification and an
+    override also the newest pending one). Raises ``NotFound``, ``InvalidDecision``, ``ProposalChanged``,
+    ``AuthorityNotPermitted``, ``ExtractionUnusable``, ``PublicationHeld`` (with the reason),
+    ``OverrideRefused`` or ``IndexNotReady`` (the build was queued); other database failures propagate."""
+    sql, params = candidate_statement(rev, decision)
+    who = _reviewer(ctx, email)
+    if not who.groups:
+        raise NotFound(rev)
+    try:
+        async with review_tx(ctx, who) as conn:
+            view = await _view(conn, rev)
+            if not _decidable(ctx, who, view):
+                raise NotFound(rev)
+            if not is_processed(view):
+                raise InvalidDecision(decision.decision)
+            # activation copies the whole index of the text; plan 163, 3.7 bounds it
+            await conn.execute("SET LOCAL statement_timeout = '30s'")
+            cur = await conn.execute(sql, params)
+            row = await cur.fetchone()
+            result = row[0] if row and isinstance(row[0], dict) else {}
+    except psycopg.Error as exc:
+        refused = _refusal(exc, rev)
+        if refused is not None:
+            raise refused from exc
+        if exc.sqlstate == "P0K17" and decision.decision == "override":  # it publishes a pending revision
+            await _request_index(ctx, who, rev, str(params[2]))
+            raise IndexNotReady(rev) from exc
+        raise
+    if result.get("action") == "awaiting_index":
+        raise IndexNotReady(rev)
+    return CandidateOutcome(
+        state={**CANDIDATE_DECISIONS, **POLICY_DECISIONS}[decision.decision],
+        revision=str(result.get("revision") or rev),
+        document=str(result.get("document_id") or view.get("document_id") or ""),
+        rendition=str(result.get("rendition") or decision.rendition),
+        published=bool(result.get("published")),
+        number=int(view.get("number") or 0),
+    )
+
+
 async def decide(ctx: ReviewContext, email: str, rev: str, decision: Decision) -> DecisionOutcome:
     """Apply a decision as the person. Raises ``NotFound``, ``InvalidDecision``, ``ProposalChanged``,
-    ``AuthorityNotPermitted`` or ``ExtractionUnusable``; other database failures propagate."""
+    ``AuthorityNotPermitted``, ``ExtractionUnusable``, ``PublicationHeld`` (a strict rule of the policy
+    holds the text; only an override publishes it) or ``IndexNotReady`` (after asking for the build);
+    other database failures propagate."""
     choice = decision.decision
     if choice not in DECISION_STATES:
         raise InvalidDecision(choice)
@@ -439,6 +845,8 @@ async def decide(ctx: ReviewContext, email: str, rev: str, decision: Decision) -
                 if processed:
                     if not decision.rendition:
                         raise ExtractionUnusable(rev)
+                    # activation copies the whole index of the text; plan 163, 3.7 bounds it
+                    await conn.execute("SET LOCAL statement_timeout = '30s'")
                     cur = await conn.execute(
                         "SELECT kh.publish_revision(%s::uuid, %s, %s, %s::uuid, %s)",
                         (rev, decision.digest, authority, decision.rendition, choice == "accept_degraded"),
@@ -456,15 +864,12 @@ async def decide(ctx: ReviewContext, email: str, rev: str, decision: Decision) -
                 )
                 result = {}
     except psycopg.Error as exc:
-        state = exc.sqlstate
-        if state == "P0K12":
-            raise ProposalChanged(rev) from exc
-        if state == "P0K13":
-            raise NotFound(rev) from exc
-        if state == "P0K15":
-            raise ExtractionUnusable(rev) from exc
-        if state == "P0K10":
-            raise AuthorityNotPermitted(rev) from exc
+        refused = _refusal(exc, rev)
+        if refused is not None:
+            raise refused from exc
+        if exc.sqlstate == "P0K17":
+            await _request_index(ctx, who, rev, decision.rendition)
+            raise IndexNotReady(rev) from exc
         raise
     return DecisionOutcome(
         state=DECISION_STATES[choice],

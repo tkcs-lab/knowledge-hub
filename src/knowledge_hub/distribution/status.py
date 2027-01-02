@@ -102,6 +102,22 @@ def expected_services(config: KhConfig, env: Mapping[str, str]) -> list[str]:
     return names
 
 
+# what `khctl` got from `kh enhancement check --state` inside the hub (KH_ENHANCEMENT_STATE); a check that did
+# not run, or any other value, is no pass
+ENHANCEMENT_STATES = ("ready", "waiting", "probe needed", "off")
+
+
+def parse_enhancement_state(raw: str | None) -> Check:
+    """``enhancement: ready|waiting|probe needed|off`` (plan 163, 3.10). Only ``ready`` and ``off`` are ok:
+    a route that waits or needs its probe refuses pages, which is no failure of the product but is no pass."""
+    state = "off" if raw is None else raw.strip()
+    if state in ("ready", "off"):
+        return _check("enhancement", "ok", state)
+    if state in ENHANCEMENT_STATES:
+        return _check("enhancement", "warn", state)
+    return _check("enhancement", "warn", "unknown")
+
+
 EMBED_RESULT_CHARS = 300
 _NO_RESULT = "no result from the embedding check"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -330,6 +346,9 @@ async def run_status(
             return _check("capabilities", "warn", "; ".join(warnings))
         return _check("capabilities", "ok", "; ".join(summary))
 
+    async def enhancement() -> Check:
+        return parse_enhancement_state(env.get("KH_ENHANCEMENT_STATE"))
+
     async def exposure() -> Check:
         if env.get("KH_DISTRIBUTION_PUBLIC_BIND") == "true":
             return _check("exposure", "warn", "ports are published on a non-loopback address")
@@ -347,6 +366,7 @@ async def run_status(
         ("hub", hub),
         ("panel", panel),
         ("capabilities", capabilities),
+        ("enhancement", enhancement),
         ("exposure", exposure),
     ]
     try:

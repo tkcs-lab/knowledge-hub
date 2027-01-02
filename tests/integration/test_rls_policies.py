@@ -17,7 +17,11 @@ TABLES = ("schema_migrations", "groups", "labels", "documents", "records", "chun
           "api_keys", "oauth_clients", "oauth_pending", "oauth_codes", "oauth_tokens", "oauth_consents",
           "directory_snapshot", "datasets", "columns", "saved_queries", "dataset_syncs", "bi_roles",
           "authority", "policies", "governance_state", "approvers", "audit_events",
-          "document_revisions", "renditions", "uploads", "object_deletions")
+          "document_revisions", "renditions", "uploads", "object_deletions",
+          "recognitions", "assessments", "required_checks",
+          "index_builds", "staged_chunks", "index_identity", "enhancements", "enhancement_control",
+          "promotions", "verifications", "candidate_grants", "profile_state", "source_facts",
+          "fact_versions")
 
 # role -> table -> commands granted (a role or table not listed has no grant)
 ALL = {"SELECT", "INSERT", "UPDATE", "DELETE"}
@@ -29,14 +33,23 @@ GRANTS = {
         "policies": {"SELECT"}, "governance_state": {"SELECT"},
         "saved_queries": {"SELECT", "INSERT", "UPDATE"}, "dataset_syncs": {"SELECT", "INSERT", "UPDATE"},
         "renditions": {"SELECT"}, "uploads": {"SELECT", "INSERT"},
+        "recognitions": {"SELECT"}, "assessments": {"SELECT"}, "staged_chunks": {"SELECT"},
+        "source_facts": {"SELECT"},
     },
     "kh_indexer": {
         "groups": {"SELECT"}, "labels": {"SELECT"}, "documents": ALL, "records": {"SELECT"},
-        "chunks": ALL, "index_jobs": ALL,
+        # index_jobs: INSERT and UPDATE are column grants without ingest_revision_id (migration 0046)
+        "chunks": ALL, "index_jobs": {"SELECT", "DELETE"},
         "usage_events": {"SELECT", "DELETE"}, "datasets": {"SELECT"}, "columns": {"SELECT"},
         "authority": {"SELECT"}, "policies": {"SELECT"}, "governance_state": {"SELECT"},
         "audit_events": {"SELECT"}, "document_revisions": ALL, "renditions": ALL,
         "uploads": {"SELECT", "DELETE"}, "object_deletions": ALL,
+        "recognitions": ALL, "assessments": {"SELECT", "INSERT"}, "required_checks": {"SELECT"},
+        "index_builds": ALL, "staged_chunks": ALL, "enhancements": {"SELECT", "UPDATE", "DELETE"},
+        "profile_state": ALL,
+        "index_identity": {"SELECT", "INSERT", "UPDATE"}, "promotions": {"SELECT"},
+        "verifications": {"SELECT"}, "candidate_grants": {"SELECT"}, "enhancement_control": {"SELECT"},
+        "source_facts": {"SELECT", "INSERT"}, "fact_versions": {"SELECT"},
     },
     "kh_bi": {"datasets": {"SELECT"}, "columns": {"SELECT"}},
     "kh_review": {"authority": {"SELECT"}, "policies": {"SELECT"}, "approvers": {"SELECT"}},
@@ -53,7 +66,13 @@ DEFINERS = ("records_enqueue_embed", "labels_in_use_guard", "mark_record_outdate
             "audit_put", "approvers_put",
             "submit_revision", "withdraw_source_documents", "revision_view", "published_revision",
             "retire_pending", "publish_revision", "decide_revision", "pending_for_reviewer",
-            "rendition_ready", "zone_audiences", "zone_allows")
+            "rendition_ready", "zone_audiences", "zone_allows",
+            "renditions_stage", "documents_first_active", "assessments_guard",
+            "index_builds_guard", "staged_chunks_guard", "append_only_guard",
+            "enhancement_request", "enhancement_admit_refused", "enhancement_reap",
+            "enhancement_control_set", "enhancement_probe_put",
+            "candidate_grant_put", "candidate_grant_revoke", "staged_visible", "candidate_findings",
+            "candidate_evaluated", "source_facts_guard")
 HELPERS = ("caller_audiences", "caller_sub", "caller_type", "caller_policy", "can_read")
 
 
@@ -141,6 +160,8 @@ def test_policy_texts(fresh_db):
     assert by[("documents", "kh_app_select")] == (
         "SELECT", "(kh.can_read(audience) AND (state = 'published'::text))", None)
     assert by[("chunks", "kh_app_select")] == ("SELECT", "kh.can_read(audience)", None)
+    # 0041: a staged row only through an unexpired grant of its ready build (3.9)
+    assert by[("staged_chunks", "kh_app_select")] == ("SELECT", "kh.staged_visible(build_id)", None)
     assert by[("records", "kh_app_select")] == ("SELECT", "kh.can_read(audience)", None)
     cmd, q, check = by[("records", "kh_app_insert")]
     assert cmd == "INSERT" and q is None
