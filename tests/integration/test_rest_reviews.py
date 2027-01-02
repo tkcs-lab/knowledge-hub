@@ -699,6 +699,27 @@ async def test_roll_back_with_the_ids_the_answer_lists(rig):
         cw.enh["rendition"]]
 
 
+async def test_a_held_earlier_text_is_rolled_back_to_by_an_override_only(rig):
+    """Review finding F35: the detail lists the held text with its rules; an ordinary rollback is not offered
+    for it, an override with those rules by a permitted person rolls back to it."""
+    cw = await candidate_world(rig, override_approvers="hr")
+    client = rig.client()
+    assert (await decide(client, cw.rev, cw.ids())).status_code == 200  # the enhanced text is promoted
+    with rig.admin() as conn:
+        conn.execute("UPDATE kh.policies SET verification = 'required' WHERE name = 'enh-hr'")
+    d = await detail(client, cw.rev)
+    native = cw.w["native"]
+    [target] = d["rollback_targets"]
+    assert target["rendition"] == native["rendition"] and target["hold_reasons"] == ["verification_required"]
+    assert "rollback" not in d["decisions"]
+    body = {"decision": "override", "digest": cw.digest, "rendition": target["rendition"],
+            "build": target["build"], "assessment": target["assessment"], "unmet": target["hold_reasons"],
+            "note": "the enhanced text lost a column"}
+    done = await decide(client, cw.rev, body)
+    assert done.status_code == 200, done.text
+    assert cw.active() == native["rendition"] and cw.promotions()[-1:] == ["override"]
+
+
 def targets_as(rig, rev: str, *, role: str = "kh_review", sub: str = f"u:{PERSON}", zone: str = "public",
                audiences: str = "hr", kind: str = "reviewer") -> Any:
     with psycopg.connect(rig.cluster.dsn(role, FRESH_DB), autocommit=True) as conn:

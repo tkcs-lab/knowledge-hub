@@ -164,6 +164,22 @@ describe("CandidateCompare", () => {
     );
   });
 
+  it("offers no ordinary rollback to an earlier text that a rule holds", async () => {
+    const seen = capture();
+    const targets = [
+      { rendition: "a3333333-3333-4333-8333-333333333333", build: "b3333333-3333-4333-8333-333333333333", assessment: null, origin: "native" as const, first_active_at: "2030-01-01T00:00:00Z", hold_reasons: ["verification_required" as const] },
+      { rendition: "a4444444-4444-4444-8444-444444444444", build: "b4444444-4444-4444-8444-444444444444", assessment: null, origin: "native" as const, first_active_at: "2030-02-01T00:00:00Z", hold_reasons: [] },
+    ];
+    renderCompare(review({ decisions: ["approve", "rollback"], rollback_targets: targets }, candidate({ allowed_decisions: [] })));
+    click("Roll back to the earlier text");
+    expect(screen.queryByRole("option", { name: new RegExp(targets[0]!.first_active_at.slice(0, 10)) })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "the new text lost a column" } });
+    click("Continue");
+    click("Yes, do it");
+    await screen.findByText("list");
+    expect(seen).toHaveBeenCalledWith(expect.objectContaining({ decision: "rollback", rendition: targets[1]!.rendition }));
+  });
+
   it("verifies only with the original beside the text, the sentence and every finding accepted", async () => {
     const seen = capture();
     renderCompare(review(), <p>the original page</p>);

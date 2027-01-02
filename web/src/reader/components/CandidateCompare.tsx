@@ -173,7 +173,8 @@ export function CandidateCompare({ review, onReload, originalView }: Props) {
     setCompared(false);
   }, [findingKey, review.digest]);
 
-  const targets = review.rollback_targets ?? [];
+  // a held earlier text is rolled back to only by an override that names its rules; not from this list
+  const targets = (review.rollback_targets ?? []).filter((t) => (t.hold_reasons ?? []).length === 0);
   const rollback = targets.find((t) => t.rendition === rollbackTo) ?? targets[0];
   const indexBlocked = target.indexReady === false;
 
